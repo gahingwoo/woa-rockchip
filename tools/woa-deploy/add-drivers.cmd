@@ -17,6 +17,9 @@ rem RK3566 driver step runs instead (/drivers3566): the drivers of
 rem woa-drivers-rk3566\tspi1m-drivers.txt, Wi-Fi, firmware, the USB 2.0 Type-A
 rem port and (with /branch-drivers) the branch drivers.
 rem
+rem On RK3588 (TaishanPi 4M) soc-drivers.cmd leaves out dwcmshc and rk3xspi,
+rem whose IDs worproject's drivers serve there.
+rem
 rem Usage: add-drivers.cmd [/branch-drivers]
 rem ---------------------------------------------------------------------------
 setlocal enabledelayedexpansion
@@ -44,7 +47,7 @@ echo win=%WIN% >> "%LOG%"
 
 echo Adding the drivers.
 reg query HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP6D40 >nul 2>&1 && goto :drv3566
-dism /English /Image:%WIN%\ /Add-Driver /Driver:"%DRIVERS%" /Recurse /ForceUnsigned >> "%LOG%" 2>&1 || goto :faillog
+call "%~dp0soc-drivers.cmd" %WIN%\ "%DRIVERS%" "%LOG%" || goto :faillog
 goto :drvdone
 :drv3566
 echo RK3566 >> "%LOG%"
