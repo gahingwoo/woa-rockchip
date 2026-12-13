@@ -25,7 +25,7 @@ RK3576 是 ARMv8.0。Windows 11 24H2 及以后的版本需要 ARMv8.1 原子指�
 - [edk2-rk3576](https://github.com/gahingwoo/edk2-rk3576/releases/latest) 的固件，**以完整映像**写到 eMMC
   （这样才会建立脚本要检查的固件分区）。用浏览器：[flash.gahingwoo.com](https://flash.gahingwoo.com/)，选
   "UEFI firmware, whole image"。方法见 [edk2-rk3576 刷写固件](https://edk2.gahingwoo.com/flash.zh-CN.html)。
-- 本仓库[最新正式版](https://github.com/gahingwoo/woa-rockchip/releases/latest)（0.6.3）的 WinPE 映像，以及一个装得下它和 `install.wim` 的 U 盘。
+- 本仓库[最新正式版](https://github.com/gahingwoo/woa-rockchip/releases/latest)（0.7.0）的 WinPE 映像，以及一个装得下它和 `install.wim` 的 U 盘。
 - Windows 11 23H2 ARM64 ISO 里的 `install.wim` 或 `install.esd`。
 - 一个 USB 键盘。TaishanPi 3M 还需要 HDMI 显示器或立创的 DSI 屏。
 
@@ -70,7 +70,7 @@ Windows 会完成初始设置（不联网也能完成），进入桌面，右下
 第一次启动后：
 
 - 按[故障排查](troubleshooting.zh-CN.md#每次启动后时间都不对)设置时钟（TaishanPi 3M）；
-- 安装[驱动包](https://github.com/gahingwoo/woa-rockchip/releases/tag/0.6.3) `rk3576-drivers-arm64-0.6.3.zip`：运行 `install.cmd /online <板子>`，然后重启。它包含全部驱动，GPU 驱动也在内（见[驱动包](../tools/rk3576-drivers/README.zh-CN.md)）。
+- 安装[驱动包](https://github.com/gahingwoo/woa-rockchip/releases/tag/0.7.0) `rk3576-drivers-arm64-0.7.0.zip`：运行 `install.cmd /online <板子>`，然后重启。它包含全部驱动，GPU 驱动也在内（见[驱动包](../tools/rk3576-drivers/README.zh-CN.md)）。
 
 `tools/woa-deploy/add-drivers.cmd` 可以在 WinPE 下给已安装的系统添加或更新驱动，不会清除任何东西。其他方法见[驱动](drivers.zh-CN.md)。
 
