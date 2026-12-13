@@ -6,6 +6,8 @@ Rockchip RK3576 开发板（ArmSoM CM5-IO、JLCLab (LCKFB) TaishanPi 3M、Radxa 
 
 ![TaishanPi 3M 的 DSI 屏上横屏显示的 Windows 11，报告 10 点触摸](docs/imgs/tspi3m-win11-touch-landscape.png)
 
+![TaishanPi 1M 在 Windows 11 下同时驱动两块屏：HDMI 1920x1080，480x800 的 DSI 屏作为扩展桌面](docs/imgs/tspi1m-win11-dual-display.png)
+
 ## 安装
 
 1. 把 edk2-rk3576 固件以完整映像写到 eMMC（ROCK 4D：SPI NOR 和 NVMe，见[它的说明](docs/INSTALL.zh-CN.md#radxa-rock-4d)）。

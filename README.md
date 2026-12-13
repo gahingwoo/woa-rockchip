@@ -14,6 +14,8 @@ Windows 11 23H2 on the eMMC (NVMe on the ROCK 4D). The firmware comes first:
 
 ![Windows 11 on the JLCLab (LCKFB) TaishanPi 1M (RK3566): Settings, About](docs/imgs/tspi1m-win11-about.png)
 
+![TaishanPi 1M driving two displays under Windows 11: HDMI at 1920x1080 and its 480x800 DSI screen as an extended desktop](docs/imgs/tspi1m-win11-dual-display.png)
+
 ## Install
 
 1. Write the edk2-rk3576 firmware to the eMMC as the whole image (ROCK 4D:
