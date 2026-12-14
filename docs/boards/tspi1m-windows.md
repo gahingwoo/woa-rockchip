@@ -11,7 +11,8 @@ the eMMC from a WinPE stick. Not a release yet: this is the board-test path.
 
 - The 1M UEFI firmware on the eMMC:
   [quartz64_uefi](https://github.com/gahingwoo/quartz64_uefi/releases)
-  v2.3-tspi1m.2 or later (the touch screen needs it).
+  v2.3-tspi1m.4 or later (the touch screen needs .2, HDMI next to the
+  screen needs .4).
 - The WinPE stick from this repository's `winpe.yml` (the `ci` release
   image or a run's `winpe-arm64-22621-img`), with an NTFS or exFAT
   partition for the Windows image.

@@ -11,7 +11,7 @@
 
 - eMMC 上已有 1M 的 UEFI 固件：
   [quartz64_uefi](https://github.com/gahingwoo/quartz64_uefi/releases)
-  v2.3-tspi1m.2 或更新（触摸屏需要）。
+  v2.3-tspi1m.4 或更新（触摸屏需要 .2 起，屏幕旁的 HDMI 需要 .4 起）。
 - 本仓库 `winpe.yml` 生成的 WinPE U 盘（`ci` 发布的镜像，或某次运行的
   `winpe-arm64-22621-img`），另有一个 NTFS 或 exFAT 分区放 Windows 镜像。
 - 官方 Windows 11 ARM64 镜像：23H2（22631）和 24H2 及以后都可以（已测

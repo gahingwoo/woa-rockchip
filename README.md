@@ -73,7 +73,7 @@ carries the WinPE image (`woa-rk3576-winpe-0.7.0.img.xz`), one driver
 package for all four boards (`rk3576-drivers-arm64-0.7.0.zip`, with
 `install.cmd`), the tools (`rk3576-tools-arm64-0.7.0.zip`) and
 `SHA256SUMS.txt`. Use it with firmware edk2-rk3576 0.6.2 on the RK3576 boards and
-quartz64_uefi v2.3-tspi1m.2 on the TaishanPi 1M.
+quartz64_uefi v2.3-tspi1m.4 on the TaishanPi 1M.
 
 The [`ci`](https://github.com/gahingwoo/woa-rockchip/releases/tag/ci)
 pre-release holds the WinPE image of the latest successful build of `main`
