@@ -615,10 +615,13 @@ if (-not $acpi) {
 }
 
 $bstat = 'PASS'; $breason = ''
-if ($smbios.manufacturer -ne $M.smbios.manufacturer -or $smbios.product -ne $M.smbios.product) {
+# A manifest may list several manufacturer names: the TaishanPi 3M firmware
+# said "LCKFB" until edk2-rk3576 tspi3m-vendor-jlclab, "JLCLab (LCKFB)" after.
+$wantManuf = @($M.smbios.manufacturer)
+if (($wantManuf -notcontains $smbios.manufacturer) -or $smbios.product -ne $M.smbios.product) {
     $bstat = 'FAIL'; $breason = "SMBIOS is not this board's (selected by $detectedBy)"
 }
-Add-Result 'board.smbios' 'Board identity (SMBIOS type 1)' $bstat "$($smbios.manufacturer) $($smbios.product)" "$($M.smbios.manufacturer) $($M.smbios.product)" $breason
+Add-Result 'board.smbios' 'Board identity (SMBIOS type 1)' $bstat "$($smbios.manufacturer) $($smbios.product)" "$($wantManuf -join ' or ') $($M.smbios.product)" $breason
 
 # CPU ----------------------------------------------------------------------
 $cpu = Fact 'cpu' {

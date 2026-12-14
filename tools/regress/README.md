@@ -50,7 +50,7 @@ sudo ./regress.sh [--board auto|tspi3m|cm5io|rock4d] [--quick] [--out DIR]
 
 | Option | Meaning |
 |---|---|
-| `-Board` | `auto` (default) reads SMBIOS: type 1 manufacturer and product (`LCKFB TaishanPi 3M`, `ArmSoM CM5-IO`, `Radxa ROCK 4D`, from each board's `PcdPlatformVendorName` and `PcdPlatformName`), or the BIOS version `rk3576-<PLATFORM_NAME>-...`. The ACPI OEM IDs (`RKCP` / `RK3576`) are the same on all three boards, so they are checked, not used to tell boards apart |
+| `-Board` | `auto` (default) reads SMBIOS: type 1 manufacturer and product (`JLCLab (LCKFB) TaishanPi 3M`, `LCKFB TaishanPi 3M` before edk2-rk3576 tspi3m-vendor-jlclab, `ArmSoM CM5-IO`, `Radxa ROCK 4D`, from each board's `PcdPlatformVendorName` and `PcdPlatformName`), or the BIOS version `rk3576-<PLATFORM_NAME>-...`. The ACPI OEM IDs (`RKCP` / `RK3576`) are the same on all three boards, so they are checked, not used to tell boards apart |
 | `-Quick` | 16 MiB storage check instead of 64; no conformance streams |
 | `-Stress`, `-StressSeconds N` | FurMark through GpuTest for N seconds (default 300), 1024x640, in the user's session. Stopped at once when any thermal zone or the GPU reaches 90 C, and refused when anything is at 80 C or more before it starts |
 | `-GpuTest PATH` | GpuTest.exe; the default is the path on the boards (`C:\图吧工具箱\...\GpuTest_Windows x64\GpuTest.exe`) |
