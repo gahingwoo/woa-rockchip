@@ -108,6 +108,11 @@ if not exist "%DRIVERS%\dwcsdhc\dwcsdhc.inf" (
 )
 set SOC=RK3576
 reg query HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP6D40 >nul 2>&1 && set SOC=RK3566
+rem RK3588 (TaishanPi 4M) has the same eMMC HID as RK3576; the SMBIOS
+rem processor name tells them apart, as in soc-drivers.cmd.
+set CPU=
+for /f "tokens=2,*" %%a in ('reg query "HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0" /v ProcessorNameString 2^>nul ^| find "ProcessorNameString"') do set "CPU=%%b"
+if defined CPU if not "!CPU:RK3588=!"=="!CPU!" set SOC=RK3588
 echo soc=%SOC% >> "%LOG%"
 if "%SOC%"=="RK3566" (
   set MINGB=14
@@ -144,6 +149,7 @@ for /f "tokens=1,2 delims==" %%a in ('wmic partition where "DiskIndex=%DISK% and
   )
 )
 if "%SOC%"=="RK3566" goto :fw3566
+if "%SOC%"=="RK3588" goto :fw3588
 if not "%P0OFF%"=="32768" goto :badfw
 if not "%P0SIZE%"=="67076096" goto :badfw
 
@@ -226,7 +232,11 @@ if "%SOC%"=="RK3566" (
 echo ======================================================================
 echo  About to DELETE every partition on disk %DISK% after the firmware one,
 echo  and install Windows into that space. Everything in them is lost.
+if "%SOC%"=="RK3588" (
+echo  The firmware partition ^(sector 2048, 64 MiB^) is not touched.
+) else (
 echo  The firmware partition ^(sector 64, 64 MiB^) is not touched.
+)
 echo ======================================================================
 )
 set /p OK=Type ERASE to continue, anything else to stop:
@@ -277,7 +287,9 @@ if not exist W:\ goto :faillog
 rem Re-check that partition 1 is still the firmware region, as diskpart saw it.
 set P0OFF=
 for /f "tokens=2 delims==" %%a in ('wmic partition where "DiskIndex=%DISK% and Index=0" get StartingOffset /value ^| find "="') do for %%c in (%%a) do set P0OFF=%%c
-if not "%P0OFF%"=="32768" (
+set P0WANT=32768
+if "%SOC%"=="RK3588" set P0WANT=1048576
+if not "%P0OFF%"=="%P0WANT%" (
   echo The firmware partition is not where it was. Stopping before writing.
   goto :faillog
 )
@@ -376,6 +388,16 @@ set /a GB=!SIZE:~0,-9!
 if !GB! LSS !MINGB! exit /b 1
 exit /b 0
 
+:fw3588
+rem The TaishanPi 4M eMMC: edk2-rk3588's image (idblock at sector 64, FIT
+rem at 2048, UEFI variables at 0x7C0000) under a whole-disk GPT whose first
+rem partition, "uboot", starts at sector 2048 and is 64 MiB long.
+if not "%P0OFF%"=="1048576" goto :badfw
+if not "%P0SIZE%"=="67108864" goto :badfw
+echo.
+echo eMMC: disk %DISK%, about %GB% GB. Firmware partition found at sector 2048,
+echo 64 MiB. It will be kept.
+goto :fwok
 :fw3566
 rem The TaishanPi 1M firmware image's GPT: loader at sector 64 (20416
 rem sectors), uboot at 20480 (10240 sectors, the UEFI variables in it).
