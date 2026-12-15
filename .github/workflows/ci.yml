@@ -363,6 +363,40 @@ jobs:
             grep -qi "$h" $B/install-firmware.ps1
           done
 
+  rtwfwtest:
+    name: rtw8852be firmware parser (Linux, gcc)
+    # The probe's firmware parser (drivers/net/rtw8852be/rtwfw.c) is plain C.
+    # Build it freestanding (as in the driver) and with tools/rtwfwtest, then
+    # run it over the two files install-firmware.ps1 fetches, at the same
+    # pinned commit and hashes: fw-2 must select 0.29.29.19 for cut B and C
+    # with every element RTL8852B needs, fw-1 0.29.29.15 with none. The
+    # files are only downloaded into the runner, never stored or uploaded.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and check
+        run: |
+          set -eux
+          D=drivers/net/rtw8852be
+          gcc -std=c99 -ffreestanding -nostdinc -Wall -Wextra -Werror -c $D/rtwfw.c -o /dev/null
+          gcc -std=c99 -O2 -Wall -Wextra -Werror -o rtwfwtest tools/rtwfwtest/main.c $D/rtwfw.c
+          base=https://gitlab.com/kernel-firmware/linux-firmware/-/raw/e19d3541fba68f468f3de861fe10ab191c730e88/rtw89
+          fetch() {
+            curl -fsSL -o "$1" "$base/$1"
+            echo "$2  $1" | sha256sum -c -
+            grep -qi "$2" $D/install-firmware.ps1
+          }
+          fetch rtw8852b_fw-2.bin 0b8b054e2e4ac0a5643bb13ad4618d0f1f369a02720602afb9ff0c8ec987aaba
+          fetch rtw8852b_fw-1.bin 5b68415e3bfe72715d63a70703d4471b04b5475b8ff69cfdc8cdf48233cd5d3a
+          ./rtwfwtest rtw8852b_fw-2.bin 1 0.29.29.19 1
+          ./rtwfwtest rtw8852b_fw-2.bin 2 0.29.29.19 1
+          ./rtwfwtest rtw8852b_fw-1.bin 2 0.29.29.15 0
+          # cut A has no firmware in either file: the parser must say so
+          if ./rtwfwtest rtw8852b_fw-2.bin 0; then echo "cut A should not match"; exit 1; fi
+          # a truncated container must fail cleanly, not read past the end
+          head -c 100 rtw8852b_fw-2.bin > short.bin
+          if ./rtwfwtest short.bin 1; then echo "short file should fail"; exit 1; fi
+
   pageverify:
     name: pageverify (Linux, gcc)
     # The page-integrity tool is portable C. The Linux build is the one used
@@ -1362,6 +1396,63 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+  rtw8852be-package:
+    name: RTL8852BE probe package, test-signed (rtw8852be)
+    # For a TaishanPi 4M board session: rtw8852be (the probe, DESIGN.md)
+    # test-signed with a certificate made for this run, with signer.cer,
+    # install-firmware.ps1 and the README. Not in the driver package.
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: x64
+      - name: Build, catalog and sign
+        shell: pwsh
+        run: |
+          msbuild drivers\net\rtw8852be\rtw8852be.vcxproj /p:Configuration=Release /p:Platform=ARM64 `
+                  /p:WindowsTargetPlatformVersion=$env:WDK_VERSION /p:SignMode=Off /m /nologo /v:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'msbuild failed for rtw8852be' }
+          $pkg = 'C:\rtw-pkg'
+          $d = "$pkg\rtw8852be"
+          New-Item -ItemType Directory -Force -Path $d | Out-Null
+          Get-ChildItem drivers\net\rtw8852be\ARM64\Release -Recurse -Include *.sys,*.inf |
+            Copy-Item -Destination $d -Force
+          $kits = 'C:\Program Files (x86)\Windows Kits\10'
+          $st   = Join-Path $kits "bin\$env:WDK_VERSION\x86\signtool.exe"
+          $i2c  = Join-Path $kits "bin\$env:WDK_VERSION\x86\inf2cat.exe"
+          $pw = 'rtw-test'
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=woa-rk3576 test signing' `
+                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)
+          $pfx = 'C:\rtw-test.pfx'
+          Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString $pw -Force -AsPlainText) | Out-Null
+          Export-Certificate -Cert $cert -FilePath "$pkg\signer.cer" | Out-Null
+          & $i2c /driver:"$d" /os:10_CO_ARM64,10_NI_ARM64 /verbose
+          if ($LASTEXITCODE) { throw "inf2cat failed: $LASTEXITCODE" }
+          $files = Get-ChildItem $d -Include *.cat,*.sys -Recurse | Select-Object -ExpandProperty FullName
+          & $st sign /fd sha256 /f $pfx /p $pw $files
+          if ($LASTEXITCODE) { throw "signtool failed: $LASTEXITCODE" }
+          foreach ($sig in Get-AuthenticodeSignature $files) {
+            Write-Host ("   {0,-14} {1}" -f $sig.Status, (Split-Path $sig.Path -Leaf))
+            if ($sig.Status -eq 'NotSigned') { throw "$($sig.Path) came out unsigned" }
+          }
+          foreach ($f in 'rtw8852be.inf', 'rtw8852be.sys', 'rtw8852be.cat') {
+            if (-not (Test-Path (Join-Path $d $f))) { throw "package: $f missing" }
+          }
+          $inf = Get-Content "$d\rtw8852be.inf" -Raw
+          if ($inf -notmatch 'PCI\\VEN_10EC&DEV_B852') { throw 'rtw8852be.inf does not bind PCI\VEN_10EC&DEV_B852' }
+          Write-Host ((Select-String -Path "$d\rtw8852be.inf" -Pattern '^DriverVer').Line)
+          Copy-Item drivers\net\rtw8852be\install-firmware.ps1, drivers\net\rtw8852be\README.md $pkg -Force
+          "woa-rk3576 $env:GITHUB_SHA, run ${{ github.run_number }}" | Set-Content "$pkg\VERSION.txt" -Encoding ascii
+          Get-ChildItem $pkg -Recurse -File | Select-Object FullName, Length | Format-Table -AutoSize | Out-String | Write-Host
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rtw8852be-probe-signed-arm64
+          path: C:\rtw-pkg\
+          retention-days: 30
+          if-no-files-found: error
+
   wifi-win10-package:
     name: Wi-Fi package for Windows 10, test-signed (dwcmshc + bcmwlwdi)
     # For a Windows 10 22H2 board session: dwcmshc with the SDIO controller
@@ -1474,6 +1565,7 @@ jobs:
           - { name: wdthang, proj: tools/wdthang/wdthang.vcxproj }
           - { name: wifi, proj: drivers/net/bcmwlsdio/bcmwlsdio.vcxproj }
           - { name: wifi-win10, proj: drivers/net/bcmwlsdio/bcmwlwdi.vcxproj }
+          - { name: wifi-rtw8852be, proj: drivers/net/rtw8852be/rtw8852be.vcxproj }
           - { name: pageverify, proj: tools/pageverify/pageverify.vcxproj }
           - { name: nvme, proj: drivers/storage/rk3xnvme/rk3xnvme.vcxproj }
     steps:

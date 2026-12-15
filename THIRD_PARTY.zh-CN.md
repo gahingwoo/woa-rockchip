@@ -48,6 +48,11 @@
 
 每个驱动都构建成独立的二进制文件，所以本仓库只是把它们并排分发。
 
+## 参考其他项目的代码
+
+`drivers/net/rtw8852be`（RTL8852BE 探测驱动）是本仓库编写的，采用 GPL-2.0-only。它的寄存器值和固件文件格式
+参照 Linux `rtw89`（Copyright Realtek Corporation，GPL-2.0 OR BSD-3-Clause），在 `rtw89_regs.h` 和 `rtwfw.h` 中注明。
+
 ## 未附带的固件
 
 `drivers/bluetooth/bcm4345bt` 需要 Broadcom 的 BCM4345C5 patchram，它不在本仓库中，也不在本仓库构建的任何包中。
@@ -55,6 +60,9 @@ Ampak 为 AP6256 做的版本（armbian/firmware）没有写明许可证；Raspb
 （RPi-Distro/bluez-firmware）采用 Cypress 的许可证，允许以目标代码形式再分发，用于 Cypress 的器件。
 驱动的 `install-firmware.ps1` 在板子上下载其中之一，固定在某个 commit，并校验其 SHA-256。
 为了 BthX 接口参考过 Microsoft 的 SerialHCIBus 示例（MS-PL），但没有使用其中的任何代码，因为 MS-PL 和 GPL-2.0 不能合并。
+
+`drivers/net/rtw8852be` 需要 linux-firmware 中的 `rtw89/rtw8852b_fw-2.bin`（Realtek，LICENCE.rtlwifi-firmware.txt：
+允许不加修改地以二进制形式再分发）。它的 `install-firmware.ps1` 在板子上按固定的 commit 下载，并校验 SHA-256。
 
 ## 未导入的部分
 

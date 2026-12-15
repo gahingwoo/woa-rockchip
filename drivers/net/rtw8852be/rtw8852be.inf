@@ -1,0 +1,79 @@
+;
+; rtw8852be.inf - Realtek RTL8852BE Wi-Fi 6 (PCIe, M.2 E-key) probe driver,
+; first step of a Windows driver for the card on the JLCLab (LCKFB)
+; TaishanPi 4M (RK3588, pcie2x1l0). See DESIGN.md.
+;
+; The probe maps BAR 2, reads the chip cut and state registers, allocates
+; four DMA rings (not given to the chip), loads and parses the rtw89
+; firmware file, and records everything under Device Parameters. It has no
+; network interface and connects no interrupt.
+;
+; Target: Windows 11 on ARM64, build 22000 and later.
+;
+; Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+; SPDX-License-Identifier: GPL-2.0-only
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider    = %ProviderName%
+DriverVer   = ; set by stampinf during build
+CatalogFile = rtw8852be.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+rtw8852be.sys = 1
+
+[Manufacturer]
+%ProviderName% = Standard,NTARM64.10.0...22000
+
+[Standard.NTARM64.10.0...22000]
+%RTW8852BE.DeviceDesc% = RTW8852BE_Inst,PCI\VEN_10EC&DEV_B852
+
+[RTW8852BE_Inst.NT]
+CopyFiles = RTW8852BE_CopyFiles
+
+[RTW8852BE_CopyFiles]
+rtw8852be.sys
+
+[RTW8852BE_Inst.NT.HW]
+AddReg = RTW8852BE_HW_AddReg
+
+[RTW8852BE_HW_AddReg]
+; Where the firmware files are (install them with the package's install.cmd).
+HKR,,"FirmwareDir",0x00000002,"\SystemRoot\System32\drivers\rtw89"
+; 1: read the analog cut through the XTAL SI (one register write, as rtw89
+; does before power-on). FLG_ADDREG_NOCLOBBER keeps a value set on the board.
+HKR,,"XtalSiRead",0x00010003,1
+; 32: DMA buffers below 4 GiB. 36: the 64-bit profile (what rtw89 uses).
+HKR,,"DmaAddressBits",0x00010003,32
+
+[RTW8852BE_Inst.NT.Services]
+AddService = rtw8852be,0x00000002,RTW8852BE_Service
+
+[RTW8852BE_Service]
+DisplayName   = %RTW8852BE.SvcDesc%
+ServiceType   = 1 ; SERVICE_KERNEL_DRIVER
+StartType     = 3 ; SERVICE_DEMAND_START
+ErrorControl  = 1 ; SERVICE_ERROR_NORMAL
+ServiceBinary = %13%\rtw8852be.sys
+
+[RTW8852BE_Inst.NT.Wdf]
+KmdfService = rtw8852be, RTW8852BE_wdfsect
+
+[RTW8852BE_wdfsect]
+KmdfLibraryVersion = 1.31
+
+[Strings]
+ProviderName         = "woa-rk3576"
+DiskName             = "Realtek RTL8852BE Probe Installation Disk"
+RTW8852BE.DeviceDesc = "Realtek RTL8852BE Wi-Fi 6 (PCIe, probe)"
+RTW8852BE.SvcDesc    = "Realtek RTL8852BE probe driver"

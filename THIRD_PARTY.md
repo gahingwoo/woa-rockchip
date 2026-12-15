@@ -67,6 +67,11 @@ GPL-2.0-only. Its chip and protocol files follow OpenBSD's `bwfm`
 notice is kept in `bwl_regs.h`; Linux brcmfmac (ISC) was used to check it.
 See the driver's `LICENSING.md`.
 
+`drivers/net/rtw8852be` (the RTL8852BE probe) is written here, under
+GPL-2.0-only. Its register values and firmware file layouts follow Linux
+`rtw89` (Copyright Realtek Corporation, GPL-2.0 OR BSD-3-Clause), named in
+`rtw89_regs.h` and `rtwfw.h`.
+
 ## Firmware not carried
 
 `drivers/bluetooth/bcm4345bt` needs Broadcom's BCM4345C5 patchram, which is
@@ -85,6 +90,11 @@ copies have no stated licence, and Raspberry Pi's build is under a Synaptics
 binary licence (object code only, for Synaptics chips). Its
 `install-firmware.ps1` downloads them on the board at pinned commits and
 checks their SHA-256; docs/dev/wifi.md has the details.
+
+`drivers/net/rtw8852be` needs `rtw89/rtw8852b_fw-2.bin` from linux-firmware
+(Realtek, LICENCE.rtlwifi-firmware.txt: binary redistribution without
+modification). Its `install-firmware.ps1` downloads it on the board at a
+pinned commit and checks its SHA-256.
 
 ## Not imported
 

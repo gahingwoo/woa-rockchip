@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  WDK / EWDK KMDF driver project for rtw8852be (Windows on ARM64): the Realtek
+  RTL8852BE PCIe Wi-Fi probe (TaishanPi 4M, RK3588). See DESIGN.md.
+
+  Build (EWDK prompt, after LaunchBuildEnv.cmd):
+      msbuild rtw8852be.vcxproj /p:Configuration=Release /p:Platform=ARM64
+  See ..\..\..\docs\BUILDING.md.
+-->
+<Project DefaultTargets="Build" ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|ARM64">
+      <Configuration>Debug</Configuration>
+      <Platform>ARM64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|ARM64">
+      <Configuration>Release</Configuration>
+      <Platform>ARM64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{6E1B0A2D-8064-4B6F-9C1E-35888852BE01}</ProjectGuid>
+    <TemplateGuid>{dd38f7fc-d7bd-488b-9242-7d8754cde80d}</TemplateGuid>
+    <RootNamespace>rtw8852be</RootNamespace>
+    <MinimumVisualStudioVersion>14.0</MinimumVisualStudioVersion>
+    <Configuration>Release</Configuration>
+    <Platform Condition="'$(Platform)' == ''">ARM64</Platform>
+  </PropertyGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+
+  <PropertyGroup Label="Configuration">
+    <TargetVersion>Windows10</TargetVersion>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Debug'">true</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Release'">false</UseDebugLibraries>
+    <PlatformToolset>WindowsKernelModeDriver10.0</PlatformToolset>
+    <ConfigurationType>Driver</ConfigurationType>
+    <DriverType>KMDF</DriverType>
+    <DriverTargetPlatform>Universal</DriverTargetPlatform>
+    <!--
+      Catalog target list: the INF installs on Windows 11 (build 22000 and
+      later). RK3588 is ARMv8.2, so 24H2 and later boot on it too; the
+      catalog list stops at 10_NI as for the other Windows 11 drivers here,
+      and a test-signed package installs on later builds all the same.
+    -->
+    <Inf2CatWindowsVersionList>10_CO_ARM64,10_NI_ARM64</Inf2CatWindowsVersionList>
+    <!-- Must be declared here: the WDK targets read it at Cpp.props time. -->
+    <KMDF_VERSION_MAJOR>1</KMDF_VERSION_MAJOR>
+    <KMDF_VERSION_MINOR>31</KMDF_VERSION_MINOR>
+  </PropertyGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+
+
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>Level4</WarningLevel>
+      <TreatWarningAsError>true</TreatWarningAsError>
+      <!-- _KERNEL_MODE is predefined by the WDK toolset; redefining it is C4117. -->
+      <PreprocessorDefinitions>%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <Link>
+      <!-- ntstrsafe.lib for RtlStringCch* and RtlUnicodeStringPrintf. -->
+      <AdditionalDependencies>$(DDK_LIB_PATH)ntstrsafe.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+    <Inf>
+      <SpecifyArchitecture>true</SpecifyArchitecture>
+      <Architecture>arm64</Architecture>
+    </Inf>
+  </ItemDefinitionGroup>
+
+  <ItemGroup>
+    <ClCompile Include="driver.c" />
+    <ClCompile Include="probe.c" />
+    <ClCompile Include="rtwfw.c" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Inf Include="rtw8852be.inf" />
+  </ItemGroup>
+
+
+  <!--
+    Stage the built .sys (and the stamped INF) into the package directory.
+    Without this the package directory holds only the INF, and inf2cat's
+    signability test fails with 22.9.1 "rtw8852be.sys ... is missing".
+  -->
+  <ItemGroup>
+    <FilesToPackage Include="$(TargetPath)" />
+    <FilesToPackage Include="@(Inf->'%(CopyOutput)')" Condition="'@(Inf)'!=''" />
+  </ItemGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>
