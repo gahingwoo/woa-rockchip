@@ -219,7 +219,9 @@ if %BNUM% LSS 10000 (
   type "%TEMP%\img.txt"
   goto :fail
 )
-if not "%SOC%"=="RK3566" if %BNUM% GTR 25999 (
+rem 24H2 (26100) and later need ARMv8.1 or newer. RK3566 (A55) and RK3588
+rem (A76 + A55) are ARMv8.2; only RK3576 (A72 + A53, ARMv8.0) stops here.
+if "%SOC%"=="RK3576" if %BNUM% GTR 25999 (
   echo This image is build %BNUM%. RK3576 is ARMv8.0: Windows 11 24H2
   echo ^(26100^) and later cannot run on it. Use 23H2 ^(22631^) or Windows 10.
   goto :fail
