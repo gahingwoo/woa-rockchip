@@ -4,7 +4,7 @@
 
 怎样把驱动装进这些板子上已安装的 Windows，以及怎样替换一个正在运行的驱动。本仓库、
 [wddm-mali](https://github.com/gahingwoo/wddm-mali) 和
-[woa-rk3576-npu](https://github.com/gahingwoo/woa-rk3576-npu) 的驱动都按这些规则来。
+[woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu) 的驱动都按这些规则来。
 
 ## 一次装全部
 

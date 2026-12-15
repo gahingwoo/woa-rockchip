@@ -32,7 +32,7 @@ counters up once the driver or the registration arrives:
 
 - GPU: `maliwddm-counters.cmd install` from the maliwddm package
   (wddm-mali), after every driver update;
-- NPU: `rknpu-perfcounters.ps1` from the rknpu package (woa-rk3576-npu,
+- NPU: `rknpu-perfcounters.ps1` from the rknpu package (woa-rockchip-npu,
   docs/PERFCOUNTERS.md), as administrator, after every driver update.
 
 (Kernel-mode counter providers need lodctr, which an INF cannot run.)

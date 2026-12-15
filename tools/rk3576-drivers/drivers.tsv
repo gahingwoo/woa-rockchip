@@ -12,7 +12,7 @@
 #             Maskrom Studio: never), or "-"
 #   from      where it comes from: woa (built from this repository by
 #             build-woa.ps1 in the same drivers.yml run), gpu (wddm-mali-g52),
-#             npu (woa-rk3576-npu)
+#             npu (woa-rockchip-npu)
 #   os        optional: which Windows builds it is for. "win10" (below
 #             22000; Windows 10 is 19041 to 19045 here), "win11" (22000 and
 #             later), "N-" (build N and later, e.g. 26100- for a driver that

@@ -16,9 +16,9 @@ env:
   WDK_VERSION: '10.0.26100.0'
   # The RK3576 tools bundle takes rknputest and charsiu (charsiu_run,
   # charsiu_serve, charsiu_check and the charsiu.ps1 front door, as
-  # win/mkpkg.sh packages them) from woa-rk3576-npu at this commit (its
+  # win/mkpkg.sh packages them) from woa-rockchip-npu at this commit (its
   # main), built with the same llvm-mingw pin as that repository's CI.
-  NPU_REPO: 'gahingwoo/woa-rk3576-npu'
+  NPU_REPO: 'gahingwoo/woa-rockchip-npu'
   NPU_REF: '3b07d220c55666a50e64c135b9c72b69e0389da8'
   LLVM_MINGW_TAG: '20261020'
   LLVM_MINGW_SHA256: '55064b60b991a1e1e8090b8c2f84e82b22cfe5903d12c159d65064cf5e8ae335'
@@ -491,8 +491,8 @@ jobs:
           cp "$pk/bin/charsiu.cmd" "$out/charsiu/bin/"
           cp external/charsiu/LICENSE "$out/licenses/charsiu-LICENSE.txt"
           cp port/libm/LICENSE.optimized-routines "$out/licenses/optimized-routines-LICENSE.txt"
-          cp LICENSE "$out/licenses/woa-rk3576-npu-LICENSE.txt"
-          printf 'woa-rk3576-npu %s\ncharsiu %s\n' "$(git rev-parse HEAD)" \
+          cp LICENSE "$out/licenses/woa-rockchip-npu-LICENSE.txt"
+          printf 'woa-rockchip-npu %s\ncharsiu %s\n' "$(git rev-parse HEAD)" \
             "$(git -C external/charsiu rev-parse HEAD)" > "$out/commits.txt"
           ls -la "$out"
       - uses: actions/upload-artifact@v4

@@ -5,7 +5,7 @@ English | [简体中文](drivers.zh-CN.md)
 How to put a driver into an installed Windows on these boards, and how to
 replace one that is already running. The same rules apply to the drivers of
 this repository, [wddm-mali](https://github.com/gahingwoo/wddm-mali)
-and [woa-rk3576-npu](https://github.com/gahingwoo/woa-rk3576-npu).
+and [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu).
 
 ## All of them at once
 

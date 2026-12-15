@@ -90,7 +90,7 @@ enabled) or `false` (N-A). Edit the manifest when a board changes.
 | `usb.controllers`, `usb.devices` | at least two `ACPI\PNP0D10` xHCI controllers OK; the USB devices are listed, and on the CM5-IO the onboard hub must be there | |
 | `storage.emmc`, `storage.sd`, `storage.nvme` | a disk behind `ACPI\RKCP0D40` (eMMC), `ACPI\RKCPFE2C` (SD), on PCIe (NVMe); Healthy | |
 | `storage.rw` | 64 MiB (16 with `-Quick`) written to the system disk with write-through, read back, SHA-256 compared, deleted | Maskrom Studio's self-test |
-| `npu.info`, `npu.m3` | when `ACPI\RKCP3576` is there (the NPU setup option is on): bound to `rknpu`, `rknputest info` exits 0 and reports the manifest's `npuCores` (2), `rknputest m3 --core both --iters 1` exits 0 (bit-exact) | woa-rk3576-npu `tools/rknputest` |
+| `npu.info`, `npu.m3` | when `ACPI\RKCP3576` is there (the NPU setup option is on): bound to `rknpu`, `rknputest info` exits 0 and reports the manifest's `npuCores` (2), `rknputest m3 --core both --iters 1` exits 0 (bit-exact) | woa-rockchip-npu `tools/rknputest` |
 | `vdec.warmup`, `vdec.<codec>.<stream>` | when `ACPI\RKCP0383` is there: bound to `vdpu383`, `vdpu383test warmup` exits 0, then every stream of [`streams.txt`](streams.txt) through `vdpu383test decode` with frame count, hardware errors 0 and the MD5 of the output | `tools/vdpu383test/hevc-conformance.ps1` |
 | `thermal.zones` | at least three ACPI thermal zones, each between 0 and 90 C | rk-monitor's counter |
 | `time.clock`, `time.rtc` | the year is 2026..2040 and the clock is within 120 s of `time.windows.com` (`w32tm /stripchart`, which reads only); `HYMB0001` OK | |

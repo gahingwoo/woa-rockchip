@@ -11,7 +11,7 @@ name: Driver package
 #                     certificate made for this run
 #   wddm-mali-g52     wddm-mali-g52-driver-arm64 of its latest successful CI
 #                     run of main (maliwddm with its UMD, malivop)
-#   woa-rk3576-npu    rknpu-windows-arm64 of its latest successful CI run of
+#   woa-rockchip-npu    rknpu-windows-arm64 of its latest successful CI run of
 #                     main (rknpu)
 # The run ids, commits and the SHA-256 of each input go into manifest.json.
 #
@@ -117,7 +117,7 @@ jobs:
               -q '.[0] | "\(.databaseId) \(.headSha)"'
           }
           read -r gpu_run gpu_sha < <(latest gahingwoo/wddm-mali ci.yml)
-          read -r npu_run npu_sha < <(latest gahingwoo/woa-rk3576-npu ci.yml)
+          read -r npu_run npu_sha < <(latest gahingwoo/woa-rockchip-npu ci.yml)
           for v in gpu_run npu_run; do
             [ -n "${!v}" ] || { echo "::error::no successful run for $v"; exit 1; }
           done
@@ -137,7 +137,7 @@ jobs:
         run: |
           set -euo pipefail
           gh run download ${{ steps.runs.outputs.gpu_run }} -R gahingwoo/wddm-mali -n wddm-mali-g52-driver-arm64 -D in/gpu
-          gh run download ${{ steps.runs.outputs.npu_run }} -R gahingwoo/woa-rk3576-npu -n rknpu-windows-arm64 -D in/npu
+          gh run download ${{ steps.runs.outputs.npu_run }} -R gahingwoo/woa-rockchip-npu -n rknpu-windows-arm64 -D in/npu
           (cd in/npu && sha256sum -c rknpu-windows-arm64.zip.sha256)
           find in -maxdepth 3 | sort
 
@@ -183,7 +183,7 @@ jobs:
             --source "package=$GITHUB_REPOSITORY@$GITHUB_SHA run $GITHUB_RUN_ID" \
             --source "woa-rk3576=$GITHUB_REPOSITORY@$GITHUB_SHA built in run $GITHUB_RUN_ID" \
             --source "wddm-mali-g52=gahingwoo/wddm-mali@$GPU_SHA CI run $GPU_RUN" \
-            --source "woa-rk3576-npu=gahingwoo/woa-rk3576-npu@$NPU_SHA CI run $NPU_RUN, rknpu-windows-arm64.zip $(cut -d' ' -f1 in/npu/rknpu-windows-arm64.zip.sha256)" \
+            --source "woa-rockchip-npu=gahingwoo/woa-rockchip-npu@$NPU_SHA CI run $NPU_RUN, rknpu-windows-arm64.zip $(cut -d' ' -f1 in/npu/rknpu-windows-arm64.zip.sha256)" \
             --out out
           unzip -l out/rk3576-drivers-arm64.zip
           sha256sum out/rk3576-drivers-arm64.zip

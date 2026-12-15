@@ -55,7 +55,7 @@ The ROCK 4D runs Windows from its NVMe drive.
 | HDMI audio | the same | board-tested | board-tested | board-tested | with wddm-mali |
 | Bluetooth | bcm4345bt | board-tested | board-tested | none | no voice. CM5-IO: radio up, pairing not tried |
 | Wi-Fi | bcmwlwifi (Windows 11), bcmwlwdi (Windows 10) | board-tested | board-tested | none | 2.4 GHz; 5 GHz fails on one router on channel 36. ROCK 4D: no driver for its AIC8800. [wireless](docs/dev/wireless.md) |
-| NPU | [woa-rk3576-npu](https://github.com/gahingwoo/woa-rk3576-npu) | board-tested | board-tested | board-tested | CM5-IO: tested on Windows 10 |
+| NPU | [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu) | board-tested | board-tested | board-tested | CM5-IO: tested on Windows 10 |
 | Video decoder (VDPU383) | vdpu383 | board-tested | board-tested | board-tested | test tool only, no players yet |
 | ADC keys | [rk3xsaradc](drivers/adc/rk3xsaradc) | board-tested | board-tested | board-tested | TaishanPi 3M: Recovery key = power button |
 | Power button (RK806) | [rk806pwrkey](drivers/input/rk806pwrkey) | board-tested | n/a | board-tested | |

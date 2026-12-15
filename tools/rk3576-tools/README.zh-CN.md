@@ -7,17 +7,17 @@ RK3576 板子在 Windows on Arm 下给用户用的程序，打成一个包，安
 | 文件 | 是什么 | 来自 |
 |---|---|---|
 | `rk-monitor.exe` | 托盘监视器和桌面小部件：CPU、GPU 和 NPU 占用，温度（[tools/rk-monitor](../rk-monitor/README.zh-CN.md)） | woa-rockchip |
-| `npu\rknputest.exe` | NPU 驱动的测试工具（`rknputest info`、`rknputest m6`） | woa-rk3576-npu |
-| `npu\charsiu_run.exe` | 在 NPU 上运行语言模型（gguf） | woa-rk3576-npu（charsiu，为 Windows 构建） |
-| `npu\bin\charsiu.cmd`、`npu\charsiu.ps1` | `charsiu` 命令（在系统 Path 上）：`charsiu`、`charsiu run`、`charsiu pull`、`charsiu serve`、`charsiu doctor` | woa-rk3576-npu（`win/`） |
-| `npu\charsiu_serve.exe`、`npu\charsiu_check.exe`、`npu\zoo.txt`、`npu\config.ini` | `charsiu serve` 和 `charsiu pull` 用到的文件；Charsiu Desktop 运行的就是 `charsiu serve` | woa-rk3576-npu |
-| `npu\rknpu-perfcounters.ps1` | 手动注册 NPU 计数器（安装程序会自动做这一步） | woa-rk3576-npu |
+| `npu\rknputest.exe` | NPU 驱动的测试工具（`rknputest info`、`rknputest m6`） | woa-rockchip-npu |
+| `npu\charsiu_run.exe` | 在 NPU 上运行语言模型（gguf） | woa-rockchip-npu（charsiu，为 Windows 构建） |
+| `npu\bin\charsiu.cmd`、`npu\charsiu.ps1` | `charsiu` 命令（在系统 Path 上）：`charsiu`、`charsiu run`、`charsiu pull`、`charsiu serve`、`charsiu doctor` | woa-rockchip-npu（`win/`） |
+| `npu\charsiu_serve.exe`、`npu\charsiu_check.exe`、`npu\zoo.txt`、`npu\config.ini` | `charsiu serve` 和 `charsiu pull` 用到的文件；Charsiu Desktop 运行的就是 `charsiu serve` | woa-rockchip-npu |
+| `npu\rknpu-perfcounters.ps1` | 手动注册 NPU 计数器（安装程序会自动做这一步） | woa-rockchip-npu |
 | `setup\` | 安装程序的脚本，保留下来用于首次启动、计数器任务和卸载 | woa-rockchip |
 | `setup\rk3576-browser-gpu.ps1` | 去掉旧版工具包加上的浏览器开关（[BROWSER-GPU.zh-CN.md](BROWSER-GPU.zh-CN.md)） | woa-rockchip |
 | `VERSION.txt` | 这个包的版本，以及构建它所用的 commit | CI |
 
 woa-rockchip 每次 push，CI 都会构建它，产物名为 `rk3576-tools-arm64`：
-rk-monitor 来自本仓库，rknputest 和 charsiu（按它的 `win/mkpkg.sh` 打包，不含安装脚本）来自 woa-rk3576-npu，
+rk-monitor 来自本仓库，rknputest 和 charsiu（按它的 `win/mkpkg.sh` 打包，不含安装脚本）来自 woa-rockchip-npu，
 用的是 `.github/workflows/ci.yml` 里 `NPU_REF` 指定的 commit。
 
 ## 在运行中的 Windows 上安装
@@ -31,7 +31,7 @@ rk-monitor 来自本仓库，rknputest 和 charsiu（按它的 `win/mkpkg.sh` �
   Settings、Apps（设置、应用）里添加一项；
 - 把 `%ProgramFiles%\RK3576\npu\bin` 加到系统 Path，之后打开的任何控制台（cmd 或 PowerShell，提权与否）都能用
   `charsiu`。NPU 环境变量由它自己设置（`charsiu --show` 会列出来）；模型和配置按用户存放在 `%LOCALAPPDATA%\charsiu`
-  （[charsiu on Windows](https://github.com/gahingwoo/woa-rk3576-npu/blob/main/docs/zh-CN/charsiu.md)）；
+  （[charsiu on Windows](https://github.com/gahingwoo/woa-rockchip-npu/blob/main/docs/zh-CN/charsiu.md)）；
 - 让普通用户也能打开 NPU：在 `ACPI\RKCP3576` 上设置 `Device Parameters\UserAccess` = 1，只在还没有这个值时设置
   （别人特意设的 `0` 保持不变）。rknpu.sys 在设备启动时读取它，所以**下次重启后生效**；在那之前只有管理员控制台或
   程序能用 NPU，charsiu 会提示并改用 CPU。固件里没开 NPU 时还没有这个设备：开启 NPU 之后的第一次开机，计数器任务会补上。
