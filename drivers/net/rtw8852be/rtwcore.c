@@ -103,11 +103,8 @@ static void
 rtw_vlog(rtw_dev *d, int err, const char *fmt, va_list args)
 {
     char line[160];
-    va_list copy;
 
-    va_copy(copy, args);
-    rtw_vfmt(line, sizeof(line), fmt, copy);
-    va_end(copy);
+    rtw_vfmt(line, sizeof(line), fmt, args);
     /* keep the first error: later ones are usually its echo */
     if (err && d->last_err[0] == '\0') {
         u32 i;
