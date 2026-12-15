@@ -371,8 +371,9 @@ jobs:
     # parser over the two files install-firmware.ps1 fetches, at the same
     # pinned commit and hashes: fw-2 must select 0.29.29.19 for cut B and C
     # with every element RTL8852B needs, fw-1 0.29.29.15 with none. coretest
-    # checks the H2C framing and runs W1 (power on, firmware download over
-    # CH12, efuse, MAC init) and its failure paths on a simulated chip, under
+    # checks the H2C framing, runs W1 (power on, firmware download over
+    # CH12, efuse, MAC init) and its failure paths on a simulated chip, and
+    # W2's RX parsing and interrupt path (a C2H done ACK through RXQ), under
     # ASan/UBSan. The files are only downloaded into the runner, never
     # stored or uploaded.
     runs-on: ubuntu-latest
@@ -401,7 +402,7 @@ jobs:
           head -c 100 rtw8852b_fw-2.bin > short.bin
           if ./rtwfwtest short.bin 1; then echo "short file should fail"; exit 1; fi
           # the core: freestanding with -Wconversion, then the simulator tests
-          CORE="$D/rtwmac.c $D/rtwpci.c $D/rtwh2c.c $D/rtwcore.c $D/rtwfw.c"
+          CORE="$D/rtwmac.c $D/rtwpci.c $D/rtwh2c.c $D/rtwcore.c $D/rtwrx.c $D/rtwfw.c"
           for f in $CORE; do
             gcc -std=c99 -ffreestanding -Wall -Wextra -Wconversion -Wno-sign-conversion -Werror -c $f -o /dev/null
           done

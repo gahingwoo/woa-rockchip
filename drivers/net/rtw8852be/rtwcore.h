@@ -101,7 +101,6 @@ int rtw_mac_pwr_off(rtw_dev *d);
 int rtw_mac_check_mac_en(rtw_dev *d, int cmac);
 int rtw_mac_partial_init(rtw_dev *d);
 int rtw_mac_init(rtw_dev *d);
-int rtw_fw_h2c(rtw_dev *d, u8 cat, u8 cls, u8 func, int rack, int dack, const u8 *payload, u32 len);
 
 /* ---------------------------------------------------------- rtwpci.c */
 

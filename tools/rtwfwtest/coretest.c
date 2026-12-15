@@ -10,6 +10,10 @@
  *      reassembles the image), efuse, MAC init, power off.
  *   4. Failures stop in bounded (simulated) time and leave the MAC off:
  *      power never ready, firmware never ready, a dead register window.
+ *   5. W2 without a radio: RX descriptor, C2H and beacon parsing with
+ *      synthesized buffers, and the interrupt path on the simulator (the
+ *      firmware's done ACK for an H2C arrives in RXQ, the ISR claims it
+ *      and masks, the service routine delivers it and unmasks).
  *
  *   coretest <rtw8852b_fw-2.bin>
  *
@@ -60,6 +64,9 @@ typedef struct sim {
     u8 *h2c_va;
     u64 h2c_dma;
     u32 h2c_cmds;
+    /* RXQ, for C2H the firmware sends back */
+    u8 **rxq_va;
+    u32 rxq_len, rxq_hw;
 } sim;
 
 static u32 mrd32(sim *s, u32 o) { return rtw_get_le32(s->mmio + o); }
@@ -103,6 +110,36 @@ sim_before_read(sim *s, u32 reg)
 }
 
 static void sim_ch12_doorbell(sim *s, u32 wp);
+
+/* RX descriptor (short) + C2H done ACK, as the chip would DMA it into RXQ */
+static u32
+build_rx(u8 *buf, u32 type, const u8 *pkt, u32 len, u32 drv_info_units)
+{
+    u32 off = 4 + drv_info_units * 8 + 16;
+
+    memset(buf, 0, off);
+    rtw_put_le32(buf, (1u << 15) | (1u << 14) | (off + len));  /* FS, LS, write size */
+    rtw_put_le32(buf + 4, len | (type << 24) | (drv_info_units << 28));
+    memcpy(buf + off, pkt, len);
+    return off + len;
+}
+
+static void
+sim_c2h_done_ack(sim *s, u32 h2c_hdr0)
+{
+    u8 c2h[12];
+    u32 w2;
+
+    rtw_put_le32(c2h, 1u | (0u << 2) | (1u << 8));     /* MAC, class INFO, DONE_ACK */
+    rtw_put_le32(c2h + 4, 12);
+    w2 = (h2c_hdr0 & 0xFFFF) | (0u << 16) | (h2c_hdr0 & 0xFF000000u);  /* cat/class/func, return 0, seq */
+    rtw_put_le32(c2h + 8, w2);
+    build_rx(s->rxq_va[s->rxq_hw], RTW89_CORE_RX_TYPE_C2H, c2h, 12, 0);
+    s->rxq_hw = (s->rxq_hw + 1) % s->rxq_len;
+    mwr32(s, R_AX_RXQ_RXBD_IDX & ~3u,
+          (mrd32(s, R_AX_RXQ_RXBD_IDX & ~3u) & ~TXBD_HW_IDX_MASK) | FIELD_PREP32(TXBD_HW_IDX_MASK, s->rxq_hw));
+    mwr32(s, R_AX_PCIE_HISR00, mrd32(s, R_AX_PCIE_HISR00) | B_AX_RXDMA_INT);
+}
 
 /* write side effects */
 static void
@@ -155,6 +192,17 @@ sim_after_write(sim *s, u32 reg)
     case R_AX_CH12_TXBD_IDX & ~3u:
         sim_ch12_doorbell(s, v & 0xFFFF);
         return;
+    case R_AX_PCIE_HISR00:
+    case R_AX_PCIE_HISR10:
+    case R_AX_HISR0:
+        return;     /* handled in the write paths below (write 1 to clear) */
+    case R_AX_RXBD_RWPTR_CLR:
+        if (v & B_AX_CLR_RXQ_IDX) {
+            s->rxq_hw = 0;
+            mwr32(s, R_AX_RXQ_RXBD_IDX & ~3u, 0);
+        }
+        v = 0;
+        break;
     case R_AX_TXBD_RWPTR_CLR1:
         if (v & B_AX_CLR_CH12_IDX) {
             s->ch12_hw = 0;
@@ -223,7 +271,12 @@ sim_ch12_doorbell(sim *s, u32 wp)
                                                           B_AX_WCPU_FWDL_STS_MASK));
             }
         } else {
+            u32 h1 = rtw_get_le32(pl + 4);
+
             s->h2c_cmds++;      /* a firmware command after the download */
+            if ((h1 & H2C_HDR_DONE_ACK) && s->rxq_va != 0) {
+                sim_c2h_done_ack(s, rtw_get_le32(pl));
+            }
         }
         s->ch12_hw = (s->ch12_hw + 1) % RTW_TXBD_NUM;
         mwr32(s, R_AX_CH12_TXBD_IDX & ~3u,
@@ -267,7 +320,17 @@ s_rd8(void *c, u32 o)
     return s->mmio[o];
 }
 
-static void s_wr32(void *c, u32 o, u32 v) { sim *s = c; if (!s->dead) { mwr32(s, o, v); sim_after_write(s, o & ~3u); } }
+static int
+w1c(sim *s, u32 o, u32 v)
+{
+    if (o == R_AX_PCIE_HISR00 || o == R_AX_PCIE_HISR10 || o == R_AX_HISR0) {
+        mwr32(s, o, mrd32(s, o) & ~v);
+        return 1;
+    }
+    return 0;
+}
+
+static void s_wr32(void *c, u32 o, u32 v) { sim *s = c; if (!s->dead && !w1c(s, o, v)) { mwr32(s, o, v); sim_after_write(s, o & ~3u); } }
 static void s_wr16(void *c, u32 o, u16 v) { sim *s = c; if (!s->dead) { rtw_put_le16(s->mmio + o, v); sim_after_write(s, o & ~3u); } }
 static void s_wr8(void *c, u32 o, u8 v) { sim *s = c; if (!s->dead) { s->mmio[o] = v; sim_after_write(s, o & ~3u); } }
 
@@ -364,6 +427,8 @@ fixture_init(fixture *f, const u8 *img, u32 len)
     f->d.efuse_phy = f->phy;
     f->d.efuse_log = f->log;
     f->s->ring_va = f->rings[RTW89_TXCH_CH12];
+    f->s->rxq_va = f->rxbuf[RTW89_RXCH_RXQ];
+    f->s->rxq_len = RX_BDS;
     f->s->h2c_va = f->h2c;
     f->s->h2c_dma = f->d.h2c_dma;
     if (img) {
@@ -554,6 +619,168 @@ test_failures(const u8 *img, u32 len)
     fixture_free(&f);
 }
 
+typedef struct rx_seen {
+    u32 pkts, c2h, done_acks, wifi;
+    rtw_c2h last;
+    rtw_bss_list bss;
+} rx_seen;
+
+static void
+on_rx(void *ctx, u32 ch, const u8 *buf, u32 size)
+{
+    rx_seen *r = ctx;
+    rtw_rx_pkt p;
+    rtw_c2h c;
+
+    r->pkts++;
+    if (ch != RTW89_RXCH_RXQ || rtw_rx_parse(buf, size, &p) != RTW_OK) {
+        return;
+    }
+    if (p.pkt_type == RTW89_CORE_RX_TYPE_C2H && rtw_c2h_parse(p.data, p.len, &c) == RTW_OK) {
+        r->c2h++;
+        r->last = c;
+        r->done_acks += (u32)c.is_done_ack;
+    } else if (p.pkt_type == RTW89_CORE_RX_TYPE_WIFI) {
+        rtw_bss b;
+
+        r->wifi++;
+        if (rtw_beacon_parse(p.data, p.len, 6, &b) == RTW_OK) {
+            rtw_bss_list_add(&r->bss, &b, -128);
+        }
+    }
+}
+
+static u32
+make_beacon(u8 *f, const u8 *bssid, const char *ssid, u8 ch)
+{
+    u32 n = 0, l = (u32)strlen(ssid);
+
+    memset(f, 0, 36);
+    f[0] = 0x80;                    /* management, subtype 8 */
+    memset(f + 4, 0xFF, 6);         /* addr1 broadcast */
+    memcpy(f + 10, bssid, 6);
+    memcpy(f + 16, bssid, 6);
+    rtw_put_le16(f + 32, 100);
+    rtw_put_le16(f + 34, 0x0411);
+    n = 36;
+    f[n++] = 0;
+    f[n++] = (u8)l;
+    memcpy(f + n, ssid, l);
+    n += l;
+    f[n++] = 1;                     /* supported rates */
+    f[n++] = 1;
+    f[n++] = 0x82;
+    f[n++] = 3;                     /* DS parameter set */
+    f[n++] = 1;
+    f[n++] = ch;
+    return n;
+}
+
+static void
+test_rx_parsing(void)
+{
+    static u8 buf[RTW_RX_BUF_SIZE];
+    static const u8 bssid[6] = { 0x02, 0x11, 0x22, 0x33, 0x44, 0x55 };
+    u8 frame[128];
+    rtw_rx_pkt p;
+    rtw_bss b;
+    rtw_bss_list l;
+    rx_seen r;
+    u32 n, i;
+
+    /* a beacon behind 2 units of drv info (PHY status) */
+    n = make_beacon(frame, bssid, "TaishanPi-Test", 11);
+    build_rx(buf, RTW89_CORE_RX_TYPE_WIFI, frame, n, 2);
+    CHECK(rtw_rx_parse(buf, sizeof(buf), &p) == RTW_OK && p.offset == 4 + 16 + 16 && p.len == n,
+          "rx parse: offset %u len %u", p.offset, p.len);
+    CHECK(rtw_beacon_parse(p.data, p.len, 1, &b) == RTW_OK, "beacon parse");
+    CHECK(memcmp(b.bssid, bssid, 6) == 0 && b.channel == 11 && b.ssid_len == 14 &&
+              strcmp(b.ssid, "TaishanPi-Test") == 0 && b.interval == 100, "beacon fields: ch %u ssid '%s'",
+          b.channel, b.ssid);
+
+    /* the chip says more than it wrote, or more than the buffer: refused */
+    rtw_put_le32(buf, (1u << 15) | (1u << 14) | 10);
+    CHECK(rtw_rx_parse(buf, sizeof(buf), &p) != RTW_OK, "write size below the descriptor accepted");
+    rtw_put_le32(buf, (1u << 15) | (1u << 14) | 0x3FFF);
+    CHECK(rtw_rx_parse(buf, 64, &p) != RTW_OK, "write size past the buffer accepted");
+    rtw_put_le32(buf, (1u << 15) | 0x100);
+    CHECK(rtw_rx_parse(buf, sizeof(buf), &p) == RTW_ENOTSUP, "first-only segment accepted");
+
+    /* a truncated SSID IE and a data frame */
+    n = make_beacon(frame, bssid, "x", 6);
+    frame[37] = 40;
+    CHECK(rtw_beacon_parse(frame, n, 6, &b) == RTW_OK && b.ssid_len == 0, "truncated SSID IE parsed");
+    frame[0] = 0x08;
+    CHECK(rtw_beacon_parse(frame, n, 6, &b) == RTW_ENOENT, "data frame taken for a beacon");
+
+    /* the list is bounded and keyed on BSSID */
+    memset(&l, 0, sizeof(l));
+    for (i = 0; i < RTW_BSS_MAX + 8; i++) {
+        u8 id[6] = { 0x02, 0, 0, 0, 0, (u8)i };
+
+        n = make_beacon(frame, id, "ap", 1);
+        rtw_beacon_parse(frame, n, 1, &b);
+        rtw_bss_list_add(&l, &b, -40 - (int)i);
+        rtw_bss_list_add(&l, &b, -30);
+    }
+    CHECK(l.count == RTW_BSS_MAX && l.dropped == 16 && l.bss[0].beacons == 2 && l.bss[0].rssi == -30,
+          "bss list: count %u dropped %u", l.count, l.dropped);
+
+    /* done ACK */
+    memset(&r, 0, sizeof(r));
+    {
+        u8 c2h[12];
+
+        rtw_put_le32(c2h, 0x00000101);
+        rtw_put_le32(c2h + 4, 12);
+        rtw_put_le32(c2h + 8, 0x07001425);
+        n = build_rx(buf, RTW89_CORE_RX_TYPE_C2H, c2h, 12, 0);
+        on_rx(&r, RTW89_RXCH_RXQ, buf, sizeof(buf));
+    }
+    CHECK(r.done_acks == 1 && r.last.h2c_cls == H2C_CL_MAC_FW_OFLD && r.last.h2c_func == H2C_FUNC_OFLD_CFG &&
+              r.last.h2c_seq == 7, "done ack: cls %u func %u seq %u", r.last.h2c_cls, r.last.h2c_func,
+          r.last.h2c_seq);
+}
+
+static void
+test_w2_irq(const u8 *img, u32 len)
+{
+    static const u8 cfg[8] = { 0x09, 0x00, 0x00, 0x00, 0x5e, 0x00, 0x00, 0x00 };
+    fixture f;
+    rx_seen r;
+    u32 n;
+    int ret;
+
+    fixture_init(&f, img, len);
+    CHECK(rtw_core_chip_setup(&f.d) == RTW_OK && rtw_core_start(&f.d) == RTW_OK, "W1 for W2 failed");
+    memset(&r, 0, sizeof(r));
+
+    /* MAC init's OFLD_CFG asked for a done ACK: it waits in RXQ for the first interrupt */
+    rtw_pci_enable_intr(&f.d);
+    CHECK(rtw_pci_isr(&f.d) == 1, "ISR did not claim the pending RXQ interrupt");
+    CHECK(mrd32(f.s, R_AX_PCIE_HIMR00) == 0, "ISR left the interrupt unmasked");
+    n = rtw_pci_service(&f.d, on_rx, &r, 64);
+    CHECK(n == 1 && r.done_acks == 1 && r.last.h2c_func == H2C_FUNC_OFLD_CFG, "service: %u packets, %u done acks",
+          n, r.done_acks);
+    CHECK(mrd32(f.s, R_AX_PCIE_HIMR00) != 0 && (mrd32(f.s, R_AX_PCIE_HISR00) & B_AX_RXDMA_INT) == 0,
+          "service did not clear and unmask");
+    CHECK(rtw_pci_isr(&f.d) == 0, "ISR claimed an idle line");
+
+    /* one more command with a done ACK: a full round trip */
+    ret = rtw_fw_h2c(&f.d, H2C_CAT_MAC, H2C_CL_MAC_FW_OFLD, H2C_FUNC_OFLD_CFG, 0, 1, cfg, sizeof(cfg));
+    CHECK(ret == RTW_OK && rtw_pci_isr(&f.d) == 1, "second H2C: %d", ret);
+    n = rtw_pci_service(&f.d, on_rx, &r, 64);
+    CHECK(n == 1 && r.done_acks == 2 && r.last.h2c_seq == 1, "second done ack: seq %u", r.last.h2c_seq);
+    CHECK(f.d.irq.isr_ours == 2 && f.d.irq.isr_not_ours == 1 && f.d.irq.rxq_pkts == 2, "irq stats %u/%u/%u",
+          f.d.irq.isr_ours, f.d.irq.isr_not_ours, f.d.irq.rxq_pkts);
+    printf("  interrupts: %u claimed, %u passed on, %u RXQ packets, %u done ACKs\n", f.d.irq.isr_ours,
+           f.d.irq.isr_not_ours, f.d.irq.rxq_pkts, r.done_acks);
+
+    rtw_core_stop(&f.d);
+    CHECK(rtw_pci_isr(&f.d) == 0, "ISR claimed after power off");
+    fixture_free(&f);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -592,6 +819,10 @@ main(int argc, char **argv)
     test_w1(img, info.image_size);
     printf("failure paths\n");
     test_failures(img, info.image_size);
+    printf("W2 RX parsing\n");
+    test_rx_parsing();
+    printf("W2 interrupts on the simulated chip\n");
+    test_w2_irq(img, info.image_size);
 
     free(buf);
     printf("%s (%d failures)\n", failures ? "FAIL" : "PASS", failures);

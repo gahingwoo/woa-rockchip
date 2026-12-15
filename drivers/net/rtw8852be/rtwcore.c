@@ -161,6 +161,7 @@ rtw_power_off_after_failure(rtw_dev *d)
 
     rtw_core_snapshot(d, &d->fail_snap);
     d->fail_snap_valid = 1;
+    rtw_pci_disable_intr(d);
     rtw_pci_deinit(d);
     (void)rtw_mac_pwr_off(d);
     d->step = step;     /* report where it failed, not the power off */
@@ -253,6 +254,7 @@ void
 rtw_core_stop(rtw_dev *d)
 {
     if (d->powered) {
+        rtw_pci_disable_intr(d);
         rtw_pci_deinit(d);
         (void)rtw_mac_pwr_off(d);
     }

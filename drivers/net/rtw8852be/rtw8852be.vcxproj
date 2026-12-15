@@ -79,7 +79,9 @@
     <ClCompile Include="rtwpci.c" />
     <ClCompile Include="rtwh2c.c" />
     <ClCompile Include="rtwcore.c" />
+    <ClCompile Include="rtwrx.c" />
     <ClCompile Include="w1.c" />
+    <ClCompile Include="w2.c" />
   </ItemGroup>
 
   <ItemGroup>

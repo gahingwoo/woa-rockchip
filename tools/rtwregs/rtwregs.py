@@ -12,7 +12,7 @@ import os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DRV = os.path.join(HERE, '..', '..', 'drivers', 'net', 'rtw8852be')
-SOURCES = ['rtwmac.c', 'rtwpci.c', 'rtwcore.c', 'rtwh2c.c', 'rtwrx.c', 'rtwphy.c']
+SOURCES = ['rtwmac.c', 'rtwpci.c', 'rtwcore.c', 'rtwh2c.c', 'rtwphy.c']  # rtwrx.c defines its own
 OWN = ['rtwhal.h', 'rtwcore.h', 'rtwfw.h']
 HEADERS = ['reg.h', 'pci.h', 'mac.h', 'fw.h', 'txrx.h', 'phy.h', 'rtw8852b_common.h', 'rtw8852b.h']
 TOKEN = re.compile(r'\b[A-Z][A-Z0-9_]*[A-Z0-9]\b')

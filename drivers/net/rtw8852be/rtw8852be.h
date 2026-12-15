@@ -40,6 +40,14 @@ enum {
 #define RTW_W1_RXBD_DEFAULT 64  /* RX BDs per ring (RXQ, RPQ); RxBdNum overrides, 16..256 */
 #define RTW_W1_RXBD_MAX     256
 
+/* W2: what the DPC saw (written at DISPATCH_LEVEL, read at PASSIVE) */
+typedef struct _RTW_W2_STATS {
+    ULONG C2h, C2hDoneAck, RxWifi, RxPpdu, RxOther, RxBad;
+    rtw_c2h LastC2h;
+    u8 Channel;             /* the channel the radio is on, for beacons without a DS IE */
+    rtw_bss_list Bss;
+} RTW_W2_STATS, *PRTW_W2_STATS;
+
 typedef struct _RTW_DEVICE_CONTEXT {
     WDFDEVICE Device;
 
@@ -74,6 +82,10 @@ typedef struct _RTW_DEVICE_CONTEXT {
     u64 RxDma[RTW89_RXCH_NUM][RTW_W1_RXBD_MAX];
     u8 EfusePhy[0x600];
     u8 EfuseLog[RTW_EFUSE_LOG_SIZE];
+
+    /* W2 */
+    WDFINTERRUPT Interrupt;     /* only with StopAfter W2 or later */
+    RTW_W2_STATS W2;
 } RTW_DEVICE_CONTEXT, *PRTW_DEVICE_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(RTW_DEVICE_CONTEXT, RtwGetContext)
@@ -103,3 +115,7 @@ NTSTATUS RtwRegQueryString(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ PCWSTR Name, _Out_
 ULONG RtwReadStage(_In_ PRTW_DEVICE_CONTEXT Ctx);
 VOID RtwW1Run(_In_ PRTW_DEVICE_CONTEXT Ctx);
 VOID RtwW1Release(_In_ PRTW_DEVICE_CONTEXT Ctx);
+
+/* w2.c */
+NTSTATUS RtwW2CreateInterrupt(_In_ PRTW_DEVICE_CONTEXT Ctx);
+VOID RtwW2Run(_In_ PRTW_DEVICE_CONTEXT Ctx);

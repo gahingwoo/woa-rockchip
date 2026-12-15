@@ -15,11 +15,13 @@ DRIVER_INITIALIZE DriverEntry;
 static EVT_WDF_DRIVER_DEVICE_ADD RtwEvtDeviceAdd;
 static EVT_WDF_DEVICE_PREPARE_HARDWARE RtwEvtPrepareHardware;
 static EVT_WDF_DEVICE_RELEASE_HARDWARE RtwEvtReleaseHardware;
+static EVT_WDF_DEVICE_D0_ENTRY_POST_INTERRUPTS_ENABLED RtwEvtD0EntryPostInterruptsEnabled;
 
 #pragma alloc_text(INIT, DriverEntry)
 #pragma alloc_text(PAGE, RtwEvtDeviceAdd)
 #pragma alloc_text(PAGE, RtwEvtPrepareHardware)
 #pragma alloc_text(PAGE, RtwEvtReleaseHardware)
+#pragma alloc_text(PAGE, RtwEvtD0EntryPostInterruptsEnabled)
 
 /* ------------------------------------------------------------- registry */
 
@@ -124,7 +126,6 @@ RtwEvtPrepareHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Raw, _In_ WDFCMRE
         RtwRegString(ctx, L"ProbeState", L"disabled (Disable = 1)");
         return STATUS_SUCCESS;
     }
-    ctx->Stage = RtwReadStage(ctx);
 
     RtwRegString(ctx, L"LastStep", L"pci config");
     RtwProbePci(ctx);
@@ -173,6 +174,17 @@ RtwEvtReleaseHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Translated)
     return STATUS_SUCCESS;
 }
 
+/* W2 runs here: the interrupt is connected and enabled by now */
+static NTSTATUS
+RtwEvtD0EntryPostInterruptsEnabled(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STATE PreviousState)
+{
+    UNREFERENCED_PARAMETER(PreviousState);
+    PAGED_CODE();
+
+    RtwW2Run(RtwGetContext(Device));
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS
 RtwEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit)
 {
@@ -188,6 +200,7 @@ RtwEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit)
     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pnp);
     pnp.EvtDevicePrepareHardware = RtwEvtPrepareHardware;
     pnp.EvtDeviceReleaseHardware = RtwEvtReleaseHardware;
+    pnp.EvtDeviceD0EntryPostInterruptsEnabled = RtwEvtD0EntryPostInterruptsEnabled;
     WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &pnp);
 
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attrs, RTW_DEVICE_CONTEXT);
@@ -199,6 +212,23 @@ RtwEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit)
     ctx = RtwGetContext(device);
     ctx->Device = device;
     ctx->DmaStatus = STATUS_PENDING;
+
+    /*
+     * The stop point decides whether the INTx line is connected at all: the
+     * probe and W1 never connect it. Disable 1 implies no interrupt either.
+     */
+    {
+        ULONG disable = 0;
+
+        ctx->Stage = RtwReadStage(ctx);
+        if (NT_SUCCESS(RtwRegQueryULong(ctx, L"Disable", &disable)) && disable) {
+            ctx->Stage = RTW_STAGE_PROBE;
+        }
+    }
+    if (ctx->Stage >= RTW_STAGE_W2) {
+        status = RtwW2CreateInterrupt(ctx);
+        RtwRegULong(ctx, L"InterruptCreateStatus", (ULONG)status);
+    }
     return STATUS_SUCCESS;
 }
 

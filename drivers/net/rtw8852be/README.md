@@ -49,7 +49,7 @@ Device Manager shows the device under System devices without a problem code
 in every case; the values are the result.
 
 Registry knobs (Device Parameters, then disable and enable the device):
-`StopAfter` (`probe`, `W1`) is how far it goes; `Disable` 1 binds and
+`StopAfter` (`probe`, `W1`, `W2`) is how far it goes; `Disable` 1 binds and
 touches nothing; `XtalSiRead` 0 skips the probe's one register write;
 `DmaAddressBits` 36 uses the 64-bit DMA profile; `FirmwareDir` moves the
 firmware folder; `RxBdNum` (16..256, default 64) sizes the RX rings.
@@ -81,3 +81,29 @@ On a failure `W1Error` names the step and the first error, `W1Regs` holds
 the main registers from just before the power off, and `FwPc` the
 firmware program counter if the download failed. `StopAfter` = `probe`
 restores the probe-only behaviour.
+
+## W2 (first half): interrupt and RX
+
+`StopAfter` = `W2`. Runs W1 but keeps the MAC on, connects the INTx line
+(only at this stage), and at D0 entry sends one more firmware command
+that asks for a done ACK. The answer arrives as a C2H in RXQ: that checks
+RX DMA, the interrupt (masked in the ISR, unmasked by the DPC) and ring
+handling without the radio. Then interrupts are masked and the MAC is
+powered off. The channel scan (beacons into a BSS list) needs BB/RF init,
+channel setting and RF calibration, which are not ported yet.
+
+Pass, besides the W1 values:
+
+| Value | Expected |
+|---|---|
+| `InterruptCreateStatus` | 0 |
+| `W2State` | `rx path ok (2 done ACKs); radio scan not ported yet` |
+| `C2hDoneAck` | 2 (MAC init's command and the test command) |
+| `IsrClaimed`, `RxqPackets` | at least 1, at least 2 |
+| `LastC2h` | `cat 1 class 0 func 1 len 12; for H2C class 9 func 20 seq 1 return 0` |
+| `W2Irq` | RDU, halt C2H and DMA stuck counts 0 |
+| `PowerState` | `off` |
+
+`W2State` `failed: no done ACK` with `IsrClaimed` 0 means the interrupt
+never arrived (look at `W2Irq` HISR values); with `RxqPackets` above 0 but
+no done ACK, the RX buffers held something else (`W2Rx`).

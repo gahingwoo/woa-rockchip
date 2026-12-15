@@ -508,3 +508,146 @@ rtw_pci_h2c_send(rtw_dev *d, const u8 *payload, u32 len, int with_hdr, int fwdl,
     d->h2c_sent++;
     return RTW_OK;
 }
+
+/* ------------------------------------------------- interrupts, RX (W2) */
+
+/* rtw89_pci_config_intr_mask, not under recovery */
+#define RTW_HALT_INTRS  B_AX_HALT_C2H_INT_EN
+#define RTW_INTRS0      (B_AX_TXDMA_STUCK_INT_EN | B_AX_RXDMA_INT_EN | B_AX_RXP1DMA_INT_EN | B_AX_RPQDMA_INT_EN | \
+                         B_AX_RXDMA_STUCK_INT_EN | B_AX_RDU_INT_EN | B_AX_RPQBD_FULL_INT_EN | B_AX_HS0ISR_IND_INT_EN)
+#define RTW_INTRS1      B_AX_HC10ISR_IND_INT_EN
+
+void
+rtw_pci_enable_intr(rtw_dev *d)
+{
+    rtw_wr32(d, R_AX_HIMR0, RTW_HALT_INTRS);
+    rtw_wr32(d, R_AX_PCIE_HIMR00, RTW_INTRS0);
+    rtw_wr32(d, R_AX_PCIE_HIMR10, RTW_INTRS1);
+}
+
+void
+rtw_pci_disable_intr(rtw_dev *d)
+{
+    rtw_wr32(d, R_AX_HIMR0, 0);
+    rtw_wr32(d, R_AX_PCIE_HIMR00, 0);
+    rtw_wr32(d, R_AX_PCIE_HIMR10, 0);
+}
+
+/*
+ * rtw89_pci_interrupt_handler: mask everything so a level INTx line drops
+ * until the DPC has run. Unlike rtw89 (MSI or an exclusive line) it first
+ * checks that one of its sources is pending, so a shared line is passed on.
+ */
+int
+rtw_pci_isr(rtw_dev *d)
+{
+    u32 h0, i0, i1;
+
+    if (!d->powered) {
+        d->irq.isr_not_ours++;
+        return 0;
+    }
+    i0 = rtw_rd32(d, R_AX_PCIE_HISR00);
+    if (i0 == 0xFFFFFFFFu) {
+        d->irq.isr_not_ours++;      /* surprise removal: nothing to service */
+        return 0;
+    }
+    h0 = rtw_rd32(d, R_AX_HISR0) & RTW_HALT_INTRS;
+    i1 = rtw_rd32(d, R_AX_PCIE_HISR10) & RTW_INTRS1;
+    i0 &= RTW_INTRS0;
+    if (!(h0 | i0 | i1)) {
+        d->irq.isr_not_ours++;
+        return 0;
+    }
+    rtw_pci_disable_intr(d);
+    d->isr_pending[0] = h0;
+    d->isr_pending[1] = i0;
+    d->isr_pending[2] = i1;
+    d->irq.isr_ours++;
+    return 1;
+}
+
+/* rtw89_pci_rxbd_recalc: BDs the chip has filled since the host index */
+static u32
+rtw_pci_rxbd_recalc(rtw_dev *d, rtw_ring *r)
+{
+    u32 hw = FIELD_GET32(TXBD_HW_IDX_MASK, rtw_rd32(d, r->reg_idx));
+
+    if (hw >= r->len) {
+        return 0;   /* dead window or a corrupt index: touch nothing */
+    }
+    r->rp = (u16)hw;
+    return hw >= r->wp ? hw - r->wp : (u32)r->len - (r->wp - hw);
+}
+
+/* rtw89_pci_poll_rxq_dma / poll_rpq_dma without the skb handling */
+static u32
+rtw_pci_poll_ring(rtw_dev *d, u32 ch, rtw_rx_fn fn, void *ctx, u32 budget)
+{
+    rtw_ring *r = &d->rx[ch];
+    u32 cnt = rtw_pci_rxbd_recalc(d, r), n;
+
+    if (cnt > budget) {
+        cnt = budget;
+    }
+    for (n = 0; n < cnt; n++) {
+        if (fn != 0) {
+            fn(ctx, ch, r->rx_va[r->wp], r->rx_buf_size);
+        }
+        rtw_put_le32(r->rx_va[r->wp], 0);   /* stale info must not parse as a packet */
+        r->wp = (u16)((r->wp + 1u) % r->len);
+    }
+    if (cnt) {
+        rtw_wmb(d);
+        rtw_wr16(d, r->reg_idx, r->wp);
+    }
+    return cnt;
+}
+
+/* rtw89_pci_interrupt_threadfn + rtw89_pci_napi_poll */
+u32
+rtw_pci_service(rtw_dev *d, rtw_rx_fn fn, void *ctx, u32 budget)
+{
+    u32 h0, i0, i1, done;
+
+    d->irq.dpc++;
+    if (!d->powered) {
+        return 0;
+    }
+    /* rtw89_pci_recognize_intrs: read and clear what is enabled */
+    h0 = rtw_rd32(d, R_AX_HISR0) & RTW_HALT_INTRS;
+    i0 = rtw_rd32(d, R_AX_PCIE_HISR00) & RTW_INTRS0;
+    i1 = rtw_rd32(d, R_AX_PCIE_HISR10) & RTW_INTRS1;
+    rtw_wr32(d, R_AX_HISR0, h0);
+    rtw_wr32(d, R_AX_PCIE_HISR00, i0);
+    rtw_wr32(d, R_AX_PCIE_HISR10, i1);
+    d->irq.last_hisr0 = h0 | d->isr_pending[0];
+    d->irq.last_isr0 = i0 | d->isr_pending[1];
+    d->irq.last_isr10 = i1 | d->isr_pending[2];
+
+    if (i0 & B_AX_RDU_INT) {
+        d->irq.rdu++;
+    }
+    if (i0 & B_AX_TXDMA_STUCK_INT_EN) {
+        d->irq.txdma_stuck++;
+    }
+    if (i0 & B_AX_RXDMA_STUCK_INT_EN) {
+        d->irq.rxdma_stuck++;
+    }
+    if (h0 & B_AX_HALT_C2H_INT_EN) {
+        d->irq.halt_c2h++;  /* firmware error report (SER): counted, not recovered */
+    }
+
+    rtw_wr32(d, R_AX_PCIE_HISR00, B_AX_RPQDMA_INT | B_AX_RPQBD_FULL_INT);
+    done = rtw_pci_poll_ring(d, RTW89_RXCH_RPQ, fn, ctx, budget);
+    d->irq.rpq_pkts += done;
+    rtw_wr32(d, R_AX_PCIE_HISR00, B_AX_RXP1DMA_INT | B_AX_RXDMA_INT | B_AX_RDU_INT);
+    i0 = rtw_pci_poll_ring(d, RTW89_RXCH_RXQ, fn, ctx, budget);
+    d->irq.rxq_pkts += i0;
+    done += i0;
+
+    if (d->powered) {
+        rtw_pci_enable_intr(d);
+    }
+    return done;
+}

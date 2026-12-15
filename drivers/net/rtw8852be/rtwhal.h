@@ -167,6 +167,14 @@ typedef struct rtw_snapshot {
     u32 pub_page_info1, pub_page_info2, wde_ini, ple_ini;
 } rtw_snapshot;
 
+/* interrupt and RX counters (W2), written by the DPC */
+typedef struct rtw_irq_stats {
+    u32 isr_ours, isr_not_ours, dpc;
+    u32 rdu, halt_c2h, txdma_stuck, rxdma_stuck;
+    u32 rxq_pkts, rpq_pkts;
+    u32 last_isr0, last_isr10, last_hisr0;
+} rtw_irq_stats;
+
 typedef struct rtw_dev {
     const rtw_hal_ops *ops;
     void *ctx;
@@ -215,6 +223,10 @@ typedef struct rtw_dev {
     u32 fw_pc[4];
     rtw_snapshot fail_snap;  /* registers just before the power off after a failure */
     int fail_snap_valid;
+
+    /* W2: interrupts (masked in the ISR, unmasked by the DPC) */
+    u32 isr_pending[3];      /* HISR0, PCIE_HISR00, PCIE_HISR10 the ISR saw */
+    rtw_irq_stats irq;
 } rtw_dev;
 
 /* ------------------------------------------------------------- helpers */
@@ -342,6 +354,68 @@ void rtw_info(rtw_dev *d, const char *fmt, ...);
  *                        firmware download, MAC init (W1)
  *   rtw_core_stop        stop DMA, power off
  */
+
+/*
+ * W2 (rtwpci.c): interrupts and the RX rings.
+ *   rtw_pci_enable_intr / _disable_intr  HIMR (rtw89_pci_config_intr_mask)
+ *   rtw_pci_isr       at DIRQL: 1 when one of our sources is pending; then
+ *                     every source is masked until rtw_pci_service ends
+ *   rtw_pci_service   at DISPATCH_LEVEL: clear what was seen, hand each RPQ
+ *                     and RXQ buffer to Fn, give the BDs back, unmask
+ * Nothing here waits.
+ */
+typedef void (*rtw_rx_fn)(void *ctx, u32 ch, const u8 *buf, u32 size);
+void rtw_pci_enable_intr(rtw_dev *d);
+void rtw_pci_disable_intr(rtw_dev *d);
+int rtw_pci_isr(rtw_dev *d);
+u32 rtw_pci_service(rtw_dev *d, rtw_rx_fn fn, void *ctx, u32 budget);
+
+/* rtwrx.c: RX buffers, C2H, beacons */
+typedef struct rtw_rx_pkt {
+    int ok, fs, ls, long_rxdesc, mac_info_valid, crc32_err, icv_err;
+    u32 tag, pkt_size, drv_info_size, pkt_type, ppdu_type, ppdu_cnt, data_rate, bw, frame_type;
+    u32 offset, len;
+    const u8 *data;         /* the packet (802.11 frame, C2H, PPDU status...) */
+} rtw_rx_pkt;
+
+#define RTW89_CORE_RX_TYPE_WIFI         0
+#define RTW89_CORE_RX_TYPE_PPDU_STAT    1
+#define RTW89_CORE_RX_TYPE_C2H          10
+
+typedef struct rtw_c2h {
+    u8 cat, cls, func;
+    u16 len;
+    int is_done_ack, is_rec_ack;
+    u8 h2c_cat, h2c_cls, h2c_func, h2c_return, h2c_seq;
+} rtw_c2h;
+
+#define RTW_BSS_MAX 32
+
+typedef struct rtw_bss {
+    u8 bssid[6];
+    u8 channel;
+    u8 ssid_len;
+    char ssid[33];
+    u16 interval, capab;
+    u32 beacons;
+    int rssi;               /* dBm; -128 while unknown */
+} rtw_bss;
+
+typedef struct rtw_bss_list {
+    u32 count, seen, dropped;
+    rtw_bss bss[RTW_BSS_MAX];
+} rtw_bss_list;
+
+int rtw_rx_parse(const u8 *buf, u32 buf_size, rtw_rx_pkt *p);
+int rtw_c2h_parse(const u8 *data, u32 len, rtw_c2h *c);
+int rtw_beacon_parse(const u8 *frame, u32 len, u8 ch, rtw_bss *b);
+void rtw_bss_list_add(rtw_bss_list *l, const rtw_bss *b, int rssi);
+
+/* rtwmac.c: a firmware command once the firmware runs (rtw89_h2c_tx) */
+int rtw_fw_h2c(rtw_dev *d, u8 cat, u8 cls, u8 func, int rack, int dack, const u8 *payload, u32 len);
+#define RTW_H2C_CAT_MAC             0x1
+#define RTW_H2C_CL_MAC_FW_OFLD      0x9
+#define RTW_H2C_FUNC_OFLD_CFG       0x14
 
 void rtw_core_init(rtw_dev *d, const rtw_hal_ops *ops, void *ctx);
 void rtw_core_snapshot(rtw_dev *d, rtw_snapshot *s);
