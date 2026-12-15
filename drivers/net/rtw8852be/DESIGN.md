@@ -2,9 +2,11 @@
 
 A Windows 11 ARM64 driver for the Realtek RTL8852BE on the TaishanPi 4M
 (RK3588, `pcie2x1l0`, PCIe Gen2 x1, `PCI\VEN_10EC&DEV_B852&SUBSYS_B85210EC`).
-Status: the probe passed on the board (2026-12-15); W1 (power on,
-firmware download, efuse, MAC init) is ported, tested on a simulated chip
-in CI, not on the board (see [README.md](README.md)).
+Status: the probe passed on the board (2026-12-15). W1 (power on,
+firmware download, efuse, MAC init) and the first half of W2 (INTx, RX
+rings, C2H) are ported and tested on a simulated chip in CI, not on the
+board. Next: BB/RF init from the firmware elements, channel setting and
+RF calibration (the radio half of W2), then W3. See [README.md](README.md).
 
 ## Why our own driver
 
@@ -69,10 +71,23 @@ Interrupts: one level INTx per root complex. The ISR masks HIMR, the DPC
 services RX/RPQ/C2H and unmasks, as rtw89's legacy path does.
 
 Windows versions: build against WiFiCx 1.0 and NetAdapterCx 2.1 like
-bcmwlsdio (22631 registers WiFiCx 1.1). Later builds should still
-register the old versions; check
-`HKLM\SYSTEM\CurrentControlSet\Control\Wdf\Kmdf\WifiCx\Versions` on 26300. Windows 10 would need the WDI front end (bcmwlwdi) and
-attention to Device-memory alignment faults (see rk3xnvme); not planned.
+bcmwlsdio, one INF with an `NTARM64.10.0...22000` model for 22631 and
+26300 alike. A KMDF client binds a class extension with the same major
+version and an equal or higher minor, so a 1.0 client runs on 22631
+(registers WiFiCx 1.1, NetAdapterCx 2.1) and on later builds as long as
+they keep major 1. Binding 1.2 instead is what kept the aicwlan driver off
+22631 (WifiMinimumVersionRequired 2). Before W3 on the board, read
+`HKLM\SYSTEM\CurrentControlSet\Control\Wdf\Kmdf\WifiCx\Versions` and
+`...\NetAdapterCx\Versions` on 26300. Windows 10 would need the WDI front
+end (bcmwlwdi) and attention to Device-memory alignment faults (see
+rk3xnvme); not planned.
+
+Reusing bcmwlsdio's front end: wdicore.cpp, wificx.cpp and netadapter.c
+call the BCM core (`Bwl*`: firmware scan, join, keys, frame queues). For
+this chip that boundary becomes the station MLME above: scan maps to
+firmware scan offload plus beacons from RXQ (rtwrx.c's BSS list), connect
+to host-built auth/assoc frames. The front end needs a core interface it
+does not have yet, so W3 starts with factoring that interface out.
 
 ## Port or rewrite
 
