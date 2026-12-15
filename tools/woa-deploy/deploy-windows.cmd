@@ -56,6 +56,7 @@ rem decision of step 1 on that byte count, prints GB=<n> and exits 0 when it
 rem would be taken, 1 when not. CI runs it (tools/woa-deploy/tests/size-check.ps1).
 rem ---------------------------------------------------------------------------
 setlocal enabledelayedexpansion
+set RC=0
 
 if /i "%~1"=="/sizecheck" (
   set "SIZE=%~2"
@@ -178,7 +179,13 @@ echo.
 echo Image: %WIM%
 dism /English /Get-ImageInfo /ImageFile:"%WIM%"
 echo.
-set /p IDX=Which index to install (for example the one named Windows 11 Pro)?
+rem WOA_DEPLOY_INDEX answers this without a keyboard (see autodeploy.cmd).
+if defined WOA_DEPLOY_INDEX (
+  set IDX=%WOA_DEPLOY_INDEX%
+  echo Index %WOA_DEPLOY_INDEX%, from WOA_DEPLOY_INDEX.
+) else (
+  set /p IDX=Which index to install ^(for example the one named Windows 11 Pro^)?
+)
 if "%IDX%"=="" goto :fail
 dism /English /Get-ImageInfo /ImageFile:"%WIM%" /Index:%IDX% > "%TEMP%\img.txt" 2>&1 || (
   echo Index %IDX% is not in this image.
@@ -239,7 +246,13 @@ echo  The firmware partition ^(sector 64, 64 MiB^) is not touched.
 )
 echo ======================================================================
 )
-set /p OK=Type ERASE to continue, anything else to stop:
+rem WOA_DEPLOY_CONFIRM=ERASE answers this without a keyboard.
+if /i "%WOA_DEPLOY_CONFIRM%"=="ERASE" (
+  set OK=ERASE
+  echo ERASE, from WOA_DEPLOY_CONFIRM.
+) else (
+  set /p OK=Type ERASE to continue, anything else to stop:
+)
 if not "%OK%"=="ERASE" (
   echo Stopped. Nothing was changed.
   goto :end
@@ -554,7 +567,9 @@ if "%SOC%"=="RK3566" (
   echo eMMC moves it to the end of the disk ^(the firmware is not touched^).
 )
 :fail
+set RC=1
 echo.
 echo Nothing was installed.
 :end
-endlocal
+rem 1 when it failed, so autodeploy.cmd can tell.
+endlocal & exit /b %RC%

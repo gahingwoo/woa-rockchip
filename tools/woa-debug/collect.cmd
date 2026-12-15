@@ -17,6 +17,10 @@ if "%STICK%"=="" set STICK=%~d0
 set OUT=%STICK%\woa-debug\out
 if not exist "%OUT%" mkdir "%OUT%" 2>nul
 
+rem A stick prepared for a keyboard-free install (woa-deploy\AUTODEPLOY.txt)
+rem installs first; the collection below then records the result.
+if exist "%STICK%\woa-deploy\AUTODEPLOY.txt" call "%STICK%\woa-deploy\autodeploy.cmd"
+
 rem Every probe stamps the index with the time it finished.
 rem
 rem "the spinner turns very slowly" was the observation that finally
