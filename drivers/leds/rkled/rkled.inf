@@ -62,6 +62,6 @@ KmdfLibraryVersion = 1.31
 
 [Strings]
 ProviderName       = "woa-rk3576"
-DiskName           = "RK3576 Board LED Installation Disk"
-RKLED.DeviceDesc    = "Rockchip RK3576 board LEDs"
-RKLED.SvcDesc       = "Rockchip RK3576 Board LED Driver"
+DiskName           = "Rockchip Board LED Installation Disk"
+RKLED.DeviceDesc    = "Rockchip board LEDs"
+RKLED.SvcDesc       = "Rockchip Board LED Driver"

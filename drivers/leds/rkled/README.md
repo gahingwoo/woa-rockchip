@@ -37,7 +37,7 @@ off when it stops (shutdown, disable, update).
 
 ## Test plan (board)
 
-1. Option on; Device Manager shows "Rockchip RK3576 board LEDs" started.
+1. Option on; Device Manager shows "Rockchip board LEDs" started.
 2. The heartbeat LED flashes twice a second; the "on" LED is lit.
 3. `Trigger0` = 3, restart the device, copy a large file: the LED follows the
    disk; idle, it stays dark.

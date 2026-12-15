@@ -73,7 +73,7 @@ KmdfLibraryVersion = 1.31
 
 [Strings]
 ProviderName       = "woa-rk3576"
-DiskName           = "RK3576 SARADC Installation Disk"
-RKADC.DeviceDesc   = "Rockchip RK3576 SARADC (ADC keys and jack detect)"
+DiskName           = "Rockchip SARADC Installation Disk"
+RKADC.DeviceDesc   = "Rockchip SARADC (ADC keys and jack detect)"
 RKADC6.DeviceDesc  = "Rockchip RK3566 SARADC (ADC keys)"
-RKADC.SvcDesc      = "Rockchip RK3576 SARADC Driver"
+RKADC.SvcDesc      = "Rockchip SARADC Driver"

@@ -65,6 +65,6 @@ KmdfLibraryVersion = 1.31
 
 [Strings]
 ProviderName     = "woa-rk3576"
-DiskName         = "RK3576 SPI Installation Disk"
-RKSPI.DeviceDesc = "Rockchip RK3576 SPI Controller"
-RKSPI.SvcDesc    = "Rockchip RK3576 SPI Controller Driver"
+DiskName         = "Rockchip SPI Installation Disk"
+RKSPI.DeviceDesc = "Rockchip SPI Controller"
+RKSPI.SvcDesc    = "Rockchip SPI Controller Driver"

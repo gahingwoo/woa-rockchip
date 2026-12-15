@@ -87,6 +87,6 @@ HKR,, TypesSupported, 0x00010001, 7
 
 [Strings]
 ProviderName       = "woa-rk3576"
-DiskName           = "RK3576 NVMe Installation Disk"
-RKNVME.DeviceDesc  = "NVMe controller (RK3576, Windows 10)"
-RKNVME.SvcDesc     = "RK3576 NVMe Miniport (Windows 10)"
+DiskName           = "Rockchip NVMe Installation Disk"
+RKNVME.DeviceDesc  = "NVMe controller (Rockchip, Windows 10)"
+RKNVME.SvcDesc     = "Rockchip NVMe Miniport (Windows 10)"

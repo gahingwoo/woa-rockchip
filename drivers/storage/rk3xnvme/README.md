@@ -51,7 +51,7 @@ can bring the value back: run `install.cmd /online <board>` again after one.
 ## Test plan (board)
 
 1. CM5-IO, Windows 10 on eMMC with an NVMe drive: `install.cmd /online cm5io`,
-   restart. Device Manager: "NVMe controller (RK3576, Windows 10)" started,
+   restart. Device Manager: "NVMe controller (Rockchip, Windows 10)" started,
    the disk listed. `reg query "HKLM\DRIVERS\DriverDatabase\DeviceIds\PCI\CC_010802"`
    lists no `stornvme.inf`.
 2. Read the MAIR (no driver needed): `reg query
