@@ -46,20 +46,4 @@
 #define XTAL_SI_CV                      0x41
 #define   XTAL_SI_ACV_MASK              0x0F
 
-/* rtw89 reads this from a dead or unpowered register window */
-#define RTW89_R32_DEAD                  0xDEADBEEFu
-
-/* enum rtw89_core_chip_cut */
-#define CHIP_CAV                        0
-#define CHIP_CBV                        1
-#define CHIP_CCV                        2
-#define CHIP_CDV                        3
-
-/*
- * Buffer descriptor sizes for the DMA rings (pci.h): struct rtw89_pci_tx_bd_32
- * and struct rtw89_pci_rx_bd_32 are both 8 bytes. rtw89 uses 256 TX BDs per
- * channel (RTW89_PCI_TXBD_NUM_MAX) and 256 RX BDs (RTW89_PCI_RXBD_NUM_MAX).
- */
-#define RTW_BD_SIZE                     8
-#define RTW_TXBD_NUM                    256
-#define RTW_RXBD_NUM                    256
+/* CHIP_CAV.., RTW89_R32_DEAD and the BD ring sizes are in rtwhal.h. */

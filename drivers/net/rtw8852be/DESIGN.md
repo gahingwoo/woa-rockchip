@@ -2,7 +2,9 @@
 
 A Windows 11 ARM64 driver for the Realtek RTL8852BE on the TaishanPi 4M
 (RK3588, `pcie2x1l0`, PCIe Gen2 x1, `PCI\VEN_10EC&DEV_B852&SUBSYS_B85210EC`).
-Status: probe only (see [README.md](README.md)), not run on a board.
+Status: the probe passed on the board (2026-12-15); W1 (power on,
+firmware download, efuse, MAC init) is ported, tested on a simulated chip
+in CI, not on the board (see [README.md](README.md)).
 
 ## Why our own driver
 

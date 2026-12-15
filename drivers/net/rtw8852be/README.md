@@ -1,16 +1,15 @@
-# rtw8852be: RTL8852BE probe
+# rtw8852be: RTL8852BE bring-up
 
-First step of a Windows driver for the Realtek RTL8852BE (Wi-Fi 6, PCIe)
-on the JLCLab (LCKFB) TaishanPi 4M's M.2 E-key slot. It binds
-`PCI\VEN_10EC&DEV_B852`, maps BAR 2, reads the chip cut, allocates four
-DMA rings, loads and parses the firmware file, and writes what it found to
-the registry. No network adapter yet. Plan: [DESIGN.md](DESIGN.md).
-
-Not run on a board yet.
+A Windows driver for the Realtek RTL8852BE (Wi-Fi 6, PCIe) on the JLCLab
+(LCKFB) TaishanPi 4M's M.2 E-key slot, built in stages that each end in
+registry values. The probe (bind, BAR 2, chip cut, DMA rings, firmware
+file) passed on the board (Windows 11 22631, 2026-12-15). W1 (power on,
+firmware download, efuse, MAC init) is not board-tested. No network
+adapter yet. Plan: [DESIGN.md](DESIGN.md).
 
 ## Install (Windows 11, test signing on)
 
-From the `rtw8852be-probe-signed-arm64` CI artifact, as administrator:
+From the `rtw8852be-signed-arm64` CI artifact, as administrator:
 
 ```
 certutil -addstore -f Root signer.cer
@@ -50,5 +49,35 @@ Device Manager shows the device under System devices without a problem code
 in every case; the values are the result.
 
 Registry knobs (Device Parameters, then disable and enable the device):
-`XtalSiRead` 0 skips the one register write; `DmaAddressBits` 36 uses the
-64-bit DMA profile; `FirmwareDir` moves the firmware folder.
+`StopAfter` (`probe`, `W1`) is how far it goes; `Disable` 1 binds and
+touches nothing; `XtalSiRead` 0 skips the probe's one register write;
+`DmaAddressBits` 36 uses the 64-bit DMA profile; `FirmwareDir` moves the
+firmware folder; `RxBdNum` (16..256, default 64) sizes the RX rings.
+
+## W1: power on, firmware, MAC init
+
+The default (`StopAfter` = `W1`). After the probe it powers the MAC on,
+downloads the firmware over the CH12 ring, reads the efuse, powers off,
+then powers on again, downloads again and runs MAC init (DLE/HFC quotas,
+DMAC, CMAC, PCIe post-init, one firmware command), then powers off again.
+Every wait is bounded; a failure powers the MAC off.
+
+Pass, under `Device Parameters` (with the probe values above):
+
+| Value | Expected |
+|---|---|
+| `W1State` | `mac init done` |
+| `ChipSetupStatus`, `MacInitStatus` | 0 |
+| `FwPlan` | `header 144 bytes (sent 80), 3 sections: 311464/13424/2048 bytes` |
+| `FwDlTries`, `FwDlStatus` | 1, 7 (firmware ready) |
+| `H2cSent` | 331 (165 per download, plus one command) |
+| `EfuseSecure` | `FF FF ...` (no secure boot) |
+| `EfuseMac` | the card's MAC address (label or Linux `ip link`), not `FF:..` or `00:..` |
+| `EfuseAutoload` | 1 |
+| `EfuseRfeType` | the RFE type rtw89 logs in Linux (`RFE: n`) |
+| `PowerState` | `off` |
+
+On a failure `W1Error` names the step and the first error, `W1Regs` holds
+the main registers from just before the power off, and `FwPc` the
+firmware program counter if the download failed. `StopAfter` = `probe`
+restores the probe-only behaviour.

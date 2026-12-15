@@ -1,8 +1,9 @@
 /*
- * driver.c - KMDF entry points of the rtw8852be probe: bind the RTL8852BE,
- * run the read-only probe steps in probe.c at PrepareHardware and record
+ * driver.c - KMDF entry points of rtw8852be: bind the RTL8852BE, run the
+ * read-only probe steps in probe.c at PrepareHardware, then the bring-up
+ * milestones in w1.c up to the registry stop point (StopAfter), and record
  * each result under the device's Device Parameters key. No network
- * interface, no interrupts, nothing programmed into the chip's DMA engine.
+ * interface yet.
  *
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
  * SPDX-License-Identifier: GPL-2.0-only
@@ -66,6 +67,31 @@ RtwRegString(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ PCWSTR Name, _In_ _Printf_format
 }
 
 NTSTATUS
+RtwRegQueryString(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ PCWSTR Name, _Out_writes_(Chars) PWCHAR Buf, _In_ ULONG Chars)
+{
+    WDFKEY key;
+    UNICODE_STRING name, value;
+    NTSTATUS status;
+
+    Buf[0] = L'\0';
+    value.Buffer = Buf;
+    value.Length = 0;
+    value.MaximumLength = (USHORT)((Chars - 1) * sizeof(WCHAR));
+    status = RtwOpenKey(Ctx, KEY_READ, &key);
+    if (NT_SUCCESS(status)) {
+        RtlInitUnicodeString(&name, Name);
+        status = WdfRegistryQueryUnicodeString(key, &name, NULL, &value);
+        WdfRegistryClose(key);
+    }
+    if (NT_SUCCESS(status)) {
+        Buf[value.Length / sizeof(WCHAR)] = L'\0';
+    } else {
+        Buf[0] = L'\0';
+    }
+    return status;
+}
+
+NTSTATUS
 RtwRegQueryULong(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ PCWSTR Name, _Out_ PULONG Value)
 {
     WDFKEY key;
@@ -89,8 +115,16 @@ RtwEvtPrepareHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Raw, _In_ WDFCMRE
 {
     PRTW_DEVICE_CONTEXT ctx = RtwGetContext(Device);
     NTSTATUS status;
+    ULONG disable = 0;
 
     PAGED_CODE();
+
+    /* Disable 1: bind and touch nothing (the safety switch for a bad build). */
+    if (NT_SUCCESS(RtwRegQueryULong(ctx, L"Disable", &disable)) && disable) {
+        RtwRegString(ctx, L"ProbeState", L"disabled (Disable = 1)");
+        return STATUS_SUCCESS;
+    }
+    ctx->Stage = RtwReadStage(ctx);
 
     RtwRegString(ctx, L"LastStep", L"pci config");
     RtwProbePci(ctx);
@@ -113,7 +147,10 @@ RtwEvtPrepareHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Raw, _In_ WDFCMRE
     RtwRegString(ctx, L"ProbeState", L"%s", ctx->ChipAlive ? L"probed" : L"probed: chip not readable");
     RTW_LOG("probe done, chip %s, cv %lu", ctx->ChipAlive ? "alive" : "not readable", ctx->ChipCv);
 
-    /* A probe never fails the device: the values above are the result. */
+    /* W1 and later, up to StopAfter (w1.c records its own state). */
+    RtwW1Run(ctx);
+
+    /* Bring-up never fails the device: the values above are the result. */
     return STATUS_SUCCESS;
 }
 
@@ -125,7 +162,9 @@ RtwEvtReleaseHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Translated)
     UNREFERENCED_PARAMETER(Translated);
     PAGED_CODE();
 
+    RtwW1Release(ctx);     /* powers the MAC off first, while BAR 2 is mapped */
     RtwFreeDma(ctx);
+    RtwFreeFirmware(ctx);
     if (ctx->Mmio != NULL) {
         MmUnmapIoSpace(ctx->Mmio, ctx->MmioLength);
         ctx->Mmio = NULL;

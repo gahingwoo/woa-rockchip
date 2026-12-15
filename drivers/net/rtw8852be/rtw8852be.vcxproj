@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   WDK / EWDK KMDF driver project for rtw8852be (Windows on ARM64): the Realtek
-  RTL8852BE PCIe Wi-Fi probe (TaishanPi 4M, RK3588). See DESIGN.md.
+  RTL8852BE PCIe Wi-Fi driver (TaishanPi 4M, RK3588). See DESIGN.md.
 
   Build (EWDK prompt, after LaunchBuildEnv.cmd):
       msbuild rtw8852be.vcxproj /p:Configuration=Release /p:Platform=ARM64
@@ -74,6 +74,12 @@
     <ClCompile Include="driver.c" />
     <ClCompile Include="probe.c" />
     <ClCompile Include="rtwfw.c" />
+    <!-- the portable core (plain C, also built by tools/rtwfwtest/coretest) -->
+    <ClCompile Include="rtwmac.c" />
+    <ClCompile Include="rtwpci.c" />
+    <ClCompile Include="rtwh2c.c" />
+    <ClCompile Include="rtwcore.c" />
+    <ClCompile Include="w1.c" />
   </ItemGroup>
 
   <ItemGroup>

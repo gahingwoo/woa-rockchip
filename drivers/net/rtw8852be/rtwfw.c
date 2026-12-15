@@ -168,3 +168,107 @@ rtwfw_parse(const unsigned char *Data, unsigned int Length, unsigned int ChipCv,
     }
     return Info->err;
 }
+
+/* ------------------------------------------------------- download plan */
+
+static void
+put_le32(unsigned char *p, unsigned int v)
+{
+    p[0] = (unsigned char)v;
+    p[1] = (unsigned char)(v >> 8);
+    p[2] = (unsigned char)(v >> 16);
+    p[3] = (unsigned char)(v >> 24);
+}
+
+int
+rtwfw_sections(const unsigned char *Image, unsigned int Length, rtwfw_bin *Bin)
+{
+    unsigned char *z = (unsigned char *)Bin;
+    unsigned int i, w3, w5, w6, w7, base, pos;
+
+    for (i = 0; i < sizeof(*Bin); i++) {
+        z[i] = 0;
+    }
+    if (Length < FW_HDR_SIZE) {
+        Bin->err = RTWFW_ERR_SHORT;
+        return Bin->err;
+    }
+    w3 = le32(Image + 12);
+    w5 = le32(Image + 20);
+    w6 = le32(Image + 24);
+    w7 = le32(Image + 28);
+    Bin->hdr_ver = w3 >> 24;                    /* FW_HDR_W3_HDR_VER */
+    if (Bin->hdr_ver > 1) {
+        Bin->err = RTWFW_ERR_HDR;
+        return Bin->err;
+    }
+    /* FW_HDR_W6_SEC_NUM and FW_HDR_V1_W6_SEC_NUM are both bits 15:8 */
+    Bin->sections = (w6 >> 8) & 0xFF;
+    if (Bin->sections == 0 || Bin->sections > RTWFW_SECTIONS_MAX) {
+        Bin->err = RTWFW_ERR_HDR;
+        return Bin->err;
+    }
+    base = FW_HDR_SIZE + Bin->sections * 16;    /* both section header versions are 16 bytes */
+    if (base > Length) {
+        Bin->err = RTWFW_ERR_SHORT;
+        return Bin->err;
+    }
+    /* FW_HDR_W7_IDMEM_SHARE_MODE / FW_HDR_V1_W7_IDMEM_SHARE_MODE: bits 21:18 */
+    Bin->idmem_share_mode = (w7 >> 18) & 0xF;
+    if (w7 & (1u << 16)) {                      /* FW_HDR_W7_DYN_HDR / FW_HDR_V1_W7_DYN_HDR */
+        /* v0: FW_HDR_W3_LEN bits 23:16; v1: FW_HDR_V1_W5_HDR_SIZE bits 31:16 */
+        Bin->hdr_len = Bin->hdr_ver == 0 ? ((w3 >> 16) & 0xFF) : (w5 >> 16);
+        if (Bin->hdr_len < base + 8 || Bin->hdr_len > Length ||
+            le32(Image + base) != Bin->hdr_len - base) {    /* rtw89_fw_dynhdr_hdr.hdr_len */
+            Bin->err = RTWFW_ERR_HDR;
+            return Bin->err;
+        }
+        Bin->dyn_hdr_len = Bin->hdr_len - base;
+    } else {
+        Bin->hdr_len = base;
+    }
+
+    pos = Bin->hdr_len;
+    for (i = 0; i < Bin->sections; i++) {
+        const unsigned char *s = Image + FW_HDR_SIZE + i * 16;
+        unsigned int w0 = le32(s), w1 = le32(s + 4), w2 = le32(s + 8), len, mssc_len = 0;
+
+        len = w1 & 0xFFFFFF;                    /* SEC_SIZE 23:0 */
+        if (w1 & (1u << 28)) {                  /* CHECKSUM */
+            len += 8;                           /* FWDL_SECTION_CHKSUM_LEN */
+        }
+        Bin->section[i].type = (w1 >> 24) & 0xF;
+        Bin->section[i].dladdr = Bin->hdr_ver == 0 ? (w0 & 0x1FFFFFFF) : w0;
+        Bin->section[i].offset = pos;
+        Bin->section[i].len = len;
+        if (Bin->section[i].type == RTWFW_SECURITY_SECTION) {
+            if ((w2 & 0xFF) == 0xFF || w2 != 0) {
+                /*
+                 * A formatted MSS pool or signatures (MSSC > 0): only chips
+                 * with secure boot use them, and that path (key selection
+                 * from the efuse) is not ported.
+                 */
+                Bin->err = RTWFW_ERR_MSSC;
+                return Bin->err;
+            }
+            Bin->security_section = 1;
+        }
+        if (len > Length - pos || mssc_len > Length - pos - len) {
+            Bin->err = RTWFW_ERR_SIZE;
+            return Bin->err;
+        }
+        pos += len + mssc_len;
+    }
+    if (pos != Length) {
+        Bin->err = RTWFW_ERR_SIZE;
+        return Bin->err;
+    }
+
+    /* What rtw89 sends as the header: the static part, PART_SIZE patched. */
+    Bin->send_hdr_len = Bin->hdr_len - Bin->dyn_hdr_len;
+    for (i = 0; i < Bin->send_hdr_len; i++) {
+        Bin->hdr[i] = Image[i];
+    }
+    put_le32(Bin->hdr + 28, (w7 & ~0xFFFFu) | RTWFW_PART_SIZE);   /* W7_PART_SIZE 15:0 */
+    return RTWFW_OK;
+}

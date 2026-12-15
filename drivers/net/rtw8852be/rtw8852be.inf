@@ -1,12 +1,12 @@
 ;
-; rtw8852be.inf - Realtek RTL8852BE Wi-Fi 6 (PCIe, M.2 E-key) probe driver,
-; first step of a Windows driver for the card on the JLCLab (LCKFB)
+; rtw8852be.inf - Realtek RTL8852BE Wi-Fi 6 (PCIe, M.2 E-key) bring-up
+; driver, the first steps of a Windows driver for the card on the JLCLab (LCKFB)
 ; TaishanPi 4M (RK3588, pcie2x1l0). See DESIGN.md.
 ;
-; The probe maps BAR 2, reads the chip cut and state registers, allocates
-; four DMA rings (not given to the chip), loads and parses the rtw89
-; firmware file, and records everything under Device Parameters. It has no
-; network interface and connects no interrupt.
+; PrepareHardware runs the read-only probe, then the bring-up milestones up
+; to StopAfter (W1: power on, firmware download, efuse, MAC init), and
+; records everything under Device Parameters. No network interface yet;
+; no interrupt is connected before W2.
 ;
 ; Target: Windows 11 on ARM64, build 22000 and later.
 ;
@@ -55,6 +55,13 @@ HKR,,"FirmwareDir",0x00000002,"\SystemRoot\System32\drivers\rtw89"
 HKR,,"XtalSiRead",0x00010003,1
 ; 32: DMA buffers below 4 GiB. 36: the 64-bit profile (what rtw89 uses).
 HKR,,"DmaAddressBits",0x00010003,32
+; How far PrepareHardware goes: probe, W1 (power on, firmware, MAC init,
+; then power off again), W2, W3. NOCLOBBER: a value set on the board stays.
+HKR,,"StopAfter",0x00010000,"W1"
+; 1: bind and touch nothing at all.
+HKR,,"Disable",0x00010003,0
+; RX BDs per ring (RXQ and RPQ), 16..256, each with an 11.5 KB buffer.
+HKR,,"RxBdNum",0x00010003,64
 
 [RTW8852BE_Inst.NT.Services]
 AddService = rtw8852be,0x00000002,RTW8852BE_Service
@@ -74,6 +81,6 @@ KmdfLibraryVersion = 1.31
 
 [Strings]
 ProviderName         = "woa-rk3576"
-DiskName             = "Realtek RTL8852BE Probe Installation Disk"
-RTW8852BE.DeviceDesc = "Realtek RTL8852BE Wi-Fi 6 (PCIe, probe)"
-RTW8852BE.SvcDesc    = "Realtek RTL8852BE probe driver"
+DiskName             = "Realtek RTL8852BE Installation Disk"
+RTW8852BE.DeviceDesc = "Realtek RTL8852BE Wi-Fi 6 (PCIe, bring-up)"
+RTW8852BE.SvcDesc    = "Realtek RTL8852BE bring-up driver"

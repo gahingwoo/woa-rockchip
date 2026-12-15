@@ -6,7 +6,8 @@
  *   RtwProbeResources  memory, I/O and interrupt resources; map BAR 2
  *   RtwProbeChip       chip cut and state registers (rtw89_read_chip_ver)
  *   RtwProbeDma        DMA enabler and four BD rings as common buffers
- *   RtwProbeFirmware   load rtw8852b_fw*.bin and parse it (rtwfw.c)
+ *   RtwProbeFirmware   load rtw8852b_fw*.bin and parse it (rtwfw.c); the
+ *                      file stays loaded for the download (w1.c)
  *
  * The only register write is the XTAL SI read command that rtw89 also
  * issues before power-on (XtalSiRead 0 under Device Parameters skips it).
@@ -27,6 +28,7 @@
 #pragma alloc_text(PAGE, RtwProbeDma)
 #pragma alloc_text(PAGE, RtwFreeDma)
 #pragma alloc_text(PAGE, RtwProbeFirmware)
+#pragma alloc_text(PAGE, RtwFreeFirmware)
 
 /* ----------------------------------------------------------- PCI config */
 
@@ -486,6 +488,25 @@ RtwProbeFirmware(_In_ PRTW_DEVICE_CONTEXT Ctx)
     RtwRegULong(Ctx, L"FwElementBitmap", info->element_bitmap);
     RtwRegULong(Ctx, L"FwElementsMissing", RTWFW_8852B_NEEDED_ELEMENTS & ~info->element_bitmap);
 
+    /* Keep the file for the firmware download (and later the BB/RF elements). */
+    RtwFreeFirmware(Ctx);
+    Ctx->FwFile = data;
+    Ctx->FwFileLen = len;
+    Ctx->FwSelected = (info->err == RTWFW_OK && info->selected >= 0);
+    Ctx->FwImageOffset = info->image_offset;
+    Ctx->FwImageLen = info->image_size;
     ExFreePoolWithTag(info, RTW_POOL_TAG);
-    ExFreePoolWithTag(data, RTW_POOL_TAG);
+}
+
+VOID
+RtwFreeFirmware(_In_ PRTW_DEVICE_CONTEXT Ctx)
+{
+    PAGED_CODE();
+
+    if (Ctx->FwFile != NULL) {
+        ExFreePoolWithTag(Ctx->FwFile, RTW_POOL_TAG);
+        Ctx->FwFile = NULL;
+        Ctx->FwFileLen = 0;
+        Ctx->FwSelected = FALSE;
+    }
 }

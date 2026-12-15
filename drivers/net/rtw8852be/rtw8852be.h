@@ -12,6 +12,7 @@
 #include <wdf.h>
 #include <ntstrsafe.h>
 
+#include "rtwhal.h"      /* the portable core (rtwmac.c, rtwpci.c, rtwcore.c) */
 #include "rtw89_regs.h"
 #include "rtwfw.h"
 
@@ -28,6 +29,17 @@ enum {
     RTW_RING_COUNT
 };
 
+/* registry StopAfter: how far PrepareHardware goes */
+enum {
+    RTW_STAGE_PROBE = 0,    /* read-only probe (the first branch's behaviour) */
+    RTW_STAGE_W1,           /* + power on, firmware download, efuse, MAC init */
+    RTW_STAGE_W2,           /* + interrupts and RX (monitor scan) */
+    RTW_STAGE_W3,           /* + WiFiCx adapter */
+};
+
+#define RTW_W1_RXBD_DEFAULT 64  /* RX BDs per ring (RXQ, RPQ); RxBdNum overrides, 16..256 */
+#define RTW_W1_RXBD_MAX     256
+
 typedef struct _RTW_DEVICE_CONTEXT {
     WDFDEVICE Device;
 
@@ -41,6 +53,27 @@ typedef struct _RTW_DEVICE_CONTEXT {
 
     ULONG ChipCv;
     BOOLEAN ChipAlive;
+
+    /* firmware file, kept from the probe for the download */
+    PUCHAR FwFile;
+    ULONG FwFileLen;
+    ULONG FwImageOffset;
+    ULONG FwImageLen;
+    BOOLEAN FwSelected;
+
+    /* W1: the portable core and the DMA memory it runs on */
+    ULONG Stage;
+    rtw_dev Core;
+    BUS_INTERFACE_STANDARD Bus;
+    BOOLEAN BusValid;
+    WDFCOMMONBUFFER BdRings;    /* every TX and RX BD ring, 4 KiB apart */
+    WDFCOMMONBUFFER H2cBuf;     /* RTW_H2C_SLOTS firmware command slots */
+    ULONG RxBdNum;
+    WDFCOMMONBUFFER RxBuf[RTW89_RXCH_NUM][RTW_W1_RXBD_MAX];
+    u8 *RxVa[RTW89_RXCH_NUM][RTW_W1_RXBD_MAX];
+    u64 RxDma[RTW89_RXCH_NUM][RTW_W1_RXBD_MAX];
+    u8 EfusePhy[0x600];
+    u8 EfuseLog[RTW_EFUSE_LOG_SIZE];
 } RTW_DEVICE_CONTEXT, *PRTW_DEVICE_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(RTW_DEVICE_CONTEXT, RtwGetContext)
@@ -60,3 +93,13 @@ VOID RtwProbeChip(_In_ PRTW_DEVICE_CONTEXT Ctx);
 VOID RtwProbeDma(_In_ PRTW_DEVICE_CONTEXT Ctx);
 VOID RtwFreeDma(_In_ PRTW_DEVICE_CONTEXT Ctx);
 VOID RtwProbeFirmware(_In_ PRTW_DEVICE_CONTEXT Ctx);
+VOID RtwFreeFirmware(_In_ PRTW_DEVICE_CONTEXT Ctx);
+
+/* driver.c */
+NTSTATUS RtwRegQueryString(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ PCWSTR Name, _Out_writes_(Chars) PWCHAR Buf,
+                           _In_ ULONG Chars);
+
+/* w1.c */
+ULONG RtwReadStage(_In_ PRTW_DEVICE_CONTEXT Ctx);
+VOID RtwW1Run(_In_ PRTW_DEVICE_CONTEXT Ctx);
+VOID RtwW1Release(_In_ PRTW_DEVICE_CONTEXT Ctx);
