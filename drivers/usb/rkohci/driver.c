@@ -1,0 +1,296 @@
+/*
+ * driver.c - rkohci: OHCI host controller driver on UCX for the RK3588 USB
+ * 2.0 hosts' full and low speed companions
+ *
+ * A KMDF client of the USB host controller extension (ucx01000) for
+ * ACPI\RKCP0D21 (\_SB.OHC0, OHC1 in edk2-rk3588 Usb2Host.asl). Windows on
+ * ARM64 ships no OHCI driver, so a USB 1.1 keyboard or mouse that the EHCI
+ * partner hands over (or that sits behind a full speed hub) had nothing to
+ * drive it. UCX enumerates a root hub with USB 2.0 ports and usbhub3 runs
+ * on it as on any xHCI root hub.
+ *
+ * This file: the WDF device, its resources, power and the interrupt.
+ * hc.c: controller start and the schedule. roothub.c: the root hub.
+ * usbdevice.c: devices and endpoints. transfer.c: transfers.
+ * DESIGN.md says what is untested.
+ *
+ * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+ * SPDX-License-Identifier: GPL-2.0-only
+ */
+
+#include "rkohci.h"
+
+DRIVER_INITIALIZE DriverEntry;
+static EVT_WDF_DRIVER_DEVICE_ADD OhciEvtDeviceAdd;
+static EVT_WDF_DEVICE_PREPARE_HARDWARE OhciEvtPrepareHardware;
+static EVT_WDF_DEVICE_RELEASE_HARDWARE OhciEvtReleaseHardware;
+static EVT_WDF_DEVICE_D0_ENTRY OhciEvtD0Entry;
+static EVT_WDF_DEVICE_D0_EXIT OhciEvtD0Exit;
+static EVT_WDF_INTERRUPT_ISR OhciEvtIsr;
+static EVT_WDF_INTERRUPT_DPC OhciEvtDpc;
+static EVT_WDF_IO_QUEUE_IO_DEVICE_CONTROL OhciEvtIoDeviceControl;
+static EVT_UCX_CONTROLLER_QUERY_USB_CAPABILITY OhciEvtQueryUsbCapability;
+static EVT_UCX_CONTROLLER_GET_CURRENT_FRAMENUMBER OhciEvtGetCurrentFrameNumber;
+static EVT_UCX_CONTROLLER_RESET OhciEvtControllerReset;
+
+NTSTATUS
+DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
+{
+    WDF_DRIVER_CONFIG config;
+
+    WDF_DRIVER_CONFIG_INIT(&config, OhciEvtDeviceAdd);
+    config.DriverPoolTag = RKOHCI_TAG;
+    return WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES,
+                           &config, WDF_NO_HANDLE);
+}
+
+static NTSTATUS
+OhciEvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
+{
+    WDF_PNPPOWER_EVENT_CALLBACKS pnp;
+    WDF_OBJECT_ATTRIBUTES attributes;
+    WDF_IO_QUEUE_CONFIG queueConfig;
+    WDF_INTERRUPT_CONFIG interruptConfig;
+    WDF_DPC_CONFIG dpcConfig;
+    WDF_TIMER_CONFIG timerConfig;
+    UCX_CONTROLLER_CONFIG ucxConfig;
+    POHCI_CONTROLLER Hc;
+    WDFDEVICE device;
+    NTSTATUS status;
+
+    UNREFERENCED_PARAMETER(Driver);
+
+    status = UcxInitializeDeviceInit(DeviceInit);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pnp);
+    pnp.EvtDevicePrepareHardware = OhciEvtPrepareHardware;
+    pnp.EvtDeviceReleaseHardware = OhciEvtReleaseHardware;
+    pnp.EvtDeviceD0Entry = OhciEvtD0Entry;
+    pnp.EvtDeviceD0Exit = OhciEvtD0Exit;
+    WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &pnp);
+
+    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attributes, OHCI_FDO_CONTEXT);
+    status = WdfDeviceCreate(&DeviceInit, &attributes, &device);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    Hc = &OhciFdoContext(device)->Controller;
+    OhciFdoContext(device)->Hc = Hc;
+    Hc->Device = device;
+
+    status = WdfSpinLockCreate(WDF_NO_OBJECT_ATTRIBUTES, &Hc->Lock);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    WDF_INTERRUPT_CONFIG_INIT(&interruptConfig, OhciEvtIsr, OhciEvtDpc);
+    status = WdfInterruptCreate(device, &interruptConfig, WDF_NO_OBJECT_ATTRIBUTES, &Hc->Interrupt);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    WDF_DPC_CONFIG_INIT(&dpcConfig, OhciEvtCompletionDpc);
+    WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
+    attributes.ParentObject = device;
+    status = WdfDpcCreate(&dpcConfig, &attributes, &Hc->CompletionDpc);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    WDF_TIMER_CONFIG_INIT_PERIODIC(&timerConfig, OhciEvtWatchdog, 100);
+    WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
+    attributes.ParentObject = device;
+    status = WdfTimerCreate(&timerConfig, &attributes, &Hc->Watchdog);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    WDF_TIMER_CONFIG_INIT(&timerConfig, OhciEvtAddressTimer);
+    WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
+    attributes.ParentObject = device;
+    status = WdfTimerCreate(&timerConfig, &attributes, &Hc->AddressTimer);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    /* IOCTLs to the controller: UCX's (USB_GET_ROOT_HUB_NAME and the like). */
+    WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&queueConfig, WdfIoQueueDispatchParallel);
+    queueConfig.EvtIoDeviceControl = OhciEvtIoDeviceControl;
+    status = WdfIoQueueCreate(device, &queueConfig, WDF_NO_OBJECT_ATTRIBUTES, WDF_NO_HANDLE);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    UCX_CONTROLLER_CONFIG_INIT(&ucxConfig, "Rockchip OHCI (RKCP0D21)");
+    UCX_CONTROLLER_CONFIG_SET_ACPI_INFO(&ucxConfig, "RKCP", "0D21", "0");
+    ucxConfig.EvtControllerQueryUsbCapability = OhciEvtQueryUsbCapability;
+    ucxConfig.EvtControllerGetCurrentFrameNumber = OhciEvtGetCurrentFrameNumber;
+    ucxConfig.EvtControllerUsbDeviceAdd = OhciEvtUsbDeviceAdd;
+    ucxConfig.EvtControllerReset = OhciEvtControllerReset;
+
+    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attributes, OHCI_UCX_CONTEXT);
+    status = UcxControllerCreate(device, &ucxConfig, &attributes, &Hc->Ucx);
+    if (!NT_SUCCESS(status))
+        return status;
+    OhciUcxContext(Hc->Ucx)->Hc = Hc;
+
+    return OhciRootHubCreate(Hc);
+}
+
+static NTSTATUS
+OhciEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESLIST Translated)
+{
+    POHCI_CONTROLLER Hc = OhciFdoContext(Device)->Hc;
+    ULONG i, n = WdfCmResourceListGetCount(Translated);
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR mem = NULL;
+
+    UNREFERENCED_PARAMETER(Raw);
+
+    for (i = 0; i < n; i++) {
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR d = WdfCmResourceListGetDescriptor(Translated, i);
+        if (d != NULL && d->Type == CmResourceTypeMemory && mem == NULL)
+            mem = d;
+    }
+    if (mem == NULL || mem->u.Memory.Length < OHCI_REG_SPAN)
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+
+    Hc->RegsLength = OHCI_REG_SPAN;
+    Hc->Regs = (PUCHAR)MmMapIoSpaceEx(mem->u.Memory.Start, Hc->RegsLength,
+                                      PAGE_READWRITE | PAGE_NOCACHE);
+    if (Hc->Regs == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    if ((OhciRead(Hc, OHCI_REVISION) & 0xFF) != 0x10)
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+
+    /* The port count is wanted by UCX before the first port request. */
+    Hc->RhDescA = OhciRead(Hc, OHCI_RH_DESCRIPTOR_A);
+    Hc->NumPorts = min(Hc->RhDescA & OHCI_RHA_NDP_MASK, (ULONG)OHCI_MAX_PORTS);
+    if (Hc->NumPorts == 0)
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+
+    return OhciAllocateDma(Hc);
+}
+
+static NTSTATUS
+OhciEvtReleaseHardware(WDFDEVICE Device, WDFCMRESLIST Translated)
+{
+    POHCI_CONTROLLER Hc = OhciFdoContext(Device)->Hc;
+
+    UNREFERENCED_PARAMETER(Translated);
+    if (Hc->Regs != NULL) {
+        MmUnmapIoSpace(Hc->Regs, Hc->RegsLength);
+        Hc->Regs = NULL;
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+OhciEvtD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE PreviousState)
+{
+    POHCI_CONTROLLER Hc = OhciFdoContext(Device)->Hc;
+    NTSTATUS status;
+
+    UNREFERENCED_PARAMETER(PreviousState);
+    status = OhciStart(Hc);
+    if (NT_SUCCESS(status))
+        WdfTimerStart(Hc->Watchdog, WDF_REL_TIMEOUT_IN_MS(100));
+    return status;
+}
+
+static NTSTATUS
+OhciEvtD0Exit(WDFDEVICE Device, WDF_POWER_DEVICE_STATE TargetState)
+{
+    POHCI_CONTROLLER Hc = OhciFdoContext(Device)->Hc;
+
+    UNREFERENCED_PARAMETER(TargetState);
+    WdfTimerStop(Hc->Watchdog, TRUE);
+    OhciStop(Hc);
+    return STATUS_SUCCESS;
+}
+
+/*
+ * The ISR masks MIE and leaves every status bit to the DPC: WDH must stay
+ * set until the done head has been read (the controller does not write the
+ * HCCA done head while it is set), and RHSC needs the hub driver.
+ */
+static BOOLEAN
+OhciEvtIsr(WDFINTERRUPT Interrupt, ULONG MessageId)
+{
+    POHCI_CONTROLLER Hc = OhciFdoContext(WdfInterruptGetDevice(Interrupt))->Hc;
+    ULONG status;
+
+    UNREFERENCED_PARAMETER(MessageId);
+    if (!Hc->Started || Hc->Regs == NULL)
+        return FALSE;
+    status = OhciRead(Hc, OHCI_INTERRUPT_STATUS);
+    if (status == 0xFFFFFFFF)
+        return FALSE;
+    status &= OhciRead(Hc, OHCI_INTERRUPT_ENABLE);
+    if (!(status & OHCI_INT_MIE) || !(status & ~OHCI_INT_MIE))
+        return FALSE;
+    OhciWrite(Hc, OHCI_INTERRUPT_DISABLE, OHCI_INT_MIE);
+    WdfInterruptQueueDpcForIsr(Interrupt);
+    return TRUE;
+}
+
+static VOID
+OhciEvtDpc(WDFINTERRUPT Interrupt, WDFOBJECT AssociatedObject)
+{
+    POHCI_CONTROLLER Hc = OhciFdoContext(WdfInterruptGetDevice(Interrupt))->Hc;
+
+    UNREFERENCED_PARAMETER(AssociatedObject);
+    OhciInterruptDpcWork(Hc);
+    /* What the work deferred is completed here, off the submitting thread. */
+    OhciEvtCompletionDpc(Hc->CompletionDpc);
+}
+
+static VOID
+OhciEvtIoDeviceControl(WDFQUEUE Queue, WDFREQUEST Request, size_t OutputBufferLength,
+                       size_t InputBufferLength, ULONG IoControlCode)
+{
+    if (UcxIoDeviceControl(WdfIoQueueGetDevice(Queue), Request, OutputBufferLength,
+                           InputBufferLength, IoControlCode))
+        return;
+    WdfRequestComplete(Request, STATUS_INVALID_DEVICE_REQUEST);
+}
+
+/* No chained MDLs, streams, selective or function suspend, TT handling. */
+static NTSTATUS
+OhciEvtQueryUsbCapability(UCXCONTROLLER UcxController, PGUID CapabilityType,
+                          ULONG OutputBufferLength, PVOID OutputBuffer, PULONG ResultLength)
+{
+    UNREFERENCED_PARAMETER(UcxController);
+    UNREFERENCED_PARAMETER(CapabilityType);
+    UNREFERENCED_PARAMETER(OutputBufferLength);
+    UNREFERENCED_PARAMETER(OutputBuffer);
+    *ResultLength = 0;
+    return STATUS_NOT_SUPPORTED;
+}
+
+static NTSTATUS
+OhciEvtGetCurrentFrameNumber(UCXCONTROLLER UcxController, PULONG FrameNumber)
+{
+    POHCI_CONTROLLER Hc = OhciUcxContext(UcxController)->Hc;
+
+    *FrameNumber = (Hc->Started && Hc->Regs != NULL) ? OhciFrameNumber(Hc) : 0;
+    return STATUS_SUCCESS;
+}
+
+/*
+ * UCX asks for a reset after UcxControllerNeedsReset (an unrecoverable
+ * error). The schedule memory is kept: the registers are programmed again
+ * and UCX is told the state was preserved.
+ */
+static VOID
+OhciEvtControllerReset(UCXCONTROLLER UcxController)
+{
+    POHCI_CONTROLLER Hc = OhciUcxContext(UcxController)->Hc;
+    UCX_CONTROLLER_RESET_COMPLETE_INFO info;
+    NTSTATUS status;
+
+    OhciStop(Hc);
+    status = OhciStart(Hc);
+    if (!NT_SUCCESS(status)) {
+        UcxControllerSetFailed(UcxController);
+        return;
+    }
+    UCX_CONTROLLER_RESET_COMPLETE_INFO_INIT(&info, UcxControllerStatePreserved, TRUE);
+    UcxControllerResetComplete(UcxController, &info);
+}

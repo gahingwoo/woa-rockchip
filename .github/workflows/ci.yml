@@ -1476,6 +1476,7 @@ jobs:
           - { name: wifi-win10, proj: drivers/net/bcmwlsdio/bcmwlwdi.vcxproj }
           - { name: pageverify, proj: tools/pageverify/pageverify.vcxproj }
           - { name: nvme, proj: drivers/storage/rk3xnvme/rk3xnvme.vcxproj }
+          - { name: ohci, proj: drivers/usb/rkohci/rkohci.vcxproj }
     steps:
       - uses: actions/checkout@v4
 
@@ -1499,12 +1500,12 @@ jobs:
           # The class extensions do not all ship in Include\<ver>\km: SpbCx and
           # NetAdapterCx live in versioned class-extension trees that the WDK
           # targets add only when the project opts in. Locate them, do not guess.
-          foreach ($h in 'sdport.h','spbcx.h','gpioclx.h','netadaptercx.h','acpiioct.h','bthxddi.h','gpio.h','sercx.h','ntddsd.h') {
+          foreach ($h in 'sdport.h','spbcx.h','gpioclx.h','netadaptercx.h','acpiioct.h','bthxddi.h','gpio.h','sercx.h','ntddsd.h','ucxclass.h') {
             Get-ChildItem $kits -Recurse -Filter $h -ErrorAction SilentlyContinue |
               ForEach-Object { Write-Host ("{0,-18} {1}" -f $h, $_.FullName) }
           }
           Write-Host "--- class-extension import libs (arm64) ---"
-          foreach ($l in 'SpbCxStubs.lib','msgpioclxstub.lib','netadaptercxstub.lib','sdport.lib','sercx2.lib','sercx.lib','sdbus.lib') {
+          foreach ($l in 'SpbCxStubs.lib','msgpioclxstub.lib','netadaptercxstub.lib','sdport.lib','sercx2.lib','sercx.lib','sdbus.lib','ucxstub.lib') {
             Get-ChildItem $kits -Recurse -Filter $l -ErrorAction SilentlyContinue |
               Where-Object { $_.FullName -match 'arm64' } |
               ForEach-Object { Write-Host ("{0,-22} {1}" -f $l, $_.FullName) }

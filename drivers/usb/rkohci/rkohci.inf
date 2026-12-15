@@ -1,0 +1,65 @@
+;
+; rkohci.inf - OHCI host controller driver on UCX for the full and low
+; speed companions of the RK3588 USB 2.0 hosts
+;
+; Target: Windows on ARM64, which ships no OHCI driver. Binds ACPI\RKCP0D21,
+; \_SB.OHC0 and OHC1, which edk2-rk3588 publishes from Usb2Host.asl (older
+; firmware names them PRP0001, and this INF does not bind there). The driver
+; is a client of the inbox USB host controller extension (ucx01000), which
+; puts usbhub3 on its root hub. Not board-tested: see DESIGN.md.
+;
+; Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+; SPDX-License-Identifier: GPL-2.0-only
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = USB
+ClassGuid   = {36fc9e60-c465-11cf-8056-444553540000}
+Provider    = %ProviderName%
+DriverVer   = ; set by stampinf during build
+CatalogFile = rkohci.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+rkohci.sys = 1
+
+[Manufacturer]
+%ProviderName% = Standard,NTARM64.10.0...16299
+
+[Standard.NTARM64.10.0...16299]
+%RKOHCI.DeviceDesc% = RKOHCI_Inst,ACPI\RKCP0D21
+
+[RKOHCI_Inst.NT]
+CopyFiles = RKOHCI_CopyFiles
+
+[RKOHCI_CopyFiles]
+rkohci.sys
+
+[RKOHCI_Inst.NT.Services]
+AddService = rkohci,0x00000002,RKOHCI_Service
+
+[RKOHCI_Service]
+DisplayName   = %RKOHCI.SvcDesc%
+ServiceType   = 1 ; SERVICE_KERNEL_DRIVER
+StartType     = 3 ; SERVICE_DEMAND_START
+ErrorControl  = 1 ; SERVICE_ERROR_NORMAL
+ServiceBinary = %13%\rkohci.sys
+
+[RKOHCI_Inst.NT.Wdf]
+KmdfService = rkohci, RKOHCI_wdfsect
+
+[RKOHCI_wdfsect]
+KmdfLibraryVersion = 1.31
+
+[Strings]
+ProviderName      = "woa-rk3576"
+DiskName          = "Rockchip OHCI Installation Disk"
+RKOHCI.DeviceDesc = "Rockchip USB 1.1 Open Host Controller"
+RKOHCI.SvcDesc    = "Rockchip OHCI Host Controller Driver (UCX)"
