@@ -1,0 +1,128 @@
+;
+; rtw8852bewifi.inf - Realtek RTL8852BE Wi-Fi 6 (PCIe, M.2 E-key) on the
+; JLCLab (LCKFB) TaishanPi 4M as a Wi-Fi adapter for Windows' own Wi-Fi
+; (WiFiCx 1.0, NetAdapterCx 2.1): milestone W4 of DESIGN.md.
+;
+; rtw8852bewifi.sys is built from the same sources as rtw8852be.sys (the
+; bring-up, rtw8852be.inf, Class System), with the WiFiCx front end added.
+; Install one of the two. This INF writes Mode = wificx on every install;
+; set Mode to anything else (for example bringup) and disable and enable
+; the device to run the bring-up stages (StopAfter) instead, without the
+; adapter. W4b: scan, connect (open, WPA2-Personal, WPA2-Enterprise, CCMP).
+;
+; Target: Windows 11 on ARM64, build 22000 and later (22631 and 26xxx).
+;
+; Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+; SPDX-License-Identifier: GPL-2.0-only
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Net
+ClassGuid   = {4d36e972-e325-11ce-bfc1-08002be10318}
+Provider    = %ProviderName%
+DriverVer   = ; set by stampinf during build
+CatalogFile = rtw8852bewifi.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+rtw8852bewifi.sys = 1
+
+[Manufacturer]
+%ProviderName% = Standard,NTARM64.10.0...22000
+
+[Standard.NTARM64.10.0...22000]
+%RTW8852BE.DeviceDesc% = RTW8852BE_Inst,PCI\VEN_10EC&DEV_B852
+
+[RTW8852BE_Inst.NT]
+CopyFiles           = RTW8852BE_CopyFiles
+AddReg              = RTW8852BE_AddReg_Ndi
+Characteristics     = 0x84  ; NCF_PHYSICAL | NCF_HAS_UI, as Microsoft's WiFiCx sample
+BusType             = 5     ; PCIBus
+*IfType             = 71    ; IF_TYPE_IEEE80211
+*MediaType          = 16    ; NdisMediumNative802_11
+*PhysicalMediaType  = 9     ; NdisPhysicalMediumNative802_11
+*IfConnectorPresent = 1
+*ConnectionType     = 1     ; NET_IF_CONNECTION_DEDICATED
+*DirectionType      = 0     ; NET_IF_DIRECTION_SENDRECEIVE
+*AccessType         = 2     ; NET_IF_ACCESS_BROADCAST
+*HardwareLoopback   = 0
+
+[RTW8852BE_AddReg_Ndi]
+HKR, Ndi,            Service,    0, rtw8852bewifi
+HKR, Ndi\Interfaces, UpperRange, 0, "ndis5"
+HKR, Ndi\Interfaces, LowerRange, 0, "wlan,ethernet"
+; the station only (no Wi-Fi Direct ports)
+HKR,,                NumberOfNetworkInterfaces, 0x00010001, 1
+
+[RTW8852BE_CopyFiles]
+rtw8852bewifi.sys
+
+[RTW8852BE_Inst.NT.HW]
+AddReg = RTW8852BE_HW_AddReg
+
+[RTW8852BE_HW_AddReg]
+; Device Parameters. FLG_ADDREG_NOCLOBBER (0x2) keeps a value set on the board.
+; Mode: wificx is the Wi-Fi adapter; anything else runs the bring-up stages.
+; Written on every install, so a Mode left for a test does not keep the
+; adapter off after the next driver install.
+HKR,,"Mode",0x00000000,"wificx"
+; Where the firmware files are (install-firmware.ps1).
+HKR,,"FirmwareDir",0x00000002,"\SystemRoot\System32\drivers\rtw89"
+HKR,,"XtalSiRead",0x00010003,1
+HKR,,"DmaAddressBits",0x00010003,32
+HKR,,"Disable",0x00010003,0
+HKR,,"RxBdNum",0x00010003,64
+; Only when Mode is not wificx: how far the bring-up goes (probe, W1, W2, W3).
+HKR,,"StopAfter",0x00000002,"W3"
+; Scan: ms per channel (20..1000; beacons come every 102.4 ms), bands
+; (1: 2.4 GHz, 2: 5 GHz, 3: both).
+HKR,,"ScanDwellMs",0x00010003,120
+HKR,,"ScanBands",0x00010003,3
+; 1: send one wildcard probe request per channel outside the 5 GHz DFS
+; range during a scan (a first TX test; W4Tx has the result). 0: listen only.
+HKR,,"ScanProbe",0x00010003,0
+; W4b: how long without a beacon from the AP before the link is given up (ms).
+HKR,,"BeaconLossMs",0x00010003,8000
+; Active scanning: probe requests (wildcard and the SSIDs Windows asks
+; for, so hidden networks show) after each channel switch; on DFS channels
+; only after a beacon was heard there. 0: listen only.
+HKR,,"ScanActive",0x00010003,1
+; Linked: 1 every frame still reaches the driver, which keeps the AP's
+; (the join always works that way); 0 rtw89's hardware RX filter.
+HKR,,"LinkRxFilter",0x00010003,1
+; Firmware rate adaptation (1) or a fixed OFDM 6M (0); answer the AP's
+; block ack offers so it aggregates (1) or not (0).
+HKR,,"RateAdaptation",0x00010003,1
+HKR,,"AmpduRx",0x00010003,1
+; One TX power for every rate in dBm until the firmware's power tables are
+; ported (0: leave the chip's own values).
+HKR,,"TxPowerDbm",0x00010003,14
+
+[RTW8852BE_Inst.NT.Services]
+AddService = rtw8852bewifi,0x00000002,RTW8852BE_Service
+
+[RTW8852BE_Service]
+DisplayName   = %RTW8852BE.SvcDesc%
+ServiceType   = 1 ; SERVICE_KERNEL_DRIVER
+StartType     = 3 ; SERVICE_DEMAND_START
+ErrorControl  = 1 ; SERVICE_ERROR_NORMAL
+ServiceBinary = %13%\rtw8852bewifi.sys
+
+[RTW8852BE_Inst.NT.Wdf]
+KmdfService = rtw8852bewifi, RTW8852BE_wdfsect
+
+[RTW8852BE_wdfsect]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+ProviderName         = "woa-rk3576"
+DiskName             = "Realtek RTL8852BE Installation Disk"
+RTW8852BE.DeviceDesc = "Realtek RTL8852BE Wi-Fi 6 (PCIe, WiFiCx)"
+RTW8852BE.SvcDesc    = "Realtek RTL8852BE Wi-Fi driver (WiFiCx)"

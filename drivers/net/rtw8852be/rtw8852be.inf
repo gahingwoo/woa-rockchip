@@ -1,0 +1,89 @@
+;
+; rtw8852be.inf - Realtek RTL8852BE Wi-Fi 6 (PCIe, M.2 E-key) bring-up
+; driver, the first steps of a Windows driver for the card on the JLCLab (LCKFB)
+; TaishanPi 4M (RK3588, pcie2x1l0). See DESIGN.md.
+;
+; PrepareHardware runs the read-only probe, then the bring-up milestones up
+; to StopAfter (W1: power on, firmware download, efuse, MAC init; W2: the
+; interrupt and RX path; W3: radio up and a passive scan), and records
+; everything under Device Parameters. No network interface yet; no
+; interrupt is connected before W2.
+;
+; Target: Windows 11 on ARM64, build 22000 and later.
+;
+; Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+; SPDX-License-Identifier: GPL-2.0-only
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider    = %ProviderName%
+DriverVer   = ; set by stampinf during build
+CatalogFile = rtw8852be.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+rtw8852be.sys = 1
+
+[Manufacturer]
+%ProviderName% = Standard,NTARM64.10.0...22000
+
+[Standard.NTARM64.10.0...22000]
+%RTW8852BE.DeviceDesc% = RTW8852BE_Inst,PCI\VEN_10EC&DEV_B852
+
+[RTW8852BE_Inst.NT]
+CopyFiles = RTW8852BE_CopyFiles
+
+[RTW8852BE_CopyFiles]
+rtw8852be.sys
+
+[RTW8852BE_Inst.NT.HW]
+AddReg = RTW8852BE_HW_AddReg
+
+[RTW8852BE_HW_AddReg]
+; Where the firmware files are (install them with the package's install.cmd).
+HKR,,"FirmwareDir",0x00000002,"\SystemRoot\System32\drivers\rtw89"
+; 1: read the analog cut through the XTAL SI (one register write, as rtw89
+; does before power-on). FLG_ADDREG_NOCLOBBER keeps a value set on the board.
+HKR,,"XtalSiRead",0x00010003,1
+; 32: DMA buffers below 4 GiB. 36: the 64-bit profile (what rtw89 uses).
+HKR,,"DmaAddressBits",0x00010003,32
+; How far bring-up goes: probe, W1 (power on, firmware, MAC init, then
+; power off again), W2 (+ interrupt and RX path, board-tested), W3 (+ BB/RF,
+; calibration, passive scan; board-tested). NOCLOBBER: a value set on
+; the board stays.
+HKR,,"StopAfter",0x00000002,"W2"
+; 1: bind and touch nothing at all.
+HKR,,"Disable",0x00010003,0
+; RX BDs per ring (RXQ and RPQ), 16..256, each with an 11.5 KB buffer.
+HKR,,"RxBdNum",0x00010003,64
+
+[RTW8852BE_Inst.NT.Services]
+AddService = rtw8852be,0x00000002,RTW8852BE_Service
+
+[RTW8852BE_Service]
+DisplayName   = %RTW8852BE.SvcDesc%
+ServiceType   = 1 ; SERVICE_KERNEL_DRIVER
+StartType     = 3 ; SERVICE_DEMAND_START
+ErrorControl  = 1 ; SERVICE_ERROR_NORMAL
+ServiceBinary = %13%\rtw8852be.sys
+
+[RTW8852BE_Inst.NT.Wdf]
+KmdfService = rtw8852be, RTW8852BE_wdfsect
+
+[RTW8852BE_wdfsect]
+KmdfLibraryVersion = 1.31
+
+[Strings]
+ProviderName         = "woa-rk3576"
+DiskName             = "Realtek RTL8852BE Installation Disk"
+RTW8852BE.DeviceDesc = "Realtek RTL8852BE Wi-Fi 6 (PCIe, bring-up)"
+RTW8852BE.SvcDesc    = "Realtek RTL8852BE bring-up driver"
