@@ -1028,3 +1028,34 @@ rtw_rfk_iqk(rtw_dev *d)
     }
     d->phy.iqk_runs++;
 }
+
+/*
+ * Board A/B (2026-12-16): with this IQK the firmware's rate adaptation
+ * settled at MCS12 instead of MCS15 and board TX lost a quarter, while
+ * RX was unchanged. Until the TX side (TSSI, DPK, the power tables it
+ * assumes) is ported, the TX result can be set aside: TX CFIR off and
+ * the neutral TX IQC, the RX result kept.
+ */
+void
+rtw_rfk_iqk_tx_neutral(rtw_dev *d)
+{
+    u32 path;
+
+    for (path = 0; path < RTW_RF_PATHS; path++) {
+        rtw_phy_wr32_mask(d, R_IQK_RES + (path << 8), B_IQK_RES_TXCFIR, 0x0);
+        rtw_phy_wr32_mask(d, R_TXIQC + (path << 8), MASKDWORD, 0x40000000);
+    }
+    d->phy.iqk_tx_neutral = 1;
+}
+
+void
+rtw_rfk_iqk_applied(rtw_dev *d)
+{
+    u32 path;
+
+    for (path = 0; path < RTW_RF_PATHS; path++) {
+        d->phy.iqk_app_res[path] = rtw_phy_rd32(d, R_IQK_RES + (path << 8));
+        d->phy.iqk_app_txiqc[path] = rtw_phy_rd32(d, R_TXIQC + (path << 8));
+        d->phy.iqk_app_rxiqc[path] = rtw_phy_rd32(d, R_RXIQC + (path << 8));
+    }
+}

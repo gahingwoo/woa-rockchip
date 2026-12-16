@@ -220,7 +220,7 @@ the gateway. Values (Device Parameters):
 | `W4Link` | `linked 1, connected 1`, the channel, the AKM (0 open, 1 802.1X, 2 PSK), the last join step, auth/assoc tries and the AP's status codes, station H2C errors |
 | `W4Join` | the last join: target BSSID and channel, the step, frames and beacons heard on the channel and from which BSSIDs, the target's beacons and probe responses, whether the probe fallback was used |
 | `W4Rate` | rate adaptation on, mode, streams, rate mask; ADDBA requests and accepted; BA CAM TIDs |
-| `W4Signal` | the AP's beacon RSSI (now, min, max), the IQK result per path and how long it took |
+| `W4Signal` | the AP's beacon RSSI (now, min, max), the IQK result, the IQK registers as they stay applied, and whether the TX result was set aside (`Iqk`, `IqkTx`, both 0 by default) |
 | `W4RateNow` | the firmware's RA report (the rate in use), TX aggregation state, size, ADDBA tries and status, aggregated frames |
 | `W4Rx` | retried and duplicate frames from the AP (many: our ACKs do not reach it), TX drops by cause, the AP's last deauthentication reason |
 | `W4EventCount`, `W4Event0`..`7`, `W4EventLast` | kept across device restarts: every link end (WDI reason, AP deauth reason, time since the last beacon), DOT11_RESET, disconnect and radio-off requests, suspend, release and start of the device, each with a UTC time and the data path counters just before |

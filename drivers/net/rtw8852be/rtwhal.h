@@ -252,6 +252,9 @@ typedef struct rtw_phy_state {
     u32 iqk_lok_idac[RTW_RF_PATHS], iqk_lok_vbuf[RTW_RF_PATHS];   /* RF 0x58, 0x0a */
     u32 iqk_txcfir[RTW_RF_PATHS], iqk_rxcfir[RTW_RF_PATHS];       /* nb_txcfir, nb_rxcfir */
     u32 iqk_res[RTW_RF_PATHS], iqk_txiqc[RTW_RF_PATHS], iqk_rxiqc[RTW_RF_PATHS];  /* bp_* */
+    /* what stays applied after IQK (rtw_rfk_iqk_applied): R_IQK_RES, R_TXIQC, R_RXIQC per path */
+    u32 iqk_app_res[RTW_RF_PATHS], iqk_app_txiqc[RTW_RF_PATHS], iqk_app_rxiqc[RTW_RF_PATHS];
+    int iqk_tx_neutral;     /* the TX result was set aside (rtw_rfk_iqk_tx_neutral) */
 
     rtw_chan chan;          /* the channel the radio is on (channel 0: none yet) */
     u8 rf_h2c_buf[RTW_RF_H2C_MAX * 4];  /* little-endian (addr << 20) | data words */
@@ -665,6 +668,10 @@ void rtw_rfk_dack(rtw_dev *d);
 void rtw_rfk_rx_dck(rtw_dev *d);
 /* IQK on the current channel (set one first), both paths; TX must be idle */
 void rtw_rfk_iqk(rtw_dev *d);
+/* after IQK: no TX correction (TX CFIR off, TX IQC 0x40000000), RX kept */
+void rtw_rfk_iqk_tx_neutral(rtw_dev *d);
+/* the IQK registers as they stay applied, into d->phy.iqk_app_* */
+void rtw_rfk_iqk_applied(rtw_dev *d);
 
 /*
  * W4b (rtwtx.c): TX descriptors, WD pages, submitting and releasing

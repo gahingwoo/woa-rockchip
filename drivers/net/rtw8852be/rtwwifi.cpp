@@ -272,12 +272,13 @@ PutRecords(_In_ PRTW_WIFI W)
         hi = ctx->W2.track_rssi_max;
         cnt = ctx->W2.track_n;
         WdfInterruptReleaseLock(ctx->Interrupt);
-        RtwRegString(ctx, L"W4Signal", L"AP beacon RSSI now %d dBm (min %d, max %d, %u beacons measured); IQK %u (runs "
-                                       L"%u, fail mask 0x%02X: bit 4*path+0 LOK, +1 TXK, +2 RXK; timeouts %u; path A "
-                                       L"TX/RX IQC %08X/%08X, path B %08X/%08X), %u ms; TX power %s",
-                     cnt ? now : 0, cnt ? lo : 0, cnt ? hi : 0, cnt, W->Iqk, ph->iqk_runs, ph->iqk_fail_mask,
-                     ph->iqk_timeouts, ph->iqk_txiqc[0], ph->iqk_rxiqc[0], ph->iqk_txiqc[1], ph->iqk_rxiqc[1],
-                     W->IqkMs, L"one value for all rates (TxPowerDbm)");
+        RtwRegString(ctx, L"W4Signal", L"AP beacon RSSI now %d dBm (min %d, max %d, %u beacons measured); IQK %u TX %u "
+                                       L"(runs %u, fail mask 0x%02X: bit 4*path+0 LOK, +1 TXK, +2 RXK; timeouts %u; "
+                                       L"%u ms); applied: A RES %08X TX %08X RX %08X, B RES %08X TX %08X RX %08X, TX "
+                                       L"result set aside %u",
+                     cnt ? now : 0, cnt ? lo : 0, cnt ? hi : 0, cnt, W->Iqk, W->IqkTx, ph->iqk_runs, ph->iqk_fail_mask,
+                     ph->iqk_timeouts, W->IqkMs, ph->iqk_app_res[0], ph->iqk_app_txiqc[0], ph->iqk_app_rxiqc[0],
+                     ph->iqk_app_res[1], ph->iqk_app_txiqc[1], ph->iqk_app_rxiqc[1], ph->iqk_tx_neutral);
     }
     RtwRegString(ctx, L"W4Rx", L"retried frames %u, duplicates dropped %u; TX drops not linked %u, too big %u; "
                                L"last deauth/disassoc from the AP: subtype %u reason %u",
@@ -789,6 +790,12 @@ Join(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ UCHAR Channel, _In
         Step(W, "calibration");
         rtw_rfk_rx_dck(d);
         rtw_rfk_iqk(d);
+        d->phy.iqk_tx_neutral = 0;
+        if (!W->IqkTx || (d->phy.iqk_fail_mask & 0x22u) != 0) {
+            /* the TX result set aside (IqkTx 0, the default, or TXK failed on a path) */
+            rtw_rfk_iqk_tx_neutral(d);
+        }
+        rtw_rfk_iqk_applied(d);
         W->IqkMs = NowMs() - t0;
     }
     Step(W, "bssid");
@@ -1711,7 +1718,8 @@ RtwWifiRun(_In_ PRTW_DEVICE_CONTEXT Ctx)
     W->RateAdaptation = Knob(Ctx, L"RateAdaptation", 1, 0, 1);
     W->AmpduRx = Knob(Ctx, L"AmpduRx", 1, 0, 1);
     W->AmpduTx = Knob(Ctx, L"AmpduTx", 1, 0, 1);
-    W->Iqk = Knob(Ctx, L"Iqk", 1, 0, 1);
+    W->Iqk = Knob(Ctx, L"Iqk", 0, 0, 1);
+    W->IqkTx = Knob(Ctx, L"IqkTx", 0, 0, 1);
     RtwRegString(Ctx, L"W4Worker", L"running");
     while (!Ctx->WorkerStop) {
         WIFIREQUEST r = Pop(W);

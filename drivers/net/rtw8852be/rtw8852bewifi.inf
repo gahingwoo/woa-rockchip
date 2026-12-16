@@ -103,8 +103,11 @@ HKR,,"RateAdaptation",0x00010003,1
 HKR,,"AmpduRx",0x00010003,1
 ; Ask the AP for a TX block ack session (TID 0) and aggregate what we send (1), or not (0).
 HKR,,"AmpduTx",0x00010003,1
-; IQK (with RX DCK) on the link's channel before each join (1), or not (0).
-HKR,,"Iqk",0x00010003,1
+; IQK (with RX DCK) on the link's channel before each join (1), or not
+; (0, the default: it lowered TX rates on the board). IqkTx 1 also keeps
+; the TX result; 0 sets it aside (no TX correction) and keeps the RX one.
+HKR,,"Iqk",0x00010003,0
+HKR,,"IqkTx",0x00010003,0
 ; One TX power for every rate in dBm until the firmware's power tables are
 ; ported (0: leave the chip's own values).
 HKR,,"TxPowerDbm",0x00010003,14
