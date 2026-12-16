@@ -261,6 +261,24 @@ PutRecords(_In_ PRTW_WIFI W)
                      ctx->BaTxDensity, W->BaTxTries, W->BaTxStatus, W->BaTxStarts, W->BaTxDelbas, ctx->TxAggFrames,
                      ctx->TxQos);
     }
+    {
+        const rtw_phy_state *ph = &ctx->Core.phy;
+        int now, lo, hi;
+        ULONG cnt;
+
+        WdfInterruptAcquireLock(ctx->Interrupt);
+        now = ctx->W2.track_rssi;
+        lo = ctx->W2.track_rssi_min;
+        hi = ctx->W2.track_rssi_max;
+        cnt = ctx->W2.track_n;
+        WdfInterruptReleaseLock(ctx->Interrupt);
+        RtwRegString(ctx, L"W4Signal", L"AP beacon RSSI now %d dBm (min %d, max %d, %u beacons measured); IQK %u (runs "
+                                       L"%u, fail mask 0x%02X: bit 4*path+0 LOK, +1 TXK, +2 RXK; timeouts %u; path A "
+                                       L"TX/RX IQC %08X/%08X, path B %08X/%08X), %u ms; TX power %s",
+                     cnt ? now : 0, cnt ? lo : 0, cnt ? hi : 0, cnt, W->Iqk, ph->iqk_runs, ph->iqk_fail_mask,
+                     ph->iqk_timeouts, ph->iqk_txiqc[0], ph->iqk_rxiqc[0], ph->iqk_txiqc[1], ph->iqk_rxiqc[1],
+                     W->IqkMs, L"one value for all rates (TxPowerDbm)");
+    }
     RtwRegString(ctx, L"W4Rx", L"retried frames %u, duplicates dropped %u; TX drops not linked %u, too big %u; "
                                L"last deauth/disassoc from the AP: subtype %u reason %u",
                  ctx->RxDup.retries, ctx->RxDup.dups, ctx->TxDropsNotLinked, ctx->TxDropsTooBig,
@@ -763,8 +781,25 @@ Join(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ UCHAR Channel, _In
     if (ret != RTW_OK) {
         return ret;
     }
+    /* rtw89's rfk_channel before the link: RX DCK, then IQK on this
+     * channel (nothing is sent yet). TSSI and DPK are not ported. */
+    if (W->Iqk) {
+        ULONG t0 = NowMs();
+
+        Step(W, "calibration");
+        rtw_rfk_rx_dck(d);
+        rtw_rfk_iqk(d);
+        W->IqkMs = NowMs() - t0;
+    }
     Step(W, "bssid");
     RtlCopyMemory(ctx->ConnBssid, Bssid, 6);
+    /* the BSS list from empty, so the AP's beacons get an entry and their RSSI is followed */
+    WdfInterruptAcquireLock(ctx->Interrupt);
+    RtlZeroMemory(&ctx->W2.bss, sizeof(ctx->W2.bss));
+    RtlZeroMemory(ctx->W2.ppdu_bss, sizeof(ctx->W2.ppdu_bss));
+    RtlCopyMemory(ctx->W2.track_bssid, Bssid, 6);
+    ctx->W2.track_n = 0;
+    WdfInterruptReleaseLock(ctx->Interrupt);
     InterlockedExchange(&ctx->BeaconSeen, 0);
     ForgetBss(ctx);
     InterlockedExchange(&ctx->ConnBssidSet, 1);
@@ -1676,6 +1711,7 @@ RtwWifiRun(_In_ PRTW_DEVICE_CONTEXT Ctx)
     W->RateAdaptation = Knob(Ctx, L"RateAdaptation", 1, 0, 1);
     W->AmpduRx = Knob(Ctx, L"AmpduRx", 1, 0, 1);
     W->AmpduTx = Knob(Ctx, L"AmpduTx", 1, 0, 1);
+    W->Iqk = Knob(Ctx, L"Iqk", 1, 0, 1);
     RtwRegString(Ctx, L"W4Worker", L"running");
     while (!Ctx->WorkerStop) {
         WIFIREQUEST r = Pop(W);

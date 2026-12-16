@@ -472,6 +472,16 @@ rtw_rx_handle(rtw_rx_stats *s, const u8 *buf, u32 size)
             s->ppdu_unmatched++;
         } else if (rtw_ppdu_rssi(p.data, p.len, p.mac_info_valid, &rssi) == RTW_OK) {
             rtw_bss_set_rssi(&s->bss, idx, rssi);
+            if ((u32)idx < s->bss.count && mac_eq(s->bss.bss[idx].bssid, s->track_bssid)) {
+                if (s->track_n == 0 || rssi < s->track_rssi_min) {
+                    s->track_rssi_min = rssi;
+                }
+                if (s->track_n == 0 || rssi > s->track_rssi_max) {
+                    s->track_rssi_max = rssi;
+                }
+                s->track_rssi = rssi;
+                s->track_n++;
+            }
             s->ppdu_rssi++;
         } else {
             s->ppdu_bad++;

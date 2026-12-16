@@ -238,6 +238,21 @@ typedef struct rtw_phy_state {
     u32 lck_retries, lck_timeouts;
     u32 swsi_timeouts;
 
+    /* IQK (rtw_rfk_iqk, rtw89_iqk_info for the one channel slot) */
+    u32 iqk_runs;           /* rtw_rfk_iqk calls */
+    u32 iqk_times;          /* rtw89 iqk_times: per path run, reported in R_IQKINF2 */
+    u32 iqk_fail_cnt;       /* rtw89 iqk_fail_cnt: path runs with any fail flag */
+    u32 iqk_timeouts;       /* NCTL one-shots that never reported done */
+    u32 iqk_fail_mask;      /* last run, bit 4 * path + 0 LOK, 1 TXK, 2 RXK */
+    int iqk_init, iqk_nb;   /* rtw89 is_iqk_init, is_nbiqk (always 0, as rtw89) */
+    u8 iqk_lok_fail[RTW_RF_PATHS];      /* LOK DAC codes out of range after every try */
+    u8 iqk_lok_tries[RTW_RF_PATHS];
+    u8 iqk_lok_cor_fail[RTW_RF_PATHS], iqk_lok_fin_fail[RTW_RF_PATHS];
+    u8 iqk_txk_fail[RTW_RF_PATHS], iqk_rxk_fail[RTW_RF_PATHS];
+    u32 iqk_lok_idac[RTW_RF_PATHS], iqk_lok_vbuf[RTW_RF_PATHS];   /* RF 0x58, 0x0a */
+    u32 iqk_txcfir[RTW_RF_PATHS], iqk_rxcfir[RTW_RF_PATHS];       /* nb_txcfir, nb_rxcfir */
+    u32 iqk_res[RTW_RF_PATHS], iqk_txiqc[RTW_RF_PATHS], iqk_rxiqc[RTW_RF_PATHS];  /* bp_* */
+
     rtw_chan chan;          /* the channel the radio is on (channel 0: none yet) */
     u8 rf_h2c_buf[RTW_RF_H2C_MAX * 4];  /* little-endian (addr << 20) | data words */
     u32 rf_h2c_n;
@@ -557,6 +572,9 @@ typedef struct rtw_rx_stats {
     u32 c2h, c2h_done_ack, wifi, ppdu, other, bad;
     u32 beacons, crc, ppdu_rssi, ppdu_bad, ppdu_unmatched;
     rtw_c2h last_c2h;
+    u8 track_bssid[6];      /* W4c: the AP whose beacon RSSI is followed */
+    int track_rssi, track_rssi_min, track_rssi_max;
+    u32 track_n;
     u32 ra_rpts;            /* firmware RA reports (C2H cat 2 class 1 func 0) */
     u8 ra_rpt[16];          /* the last one, header included (rtw_parse_ra_rpt) */
     u8 channel;             /* the channel the radio is on, for beacons without a DS IE */
@@ -645,6 +663,8 @@ void rtw_scan_rx_filter(rtw_dev *d, int on, u32 override_fltr);
 void rtw_rfk_rck(rtw_dev *d);
 void rtw_rfk_dack(rtw_dev *d);
 void rtw_rfk_rx_dck(rtw_dev *d);
+/* IQK on the current channel (set one first), both paths; TX must be idle */
+void rtw_rfk_iqk(rtw_dev *d);
 
 /*
  * W4b (rtwtx.c): TX descriptors, WD pages, submitting and releasing

@@ -339,3 +339,103 @@
 #define R_ADDCKR1 0xC1fC
 #define B_ADDCKR1_A0 GENMASK(19, 10)
 #define B_ADDCKR1_A1 GENMASK(9, 0)
+
+/* IQK (rtwrfk.c rtw_rfk_iqk) */
+#define B_ANAPAR_15 GENMASK(31, 16)
+#define B_ANAPAR_PW15 GENMASK(31, 24)
+#define B_CFIR_LUT_G2 BIT(2)
+#define B_CFIR_LUT_G3 BIT(3)
+#define B_CFIR_LUT_GP GENMASK(1, 0)
+#define B_CFIR_LUT_GP_V1 GENMASK(2, 0)
+#define B_CFIR_LUT_SEL BIT(8)
+#define B_CFIR_LUT_SET BIT(4)
+#define B_CIRST_SYN GENMASK(11, 10)
+#define B_COEF_SEL_IQC BIT(0)
+#define B_IQKCH_BAND GENMASK(3, 0)
+#define B_IQKCH_BW GENMASK(7, 4)
+#define B_IQKCH_CH GENMASK(15, 8)
+#define B_IQK_DIF4_RXT GENMASK(27, 16)
+#define B_IQK_DIF4_TXT GENMASK(11, 0)
+#define B_IQKINF2_FCNT GENMASK(23, 16)
+#define B_IQKINF2_KCNT GENMASK(15, 8)
+#define B_IQKINF_FAIL GENMASK(3, 0)
+#define B_IQKINF_FCOR BIT(0)
+#define B_IQKINF_FFIN BIT(1)
+#define B_IQKINF_F_RX BIT(3)
+#define B_IQKINF_FTX BIT(2)
+#define B_IQKINF_VER GENMASK(31, 24)
+#define B_IQK_RES_K BIT(28)
+#define B_IQK_RES_RXCFIR GENMASK(3, 0)
+#define B_IQK_RES_TXCFIR GENMASK(11, 8)
+#define B_IQRSN_K1 BIT(28)
+#define B_IQRSN_K2 BIT(16)
+#define B_NCTL_N1_CIP GENMASK(7, 0)
+#define B_NCTL_RPT_FLG BIT(26)
+#define B_P0_RFCTM_EN BIT(29)
+#define B_P0_RXCK_ON BIT(19)
+#define B_P0_RXCK_VAL GENMASK(18, 16)
+#define B_P1_RXCK_ON BIT(19)
+#define B_P1_RXCK_VAL GENMASK(18, 16)
+#define B_UPD_CLK_ADC_ON BIT(24)
+#define B_UPD_CLK_ADC_VAL GENMASK(26, 25)
+#define R_CFIR_LUT 0x8154
+#define R_CFIR_SYS 0x8120
+#define R_CIRST 0x035c
+#define R_COEF_SEL 0x8104
+#define R_IQKCH 0x9FE4
+#define R_IQK_DIF4 0x802C
+#define R_IQKINF 0x9FE0
+#define R_IQKINF2 0x9FE8
+#define R_IQK_RES 0x8124
+#define R_IQRSN 0x8220
+#define R_KIP_IQP 0x81CC
+#define R_KIP_SYSCFG 0x8088
+#define R_NCTL_N1 0x8010
+#define R_NCTL_RPT 0x8008
+#define R_P0_RFCTM 0x5864
+#define R_P0_RXCK 0x12A0
+#define R_P1_RXCK 0x32A0
+#define RR_BBDC 0x10005
+#define RR_BBDC_SEL BIT(0)
+#define RR_BIASA 0x60
+#define RR_BIASA_A GENMASK(2, 0)
+#define RR_LOKVB 0x0a
+#define RR_LOKVB_COI GENMASK(19, 14)
+#define RR_LOKVB_COQ GENMASK(9, 4)
+#define RR_LUTWA_M1 GENMASK(7, 0)
+#define RR_LUTWE_LOK BIT(2)
+#define RR_MOD_IQK GENMASK(19, 4)
+#define RR_MOD_RGM GENMASK(13, 4)
+#define RR_RSV4 0x1f
+#define RR_RXA2 0x8c
+#define RR_RXA2_CC2 GENMASK(8, 7)
+#define RR_RXA2_HATT GENMASK(6, 0)
+#define RR_RXBB 0x83
+#define RR_RXBB_C1G GENMASK(9, 8)
+#define RR_RXBB_C2G GENMASK(16, 10)
+#define RR_RXK 0x20
+#define RR_RXKPLL 0x1e
+#define RR_RXK_SEL2G BIT(8)
+#define RR_RXK_SEL5G BIT(7)
+#define RR_TXG1 0x51
+#define RR_TXG1_ATT1 BIT(11)
+#define RR_TXG1_ATT2 BIT(19)
+#define RR_TXG2 0x52
+#define RR_TXG2_ATT0 BIT(11)
+#define RR_TXGA 0x55
+#define RR_TXGA_LOK_EXT GENMASK(4, 0)
+#define RR_TXIG 0x11
+#define RR_TXIG_GR0 GENMASK(1, 0)
+#define RR_TXIG_GR1 GENMASK(6, 4)
+#define RR_TXIG_TG GENMASK(16, 12)
+#define RR_TXMO 0x58
+#define RR_TXMO_COI GENMASK(19, 15)
+#define RR_TXMO_COQ GENMASK(14, 10)
+#define RR_TXVBUF 0x7c
+#define RR_TXVBUF_DACEN BIT(5)
+#define RR_XALNA2 0x90
+#define RR_XALNA2_SW2 GENMASK(9, 8)
+#define RR_XGLNA2 0x85
+#define RR_XGLNA2_SW GENMASK(1, 0)
+#define R_RXIQC 0x813c
+#define R_TXIQC 0x8138

@@ -98,7 +98,8 @@ typedef struct _RTW_WIFI {
     ULONG   SlowestMs, SlowestId;
     ULONG   AmpduTx, BaTxSentMs, BaTxNextMs, BaTxTries, BaTxStatus, BaTxStarts, BaTxDelbas;
     UCHAR   BaTxToken;
-    ULONG   LastRaRpts, LastRaKbps, LastLinkMs;           /* the WDI request that held the worker longest */
+    ULONG   LastRaRpts, LastRaKbps, LastLinkMs;
+    ULONG   Iqk, IqkMs;           /* the WDI request that held the worker longest */
     ULONG   AddbaReqs, AddbaAccepted, Delbas, ActionFrames, LastDeauthReason, LastDeauthSubtype;
 
     /* records (Device Parameters) */

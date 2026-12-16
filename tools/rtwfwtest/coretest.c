@@ -18,7 +18,8 @@
  *      if/elif/else/end branches) on synthetic tables and on the real
  *      firmware elements, PPDU status RSSI and SSID decoding, then PHY
  *      init, every scan channel and a beacon with its RSSI through RXQ on
- *      the simulator (which models the RF serial interface).
+ *      the simulator (which models the RF serial interface), and IQK
+ *      with and without a model of the NCTL calibration engine.
  *
  *   coretest <rtw8852b_fw-2.bin>
  *
@@ -77,6 +78,8 @@ typedef struct sim {
     u32 rf[2][256];
     u32 swsi_writes, swsi_reads;
     int rf_no_lock;     /* the synthesizer never reports lock */
+    int nctl_iqk;       /* the NCTL engine finishes IQK one-shots and LOK lands in range */
+    u32 nctl_shots;     /* one-shots started while nctl_iqk is set */
 } sim;
 
 static u32 mrd32(sim *s, u32 o) { return rtw_get_le32(s->mmio + o); }
@@ -154,6 +157,10 @@ sim_rf_read(sim *s, u32 path, u32 addr)
         v |= RR_SYNFB_LK;   /* synthesizer locked */
     } else if (addr == RR_LPF) {
         v &= ~RR_LPF_BUSY;  /* LCK finished */
+    } else if (s->nctl_iqk && addr == RR_TXMO) {
+        v = FIELD_PREP32(RR_TXMO_COI, 0x10) | FIELD_PREP32(RR_TXMO_COQ, 0x10);      /* LOK core DAC mid-range */
+    } else if (s->nctl_iqk && addr == RR_LOKVB) {
+        v = FIELD_PREP32(RR_LOKVB_COI, 0x20) | FIELD_PREP32(RR_LOKVB_COQ, 0x20);    /* LOK vbuffer mid-range */
     }
     return v & 0xFFFFF;
 }
@@ -258,6 +265,19 @@ sim_after_write(sim *s, u32 reg)
             mwr32(s, R_AX_CH12_TXBD_IDX & ~3u, 0);
         }
         v = 0;
+        break;
+    case RTW_PHY_CR_BASE + R_NCTL_CFG:
+        /* an IQK one-shot (bit 0): the NCTL report at 0xbff8 reads 0x55 when done */
+        if (s->nctl_iqk && (v & BIT(0))) {
+            mwr32(s, RTW_PHY_CR_BASE + 0xbff8, (mrd32(s, RTW_PHY_CR_BASE + 0xbff8) & ~0xFFu) | 0x55);
+            s->nctl_shots++;
+        }
+        break;
+    case RTW_PHY_CR_BASE + R_NCTL_N1:
+        /* the driver clears the one-shot: the report goes back to idle */
+        if (s->nctl_iqk && (v & 0xFFu) == 0) {
+            mwr32(s, RTW_PHY_CR_BASE + 0xbff8, mrd32(s, RTW_PHY_CR_BASE + 0xbff8) & ~0xFFu);
+        }
         break;
     case RTW_PHY_CR_BASE + R_SWSI_DATA_V1: {
         /* rtw89_phy_write_rf_a: path, address, data, optional bit mask */
@@ -1269,6 +1289,89 @@ test_w3_sim(const u8 *file, u32 file_len, const u8 *img, u32 len)
 }
 
 /*
+ * W3 IQK on the simulator. Without an NCTL model no one-shot ever reports
+ * done: every one times out, each path records LOK, TXK and RXK failures,
+ * the fail results land in the registers as rtw89 writes them, and the
+ * whole run stays bounded. With the model the same run passes and loads
+ * the wideband results. Either way the backed-up BB and RF registers come
+ * back.
+ */
+static void
+test_w3_iqk(const u8 *file, u32 file_len, const u8 *img, u32 len)
+{
+    static const rtw_w3_cfg cfg = { 1, 1, 1 };
+    fixture f;
+    u32 t0, ms, path, bb2344, rf0[2], shots;
+
+    fixture_init(&f, img, len);
+    CHECK(rtw_core_chip_setup(&f.d) == RTW_OK && rtw_core_start(&f.d) == RTW_OK, "W1 for IQK failed");
+    f.d.fw_file = file;
+    f.d.fw_file_len = file_len;
+    CHECK(rtw_phy_init(&f.d, &cfg) == RTW_OK, "phy init for IQK");
+    CHECK(rtw_set_channel(&f.d, 36, &cfg) == RTW_OK, "channel 36 for IQK");
+    bb2344 = mrd32(f.s, RTW_PHY_CR_BASE + 0x2344);
+    rf0[0] = f.s->rf[0][0];
+    rf0[1] = f.s->rf[1][0];
+
+    /* 1. NCTL never finishes */
+    t0 = (u32)(f.s->now / 1000);
+    rtw_rfk_iqk(&f.d);
+    ms = (u32)(f.s->now / 1000) - t0;
+    /* per path: 3 LOK tries of 4 one-shots, 4 TXK groups, 4 RXK groups, the restore */
+    CHECK(f.d.phy.iqk_runs == 1 && f.d.phy.iqk_times == 2 && f.d.phy.iqk_timeouts == 2 * (3 * 4 + 4 + 4 + 1),
+          "iqk runs %u times %u timeouts %u", f.d.phy.iqk_runs, f.d.phy.iqk_times, f.d.phy.iqk_timeouts);
+    CHECK(f.d.phy.iqk_fail_mask == 0x77 && f.d.phy.iqk_fail_cnt == 2 && f.d.phy.iqk_lok_tries[0] == 3 &&
+              f.d.phy.iqk_lok_tries[1] == 3, "iqk fail mask %x count %u tries %u/%u", f.d.phy.iqk_fail_mask,
+          f.d.phy.iqk_fail_cnt, f.d.phy.iqk_lok_tries[0], f.d.phy.iqk_lok_tries[1]);
+    CHECK(ms < 500, "IQK with no NCTL took %u ms", ms);
+    for (path = 0; path < 2; path++) {
+        u32 res = mrd32(f.s, RTW_PHY_CR_BASE + R_IQK_RES + (path << 8));
+
+        CHECK(FIELD_GET32(B_IQK_RES_TXCFIR, res) == 0 && FIELD_GET32(B_IQK_RES_RXCFIR, res) == 0 &&
+                  mrd32(f.s, RTW_PHY_CR_BASE + R_TXIQC + (path << 8)) == 0x40000002 &&
+                  mrd32(f.s, RTW_PHY_CR_BASE + R_RXIQC + (path << 8)) == 0x40000002,
+              "path %u fail results: res %08x", path, res);
+        CHECK(FIELD_GET32(B_IQKINF_FAIL << (path * 4), mrd32(f.s, RTW_PHY_CR_BASE + R_IQKINF)) == 0xF,
+              "path %u R_IQKINF %08x", path, mrd32(f.s, RTW_PHY_CR_BASE + R_IQKINF));
+    }
+    CHECK(mrd32(f.s, RTW_PHY_CR_BASE + 0x2344) == bb2344 && f.s->rf[0][0] == rf0[0] && f.s->rf[1][0] == rf0[1],
+          "IQK did not restore BB 0x2344 %08x/%08x, RF 0 %05x/%05x %05x/%05x",
+          mrd32(f.s, RTW_PHY_CR_BASE + 0x2344), bb2344, f.s->rf[0][0], rf0[0], f.s->rf[1][0], rf0[1]);
+    printf("  IQK, no NCTL: %u timeouts, fail mask 0x%02x, %u ms simulated\n", f.d.phy.iqk_timeouts,
+           f.d.phy.iqk_fail_mask, ms);
+
+    /* 2. NCTL finishes every one-shot, on a 2.4 GHz channel */
+    CHECK(rtw_set_channel(&f.d, 6, &cfg) == RTW_OK, "channel 6 for IQK");
+    f.s->nctl_iqk = 1;
+    t0 = (u32)(f.s->now / 1000);
+    rtw_rfk_iqk(&f.d);
+    ms = (u32)(f.s->now / 1000) - t0;
+    shots = f.s->nctl_shots;
+    CHECK(f.d.phy.iqk_runs == 2 && f.d.phy.iqk_times == 4 && f.d.phy.iqk_timeouts == 42 &&
+              f.d.phy.iqk_fail_mask == 0 && shots == 2 * (4 + 4 + 4 + 1),
+          "iqk pass: runs %u times %u timeouts %u mask %x shots %u", f.d.phy.iqk_runs, f.d.phy.iqk_times,
+          f.d.phy.iqk_timeouts, f.d.phy.iqk_fail_mask, shots);
+    for (path = 0; path < 2; path++) {
+        u32 res = mrd32(f.s, RTW_PHY_CR_BASE + R_IQK_RES + (path << 8));
+        u32 ch = mrd32(f.s, RTW_PHY_CR_BASE + R_IQKCH);
+
+        CHECK(FIELD_GET32(B_IQK_RES_TXCFIR, res) == 5 && FIELD_GET32(B_IQK_RES_RXCFIR, res) == 5 &&
+                  mrd32(f.s, RTW_PHY_CR_BASE + R_TXIQC + (path << 8)) == 0x40000000 &&
+                  mrd32(f.s, RTW_PHY_CR_BASE + R_RXIQC + (path << 8)) == 0x40000000,
+              "path %u pass results: res %08x", path, res);
+        CHECK(FIELD_GET32(B_IQKINF_FAIL << (path * 4), mrd32(f.s, RTW_PHY_CR_BASE + R_IQKINF)) == 0 &&
+                  FIELD_GET32(B_IQKCH_CH << (path * 16), ch) == 6 && FIELD_GET32(B_IQKCH_BAND << (path * 16), ch) == 0,
+              "path %u R_IQKINF %08x R_IQKCH %08x", path, mrd32(f.s, RTW_PHY_CR_BASE + R_IQKINF), ch);
+    }
+    CHECK(FIELD_GET32(B_IQKINF_VER, mrd32(f.s, RTW_PHY_CR_BASE + R_IQKINF)) == 0x2a, "IQK version not reported");
+    printf("  IQK, NCTL modelled: %u one-shots, fail mask 0x%02x, %u ms simulated\n", shots,
+           f.d.phy.iqk_fail_mask, ms);
+
+    rtw_core_stop(&f.d);
+    fixture_free(&f);
+}
+
+/*
  * W4: the scan store keeps one body per BSSID for Windows (frame body
  * without the 24-byte header and the FCS), a probe response over a beacon,
  * the RSSI of the PPDU status that follows, and stays bounded.
@@ -1810,6 +1913,8 @@ main(int argc, char **argv)
     test_ppdu_ssid();
     printf("W3 radio and scan on the simulated chip\n");
     test_w3_sim(buf, (u32)n, img, info.image_size);
+    printf("W3 IQK on the simulated chip\n");
+    test_w3_iqk(buf, (u32)n, img, info.image_size);
     printf("W4 scan store\n");
     test_scan_store();
     printf("W4b TX descriptors, pool and frames\n");
