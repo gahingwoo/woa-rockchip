@@ -466,7 +466,7 @@ u32 rtw_pci_service(rtw_dev *d, rtw_rx_fn fn, void *ctx, u32 budget);
 
 /* rtwrx.c: RX buffers, C2H, beacons */
 typedef struct rtw_rx_pkt {
-    int ok, fs, ls, long_rxdesc, mac_info_valid, crc32_err, icv_err;
+    int ok, fs, ls, long_rxdesc, mac_info_valid, crc32_err, icv_err, hw_dec, a1_match;
     u32 tag, pkt_size, drv_info_size, pkt_type, ppdu_type, ppdu_cnt, data_rate, bw, frame_type;
     u32 offset, len;
     u32 write_size;         /* what the chip wrote into the buffer, rxbd_info included */
@@ -564,6 +564,9 @@ typedef struct rtw_rx_stats {
     int ppdu_scan[8];       /* scan store index + 1, the same way */
     rtw_bss_list bss;
     rtw_scan_store *scan;   /* W4: bodies for Windows while a scan runs, else NULL */
+    /* W4b: every good 802.11 frame (beacons too), after the above; NULL: none */
+    void (*frame_fn)(void *ctx, const rtw_rx_pkt *p);
+    void *frame_ctx;
 } rtw_rx_stats;
 
 void rtw_rx_handle(rtw_rx_stats *s, const u8 *buf, u32 size);
@@ -717,4 +720,57 @@ u32 rtw_build_auth(u8 *f, u32 cap, const u8 *sa, const u8 *bssid, u16 alg, u16 s
 u32 rtw_build_deauth(u8 *f, u32 cap, const u8 *sa, const u8 *bssid, u16 reason, int disassoc);
 u32 rtw_build_assoc_req(u8 *f, u32 cap, const u8 *sa, const u8 *bssid, u16 capab, u16 listen, const u8 *ies,
                         u32 ies_len);
+
+/*
+ * W4b (rtwsta.c): the station in the firmware (MAC ID 0, port 0, band 0),
+ * association elements, data frame conversion, a frame FIFO.
+ */
+#define RTW_H2C_ADDR_CAM_LEN    60      /* struct rtw89_h2c_addr_cam_v0 */
+#define RTW_H2C_CMC_LEN         68      /* H2C_CMC_TBL_LEN */
+#define RTW_H2C_SEC_CAM_LEN     24      /* H2C_SEC_CAM_LEN */
+
+typedef struct rtw_sta {
+    u8 mac[6], bssid[6];
+    u16 aid;
+    int created, assoc;
+    u8 sec_valid;           /* address CAM security entries in use (bit n: entry n) */
+    u8 sec_ent[7], sec_ent_keyid[7];
+    int ptk_valid;
+    u8 ptk_keyid;
+    u64 tx_pn;              /* the next CCMP packet number we send */
+    u16 tx_seq;
+    u32 h2c_sent, h2c_errors;
+} rtw_sta;
+
+u32 rtw_h2c_role_maintain(u8 *p, u8 upd_mode);
+u32 rtw_h2c_join_info(u8 *p, int connected);
+u32 rtw_h2c_addr_cam(u8 *p, const rtw_sta *s);
+u32 rtw_h2c_default_cmac(u8 *t);
+u32 rtw_h2c_sec_cam(u8 *p, u8 idx, const u8 *key);
+/* each sends its H2C commands in rtw89's order; RTW_OK or the first error */
+int rtw_sta_create(rtw_dev *d, rtw_sta *s, const u8 *mac);
+int rtw_sta_set_bssid(rtw_dev *d, rtw_sta *s, const u8 *bssid);
+int rtw_sta_assoc(rtw_dev *d, rtw_sta *s, u16 aid, u16 beacon_int);
+int rtw_sta_disconnect(rtw_dev *d, rtw_sta *s);
+int rtw_sta_set_key(rtw_dev *d, rtw_sta *s, int pairwise, u8 keyid, const u8 *key);
+
+const u8 *rtw_ie_find(const u8 *body, u32 len, u32 fixed, u8 id);
+int rtw_body_has_wmm(const u8 *body, u32 len);
+/* Akm: 0 open, 1 802.1X, 2 PSK */
+int rtw_build_assoc_ies(const u8 *body, u32 len, u32 akm, u8 *out, u32 cap, u32 *out_len);
+u32 rtw_rx_data_native(const u8 *f, u32 len, int hw_dec, u8 *out, u32 cap);
+u32 rtw_tx_data_prepare(rtw_sta *s, const u8 *f, u32 len, u8 *out, u32 cap, u16 *seq_out);
+int rtw_is_eapol(const u8 *f, u32 len);
+
+#define RTW_FQ_SLOT 2432
+typedef struct rtw_fq {
+    u8 *mem;                /* Slots x RTW_FQ_SLOT bytes */
+    u32 slots, head, tail, drops;
+} rtw_fq;
+
+void rtw_fq_init(rtw_fq *q, u8 *mem, u32 slots);
+u32 rtw_fq_count(const rtw_fq *q);
+int rtw_fq_push(rtw_fq *q, const u8 *data, u32 len, u32 tag);
+const u8 *rtw_fq_peek(const rtw_fq *q, u32 *len, u32 *tag);
+void rtw_fq_pop(rtw_fq *q);
 

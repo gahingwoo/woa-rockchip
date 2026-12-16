@@ -1059,3 +1059,15 @@
 #define XTAL_SI_PON_WEI		BIT(0)
 #define XTAL_SI_SRAM_DIS	BIT(1)
 #define FULL_BIT_MASK		GENMASK(7, 0)
+
+/* port 0 (W4b station) */
+#define R_AX_PORT_CFG_P0 0xC400
+#define B_AX_BRK_SETUP BIT(16)
+#define B_AX_TBTT_PROHIB_EN BIT(13)
+#define B_AX_BCNTX_EN BIT(12)
+#define B_AX_NET_TYPE_MASK GENMASK(11, 10)
+#define B_AX_RX_BSSID_FIT_EN BIT(4)
+#define B_AX_TSF_UDT_EN BIT(3)
+#define B_AX_PORT_FUNC_EN BIT(2)
+#define R_AX_BCN_SPACE_CFG_P0 0xC414
+#define B_AX_BCN_SPACE_MASK GENMASK(15, 0)

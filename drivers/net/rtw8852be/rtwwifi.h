@@ -24,6 +24,7 @@
 #define RTW_WIFI_SCAN_MS        15000       /* a scan task ends (aborted) after this */
 #define RTW_WIFI_RADIO_WAIT_MS  5000        /* a request that needs the radio waits this long for D0 entry */
 #define RTW_WIFI_SCAN_CH_MAX    64
+#define RTW_WIFI_CANDIDATES     4           /* BSSIDs of one network tried per connect */
 
 #ifndef NDIS_STATUS_REQUEST_ABORTED
 #define NDIS_STATUS_REQUEST_ABORTED ((NDIS_STATUS)0xC001000CL)
@@ -58,6 +59,21 @@ typedef struct _RTW_WIFI {
     UCHAR   ScanCh[RTW_WIFI_SCAN_CH_MAX];
     ULONG   ScanChCount, ScanIdx, ScanChanMs, ScanChErrors;
     ULONG   ScanDwellMs, ScanBands, ScanProbe;
+
+    /* the connection (W4b): one candidate after another, joined on the worker */
+    RTW_WIFI_TASK Conn;
+    BOOLEAN Connected;                  /* ASSOCIATION_RESULT (success) sent, no DISASSOCIATION since */
+    UCHAR   ConnChannel;
+    UINT32  ConnAkm;                    /* 0 open, 1 802.1X, 2 PSK */
+    LONG    ConnRssi;
+    USHORT  ConnBodyLen, AssocReqLen, AssocRespLen;
+    UCHAR   ConnBody[RTW_SCAN_BODY_MAX];
+    UCHAR   AssocReq[640], AssocResp[640];  /* bodies, from the capability field on */
+    UCHAR   Mgmt[RTW_FQ_SLOT];
+    ULONG   BeaconLossMs;
+    CHAR    ConnStep[48];               /* the last step a join reached */
+    ULONG   AuthTries, AssocTries, LastAuthStatus, LastAssocStatus, Joins, JoinFailures, Disassociations;
+    ULONG   Keys, KeyErrors, LastKeyStatus, BeaconLosses, PeerDeauths;
 
     /* records (Device Parameters) */
     ULONG Msgs, Unsupported, Indications, IndicationErrors, ScanTasks, ScanDone, ScanAborted, ConnectTasks;

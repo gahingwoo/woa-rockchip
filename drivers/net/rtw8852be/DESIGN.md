@@ -6,8 +6,9 @@ Status (2026-12-16, Windows 11 IoT 26300): the probe, W1 (power on,
 firmware download, efuse, MAC init), W2 (INTx, RX rings, C2H) and W3
 (BB/RF init from the firmware elements, Wi-Fi-only coex, RCK/DACK/RX DCK,
 20 MHz channels, passive scan: 18 BSS on 2.4 and 5 GHz) pass on the board.
-W4a (rtw8852bewifi.sys: WiFiCx adapter, Windows-driven passive scans) is
-in code, not board-tested. Next: W4b (TX, connection). See
+W4a (rtw8852bewifi.sys: WiFiCx adapter, Windows-driven passive scans)
+passes on the board (19 BSS, 2026-12-16). W4b (connection) is in code,
+not board-tested. See
 [README.md](README.md).
 
 ## Why our own driver
@@ -108,8 +109,8 @@ DIG and the other trackers, 40/80 MHz.
 
 | Stage | Board test | State |
 |---|---|---|
-| W4a | Windows lists networks in the Wi-Fi flyout | in code (passive scan, no TX) |
-| W4b | connect to an open and a WPA2-PSK network, DHCP | planned |
+| W4a | Windows lists networks in the Wi-Fi flyout | board PASS 2026-12-16 |
+| W4b | connect to an open, WPA2-PSK and WPA2-Enterprise network, DHCP | in code |
 | W4c | throughput, WPA3-SAE | planned |
 
 W4a as built: a second binary, `rtw8852bewifi.sys` (`rtw8852bewifi.vcxproj`,
@@ -126,7 +127,21 @@ keeping each BSS's latest body and RSSI in the scan store (`rtwrx.c`,
 host-tested), then BSS_ENTRY_LIST and SCAN_COMPLETE. The scan request's
 own channel list, SSIDs and dwell are ignored for now.
 
-W4b, what remains, in order: TX WD descriptors and the ACH/CH8 rings with
+W4b as built (`rtwsta.c`, `rtwtx.c`, MLME in `rtwwifi.cpp`): the firmware
+station as rtw89 sets it up (role maintain, join info, address CAM with
+the BSSID CAM part, default CMAC table, port 0 registers), host-built
+open authentication and association (RSN element for CCMP with AKM PSK
+or 802.1X), EAPOL and data over ACH0 and RXQ, CCMP keys in the security
+CAM with the CCMP header built by the driver (the RTL8852B has no
+hardware IV generation), deauthentication and beacon loss. Skipped and
+why: the association CMAC table and firmware rate adaptation (`ra_info`;
+data goes at OFDM 6M with hardware fallback off), TX power tables, IQK,
+TSSI and DPK (a short-range link is expected to work without them; range
+and rate are W4c), block ack sessions (ADDBA requests are not answered,
+so the AP does not aggregate), RX reordering (not needed without
+aggregation), PMF and SAE (W4c), off-channel scans while connected.
+
+The original W4b list, for reference: TX WD descriptors and the ACH/CH8 rings with
 RPQ release reports (rtw89 `rtw89_core_fill_txdesc`, `pci.c` TX path);
 probe requests (active scan, hidden networks); TX power by rate and limits
 from the firmware elements; the station role in the firmware (`role_maintain`,

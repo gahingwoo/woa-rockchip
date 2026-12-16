@@ -113,6 +113,26 @@ typedef struct _RTW_DEVICE_CONTEXT {
     WDFCOMMONBUFFER TxPool;
     ULONG TxStatus[4];          /* RTW_TX_DONE, _RETRY_LIMIT, _LIFE_TIME, _MACID_DROP */
     ULONG ProbesSent, ProbeErrors;
+
+    /*
+     * W4b: the station. The DPC (RtwOnFrame, interrupt lock held) writes
+     * RxData and RxMgmt; RxAdvance and the worker read them under the
+     * interrupt lock too. TxData is NetAdapter's to the worker, under
+     * DataLock.
+     */
+    rtw_sta Sta;
+    volatile LONG Linked;           /* associated: data frames pass */
+    UCHAR ConnBssid[6];
+    volatile LONG ConnBssidSet;
+    volatile LONG BeaconSeen;
+    volatile ULONG LastBeaconMs;
+    PUCHAR FqMem;
+    rtw_fq RxData, RxMgmt, TxData;
+    volatile LONG RxPending, MgmtPending;
+    BOOLEAN RxNotify, TxNotify;
+    UCHAR TxGather[RTW_FQ_SLOT];    /* NetAdapter's TX queue serialises */
+    UCHAR TxFrame[RTW_FQ_SLOT];     /* the worker's */
+    ULONG RxDataFrames, RxDataDrops, RxDelivered, RxEapol, TxDataFrames, TxDataErrors, TxEapol, TxMgmtFrames;
 #ifdef RTW_WIFICX
     NETADAPTER Adapter;
     NETPACKETQUEUE TxQueue, RxQueue;
@@ -173,6 +193,16 @@ VOID RtwScanEnd(_In_ PRTW_DEVICE_CONTEXT Ctx);
 /* a wildcard probe request on the current channel (ScanProbe); RTW_OK or an error */
 int RtwScanProbe(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ UCHAR Channel);
 VOID RtwTxFree(_In_ PRTW_DEVICE_CONTEXT Ctx);
+int RtwTxSubmit(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ const rtw_tx_desc *T, _In_reads_(Len) const u8 *Frame,
+                _In_ USHORT Len);
+int RtwTxMgmt(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_reads_(Len) const u8 *Frame, _In_ USHORT Len);
+ULONG RtwTxBusy(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ ULONG Ch);
+VOID RtwW4AttachRx(_In_ PRTW_DEVICE_CONTEXT Ctx);
+VOID RtwW4AfterDpc(_In_ PRTW_DEVICE_CONTEXT Ctx);
+VOID RtwW4AfterDpcRx(_In_ PRTW_DEVICE_CONTEXT Ctx);
+/* rtwnet.c: the worker hands NetAdapter's TX FIFO to the hardware */
+BOOLEAN RtwNetTxPump(_In_ PRTW_DEVICE_CONTEXT Ctx);
+VOID RtwNetFlush(_In_ PRTW_DEVICE_CONTEXT Ctx);
 VOID RtwDelayMs(_In_ ULONG Ms);
 
 /* rtwnet.c: the station's NetAdapter (no data path before W4b) */

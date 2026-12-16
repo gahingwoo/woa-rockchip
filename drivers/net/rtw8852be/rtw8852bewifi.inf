@@ -8,7 +8,7 @@
 ; Install one of the two. This INF writes Mode = wificx on every install;
 ; set Mode to anything else (for example bringup) and disable and enable
 ; the device to run the bring-up stages (StopAfter) instead, without the
-; adapter. W4a: scanning only, no connection yet.
+; adapter. W4b: scan, connect (open, WPA2-Personal, WPA2-Enterprise, CCMP).
 ;
 ; Target: Windows 11 on ARM64, build 22000 and later (22631 and 26xxx).
 ;
@@ -88,6 +88,8 @@ HKR,,"ScanBands",0x00010003,3
 ; 1: send one wildcard probe request per channel outside the 5 GHz DFS
 ; range during a scan (a first TX test; W4Tx has the result). 0: listen only.
 HKR,,"ScanProbe",0x00010003,0
+; W4b: how long without a beacon from the AP before the link is given up (ms).
+HKR,,"BeaconLossMs",0x00010003,8000
 
 [RTW8852BE_Inst.NT.Services]
 AddService = rtw8852bewifi,0x00000002,RTW8852BE_Service

@@ -3,9 +3,10 @@
 A Windows driver for the Realtek RTL8852BE (Wi-Fi 6, PCIe) on the JLCLab
 (LCKFB) TaishanPi 4M's M.2 E-key slot, built in stages. On the board
 (Windows 11 IoT 26300, 2026-12-16): the probe, W1 (power on, firmware
-download, efuse, MAC init), W2 (interrupt, RX path) and W3 (radio up,
-passive scan) pass. W4a (Windows lists networks) is in code and not
-board-tested; no connection yet. Plan: [DESIGN.md](DESIGN.md).
+download, efuse, MAC init), W2 (interrupt, RX path), W3 (radio up,
+passive scan) and W4a (Windows lists networks) pass. W4b (connect: open,
+WPA2-Personal, WPA2-Enterprise) is in code and not board-tested. Plan:
+[DESIGN.md](DESIGN.md).
 
 Two drivers from the same sources, install one:
 
@@ -162,8 +163,7 @@ first: `pnputil /enum-drivers`, then `pnputil /delete-driver oemNN.inf
 and W1, D0 entry W2's check and W3's radio init (no scan); then Windows
 drives scans. Each scan listens on 38 channels for `ScanDwellMs` (120 ms,
 about 5 s in all) and hands every beacon and probe response to Windows.
-Nothing is transmitted, so hidden networks do not show, and connecting is
-refused until W4b.
+Nothing is transmitted during a scan, so hidden networks do not show.
 
 Pass: the taskbar's Wi-Fi flyout and `netsh wlan show networks mode=bssid`
 list the networks W3 found, with signal and channel. Under
@@ -190,4 +190,33 @@ channels). TX power is not programmed yet, so this only shows whether the
 TX path works: `W4Tx` counts the frames sent, their release reports
 (`status done` above 0 means the chip took them) and how many BSS answered
 with a probe response (above 0 means something reached the air).
+
+## W4b: connect
+
+Connect from the Wi-Fi flyout as usual. The driver takes the BSSIDs
+Windows offers for the network in its order (up to 4), and for each: goes
+to its channel, waits for its beacon (nothing is sent on a channel before
+that, DFS channels included), authenticates (open system), associates
+(our RSN element: CCMP, AKM PSK or 802.1X, no PMF; HT 20 MHz; WMM if the
+AP has it) and tells the firmware about the link. Windows then runs 802.1X
+(PEAP and the like) and the 4-way handshake over the data path; the keys
+go into the hardware (CCMP). Data is sent at OFDM 6 Mbps until rate
+adaptation is ported (W4c). Not yet: WPA3/SAE, PMF, TKIP, WEP, roaming
+between BSSIDs while connected (a scan while connected only listens on
+the current channel), power save, 40/80 MHz.
+
+Pass: connected in the flyout, `ipconfig` shows a DHCP address, `ping`
+the gateway. Values (Device Parameters):
+
+| Value | Says |
+|---|---|
+| `W4Link` | `linked 1, connected 1`, the channel, the AKM (0 open, 1 802.1X, 2 PSK), the last join step, auth/assoc tries and the AP's status codes, station H2C errors |
+| `W4Data` | data frames each way, EAPOL frames each way, keys installed and errors, disconnect reasons |
+
+Reading a failure: `step 'beacon'` no beacon heard on the channel;
+`step 'authentication'` or `'association'` with status 0xFFFF the AP never
+answered (TX power, or the frame never left: see `W4Tx`), another status
+is the AP's refusal; `EAPOL` counts at 0 in one direction say which way
+the handshake broke; key errors point at the security CAM.
+`BeaconLossMs` (default 8000) is the link timeout.
 

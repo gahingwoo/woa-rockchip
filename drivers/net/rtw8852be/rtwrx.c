@@ -70,6 +70,8 @@ rtw_rx_parse(const u8 *buf, u32 buf_size, rtw_rx_pkt *p)
     p->data_rate = FIELD_GET32(AX_RXD_RX_DATARATE_MASK, d1);
     p->bw = FIELD_GET32(AX_RXD_BW_MASK, d1);
     p->crc32_err = (d3 & AX_RXD_CRC32_ERR) != 0;
+    p->hw_dec = (d3 & BIT(2)) != 0;         /* AX_RXD_HW_DEC */
+    p->a1_match = (d3 & BIT(0)) != 0;       /* AX_RXD_A1_MATCH */
     p->icv_err = (d3 & AX_RXD_ICV_ERR) != 0;
 
     /* rtw89: offset = rxbd_info + drv_info (8-byte units); AX does not apply SHIFT */
@@ -444,6 +446,9 @@ rtw_rx_handle(rtw_rx_stats *s, const u8 *buf, u32 size)
             if (s->scan != 0) {
                 s->ppdu_scan[p.ppdu_cnt & 7u] = rtw_scan_store_add(s->scan, &b, p.data, p.len) + 1;
             }
+        }
+        if (s->frame_fn != 0) {
+            s->frame_fn(s->frame_ctx, &p);
         }
         break;
     case RTW89_CORE_RX_TYPE_PPDU_STAT:

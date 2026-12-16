@@ -86,6 +86,11 @@ RtwEvtDpc(_In_ WDFINTERRUPT Interrupt, _In_ WDFOBJECT Device)
     WdfInterruptAcquireLock(Interrupt);
     (VOID)rtw_pci_service(&ctx->Core, RtwOnRx, ctx, 256);
     WdfInterruptReleaseLock(Interrupt);
+#ifdef RTW_WIFICX
+    if (ctx->WifiMode) {
+        RtwW4AfterDpc(ctx);     /* wake the worker, NetAdapter's RX queue */
+    }
+#endif
 }
 
 static NTSTATUS

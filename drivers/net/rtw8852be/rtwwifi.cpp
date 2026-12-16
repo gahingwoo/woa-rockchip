@@ -216,6 +216,17 @@ PutRecords(_In_ PRTW_WIFI W)
                  W->ScanTasks, W->ScanDone, W->ScanAborted, W->LastScanBss, W->LastScanMs, W->LastScanDropped,
                  W->ScanChErrors, W->ScanDwellMs, W->BssIndicated);
     RtwRegULong(ctx, L"NetTxDrops", ctx->TxDrops);
+    RtwRegString(ctx, L"W4Link", L"linked %u, connected %u, ch %u, AKM %u, step '%S'; joins %u (failed %u), auth tries %u "
+                                 L"(last status %u), assoc tries %u (last status %u), H2C %u (errors %u)",
+                 ctx->Linked, W->Connected, W->ConnChannel, W->ConnAkm, W->ConnStep, W->Joins, W->JoinFailures,
+                 W->AuthTries, W->LastAuthStatus, W->AssocTries, W->LastAssocStatus, ctx->Sta.h2c_sent,
+                 ctx->Sta.h2c_errors);
+    RtwRegString(ctx, L"W4Data", L"rx data %u (to Windows %u, dropped %u, EAPOL %u), tx data %u (errors %u, EAPOL %u), "
+                                 L"tx mgmt %u; keys %u (errors %u, last 0x%08X), pairwise %u; disassociations %u, "
+                                 L"peer deauth %u, beacon loss %u",
+                 ctx->RxDataFrames, ctx->RxDelivered, ctx->RxDataDrops, ctx->RxEapol, ctx->TxDataFrames,
+                 ctx->TxDataErrors, ctx->TxEapol, ctx->TxMgmtFrames, W->Keys, W->KeyErrors, W->LastKeyStatus,
+                 ctx->Sta.ptk_valid, W->Disassociations, W->PeerDeauths, W->BeaconLosses);
     if (W->ScanProbe) {
         const rtw_wd_pool *pool = &ctx->Core.wd[RTW89_TXCH_CH8];
         const rtw_scan_store *s = ctx->ScanStore;
@@ -337,7 +348,7 @@ ScanStep(_In_ PRTW_WIFI W)
             UCHAR ch = W->ScanCh[W->ScanIdx];
 
             /* the TX test: never on the 5 GHz DFS channels (52..144) */
-            if (W->ScanProbe && !(ch >= 52 && ch <= 144)) {
+            if (W->ScanProbe && !W->Ctx->Linked && !(ch >= 52 && ch <= 144)) {
                 (VOID)RtwScanProbe(W->Ctx, ch);
             }
             break;
@@ -373,7 +384,12 @@ TaskScan(_In_ PRTW_WIFI W, _In_ WIFIREQUEST Request, _In_ const WDI_MESSAGE_HEAD
         Complete(Request, STATUS_DEVICE_NOT_READY);
         return;
     }
-    for (i = 0; i < rtw_scan_channel_count && n < RTW_WIFI_SCAN_CH_MAX; i++) {
+    if (W->Ctx->Linked) {
+        /* connected: listen on the link's channel only, the link stays up
+         * (no off-channel scanning yet, so no roaming candidates) */
+        W->ScanCh[n++] = W->ConnChannel;
+    }
+    for (i = 0; !W->Ctx->Linked && i < rtw_scan_channel_count && n < RTW_WIFI_SCAN_CH_MAX; i++) {
         UCHAR ch = rtw_scan_channels[i];
 
         if ((ch <= 14 && (W->ScanBands & 1)) || (ch > 14 && (W->ScanBands & 2))) {
@@ -392,12 +408,508 @@ TaskScan(_In_ PRTW_WIFI W, _In_ WIFIREQUEST Request, _In_ const WDI_MESSAGE_HEAD
 
 /* ------------------------------------------------------------- connect */
 
-static VOID
-TaskConnect(_In_ PRTW_WIFI W, _In_ WIFIREQUEST Request)
+static VOID AbortScan(_In_ PRTW_WIFI W);
+
+/*
+ * The AKM this driver uses for a network, from its RSN element: 2 (PSK)
+ * or 1 (802.1X) when Windows allows it and the AP offers it with CCMP as
+ * pairwise cipher; 0 for an open network (no RSN element, privacy bit
+ * clear); MAXUINT32 when it cannot be joined (WEP, WPA1, TKIP, SAE...).
+ */
+static UINT32
+BssAkm(_In_reads_(Len) const UCHAR *Body, _In_ ULONG Len, _In_ BOOLEAN Open, _In_ BOOLEAN Psk, _In_ BOOLEAN Eap)
 {
-    /* W4b: host-built authentication and association, TX */
+    const u8 *ie = rtw_ie_find(Body, Len, 12, 48);
+    ULONG n, i, pos, end;
+    BOOLEAN ccmp = FALSE, a1 = FALSE, a2 = FALSE;
+
+    if (ie == NULL) {
+        return (Len >= 12 && (Body[10] & 0x10) == 0 && Open) ? 0 : MAXUINT32;
+    }
+    end = 2u + ie[1];
+    if (end < 2 + 8 + 2) {
+        return MAXUINT32;
+    }
+    pos = 2 + 2 + 4;                        /* version, group cipher */
+    n = (ULONG)ie[pos] | (ULONG)ie[pos + 1] << 8;
+    pos += 2;
+    for (i = 0; i < n && pos + 4 <= end; i++, pos += 4) {
+        ccmp = ccmp || (ie[pos] == 0x00 && ie[pos + 1] == 0x0F && ie[pos + 2] == 0xAC && ie[pos + 3] == 4);
+    }
+    if (pos + 2 > end) {
+        return MAXUINT32;
+    }
+    n = (ULONG)ie[pos] | (ULONG)ie[pos + 1] << 8;
+    pos += 2;
+    for (i = 0; i < n && pos + 4 <= end; i++, pos += 4) {
+        if (ie[pos] == 0x00 && ie[pos + 1] == 0x0F && ie[pos + 2] == 0xAC) {
+            a1 = a1 || ie[pos + 3] == 1;
+            a2 = a2 || ie[pos + 3] == 2;
+        }
+    }
+    if (!ccmp) {
+        return MAXUINT32;
+    }
+    if (a2 && Psk) {
+        return 2;
+    }
+    if (a1 && Eap) {
+        return 1;
+    }
+    return MAXUINT32;
+}
+
+static VOID
+Step(_In_ PRTW_WIFI W, _In_ PCSTR Text)
+{
+    (VOID)RtlStringCchCopyA(W->ConnStep, sizeof(W->ConnStep), Text);
+}
+
+/*
+ * The next management frame from our AP with this subtype, within Ms;
+ * TRUE with W->Mgmt and *Len (no FCS). A deauthentication or
+ * disassociation meanwhile ends the wait (FALSE).
+ */
+static BOOLEAN
+WaitMgmt(_In_ PRTW_WIFI W, _In_ ULONG Subtype, _In_ ULONG Ms, _Out_ ULONG *Len)
+{
+    PRTW_DEVICE_CONTEXT ctx = W->Ctx;
+    ULONG start = NowMs();
+
+    *Len = 0;
+    while (NowMs() - start < Ms && !ctx->WorkerStop) {
+        const u8 *f;
+        u32 len = 0, sub = 0;
+
+        WdfInterruptAcquireLock(ctx->Interrupt);
+        f = rtw_fq_peek(&ctx->RxMgmt, &len, NULL);
+        if (f != NULL) {
+            if (len > sizeof(W->Mgmt)) {
+                len = sizeof(W->Mgmt);
+            }
+            RtlCopyMemory(W->Mgmt, f, len);
+            rtw_fq_pop(&ctx->RxMgmt);
+        }
+        WdfInterruptReleaseLock(ctx->Interrupt);
+        if (f == NULL) {
+            RtwDelayMs(2);
+            continue;
+        }
+        sub = (W->Mgmt[0] >> 4) & 15u;
+        if (sub == Subtype && len >= 24 + 6) {
+            *Len = len;
+            return TRUE;
+        }
+        if (sub == 10 || sub == 12) {
+            return FALSE;
+        }
+    }
+    return FALSE;
+}
+
+static BOOLEAN
+WaitBeacon(_In_ PRTW_WIFI W, _In_ ULONG Ms)
+{
+    ULONG start = NowMs();
+
+    while (!W->Ctx->BeaconSeen && NowMs() - start < Ms && !W->Ctx->WorkerStop) {
+        RtwDelayMs(5);
+    }
+    return W->Ctx->BeaconSeen != 0;
+}
+
+static VOID
+ForgetBss(_In_ PRTW_DEVICE_CONTEXT Ctx)
+{
+    InterlockedExchange(&Ctx->ConnBssidSet, 0);
+    WdfInterruptAcquireLock(Ctx->Interrupt);
+    Ctx->RxMgmt.head = Ctx->RxMgmt.tail;
+    WdfInterruptReleaseLock(Ctx->Interrupt);
+}
+
+/*
+ * One BSS: its channel, its BSSID in the address CAM, a beacon heard
+ * (no transmission before that: DFS channels and good manners), open
+ * system authentication, the association request with our elements, and
+ * the firmware told about the link. RTW_OK or the step's error.
+ */
+static int
+Join(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ UCHAR Channel, _In_ UINT32 Akm,
+     _In_reads_(BodyLen) const UCHAR *Body, _In_ ULONG BodyLen)
+{
+    PRTW_DEVICE_CONTEXT ctx = W->Ctx;
+    rtw_dev *d = &ctx->Core;
+    UCHAR frame[24 + 4 + 512], ies[512];
+    ULONG len, tries;
+    u32 n, ieLen = 0;
+    u16 capab, status, aid;
+    int ret;
+
+    W->Joins++;
+    if (!ctx->Sta.created) {
+        Step(W, "station create");
+        ret = rtw_sta_create(d, &ctx->Sta, d->mac_addr);
+        if (ret != RTW_OK) {
+            return ret;
+        }
+    }
+    Step(W, "channel");
+    ret = RtwScanChannel(ctx, Channel);
+    if (ret != RTW_OK) {
+        return ret;
+    }
+    Step(W, "bssid");
+    RtlCopyMemory(ctx->ConnBssid, Bssid, 6);
+    InterlockedExchange(&ctx->BeaconSeen, 0);
+    ForgetBss(ctx);
+    InterlockedExchange(&ctx->ConnBssidSet, 1);
+    ret = rtw_sta_set_bssid(d, &ctx->Sta, Bssid);
+    if (ret != RTW_OK) {
+        return ret;
+    }
+    Step(W, "beacon");
+    if (!WaitBeacon(W, 1500)) {
+        return RTW_ETIMEOUT;
+    }
+
+    Step(W, "authentication");
+    status = 0xFFFF;
+    for (tries = 0; tries < 3 && status == 0xFFFF; tries++) {
+        W->AuthTries++;
+        n = rtw_build_auth(frame, sizeof(frame), d->mac_addr, Bssid, 0, 1, 0, NULL, 0);
+        ret = RtwTxMgmt(ctx, frame, (USHORT)n);
+        if (ret != RTW_OK) {
+            return ret;
+        }
+        if (WaitMgmt(W, 11, 300, &len) && rtw_get_le16(W->Mgmt + 26) == 2) {
+            status = rtw_get_le16(W->Mgmt + 28);
+        }
+    }
+    W->LastAuthStatus = status;
+    if (status != 0) {
+        return RTW_EPERM;
+    }
+
+    Step(W, "association");
+    ret = rtw_build_assoc_ies(Body, BodyLen, Akm, ies, sizeof(ies), &ieLen);
+    if (ret != RTW_OK) {
+        return ret;
+    }
+    capab = (u16)(0x0001u | (rtw_get_le16(Body + 10) & (0x0010u | 0x0020u | 0x0400u)));
+    n = rtw_build_assoc_req(frame, sizeof(frame), d->mac_addr, Bssid, capab, 10, ies, ieLen);
+    if (n == 0 || n - 24 > sizeof(W->AssocReq)) {
+        return RTW_EINVAL;
+    }
+    RtlCopyMemory(W->AssocReq, frame + 24, n - 24);
+    W->AssocReqLen = (USHORT)(n - 24);
+    status = 0xFFFF;
+    aid = 0;
+    for (tries = 0; tries < 3 && status == 0xFFFF; tries++) {
+        W->AssocTries++;
+        ret = RtwTxMgmt(ctx, frame, (USHORT)n);
+        if (ret != RTW_OK) {
+            return ret;
+        }
+        if (WaitMgmt(W, 1, 500, &len)) {
+            status = rtw_get_le16(W->Mgmt + 26);
+            aid = (u16)(rtw_get_le16(W->Mgmt + 28) & 0x3FFF);
+            W->AssocRespLen = (USHORT)(len - 24 < sizeof(W->AssocResp) ? len - 24 : sizeof(W->AssocResp));
+            RtlCopyMemory(W->AssocResp, W->Mgmt + 24, W->AssocRespLen);
+        }
+    }
+    W->LastAssocStatus = status;
+    if (status != 0) {
+        return RTW_EPERM;
+    }
+
+    Step(W, "linked");
+    ret = rtw_sta_assoc(d, &ctx->Sta, aid, rtw_get_le16(Body + 8));
+    if (ret != RTW_OK) {
+        return ret;
+    }
+    ctx->Sta.tx_seq = 0;
+    ctx->LastBeaconMs = NowMs();
+    RtwNetFlush(ctx);
+    InterlockedExchange(&ctx->Linked, 1);
+    return RTW_OK;
+}
+
+static VOID
+IndicateAssociation(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ BOOLEAN Success)
+{
+    WDI_INDICATION_ASSOCIATION_RESULT_LIST P;
+    WDI_ASSOCIATION_RESULT_CONTAINER *e;
+    WDI_PHY_TYPE phy;
+    BOOLEAN rsn = W->ConnAkm != 0;
+    UINT8 *tlv = NULL;
+    ULONG tlvLen = 0;
+
+    if (P.AssociationResults.AllocateElements(1, 0) != NDIS_STATUS_SUCCESS) {
+        W->IndicationErrors++;
+        return;
+    }
+    e = &P.AssociationResults.pElements[0];
+    RtlCopyMemory(e->BSSID.Address, Bssid, 6);
+    e->AssociationResultParameters.AssociationStatus =
+        Success ? WDI_ASSOC_STATUS_SUCCESS : WDI_ASSOC_STATUS_ASSOC_FAILED_BY_PEER;
+    e->AssociationResultParameters.StatusCode = (UINT16)(Success ? 0 : W->LastAssocStatus);
+    e->AssociationResultParameters.ReAssociation = FALSE;
+    e->AssociationResultParameters.AuthAlgorithm =
+        W->ConnAkm == 2 ? WDI_AUTH_ALGO_RSNA_PSK : W->ConnAkm == 1 ? WDI_AUTH_ALGO_RSNA : WDI_AUTH_ALGO_80211_OPEN;
+    e->AssociationResultParameters.UnicastCipherAlgorithm = rsn ? WDI_CIPHER_ALGO_CCMP : WDI_CIPHER_ALGO_NONE;
+    e->AssociationResultParameters.MulticastDataCipherAlgorithm = rsn ? WDI_CIPHER_ALGO_CCMP : WDI_CIPHER_ALGO_NONE;
+    e->AssociationResultParameters.MulticastMgmtCipherAlgorithm = WDI_CIPHER_ALGO_NONE;
+    /* Windows authorizes the port itself after 802.1X and the 4-way handshake */
+    e->AssociationResultParameters.PortAuthorized = Success && !rsn;
+    e->AssociationResultParameters.WMMQoSEnabled = rtw_body_has_wmm(W->ConnBody, W->ConnBodyLen) != 0;
+    e->AssociationResultParameters.DSInfo = WDI_DS_UNKNOWN;
+    e->AssociationResultParameters.BandID = WdiBand(W->ConnChannel);
+    e->AssociationResultParameters.IHVAssociationStatus = Success ? 0 : W->LastAssocStatus;
+    if (Success) {
+        /* the request's RSN element goes into message 2 */
+        if (W->AssocReqLen != 0) {
+            e->AssociationRequestFrame.SimpleAssign(W->AssocReq, W->AssocReqLen);
+            e->Optional.AssociationRequestFrame_IsPresent = 1;
+        }
+        if (W->AssocRespLen != 0) {
+            e->AssociationResponseFrame.SimpleAssign(W->AssocResp, W->AssocRespLen);
+            e->Optional.AssociationResponseFrame_IsPresent = 1;
+        }
+        if (W->ConnBodyLen != 0) {
+            e->BeaconProbeResponse.SimpleAssign(W->ConnBody, W->ConnBodyLen);
+            e->Optional.BeaconProbeResponse_IsPresent = 1;
+        }
+    }
+    phy = WDI_PHY_TYPE_HT;
+    e->ActivePhyTypeList.SimpleAssign(&phy, 1);
+    if (GenerateWdiIndicationAssociationResultFromIhv(&P, 0, &W->Tlv, &tlvLen, &tlv) != NDIS_STATUS_SUCCESS) {
+        W->IndicationErrors++;
+        return;
+    }
+    Indicate(W, WDI_INDICATION_ASSOCIATION_RESULT, W->Conn.PortId, WDI_TRANSACTION_ID_UNSOLICIT, W->Conn.Ihv,
+             NDIS_STATUS_SUCCESS, tlv, tlvLen);
+    FreeGenerated(tlv);
+}
+
+static VOID
+IndicateLinkState(_In_ PRTW_WIFI W)
+{
+    PRTW_DEVICE_CONTEXT ctx = W->Ctx;
+    WDI_INDICATION_LINK_STATE_CHANGE_PARAMETERS P;
+    WDI_LINK_INFO_CONTAINER link;
+    UINT8 *tlv = NULL;
+    ULONG tlvLen = 0;
+
+    RtlCopyMemory(P.LinkStateChangeParameters.PeerMACAddress.Address, ctx->ConnBssid, 6);
+    P.LinkStateChangeParameters.TxLinkSpeed = 6000;     /* fixed OFDM 6M until rate adaptation (W4c) */
+    P.LinkStateChangeParameters.RxLinkSpeed = 144000;
+    P.LinkStateChangeParameters.LinkQuality = (UINT8)LinkQuality(W->ConnRssi);
+    RtlZeroMemory(&link, sizeof(link));
+    link.LinkID = 0;
+    RtlCopyMemory(link.LocalLinkMACAddress.Address, ctx->Core.mac_addr, 6);
+    RtlCopyMemory(link.PeerLinkMACAddress.Address, ctx->ConnBssid, 6);
+    link.ChannelNumber = W->ConnChannel;
+    link.BandId = WdiBand(W->ConnChannel);
+    link.RSSI = W->ConnRssi;
+    link.Bandwidth = 20;
+    P.LinkInfo.SimpleAssign(&link, 1);
+    if (GenerateWdiIndicationLinkStateChangeFromIhv(&P, 0, &W->Tlv, &tlvLen, &tlv) != NDIS_STATUS_SUCCESS) {
+        W->IndicationErrors++;
+        return;
+    }
+    Indicate(W, WDI_INDICATION_LINK_STATE_CHANGE, W->Conn.PortId, WDI_TRANSACTION_ID_UNSOLICIT, W->Conn.Ihv,
+             NDIS_STATUS_SUCCESS, tlv, tlvLen);
+    FreeGenerated(tlv);
+}
+
+static VOID
+IndicateDisassociation(_In_ PRTW_WIFI W, _In_ WDI_ASSOC_STATUS Reason)
+{
+    WDI_INDICATION_DISASSOCIATION_PARAMETERS P;
+    UINT8 *tlv = NULL;
+    ULONG tlvLen = 0;
+
+    if (!W->Connected) {
+        return;
+    }
+    W->Connected = FALSE;
+    W->Disassociations++;
+    RtlCopyMemory(P.DisconnectIndicationParameters.MacAddress.Address, W->Ctx->ConnBssid, 6);
+    P.DisconnectIndicationParameters.DisassociationWABIReason = Reason;
+    if (GenerateWdiIndicationDisassociationFromIhv(&P, 0, &W->Tlv, &tlvLen, &tlv) != NDIS_STATUS_SUCCESS) {
+        W->IndicationErrors++;
+        return;
+    }
+    Indicate(W, WDI_INDICATION_DISASSOCIATION, W->Conn.PortId, WDI_TRANSACTION_ID_UNSOLICIT, W->Conn.Ihv,
+             NDIS_STATUS_SUCCESS, tlv, tlvLen);
+    FreeGenerated(tlv);
+}
+
+/* Leave the network: a deauthentication when we are the one leaving, the
+ * firmware told, the keys gone, both FIFOs empty, Windows told. */
+static VOID
+Leave(_In_ PRTW_WIFI W, _In_ BOOLEAN SendDeauth, _In_ WDI_ASSOC_STATUS Reason)
+{
+    PRTW_DEVICE_CONTEXT ctx = W->Ctx;
+    UCHAR frame[32];
+    u32 n;
+
+    if (ctx->Linked && SendDeauth && ctx->RadioReady) {
+        n = rtw_build_deauth(frame, sizeof(frame), ctx->Core.mac_addr, ctx->ConnBssid, 3, 0);
+        (VOID)RtwTxMgmt(ctx, frame, (USHORT)n);
+        RtwDelayMs(10);
+    }
+    InterlockedExchange(&ctx->Linked, 0);
+    if (ctx->Sta.created && ctx->RadioReady && (ctx->Sta.assoc || ctx->Sta.sec_valid)) {
+        (VOID)rtw_sta_disconnect(&ctx->Core, &ctx->Sta);
+    }
+    RtwNetFlush(ctx);
+    IndicateDisassociation(W, Reason);
+    ForgetBss(ctx);
+}
+
+static VOID
+ConnectFinish(_In_ PRTW_WIFI W, _In_ NDIS_STATUS Status)
+{
+    TaskDone(W, &W->Conn, WDI_INDICATION_CONNECT_COMPLETE, Status);
+}
+
+static BOOLEAN
+Listed(_In_ const WDI_ADDRESS_LIST_CONTAINER *List, _In_ const UCHAR *Bssid, _In_ BOOLEAN BroadcastIsAny)
+{
+    static const UCHAR bcast[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+    UINT32 i;
+
+    for (i = 0; i < List->ElementCount; i++) {
+        if (RtlEqualMemory(List->pElements[i].Address, Bssid, 6) ||
+            (BroadcastIsAny && RtlEqualMemory(List->pElements[i].Address, bcast, 6))) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+typedef struct _RTW_CAND {
+    UCHAR Bssid[6];
+    UCHAR Channel;
+    UINT32 Akm;
+    LONG Rssi;
+    const UINT8 *Body;
+    ULONG Len;
+} RTW_CAND;
+
+static VOID
+TaskConnect(_In_ PRTW_WIFI W, _In_ WIFIREQUEST Request, _In_ const WDI_MESSAGE_HEADER *H, _In_ UINT InLen)
+{
+    PRTW_DEVICE_CONTEXT ctx = W->Ctx;
+    WDI_TASK_CONNECT_PARAMETERS P;
+    const WDI_CONNECT_PARAMETERS_CONTAINER *cp;
+    BOOLEAN open = FALSE, psk = FALSE, eap = FALSE, ccmp = FALSE, none = FALSE;
+    RTW_CAND cand[RTW_WIFI_CANDIDATES];
+    ULONG nc = 0, i, k;
+    NDIS_STATUS parsed;
+    int ret = RTW_ENOENT;
+
     W->ConnectTasks++;
-    Complete(Request, STATUS_NOT_SUPPORTED);
+    parsed = ParseWdiTaskConnectToIhv((ULONG)(InLen - sizeof(*H)), (const UINT8 *)(H + 1), &W->Tlv, &P);
+    if (parsed != NDIS_STATUS_SUCCESS) {
+        CleanupParsedWdiTaskConnectToIhv(&P);
+        WifiRequestComplete(Request, NdisToNt(parsed), 0);
+        return;
+    }
+    if (!W->HwReady || !W->RadioOn || W->Conn.Active || !RtwWaitRadio(ctx, RTW_WIFI_RADIO_WAIT_MS)) {
+        CleanupParsedWdiTaskConnectToIhv(&P);
+        Complete(Request, W->Conn.Active ? STATUS_DEVICE_BUSY : STATUS_DEVICE_NOT_READY);
+        return;
+    }
+    cp = &P.ConnectParameters;
+    for (i = 0; i < cp->AuthenticationAlgorithms.ElementCount; i++) {
+        open = open || cp->AuthenticationAlgorithms.pElements[i] == WDI_AUTH_ALGO_80211_OPEN;
+        psk = psk || cp->AuthenticationAlgorithms.pElements[i] == WDI_AUTH_ALGO_RSNA_PSK;
+        eap = eap || cp->AuthenticationAlgorithms.pElements[i] == WDI_AUTH_ALGO_RSNA;
+    }
+    for (i = 0; i < cp->UnicastCipherAlgorithms.ElementCount; i++) {
+        ccmp = ccmp || cp->UnicastCipherAlgorithms.pElements[i] == WDI_CIPHER_ALGO_CCMP;
+        none = none || cp->UnicastCipherAlgorithms.pElements[i] == WDI_CIPHER_ALGO_NONE;
+    }
+    open = open && none;
+    psk = psk && ccmp;
+    eap = eap && ccmp;
+    /* Windows lists the BSSIDs of the network best first; the strongest of
+     * one SSID usually leads. A few are tried in its order. */
+    for (i = 0; nc < RTW_WIFI_CANDIDATES && i < P.PreferredBSSEntryList.ElementCount; i++) {
+        const WDI_CONNECT_BSS_ENTRY_CONTAINER *b = &P.PreferredBSSEntryList.pElements[i];
+        const UINT8 *body = NULL;
+        UINT32 len = 0, ch = b->ChannelInfo.ChannelNumber, akm;
+
+        if (b->Optional.ProbeResponseFrame_IsPresent && b->ProbeResponseFrame.ElementCount != 0) {
+            body = b->ProbeResponseFrame.pElements;
+            len = b->ProbeResponseFrame.ElementCount;
+        } else if (b->Optional.BeaconFrame_IsPresent && b->BeaconFrame.ElementCount != 0) {
+            body = b->BeaconFrame.pElements;
+            len = b->BeaconFrame.ElementCount;
+        }
+        if (body == NULL || len < 12 || len > sizeof(W->ConnBody) || ch == 0 || ch > 177) {
+            continue;
+        }
+        if (cp->Optional.AllowedBSSIDs_IsPresent && cp->AllowedBSSIDs.ElementCount != 0 &&
+            !Listed(&cp->AllowedBSSIDs, b->BSSID.Address, TRUE)) {
+            continue;
+        }
+        if (cp->Optional.DisallowedBSSIDs_IsPresent && Listed(&cp->DisallowedBSSIDs, b->BSSID.Address, FALSE)) {
+            continue;
+        }
+        akm = BssAkm(body, len, open, psk, eap);
+        if (akm == MAXUINT32) {
+            continue;
+        }
+        RtlCopyMemory(cand[nc].Bssid, b->BSSID.Address, 6);
+        cand[nc].Channel = (UCHAR)ch;
+        cand[nc].Akm = akm;
+        cand[nc].Rssi = b->SignalInfo.RSSI;
+        cand[nc].Body = body;
+        cand[nc].Len = len;
+        nc++;
+    }
+    if (nc == 0) {
+        CleanupParsedWdiTaskConnectToIhv(&P);
+        Complete(Request, STATUS_NOT_SUPPORTED);    /* WEP, TKIP, WPA3-SAE (W4c), ... */
+        return;
+    }
+    AbortScan(W);
+    /* a roam or a new network: leave the old one first */
+    if (ctx->Linked || W->Connected) {
+        Leave(W, TRUE, WDI_ASSOC_STATUS_DISASSOCIATED_BY_HOST);
+    }
+    TaskStart(&W->Conn, H);
+    Complete(Request, STATUS_SUCCESS);              /* M3; the result follows */
+
+    for (k = 0; k < nc && ret != RTW_OK && !ctx->WorkerStop; k++) {
+        W->ConnChannel = cand[k].Channel;
+        W->ConnAkm = cand[k].Akm;
+        W->ConnRssi = cand[k].Rssi;
+        RtlCopyMemory(W->ConnBody, cand[k].Body, cand[k].Len);
+        W->ConnBodyLen = (USHORT)cand[k].Len;
+        W->AssocReqLen = W->AssocRespLen = 0;
+        ret = Join(W, cand[k].Bssid, cand[k].Channel, cand[k].Akm, W->ConnBody, W->ConnBodyLen);
+        if (ret != RTW_OK) {
+            W->JoinFailures++;
+            Leave(W, FALSE, WDI_ASSOC_STATUS_ASSOC_EXCHANGE_FAILURE);
+        }
+    }
+    CleanupParsedWdiTaskConnectToIhv(&P);           /* the bodies were copied */
+    if (ret == RTW_OK) {
+        IndicateAssociation(W, ctx->ConnBssid, TRUE);
+        W->Connected = TRUE;
+        IndicateLinkState(W);
+        ConnectFinish(W, NDIS_STATUS_SUCCESS);
+        /* frames that came with the association (message 1, EAP request) */
+        RtwW4AfterDpcRx(ctx);
+    } else {
+        IndicateAssociation(W, cand[0].Bssid, FALSE);
+        ConnectFinish(W, NDIS_STATUS_FAILURE);
+    }
+    PutRecords(W);
 }
 
 static VOID
@@ -405,9 +917,108 @@ TaskDisconnect(_In_ PRTW_WIFI W, _In_ WIFIREQUEST Request, _In_ const WDI_MESSAG
 {
     WDI_MESSAGE_HEADER h = *H;
 
-    Complete(Request, STATUS_SUCCESS);      /* M3; never connected */
+    Complete(Request, STATUS_SUCCESS);      /* M3 */
+    if (W->Conn.Active) {
+        ConnectFinish(W, NDIS_STATUS_REQUEST_ABORTED);
+    }
+    Leave(W, TRUE, WDI_ASSOC_STATUS_DISASSOCIATED_BY_HOST);
     Indicate(W, WDI_INDICATION_DISCONNECT_COMPLETE, h.PortId, h.TransactionId, h.IhvSpecificId,
              NDIS_STATUS_SUCCESS, NULL, 0); /* M4 */
+}
+
+/* Between requests while linked: the AP's deauthentication or
+ * disassociation, and beacon loss. */
+static VOID
+LinkEvents(_In_ PRTW_WIFI W)
+{
+    PRTW_DEVICE_CONTEXT ctx = W->Ctx;
+    BOOLEAN gone = FALSE;
+
+    if (!ctx->Linked) {
+        return;
+    }
+    for (;;) {
+        const u8 *f;
+        u32 len = 0, sub = 0;
+
+        WdfInterruptAcquireLock(ctx->Interrupt);
+        f = rtw_fq_peek(&ctx->RxMgmt, &len, NULL);
+        if (f != NULL) {
+            sub = (f[0] >> 4) & 15u;
+            rtw_fq_pop(&ctx->RxMgmt);
+        }
+        WdfInterruptReleaseLock(ctx->Interrupt);
+        if (f == NULL) {
+            break;
+        }
+        if (sub == 10 || sub == 12) {
+            gone = TRUE;    /* action frames (block ack offers) are not answered: no aggregation */
+        }
+    }
+    if (gone) {
+        W->PeerDeauths++;
+        Leave(W, FALSE, WDI_ASSOC_STATUS_PEER_DEAUTHENTICATED);
+    } else if (NowMs() - ctx->LastBeaconMs > W->BeaconLossMs) {
+        W->BeaconLosses++;
+        Leave(W, FALSE, WDI_ASSOC_STATUS_DISASSOCIATE_UNABLE_TO_MAINTAIN);
+    }
+}
+
+/* --------------------------------------------------------------- keys */
+
+static VOID
+SetAddCipherKeys(_In_ PRTW_WIFI W, _In_ WIFIREQUEST Request, _In_ const WDI_MESSAGE_HEADER *H, _In_ UINT InLen)
+{
+    PRTW_DEVICE_CONTEXT ctx = W->Ctx;
+    WDI_SET_ADD_CIPHER_KEYS_PARAMETERS P;
+    NTSTATUS status = STATUS_SUCCESS;
+    NDIS_STATUS parsed;
+    UINT32 i;
+
+    parsed = ParseWdiSetAddCipherKeysToIhv((ULONG)(InLen - sizeof(*H)), (const UINT8 *)(H + 1), &W->Tlv, &P);
+    if (parsed != NDIS_STATUS_SUCCESS) {
+        CleanupParsedWdiSetAddCipherKeysToIhv(&P);
+        Complete(Request, NdisToNt(parsed));
+        return;
+    }
+    for (i = 0; i < P.SetCipherKey.ElementCount && NT_SUCCESS(status); i++) {
+        const WDI_SET_ADD_CIPHER_KEYS_CONTAINER *k = &P.SetCipherKey.pElements[i];
+        BOOLEAN pairwise = k->CipherKeyTypeInfo.KeyType == WDI_CIPHER_KEY_TYPE_PAIRWISE_KEY;
+        UINT8 id = k->Optional.CipherKeyID_IsPresent ? (UINT8)(k->CipherKeyID.CipherKeyID & 3) : 0;
+        int rc;
+
+        if (k->CipherKeyTypeInfo.CipherAlgorithm != WDI_CIPHER_ALGO_CCMP || !k->Optional.CCMPKey_IsPresent ||
+            k->CCMPKey.ElementCount != 16 ||
+            (!pairwise && k->CipherKeyTypeInfo.KeyType != WDI_CIPHER_KEY_TYPE_GROUP_KEY)) {
+            status = STATUS_NOT_SUPPORTED;      /* CCMP pairwise and group only (no PMF yet) */
+            break;
+        }
+        if (!ctx->Linked) {
+            status = STATUS_INVALID_DEVICE_STATE;
+            break;
+        }
+        if (pairwise) {
+            /* message 4 leaves unencrypted before the key goes in: what
+             * Windows queued is sent and its pages come back first */
+            ULONG waited = 0;
+
+            while ((rtw_fq_count(&ctx->TxData) != 0 || RtwTxBusy(ctx, RTW89_TXCH_ACH0) != 0) && waited < 200 &&
+                   !ctx->WorkerStop) {
+                (VOID)RtwNetTxPump(ctx);
+                RtwDelayMs(1);
+                waited++;
+            }
+        }
+        rc = rtw_sta_set_key(&ctx->Core, &ctx->Sta, pairwise, id, k->CCMPKey.pElements);
+        W->Keys++;
+        if (rc != RTW_OK) {
+            W->KeyErrors++;
+            status = STATUS_UNSUCCESSFUL;
+        }
+    }
+    CleanupParsedWdiSetAddCipherKeysToIhv(&P);
+    W->LastKeyStatus = (ULONG)status;
+    Complete(Request, status);
 }
 
 /* ------------------------------------------------- radio, reset, abort */
@@ -443,6 +1054,10 @@ TaskSetRadioState(_In_ PRTW_WIFI W, _In_ WIFIREQUEST Request, _In_ const WDI_MES
     if (!on) {
         /* the radio stays up: off means no scans and no connection */
         AbortScan(W);
+        if (W->Conn.Active) {
+            ConnectFinish(W, NDIS_STATUS_REQUEST_ABORTED);
+        }
+        Leave(W, TRUE, WDI_ASSOC_STATUS_RADIO_OFF);
     }
     if (on != W->RadioOn) {
         W->RadioOn = on;
@@ -473,6 +1088,10 @@ TaskDot11Reset(_In_ PRTW_WIFI W, _In_ WIFIREQUEST Request, _In_ const WDI_MESSAG
     }
     Complete(Request, STATUS_SUCCESS);      /* M3 */
     AbortScan(W);
+    if (W->Conn.Active) {
+        ConnectFinish(W, NDIS_STATUS_REQUEST_ABORTED);
+    }
+    Leave(W, TRUE, WDI_ASSOC_STATUS_DISASSOCIATE_BY_DEVICE_RESET);
     Indicate(W, WDI_INDICATION_DOT11_RESET_COMPLETE, h.PortId, h.TransactionId, h.IhvSpecificId,
              NDIS_STATUS_SUCCESS, NULL, 0); /* M4 */
 }
@@ -532,7 +1151,10 @@ Dispatch(_In_ PRTW_WIFI W, _In_ WIFIREQUEST Request)
         AbortTask(W, Request, h, inLen);
         break;
     case WDI_TASK_CONNECT:
-        TaskConnect(W, Request);
+        TaskConnect(W, Request, h, inLen);
+        break;
+    case WDI_SET_ADD_CIPHER_KEYS:
+        SetAddCipherKeys(W, Request, h, inLen);
         break;
     case WDI_TASK_DISCONNECT:
         TaskDisconnect(W, Request, h);
@@ -545,13 +1167,13 @@ Dispatch(_In_ PRTW_WIFI W, _In_ WIFIREQUEST Request)
     case WDI_SET_RECEIVE_PACKET_FILTER:
     case WDI_SET_MULTICAST_LIST:
     case WDI_SET_FLUSH_BSS_ENTRY:
-        /* accepted, nothing to do before W4b: the address stays the
-         * chip's, there are no keys, Windows keeps the network list */
+        /* accepted, nothing to do: the address stays the chip's, keys
+         * go with the disconnect, every group frame goes up and Windows
+         * filters, Windows keeps the network list */
         Complete(Request, STATUS_SUCCESS);
         break;
     default:
-        /* SET_ADD_CIPHER_KEYS (W4b), GET_STATISTICS, SET_LOCATION_PRIVACY
-         * and the rest */
+        /* GET_STATISTICS, SET_LOCATION_PRIVACY and the rest */
         W->Unsupported++;
         Complete(Request, STATUS_NOT_SUPPORTED);
         break;
@@ -622,6 +1244,7 @@ RtwWifiRun(_In_ PRTW_DEVICE_CONTEXT Ctx)
     W->ScanDwellMs = Knob(Ctx, L"ScanDwellMs", 120, 20, 1000);
     W->ScanBands = Knob(Ctx, L"ScanBands", 3, 1, 3);
     W->ScanProbe = Knob(Ctx, L"ScanProbe", 0, 0, 1);
+    W->BeaconLossMs = Knob(Ctx, L"BeaconLossMs", 8000, 1000, 60000);
     RtwRegString(Ctx, L"W4Worker", L"running");
     while (!Ctx->WorkerStop) {
         WIFIREQUEST r = Pop(W);
@@ -635,14 +1258,21 @@ RtwWifiRun(_In_ PRTW_DEVICE_CONTEXT Ctx)
             (VOID)KeWaitForSingleObject(&Ctx->WakeEvent, Executive, KernelMode, FALSE, &t);
         }
         ScanStep(W);
+        LinkEvents(W);
+        (VOID)RtwNetTxPump(Ctx);
         if (NowMs() - W->LastRecordMs > 5000) {
             W->LastRecordMs = NowMs();
             PutRecords(W);
         }
     }
-    /* stopping (suspend, removal): a running scan ends; queued requests
-     * are failed by RtwWifiPause (suspend) or ReleaseHardware */
+    /* stopping (suspend, removal): a running scan ends, the link goes
+     * (the MAC is powered off next); queued requests are failed by
+     * RtwWifiPause (suspend) or ReleaseHardware */
     AbortScan(W);
+    if (W->Conn.Active) {
+        ConnectFinish(W, NDIS_STATUS_REQUEST_ABORTED);
+    }
+    Leave(W, TRUE, WDI_ASSOC_STATUS_DISASSOCIATE_BY_DEVICE_RESET);
     PutRecords(W);
     RtwRegString(Ctx, L"W4Worker", L"stopped");
 }
@@ -783,7 +1413,7 @@ RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
     WIFI_PHY_CAPABILITIES phyCaps;
     WIFI_BAND_INFO bands[2];
     WDI_CHANNEL_MAPPING_ENTRY chans24[14], chans5[RTW_WIFI_SCAN_CH_MAX];
-    DOT11_AUTH_CIPHER_PAIR unicast[1], mgmt[1];
+    DOT11_AUTH_CIPHER_PAIR unicast[3], mgmt[1];
     WIFI_PHY_INFO *phys;
     ULONG i, n24 = 0, n5 = 0;
     NTSTATUS status;
@@ -810,9 +1440,13 @@ RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
         return status;
     }
 
-    /* open only until W4b brings connections and keys */
+    /* open, WPA2-Personal and WPA2-Enterprise with CCMP */
     unicast[0].AuthAlgoId = DOT11_AUTH_ALGO_80211_OPEN;
     unicast[0].CipherAlgoId = DOT11_CIPHER_ALGO_NONE;
+    unicast[1].AuthAlgoId = DOT11_AUTH_ALGO_RSNA_PSK;
+    unicast[1].CipherAlgoId = DOT11_CIPHER_ALGO_CCMP;
+    unicast[2].AuthAlgoId = DOT11_AUTH_ALGO_RSNA;
+    unicast[2].CipherAlgoId = DOT11_CIPHER_ALGO_CCMP;
     mgmt[0] = unicast[0];
     RtlZeroMemory(&sta, sizeof(sta));
     sta.Size = sizeof(sta);
@@ -829,9 +1463,9 @@ RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
     sta.AutoPowerSaveMode = FALSE;
     sta.BSSListCachemanagement = FALSE;     /* Windows keeps the network list */
     sta.ConnectBSSSelectionOverride = FALSE;
-    sta.NumSupportedUnicastAlgorithms = 1;
+    sta.NumSupportedUnicastAlgorithms = 3;
     sta.UnicastAlgorithmsList = unicast;
-    sta.NumSupportedMulticastDataAlgorithms = 1;
+    sta.NumSupportedMulticastDataAlgorithms = 3;
     sta.MulticastDataAlgorithmsList = unicast;
     sta.NumSupportedMulticastMgmtAlgorithms = 1;
     sta.MulticastMgmtAlgorithmsList = mgmt;

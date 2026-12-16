@@ -59,40 +59,60 @@ W4Config(_In_ PRTW_DEVICE_CONTEXT Ctx, _Out_ rtw_w3_cfg *Cfg)
     Cfg->rf_h2c = (int)Knob(Ctx, L"W3RfH2c", 1, 0, 1);
 }
 
-/* ------------------------------------------------------------- TX test */
+/* ------------------------------------------------------- TX and FIFOs */
 
-#define RTW_W4_TX_SLOTS 32
+#define RTW_W4_MGMT_SLOTS   32      /* CH8 */
+#define RTW_W4_DATA_SLOTS   64      /* ACH0 */
+#define RTW_W4_RXDATA_FQ    128
+#define RTW_W4_RXMGMT_FQ    16
+#define RTW_W4_TXDATA_FQ    64
 
-/* CH8's pages for W4a's probe requests; kept until ReleaseHardware */
+/* CH8 and ACH0 pages in one common buffer, and the frame FIFOs; kept until ReleaseHardware */
 static VOID
 TxAlloc(_In_ PRTW_DEVICE_CONTEXT Ctx)
 {
     NTSTATUS status;
+    u8 *m;
 
-    if (Ctx->TxPool != NULL || Ctx->Dma == NULL) {
-        return;
+    if (Ctx->TxPool == NULL && Ctx->Dma != NULL) {
+        status = WdfCommonBufferCreate(Ctx->Dma, (RTW_W4_MGMT_SLOTS + RTW_W4_DATA_SLOTS) * RTW_TX_SLOT_SIZE,
+                                       WDF_NO_OBJECT_ATTRIBUTES, &Ctx->TxPool);
+        RtwRegULong(Ctx, L"W4TxPoolStatus", (ULONG)status);
+        if (!NT_SUCCESS(status)) {
+            Ctx->TxPool = NULL;
+        }
     }
-    status = WdfCommonBufferCreate(Ctx->Dma, RTW_W4_TX_SLOTS * RTW_TX_SLOT_SIZE, WDF_NO_OBJECT_ATTRIBUTES,
-                                   &Ctx->TxPool);
-    RtwRegULong(Ctx, L"W4TxPoolStatus", (ULONG)status);
-    if (!NT_SUCCESS(status)) {
-        Ctx->TxPool = NULL;
+    if (Ctx->FqMem == NULL) {
+        Ctx->FqMem = (PUCHAR)ExAllocatePool2(POOL_FLAG_NON_PAGED,
+                                             (SIZE_T)(RTW_W4_RXDATA_FQ + RTW_W4_RXMGMT_FQ + RTW_W4_TXDATA_FQ) *
+                                                 RTW_FQ_SLOT, RTW_POOL_TAG);
+    }
+    m = Ctx->FqMem;
+    if (m != NULL) {
+        rtw_fq_init(&Ctx->RxData, m, RTW_W4_RXDATA_FQ);
+        m += RTW_W4_RXDATA_FQ * RTW_FQ_SLOT;
+        rtw_fq_init(&Ctx->RxMgmt, m, RTW_W4_RXMGMT_FQ);
+        m += RTW_W4_RXMGMT_FQ * RTW_FQ_SLOT;
+        rtw_fq_init(&Ctx->TxData, m, RTW_W4_TXDATA_FQ);
     }
 }
 
-/* the pool from empty, at each D0 entry (MAC init starts every ring at 0) */
+/* the pools from empty, at each D0 entry (MAC init starts every ring at 0) */
 static VOID
 TxReset(_In_ PRTW_DEVICE_CONTEXT Ctx)
 {
     u8 *va;
+    u64 dma;
 
     if (Ctx->TxPool == NULL) {
         return;
     }
     va = (u8 *)WdfCommonBufferGetAlignedVirtualAddress(Ctx->TxPool);
-    RtlZeroMemory(va, RTW_W4_TX_SLOTS * RTW_TX_SLOT_SIZE);
-    (VOID)rtw_tx_pool_init(&Ctx->Core, RTW89_TXCH_CH8, va,
-                           (u64)WdfCommonBufferGetAlignedLogicalAddress(Ctx->TxPool).QuadPart, RTW_W4_TX_SLOTS);
+    dma = (u64)WdfCommonBufferGetAlignedLogicalAddress(Ctx->TxPool).QuadPart;
+    RtlZeroMemory(va, (RTW_W4_MGMT_SLOTS + RTW_W4_DATA_SLOTS) * RTW_TX_SLOT_SIZE);
+    (VOID)rtw_tx_pool_init(&Ctx->Core, RTW89_TXCH_CH8, va, dma, RTW_W4_MGMT_SLOTS);
+    (VOID)rtw_tx_pool_init(&Ctx->Core, RTW89_TXCH_ACH0, va + RTW_W4_MGMT_SLOTS * RTW_TX_SLOT_SIZE,
+                           dma + (u64)RTW_W4_MGMT_SLOTS * RTW_TX_SLOT_SIZE, RTW_W4_DATA_SLOTS);
 }
 
 VOID
@@ -103,12 +123,61 @@ RtwTxFree(_In_ PRTW_DEVICE_CONTEXT Ctx)
         WdfObjectDelete(Ctx->TxPool);
         Ctx->TxPool = NULL;
     }
+    if (Ctx->FqMem != NULL) {
+        RtlZeroMemory(&Ctx->RxData, sizeof(Ctx->RxData));
+        RtlZeroMemory(&Ctx->RxMgmt, sizeof(Ctx->RxMgmt));
+        RtlZeroMemory(&Ctx->TxData, sizeof(Ctx->TxData));
+        ExFreePoolWithTag(Ctx->FqMem, RTW_POOL_TAG);
+        Ctx->FqMem = NULL;
+    }
+}
+
+/* one frame onto its ring; the DPC frees pages under the same lock */
+int
+RtwTxSubmit(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ const rtw_tx_desc *T, _In_reads_(Len) const u8 *Frame, _In_ USHORT Len)
+{
+    int ret;
+
+    if (!Ctx->RadioReady) {
+        return RTW_EPERM;
+    }
+    WdfInterruptAcquireLock(Ctx->Interrupt);
+    ret = rtw_tx_submit(&Ctx->Core, T, Frame, Len);
+    WdfInterruptReleaseLock(Ctx->Interrupt);
+    return ret;
+}
+
+/* a management frame on CH8 at the band's lowest rate */
+int
+RtwTxMgmt(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_reads_(Len) const u8 *Frame, _In_ USHORT Len)
+{
+    rtw_tx_desc t;
+    u8 band = Ctx->Core.phy.chan.channel > 14 ? RTW89_BAND_5G : RTW89_BAND_2G;
+    int ret;
+
+    rtw_tx_desc_mgmt(&t, Len, (Frame[4] & 1u) != 0, band, 0);
+    ret = RtwTxSubmit(Ctx, &t, Frame, Len);
+    if (ret == RTW_OK) {
+        Ctx->TxMgmtFrames++;
+    }
+    return ret;
+}
+
+/* pages still out on a channel (release reports not back yet) */
+ULONG
+RtwTxBusy(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ ULONG Ch)
+{
+    ULONG n;
+
+    WdfInterruptAcquireLock(Ctx->Interrupt);
+    n = Ctx->Core.wd[Ch].busy;
+    WdfInterruptReleaseLock(Ctx->Interrupt);
+    return n;
 }
 
 int
 RtwScanProbe(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ UCHAR Channel)
 {
-    rtw_tx_desc t;
     u8 frame[64];
     u32 n;
     int ret;
@@ -118,17 +187,106 @@ RtwScanProbe(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ UCHAR Channel)
     }
     n = rtw_build_probe_req(frame, sizeof(frame), Ctx->Core.mac_addr, (const u8 *)"", 0,
                             Channel > 14 ? RTW89_BAND_5G : RTW89_BAND_2G);
-    rtw_tx_desc_mgmt(&t, (u16)n, 1, Channel > 14 ? RTW89_BAND_5G : RTW89_BAND_2G, 0);
-    /* the DPC frees pages under the same lock */
-    WdfInterruptAcquireLock(Ctx->Interrupt);
-    ret = n != 0 ? rtw_tx_submit(&Ctx->Core, &t, frame, (u16)n) : RTW_EINVAL;
-    WdfInterruptReleaseLock(Ctx->Interrupt);
+    ret = n != 0 ? RtwTxMgmt(Ctx, frame, (USHORT)n) : RTW_EINVAL;
     if (ret == RTW_OK) {
         Ctx->ProbesSent++;
     } else {
         Ctx->ProbeErrors++;
     }
     return ret;
+}
+
+/* ------------------------------------------------------- RX dispatch */
+
+static BOOLEAN
+MacEq(_In_reads_(6) const u8 *A, _In_reads_(6) const u8 *B)
+{
+    return RtlEqualMemory(A, B, 6) ? TRUE : FALSE;
+}
+
+/*
+ * Every good 802.11 frame, from the DPC with the interrupt lock held
+ * (DIRQL): beacons of our BSS mark it heard, the AP's management frames
+ * to us go to the worker, its data frames to NetAdapter. Copies only.
+ */
+static void
+RtwOnFrame(void *C, const rtw_rx_pkt *P)
+{
+    PRTW_DEVICE_CONTEXT ctx = (PRTW_DEVICE_CONTEXT)C;
+    const u8 *f = P->data;
+    u32 fc, type, sub;
+
+    if (P->len < 24 + RTW_FCS_LEN || ctx->ConnBssidSet == 0) {
+        return;
+    }
+    fc = rtw_get_le16(f);
+    type = (fc >> 2) & 3u;
+    sub = (fc >> 4) & 15u;
+    if (type == 0) {
+        if ((sub == 8 || sub == 5) && MacEq(f + 16, ctx->ConnBssid)) {
+            ctx->LastBeaconMs = (ULONG)(KeQueryInterruptTime() / 10000);
+            ctx->BeaconSeen = 1;
+        } else if ((sub == 1 || sub == 3 || sub == 10 || sub == 11 || sub == 12 || sub == 13) &&
+                   MacEq(f + 4, ctx->Core.mac_addr) && MacEq(f + 10, ctx->ConnBssid)) {
+            if (rtw_fq_push(&ctx->RxMgmt, f, P->len - RTW_FCS_LEN, 0)) {
+                ctx->MgmtPending = 1;
+            }
+        }
+    } else if (type == 2 && ctx->Linked && MacEq(f + 10, ctx->ConnBssid) &&
+               ((f[4] & 1u) != 0 || MacEq(f + 4, ctx->Core.mac_addr))) {
+        if (rtw_fq_push(&ctx->RxData, f, P->len, (u32)P->hw_dec)) {
+            ctx->RxPending = 1;
+            ctx->RxDataFrames++;
+        } else {
+            ctx->RxDataDrops++;
+        }
+    }
+}
+
+VOID
+RtwW4AttachRx(_In_ PRTW_DEVICE_CONTEXT Ctx)
+{
+    WdfInterruptAcquireLock(Ctx->Interrupt);
+    Ctx->W2.frame_fn = RtwOnFrame;
+    Ctx->W2.frame_ctx = Ctx;
+    WdfInterruptReleaseLock(Ctx->Interrupt);
+}
+
+/* PASSIVE_LEVEL: NetAdapter told about frames already in the RX FIFO */
+VOID
+RtwW4AfterDpcRx(_In_ PRTW_DEVICE_CONTEXT Ctx)
+{
+    KIRQL irql;
+
+    InterlockedExchange(&Ctx->RxPending, 1);
+    KeRaiseIrql(DISPATCH_LEVEL, &irql);
+    RtwW4AfterDpc(Ctx);
+    KeLowerIrql(irql);
+}
+
+/* the DPC, after it released the interrupt lock (DISPATCH_LEVEL) */
+VOID
+RtwW4AfterDpc(_In_ PRTW_DEVICE_CONTEXT Ctx)
+{
+    NETPACKETQUEUE rx = NULL;
+
+    if (InterlockedExchange(&Ctx->MgmtPending, 0) != 0) {
+        KeSetEvent(&Ctx->WakeEvent, IO_NO_INCREMENT, FALSE);
+    }
+    if (InterlockedExchange(&Ctx->RxPending, 0) == 0) {
+        return;
+    }
+    KeAcquireSpinLockAtDpcLevel(&Ctx->DataLock);
+    if (Ctx->RxNotify && Ctx->RxQueue != NULL) {
+        Ctx->RxNotify = FALSE;
+        rx = Ctx->RxQueue;
+        WdfObjectReference(rx);
+    }
+    KeReleaseSpinLockFromDpcLevel(&Ctx->DataLock);
+    if (rx != NULL) {
+        NetRxQueueNotifyMoreReceivedPacketsAvailable(rx);
+        WdfObjectDereference(rx);
+    }
 }
 
 /* PrepareHardware, after the probe: W1 with the MAC left on. */
@@ -209,6 +367,9 @@ RtwW4D0EntryPost(_In_ PRTW_DEVICE_CONTEXT Ctx)
                  d->phy.rck[0], d->phy.rck[1], d->phy.dack_done ? L"done" : L"not run", d->phy.dack_timeouts,
                  d->phy.rx_dck_runs, d->phy.swsi_timeouts);
     TxReset(Ctx);
+    Ctx->Sta.created = 0;       /* MAC init cleared the firmware's station */
+    InterlockedExchange(&Ctx->Linked, 0);
+    RtwW4AttachRx(Ctx);
     InterlockedExchange(&Ctx->RadioReady, 1);
     RtwRegString(Ctx, L"W4State", L"radio ready");
     KeSetEvent(&Ctx->WakeEvent, IO_NO_INCREMENT, FALSE);
@@ -225,6 +386,8 @@ RtwW4D0Exit(_In_ PRTW_DEVICE_CONTEXT Ctx)
     if (Ctx->Interrupt != NULL) {
         WdfInterruptAcquireLock(Ctx->Interrupt);
         Ctx->W2.scan = NULL;
+        Ctx->W2.frame_fn = NULL;
+        InterlockedExchange(&Ctx->Linked, 0);
         rtw_pci_disable_intr(&Ctx->Core);
         WdfInterruptReleaseLock(Ctx->Interrupt);
         KeFlushQueuedDpcs();
@@ -270,7 +433,8 @@ RtwScanChannel(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ UCHAR Channel)
         return RTW_EPERM;
     }
     W4Config(Ctx, &cfg);
-    ret = rtw_set_channel(&Ctx->Core, Channel, &cfg);
+    /* the radio already there (a scan while linked): leave it alone */
+    ret = Ctx->Core.phy.chan.channel == Channel ? RTW_OK : rtw_set_channel(&Ctx->Core, Channel, &cfg);
     WdfInterruptAcquireLock(Ctx->Interrupt);
     Ctx->W2.channel = Channel;      /* for beacons without a DS parameter set */
     WdfInterruptReleaseLock(Ctx->Interrupt);

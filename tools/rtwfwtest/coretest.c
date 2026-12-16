@@ -1493,6 +1493,148 @@ test_tx(const u8 *img, u32 len)
           "IE overflow");
 }
 
+/* W4b: station H2C payloads against rtw89's layouts, the station on the simulator, frames, FIFO */
+static void
+test_sta(const u8 *img, u32 len)
+{
+    static const u8 me[6] = { 0xFC, 0x23, 0xCD, 0x91, 0x09, 0x15 };
+    static const u8 ap[6] = { 0x02, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE };
+    static const u8 key[16] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 };
+    static u8 fqmem[4 * RTW_FQ_SLOT];
+    u8 p[RTW_H2C_CMC_LEN], body[256], ies[256], f[256], out[256];
+    rtw_sta st;
+    fixture fx;
+    rtw_fq q;
+    u32 n, cmds, i, tag;
+    u16 seq;
+    const u8 *e;
+
+    CHECK(rtw_h2c_role_maintain(p, 0) == 4 && rtw_get_le32(p) == 0x00002000u, "role %08x", rtw_get_le32(p));
+    (void)rtw_h2c_join_info(p, 1);
+    CHECK(rtw_get_le32(p) == 0x06000000u, "join connect %08x", rtw_get_le32(p));
+    (void)rtw_h2c_join_info(p, 0);
+    CHECK(rtw_get_le32(p) == 0x04000100u, "join disconnect %08x", rtw_get_le32(p));
+    memset(&st, 0, sizeof(st));
+    memcpy(st.mac, me, 6);
+    memcpy(st.bssid, ap, 6);
+    st.assoc = 1;
+    st.aid = 5;
+    n = rtw_h2c_addr_cam(p, &st);
+    CHECK(n == 60 && rtw_get_le32(p + 4) == 0x00400000u &&
+              rtw_get_le32(p + 8) == (1u | 2u << 1 | (u32)(me[0] ^ me[1] ^ me[2] ^ me[3] ^ me[4] ^ me[5]) << 16 |
+                                      (u32)(ap[0] ^ ap[1] ^ ap[2] ^ ap[3] ^ ap[4] ^ ap[5]) << 24) &&
+              rtw_get_le32(p + 16) == 0x91CD23FCu && rtw_get_le32(p + 20) == 0xAA021509u &&
+              rtw_get_le32(p + 24) == 0xEEDDCCBBu && rtw_get_le32(p + 36) == (5u | 2u << 16) &&
+              rtw_get_le32(p + 48) == 0x00080000u && rtw_get_le32(p + 52) == (0xFDu | 0xAA02u << 16) &&
+              rtw_get_le32(p + 56) == 0xEEDDCCBBu,
+          "addr cam: w1 %08x w2 %08x w9 %08x w13 %08x", rtw_get_le32(p + 4), rtw_get_le32(p + 8), rtw_get_le32(p + 36),
+          rtw_get_le32(p + 52));
+    n = rtw_h2c_default_cmac(p);
+    CHECK(n == 68 && rtw_get_le32(p) == 0x80u && rtw_get_le32(p + 24) == 0x00430000u &&
+              rtw_get_le32(p + 56) == 0xFFFF0000u && rtw_get_le32(p + 52) == 0x00000E00u &&
+              rtw_get_le32(p + 36) == BIT(21) && rtw_get_le32(p + 60) == 0x0F0C0000u,
+          "cmac: d6 %08x m6 %08x m5 %08x m7 %08x", rtw_get_le32(p + 24), rtw_get_le32(p + 56), rtw_get_le32(p + 52),
+          rtw_get_le32(p + 60));
+    n = rtw_h2c_sec_cam(p, 2, key);
+    CHECK(n == 24 && rtw_get_le32(p) == (2u | 20u << 16) && rtw_get_le32(p + 4) == 6 && memcmp(p + 8, key, 16) == 0,
+          "sec cam %08x %08x", rtw_get_le32(p), rtw_get_le32(p + 4));
+
+    /* on the simulated chip: create, BSSID, assoc, keys, disconnect */
+    fixture_init(&fx, img, len);
+    CHECK(rtw_core_chip_setup(&fx.d) == RTW_OK && rtw_core_start(&fx.d) == RTW_OK, "W1 for the station failed");
+    cmds = fx.s->h2c_cmds;
+    CHECK(rtw_sta_create(&fx.d, &st, me) == RTW_OK && st.created && fx.s->h2c_cmds == cmds + 4,
+          "create: %u commands", fx.s->h2c_cmds - cmds);
+    CHECK((mrd32(fx.s, R_AX_PORT_CFG_P0) & (B_AX_PORT_FUNC_EN | B_AX_NET_TYPE_MASK)) == B_AX_PORT_FUNC_EN,
+          "port after create %08x", mrd32(fx.s, R_AX_PORT_CFG_P0));
+    CHECK(rtw_sta_set_bssid(&fx.d, &st, ap) == RTW_OK && memcmp(st.bssid, ap, 6) == 0, "bssid");
+    CHECK(rtw_sta_assoc(&fx.d, &st, 3, 100) == RTW_OK && st.assoc &&
+              FIELD_GET32(B_AX_NET_TYPE_MASK, mrd32(fx.s, R_AX_PORT_CFG_P0)) == 2 &&
+              (mrd32(fx.s, R_AX_PORT_CFG_P0) & B_AX_RX_BSSID_FIT_EN) != 0 &&
+              (mrd32(fx.s, R_AX_BCN_SPACE_CFG_P0) & 0xFFFF) == 100, "assoc: port %08x", mrd32(fx.s, R_AX_PORT_CFG_P0));
+    CHECK(rtw_sta_set_key(&fx.d, &st, 1, 0, key) == RTW_OK && st.ptk_valid && st.sec_valid == 1 && st.tx_pn == 1,
+          "pairwise key");
+    CHECK(rtw_sta_set_key(&fx.d, &st, 0, 1, key) == RTW_OK && st.sec_valid == 0x05 && st.sec_ent[2] == 1 &&
+              st.sec_ent_keyid[2] == 1, "group key: valid %02x", st.sec_valid);
+    CHECK(rtw_sta_set_key(&fx.d, &st, 0, 0, key) == RTW_EINVAL, "group key 0 accepted");
+    CHECK(rtw_sta_disconnect(&fx.d, &st) == RTW_OK && !st.assoc && !st.ptk_valid && st.sec_valid == 0 &&
+              FIELD_GET32(B_AX_NET_TYPE_MASK, mrd32(fx.s, R_AX_PORT_CFG_P0)) == 0, "disconnect");
+    CHECK(st.h2c_errors == 0 && fx.s->bad_pkts == 0, "station H2C: %u errors, %u bad packets", st.h2c_errors,
+          fx.s->bad_pkts);
+    rtw_core_stop(&fx.d);
+    fixture_free(&fx);
+
+    /* association elements from an AP body: SSID, rates, RSN CCMP, HT, WMM */
+    memset(body, 0, 12);
+    n = 12;
+    n = rtw_ie_put(body, n, sizeof(body), 0, (const u8 *)"Corp", 4);
+    n = rtw_ie_put(body, n, sizeof(body), 1, (const u8 *)"\x8c\x12\x98\x24", 4);
+    n = rtw_ie_put(body, n, sizeof(body), 48, (const u8 *)"\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x04"
+                                                           "\x01\x00\x00\x0f\xac\x01\x00\x00", 20);
+    n = rtw_ie_put(body, n, sizeof(body), 45, ies, 26);
+    n = rtw_ie_put(body, n, sizeof(body), 221, (const u8 *)"\x00\x50\xf2\x02\x01\x01\x00", 7);
+    CHECK(n != 0 && rtw_body_has_wmm(body, n), "AP body");
+    CHECK(rtw_build_assoc_ies(body, n, 1, ies, sizeof(ies), &i) == RTW_OK, "assoc IEs");
+    e = rtw_ie_find(ies, i, 0, 48);
+    CHECK(ies[0] == 0 && ies[1] == 4 && memcmp(ies + 2, "Corp", 4) == 0 && ies[6] == 1 && e != 0 && e[1] == 20 &&
+              e[19] == 1 && rtw_ie_find(ies, i, 0, 45) != 0 && rtw_ie_find(ies, i, 0, 45)[1] == 26 &&
+              rtw_ie_find(ies, i, 0, 221) != 0,
+          "assoc IEs: %u bytes", i);
+    CHECK(rtw_build_assoc_ies(body, n, 0, ies, sizeof(ies), &i) == RTW_OK && rtw_ie_find(ies, i, 0, 48) == 0,
+          "open assoc IEs carry RSN");
+    body[12 + 6 + 6 + 2 + 2 + 3] = 2;   /* group cipher TKIP */
+    CHECK(rtw_build_assoc_ies(body, n, 2, ies, sizeof(ies), &i) == RTW_ENOTSUP, "TKIP group accepted");
+
+    /* RX: a protected QoS data frame the hardware decrypted */
+    memset(f, 0, sizeof(f));
+    f[0] = 0x88; f[1] = 0x42;           /* QoS data, from DS, protected */
+    memcpy(f + 4, me, 6); memcpy(f + 10, ap, 6); memcpy(f + 16, ap, 6);
+    f[24] = 6;                          /* TID 6 */
+    memset(f + 26, 0x77, 8);            /* CCMP header */
+    memcpy(f + 34, "\xaa\xaa\x03\x00\x00\x00\x88\x8e\x01\x03", 10);
+    memset(f + 44, 0x55, 8 + 4);        /* MIC, FCS */
+    n = rtw_rx_data_native(f, 56, 1, out, sizeof(out));
+    CHECK(n == 34 && out[0] == 0x08 && out[1] == 0x02 && memcmp(out + 24, "\xaa\xaa\x03", 3) == 0 &&
+              rtw_is_eapol(out, n), "rx native: %u bytes, fc %02x %02x", n, out[0], out[1]);
+    CHECK(rtw_rx_data_native(f, 56, 0, out, sizeof(out)) == 0, "undecrypted frame passed");
+    f[0] = 0xC8;                        /* QoS null */
+    CHECK(rtw_rx_data_native(f, 56, 1, out, sizeof(out)) == 0, "null data passed");
+    f[0] = 0x80;
+    CHECK(rtw_rx_data_native(f, 56, 1, out, sizeof(out)) == 0, "beacon passed as data");
+
+    /* TX: our sequence number, and a CCMP header once the pairwise key is in */
+    memset(&st, 0, sizeof(st));
+    memset(f, 0, sizeof(f));
+    f[0] = 0x08; f[1] = 0x01;           /* data, to DS */
+    memcpy(f + 24, "\xaa\xaa\x03\x00\x00\x00\x08\x00", 8);
+    n = rtw_tx_data_prepare(&st, f, 40, out, sizeof(out), &seq);
+    CHECK(n == 40 && seq == 0 && out[1] == 0x01 && rtw_get_le16(out + 22) == 0, "tx plain");
+    st.ptk_valid = 1;
+    st.ptk_keyid = 0;
+    st.tx_pn = 0x0102030405ull;
+    n = rtw_tx_data_prepare(&st, f, 40, out, sizeof(out), &seq);
+    CHECK(n == 48 && seq == 1 && out[1] == 0x41 && rtw_get_le16(out + 22) == 0x10 && out[24] == 0x05 &&
+              out[25] == 0x04 && out[26] == 0 && out[27] == 0x20 && out[28] == 0x03 && out[29] == 0x02 &&
+              out[30] == 0x01 && out[31] == 0 && memcmp(out + 32, f + 24, 16) == 0 && st.tx_pn == 0x0102030406ull,
+          "tx CCMP: %u bytes, fc1 %02x, PN %02x %02x", n, out[1], out[24], out[25]);
+    f[0] = 0xB0;
+    CHECK(rtw_tx_data_prepare(&st, f, 40, out, sizeof(out), &seq) == 0, "management frame prepared as data");
+
+    /* FIFO */
+    rtw_fq_init(&q, fqmem, 4);
+    for (i = 0; i < 5; i++) {
+        f[0] = (u8)i;
+        (void)rtw_fq_push(&q, f, 10 + i, i);
+    }
+    CHECK(rtw_fq_count(&q) == 4 && q.drops == 1, "fq full: %u, drops %u", rtw_fq_count(&q), q.drops);
+    e = rtw_fq_peek(&q, &n, &tag);
+    CHECK(e != 0 && n == 10 && tag == 0 && e[0] == 0, "fq peek");
+    rtw_fq_pop(&q);
+    e = rtw_fq_peek(&q, &n, &tag);
+    CHECK(e != 0 && n == 11 && tag == 1 && e[0] == 1, "fq order");
+    CHECK(rtw_fq_push(&q, f, RTW_FQ_SLOT, 0) == 0, "fq oversized");
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1549,6 +1691,8 @@ main(int argc, char **argv)
     test_scan_store();
     printf("W4b TX descriptors, pool and frames\n");
     test_tx(img, info.image_size);
+    printf("W4b station, frames and FIFO\n");
+    test_sta(img, info.image_size);
 
     free(buf);
     printf("%s (%d failures)\n", failures ? "FAIL" : "PASS", failures);

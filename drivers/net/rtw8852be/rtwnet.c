@@ -1,10 +1,19 @@
 /*
  * rtwnet.c - the station's network adapter (W4): a NetAdapterCx adapter
  * that WiFiCx creates (EvtWifiDeviceCreateAdapter), with the chip's MAC
- * address from the efuse. Shaped like bcmwlsdio's netadapter.c, without
- * a data path yet: until W4b (TX rings, association) every packet Windows
- * sends is completed unsent and nothing is received, which is all a
- * station that is never associated sees.
+ * address from the efuse, carrying native 802.11 data frames, shaped like
+ * bcmwlsdio's netadapter.c.
+ *
+ * TX: EvtPacketQueueAdvance gathers each packet into one frame and puts
+ * it in the TX FIFO (DataLock); the worker thread hands the FIFO to ACH0
+ * (RtwNetTxPump, rtwsta.c's sequence number and CCMP header). Until the
+ * association is up packets are completed unsent.
+ *
+ * RX: the DPC copies the AP's data frames into the RX FIFO under the
+ * interrupt lock (w4.c); EvtPacketQueueAdvance takes them under the same
+ * lock and turns each into what Windows expects (rtw_rx_data_native: no
+ * FCS, no QoS control, the security header and MIC gone after hardware
+ * decryption).
  *
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
  * SPDX-License-Identifier: GPL-2.0-only
@@ -12,7 +21,7 @@
 
 #include "rtw8852be.h"
 
-/* 2x2 HT20 with short GI, what W4a reports; the link state carries the real rate */
+/* 2x2 HT20 with short GI; the link state carries the real rate */
 #define RTW_LINK_SPEED (144ull * 1000 * 1000)
 
 typedef struct _RTW_ADAPTER_CONTEXT {
@@ -25,6 +34,7 @@ typedef struct _RTW_QUEUE_CONTEXT {
     PRTW_DEVICE_CONTEXT Device;
     NET_RING *Packets;
     NET_RING *Fragments;
+    NET_EXTENSION VirtualAddress;
 } RTW_QUEUE_CONTEXT, *PRTW_QUEUE_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(RTW_QUEUE_CONTEXT, RtwQueueGetContext)
@@ -41,19 +51,54 @@ static EVT_PACKET_QUEUE_CANCEL RtwEvtRxCancel;
 
 /* ------------------------------------------------------------------ TX */
 
-/* Not associated before W4b: every packet is done (dropped) at once. */
 static VOID
 RtwEvtTxAdvance(_In_ NETPACKETQUEUE Queue)
 {
     PRTW_QUEUE_CONTEXT q = RtwQueueGetContext(Queue);
+    PRTW_DEVICE_CONTEXT ctx = q->Device;
     NET_RING *pr = q->Packets, *fr = q->Fragments;
     UINT32 i = pr->BeginIndex;
+    BOOLEAN queued = FALSE;
+    KIRQL irql;
 
     while (i != pr->EndIndex) {
         NET_PACKET *pkt = NetRingGetPacketAtIndex(pr, i);
 
-        if (!pkt->Ignore) {
-            InterlockedIncrement((volatile LONG *)&q->Device->TxDrops);
+        if (!pkt->Ignore && ctx->Linked) {
+            ULONG len = 0, k;
+            UINT32 f = pkt->FragmentIndex;
+            BOOLEAN fits = TRUE, ok;
+
+            for (k = 0; k < pkt->FragmentCount; k++) {
+                NET_FRAGMENT *frag = NetRingGetFragmentAtIndex(fr, f);
+                const UCHAR *va = (const UCHAR *)NetExtensionGetFragmentVirtualAddress(&q->VirtualAddress, f)
+                                      ->VirtualAddress + frag->Offset;
+
+                if (len + frag->ValidLength > sizeof(ctx->TxGather) - 8) {
+                    fits = FALSE;
+                    break;
+                }
+                RtlCopyMemory(ctx->TxGather + len, va, (SIZE_T)frag->ValidLength);
+                len += (ULONG)frag->ValidLength;
+                f = NetRingIncrementIndex(fr, f);
+            }
+            KeAcquireSpinLock(&ctx->DataLock, &irql);
+            ok = fits && rtw_fq_count(&ctx->TxData) < ctx->TxData.slots &&
+                 rtw_fq_push(&ctx->TxData, ctx->TxGather, len, 0);
+            if (!ok && fits && ctx->TxData.slots != 0 && rtw_fq_count(&ctx->TxData) >= ctx->TxData.slots) {
+                /* full: this packet stays, the worker asks for more */
+                ctx->TxNotify = TRUE;
+                KeReleaseSpinLock(&ctx->DataLock, irql);
+                break;
+            }
+            KeReleaseSpinLock(&ctx->DataLock, irql);
+            if (ok) {
+                queued = TRUE;
+            } else {
+                InterlockedIncrement((volatile LONG *)&ctx->TxDrops);
+            }
+        } else if (!pkt->Ignore) {
+            InterlockedIncrement((volatile LONG *)&ctx->TxDrops);    /* not associated */
         }
         fr->BeginIndex = NetRingAdvanceIndex(fr, pkt->FragmentIndex, pkt->FragmentCount);
         i = NetRingIncrementIndex(pr, i);
@@ -61,14 +106,28 @@ RtwEvtTxAdvance(_In_ NETPACKETQUEUE Queue)
     pr->BeginIndex = i;
     pr->NextIndex = i;
     fr->NextIndex = fr->BeginIndex;
+    if (queued) {
+        KeSetEvent(&ctx->WakeEvent, IO_NO_INCREMENT, FALSE);
+    }
 }
 
 static VOID
 RtwEvtTxNotify(_In_ NETPACKETQUEUE Queue, _In_ BOOLEAN Enabled)
 {
-    /* nothing is ever held back */
-    UNREFERENCED_PARAMETER(Queue);
-    UNREFERENCED_PARAMETER(Enabled);
+    PRTW_DEVICE_CONTEXT ctx = RtwQueueGetContext(Queue)->Device;
+    BOOLEAN now = FALSE;
+    KIRQL irql;
+
+    KeAcquireSpinLock(&ctx->DataLock, &irql);
+    ctx->TxNotify = Enabled;
+    if (Enabled && rtw_fq_count(&ctx->TxData) < ctx->TxData.slots / 2) {
+        ctx->TxNotify = FALSE;
+        now = TRUE;
+    }
+    KeReleaseSpinLock(&ctx->DataLock, irql);
+    if (now) {
+        NetTxQueueNotifyMoreCompletedPacketsAvailable(Queue);
+    }
 }
 
 static VOID
@@ -78,6 +137,96 @@ RtwEvtTxCancel(_In_ NETPACKETQUEUE Queue)
 
     q->Packets->BeginIndex = q->Packets->NextIndex = q->Packets->EndIndex;
     q->Fragments->BeginIndex = q->Fragments->NextIndex = q->Fragments->EndIndex;
+}
+
+/*
+ * Worker thread: the TX FIFO to ACH0 while there are pages. Data at the
+ * band's lowest OFDM rate for now (no rate adaptation table in the
+ * firmware yet), encrypted by the hardware once the pairwise key is in.
+ */
+BOOLEAN
+RtwNetTxPump(_In_ PRTW_DEVICE_CONTEXT Ctx)
+{
+    NETPACKETQUEUE notify = NULL;
+    BOOLEAN sent = FALSE;
+    KIRQL irql;
+
+    while (Ctx->Linked && Ctx->RadioReady) {
+        const u8 *frame;
+        rtw_tx_desc t;
+        u32 len = 0, n;
+        u16 seq = 0;
+        int ret;
+
+        KeAcquireSpinLock(&Ctx->DataLock, &irql);
+        frame = rtw_fq_peek(&Ctx->TxData, &len, NULL);
+        /* only this thread pops, and a push never touches the oldest slot */
+        KeReleaseSpinLock(&Ctx->DataLock, irql);
+        if (frame == NULL) {
+            break;
+        }
+        n = rtw_tx_data_prepare(&Ctx->Sta, frame, len, Ctx->TxFrame, sizeof(Ctx->TxFrame), &seq);
+        if (n != 0) {
+            BOOLEAN eapol = rtw_is_eapol(frame, len) != 0;
+
+            rtw_tx_desc_data(&t, (u16)n, (Ctx->TxFrame[4] & 1u) != 0, 0, RTW89_BAND_5G, 0, seq);
+            t.use_rate = 1;
+            t.data_rate = RTW89_HW_RATE_OFDM6;
+            if (Ctx->Sta.ptk_valid) {
+                t.sec_en = 1;
+                t.sec_type = 6;     /* RTW89_SEC_KEY_TYPE_CCMP128 */
+                t.sec_cam_idx = 0;
+            }
+            ret = RtwTxSubmit(Ctx, &t, Ctx->TxFrame, (USHORT)n);
+            if (ret == RTW_ENOSPC) {
+                Ctx->Sta.tx_seq = seq;          /* the same frame again */
+                if (Ctx->Sta.ptk_valid) {
+                    Ctx->Sta.tx_pn--;
+                }
+                break;
+            }
+            if (ret == RTW_OK) {
+                Ctx->TxDataFrames++;
+                Ctx->TxEapol += eapol ? 1u : 0u;
+                sent = TRUE;
+            } else {
+                Ctx->TxDataErrors++;
+            }
+        } else {
+            Ctx->TxDataErrors++;
+        }
+        KeAcquireSpinLock(&Ctx->DataLock, &irql);
+        rtw_fq_pop(&Ctx->TxData);
+        KeReleaseSpinLock(&Ctx->DataLock, irql);
+    }
+    KeAcquireSpinLock(&Ctx->DataLock, &irql);
+    if (Ctx->TxNotify && Ctx->TxQueue != NULL && rtw_fq_count(&Ctx->TxData) < Ctx->TxData.slots / 2) {
+        Ctx->TxNotify = FALSE;
+        notify = Ctx->TxQueue;
+        WdfObjectReference(notify);
+    }
+    KeReleaseSpinLock(&Ctx->DataLock, irql);
+    if (notify != NULL) {
+        NetTxQueueNotifyMoreCompletedPacketsAvailable(notify);
+        WdfObjectDereference(notify);
+    }
+    return sent;
+}
+
+/* leaving a network: both FIFOs emptied */
+VOID
+RtwNetFlush(_In_ PRTW_DEVICE_CONTEXT Ctx)
+{
+    KIRQL irql;
+
+    KeAcquireSpinLock(&Ctx->DataLock, &irql);
+    Ctx->TxData.head = Ctx->TxData.tail;
+    KeReleaseSpinLock(&Ctx->DataLock, irql);
+    if (Ctx->Interrupt != NULL) {
+        WdfInterruptAcquireLock(Ctx->Interrupt);
+        Ctx->RxData.head = Ctx->RxData.tail;
+        WdfInterruptReleaseLock(Ctx->Interrupt);
+    }
 }
 
 static VOID
@@ -101,6 +250,7 @@ CreateQueue(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ BOOLEAN Tx, _Inout_ PVOID Init)
 {
     NET_PACKET_QUEUE_CONFIG cfg;
     WDF_OBJECT_ATTRIBUTES attr;
+    NET_EXTENSION_QUERY query;
     const NET_RING_COLLECTION *rings;
     NETPACKETQUEUE queue;
     PRTW_QUEUE_CONTEXT q;
@@ -124,6 +274,13 @@ CreateQueue(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ BOOLEAN Tx, _Inout_ PVOID Init)
     rings = Tx ? NetTxQueueGetRingCollection(queue) : NetRxQueueGetRingCollection(queue);
     q->Packets = NetRingCollectionGetPacketRing(rings);
     q->Fragments = NetRingCollectionGetFragmentRing(rings);
+    NET_EXTENSION_QUERY_INIT(&query, NET_FRAGMENT_EXTENSION_VIRTUAL_ADDRESS_NAME,
+                             NET_FRAGMENT_EXTENSION_VIRTUAL_ADDRESS_VERSION_1, NetExtensionTypeFragment);
+    if (Tx) {
+        NetTxQueueGetExtension(queue, &query, &q->VirtualAddress);
+    } else {
+        NetRxQueueGetExtension(queue, &query, &q->VirtualAddress);
+    }
     KeAcquireSpinLock(&Ctx->DataLock, &irql);
     if (Tx) {
         Ctx->TxQueue = queue;
@@ -142,18 +299,83 @@ RtwEvtCreateTxQueue(_In_ NETADAPTER Adapter, _Inout_ NETTXQUEUE_INIT *Init)
 
 /* ------------------------------------------------------------------ RX */
 
-/* Nothing to hand up before W4b: no buffer is ever filled. */
+/* the RX FIFO into NetAdapter's buffers, under the interrupt lock the DPC fills it under */
 static VOID
 RtwEvtRxAdvance(_In_ NETPACKETQUEUE Queue)
 {
-    UNREFERENCED_PARAMETER(Queue);
+    PRTW_QUEUE_CONTEXT q = RtwQueueGetContext(Queue);
+    PRTW_DEVICE_CONTEXT ctx = q->Device;
+    NET_RING *pr = q->Packets, *fr = q->Fragments;
+    UINT32 pi = pr->BeginIndex, fi = fr->BeginIndex;
+
+    if (ctx->Interrupt == NULL) {
+        return;
+    }
+    WdfInterruptAcquireLock(ctx->Interrupt);
+    while (pi != pr->EndIndex && fi != fr->EndIndex) {
+        NET_PACKET *pkt;
+        NET_FRAGMENT *frag;
+        const u8 *data;
+        PUCHAR va;
+        u32 len = 0, tag = 0, n;
+
+        data = rtw_fq_peek(&ctx->RxData, &len, &tag);
+        if (data == NULL) {
+            break;
+        }
+        pkt = NetRingGetPacketAtIndex(pr, pi);
+        frag = NetRingGetFragmentAtIndex(fr, fi);
+        va = (PUCHAR)NetExtensionGetFragmentVirtualAddress(&q->VirtualAddress, fi)->VirtualAddress;
+        n = rtw_rx_data_native(data, len, (int)tag, va, (u32)frag->Capacity);
+        if (n != 0 && rtw_is_eapol(va, n)) {
+            ctx->RxEapol++;
+        }
+        rtw_fq_pop(&ctx->RxData);
+        if (n == 0) {
+            ctx->RxDataDrops++;
+            continue;
+        }
+        frag->Offset = 0;
+        frag->ValidLength = n;
+        pkt->FragmentIndex = fi;
+        pkt->FragmentCount = 1;
+        RtlZeroMemory(&pkt->Layout, sizeof(pkt->Layout));
+        pkt->Layout.Layer2Type = NetPacketLayer2TypeIeee80211;
+        pkt->Layout.Layer2HeaderLength = 24;
+        ctx->RxDelivered++;
+        pi = NetRingIncrementIndex(pr, pi);
+        fi = NetRingIncrementIndex(fr, fi);
+    }
+    WdfInterruptReleaseLock(ctx->Interrupt);
+    pr->BeginIndex = pi;
+    fr->BeginIndex = fi;
+    pr->NextIndex = pi;
+    fr->NextIndex = fi;
 }
 
 static VOID
 RtwEvtRxNotify(_In_ NETPACKETQUEUE Queue, _In_ BOOLEAN Enabled)
 {
-    UNREFERENCED_PARAMETER(Queue);
-    UNREFERENCED_PARAMETER(Enabled);
+    PRTW_DEVICE_CONTEXT ctx = RtwQueueGetContext(Queue)->Device;
+    BOOLEAN now = FALSE;
+    KIRQL irql;
+    u32 pending = 0;
+
+    if (Enabled && ctx->Interrupt != NULL) {
+        WdfInterruptAcquireLock(ctx->Interrupt);
+        pending = rtw_fq_count(&ctx->RxData);
+        WdfInterruptReleaseLock(ctx->Interrupt);
+    }
+    KeAcquireSpinLock(&ctx->DataLock, &irql);
+    ctx->RxNotify = Enabled;
+    if (Enabled && pending != 0) {
+        ctx->RxNotify = FALSE;
+        now = TRUE;
+    }
+    KeReleaseSpinLock(&ctx->DataLock, irql);
+    if (now) {
+        NetRxQueueNotifyMoreReceivedPacketsAvailable(Queue);
+    }
 }
 
 static VOID
