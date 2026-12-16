@@ -557,6 +557,8 @@ typedef struct rtw_rx_stats {
     u32 c2h, c2h_done_ack, wifi, ppdu, other, bad;
     u32 beacons, crc, ppdu_rssi, ppdu_bad, ppdu_unmatched;
     rtw_c2h last_c2h;
+    u32 ra_rpts;            /* firmware RA reports (C2H cat 2 class 1 func 0) */
+    u8 ra_rpt[16];          /* the last one, header included (rtw_parse_ra_rpt) */
     u8 channel;             /* the channel the radio is on, for beacons without a DS IE */
     u32 chan_idx;           /* scan index for chan_rx (>= RTW_RX_CHANNELS_MAX: none) */
     u32 chan_rx[RTW_RX_CHANNELS_MAX];
@@ -762,7 +764,7 @@ int rtw_build_assoc_ies(const u8 *body, u32 len, u32 akm, const u8 *ssid, u32 ss
 u32 rtw_txpwr_ref_cw(int ref);
 void rtw_txpwr_default(rtw_dev *d, s8 half_dbm);
 u32 rtw_rx_data_native(const u8 *f, u32 len, int hw_dec, u8 *out, u32 cap);
-u32 rtw_tx_data_prepare(rtw_sta *s, const u8 *f, u32 len, u8 *out, u32 cap, u16 *seq_out);
+u32 rtw_tx_data_prepare(rtw_sta *s, const u8 *f, u32 len, u8 *out, u32 cap, u16 *seq_out, int qos_tid);
 int rtw_is_eapol(const u8 *f, u32 len);
 
 #define RTW_FQ_SLOT 2432
@@ -807,4 +809,16 @@ int rtw_sta_ba_cam(rtw_dev *d, rtw_sta *s, int valid, u8 entry, u8 tid, u16 ssn,
 int rtw_parse_addba_req(const u8 *f, u32 len, rtw_addba *a);
 u32 rtw_build_addba_resp(u8 *f, u32 cap, const u8 *sa, const u8 *bssid, const rtw_addba *a);
 int rtw_rx_dup(rtw_rxdup *r, const u8 *f, u32 len);
+
+/* W4c: TX block ack, the firmware's RA report */
+typedef struct rtw_ra_rpt {
+    u16 macid;
+    u8 mode, rate, giltf, bw;
+    u32 kbps;               /* 0 when not a legacy or HT rate */
+} rtw_ra_rpt;
+
+u32 rtw_build_addba_req(u8 *f, u32 cap, const u8 *sa, const u8 *bssid, u8 token, u8 tid, u16 buf_size, u16 ssn);
+int rtw_parse_addba_resp(const u8 *f, u32 len, rtw_addba *a, u16 *status);
+u8 rtw_body_ampdu_density(const u8 *body, u32 len);
+int rtw_parse_ra_rpt(const u8 *c2h, u32 len, rtw_ra_rpt *r);
 

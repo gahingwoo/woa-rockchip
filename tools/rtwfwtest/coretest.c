@@ -1619,18 +1619,27 @@ test_sta(const u8 *img, u32 len)
     memset(f, 0, sizeof(f));
     f[0] = 0x08; f[1] = 0x01;           /* data, to DS */
     memcpy(f + 24, "\xaa\xaa\x03\x00\x00\x00\x08\x00", 8);
-    n = rtw_tx_data_prepare(&st, f, 40, out, sizeof(out), &seq);
+    n = rtw_tx_data_prepare(&st, f, 40, out, sizeof(out), &seq, -1);
     CHECK(n == 40 && seq == 0 && out[1] == 0x01 && rtw_get_le16(out + 22) == 0, "tx plain");
     st.ptk_valid = 1;
     st.ptk_keyid = 0;
     st.tx_pn = 0x0102030405ull;
-    n = rtw_tx_data_prepare(&st, f, 40, out, sizeof(out), &seq);
+    n = rtw_tx_data_prepare(&st, f, 40, out, sizeof(out), &seq, -1);
     CHECK(n == 48 && seq == 1 && out[1] == 0x41 && rtw_get_le16(out + 22) == 0x10 && out[24] == 0x05 &&
               out[25] == 0x04 && out[26] == 0 && out[27] == 0x20 && out[28] == 0x03 && out[29] == 0x02 &&
               out[30] == 0x01 && out[31] == 0 && memcmp(out + 32, f + 24, 16) == 0 && st.tx_pn == 0x0102030406ull,
           "tx CCMP: %u bytes, fc1 %02x, PN %02x %02x", n, out[1], out[24], out[25]);
+    /* as QoS data, TID 0, for a block ack session */
+    st.ptk_valid = 0;
+    n = rtw_tx_data_prepare(&st, f, 40, out, sizeof(out), &seq, 0);
+    CHECK(n == 42 && out[0] == 0x88 && out[24] == 0 && out[25] == 0 && memcmp(out + 26, f + 24, 16) == 0 &&
+              rtw_get_le16(out + 22) == (u16)(2u << 4), "tx QoS: %u bytes fc %02x", n, out[0]);
+    st.ptk_valid = 1;
+    n = rtw_tx_data_prepare(&st, f, 40, out, sizeof(out), &seq, 5);
+    CHECK(n == 50 && out[0] == 0x88 && out[1] == 0x41 && out[24] == 5 && out[29] == 0x20 &&
+              memcmp(out + 34, f + 24, 16) == 0, "tx QoS CCMP: %u bytes", n);
     f[0] = 0xB0;
-    CHECK(rtw_tx_data_prepare(&st, f, 40, out, sizeof(out), &seq) == 0, "management frame prepared as data");
+    CHECK(rtw_tx_data_prepare(&st, f, 40, out, sizeof(out), &seq, -1) == 0, "management frame prepared as data");
 
     /* FIFO */
     rtw_fq_init(&q, fqmem, 4);
@@ -1705,6 +1714,34 @@ test_w4c(void)
               rtw_get_le16(g + 29) == (u16)(2u | (5u << 2) | (64u << 6)), "addba resp %04x", rtw_get_le16(g + 29));
     f[25] = 1;
     CHECK(rtw_parse_addba_req(f, 33, &b) == RTW_EINVAL, "addba response parsed as request");
+
+    /* our ADDBA request and the AP's response */
+    n = rtw_build_addba_req(g, sizeof(g), me, ap, 7, 0, 64, 0x321);
+    CHECK(n == 33 && g[24] == 3 && g[25] == 0 && g[26] == 7 && rtw_get_le16(g + 27) == (u16)(2u | (64u << 6)) &&
+              rtw_get_le16(g + 31) == (u16)(0x321 << 4), "addba req");
+    g[25] = 1;
+    rtw_put_le16(g + 27, 0);
+    rtw_put_le16(g + 29, (u16)(2u | (0u << 2) | (32u << 6)));
+    {
+        u16 st2 = 0xFFFF;
+
+        CHECK(rtw_parse_addba_resp(g, 33, &b, &st2) == RTW_OK && st2 == 0 && b.tid == 0 && b.buf_size == 32 &&
+                  b.token == 7, "addba resp parse");
+    }
+    ht[2] = 0x17;                       /* A-MPDU 64 KB, density 5 (4 us) */
+    n = rtw_ie_put(body, 12, sizeof(body), 45, ht, sizeof(ht));
+    CHECK(rtw_body_ampdu_density(body, n) == 5, "ampdu density %u", rtw_body_ampdu_density(body, n));
+    {
+        u8 c2h[16];
+        rtw_ra_rpt r;
+
+        memset(c2h, 0, sizeof(c2h));
+        rtw_put_le32(c2h + 12, 15u | (1u << 8) | (1u << 10));     /* HT MCS 15, short GI */
+        CHECK(rtw_parse_ra_rpt(c2h, 16, &r) == RTW_OK && r.mode == 1 && r.rate == 15 && r.kbps == 144400,
+              "ra report: mode %u rate %u %u kb/s", r.mode, r.rate, r.kbps);
+        rtw_put_le32(c2h + 12, 11u);                                /* legacy 54M */
+        CHECK(rtw_parse_ra_rpt(c2h, 16, &r) == RTW_OK && r.mode == 0 && r.kbps == 54000, "ra report legacy");
+    }
 
     /* duplicates */
     memset(&d, 0, sizeof(d));

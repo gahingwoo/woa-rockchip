@@ -101,6 +101,8 @@ HKR,,"LinkRxFilter",0x00010003,1
 ; block ack offers so it aggregates (1) or not (0).
 HKR,,"RateAdaptation",0x00010003,1
 HKR,,"AmpduRx",0x00010003,1
+; Ask the AP for a TX block ack session (TID 0) and aggregate what we send (1), or not (0).
+HKR,,"AmpduTx",0x00010003,1
 ; One TX power for every rate in dBm until the firmware's power tables are
 ; ported (0: leave the chip's own values).
 HKR,,"TxPowerDbm",0x00010003,14

@@ -178,7 +178,8 @@ RtwNetTxPump(_In_ PRTW_DEVICE_CONTEXT Ctx)
         if (frame == NULL) {
             break;
         }
-        n = rtw_tx_data_prepare(&Ctx->Sta, frame, len, Ctx->TxFrame, sizeof(Ctx->TxFrame), &seq);
+        n = rtw_tx_data_prepare(&Ctx->Sta, frame, len, Ctx->TxFrame, sizeof(Ctx->TxFrame), &seq,
+                                Ctx->TxQos ? 0 : -1);
         if (n != 0) {
             BOOLEAN eapol = rtw_is_eapol(frame, len) != 0;
             u8 band = Ctx->Core.phy.chan.channel > 14 ? RTW89_BAND_5G : RTW89_BAND_2G;
@@ -191,6 +192,15 @@ RtwNetTxPump(_In_ PRTW_DEVICE_CONTEXT Ctx)
                 t.data_rate = RTW89_HW_RATE_OFDM6;
             }
             /* else the firmware's rate adaptation picks the rate (use_rate 0) */
+            if (eapol) {
+                t.bk = 1;           /* rtw89: EAPOL breaks an aggregate */
+            } else if (Ctx->BaTxState == 2) {
+                /* rtw89_core_tx_update_ampdu_info */
+                t.agg_en = 1;
+                t.ampdu_num = (u8)(Ctx->BaTxAggNum - 1u);
+                t.ampdu_density = Ctx->BaTxDensity;
+                Ctx->TxAggFrames++;
+            }
             if (Ctx->Sta.ptk_valid) {
                 t.sec_en = 1;
                 t.sec_type = 6;     /* RTW89_SEC_KEY_TYPE_CCMP128 */

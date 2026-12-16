@@ -533,16 +533,17 @@ rtw_rx_data_native(const u8 *f, u32 len, int hw_dec, u8 *out, u32 cap)
 }
 
 /*
- * A data frame from Windows (802.11, no QoS control expected; a QoS
- * control is removed) for the hardware: our sequence number, and with a
- * pairwise key the Protected bit and a CCMP header with the next PN (the
- * hardware adds the MIC and encrypts). Returns the length, 0 if it does
- * not fit or is not data.
+ * A data frame from Windows (802.11, with or without QoS control) for the
+ * hardware: our sequence number; as QoS data with Qos_tid in its QoS
+ * control when Qos_tid >= 0 (block ack sessions are per TID), else as
+ * plain data; and with a pairwise key the Protected bit and a CCMP header
+ * with the next PN (the hardware adds the MIC and encrypts). Returns the
+ * length, 0 if it does not fit or is not data.
  */
 u32
-rtw_tx_data_prepare(rtw_sta *s, const u8 *f, u32 len, u8 *out, u32 cap, u16 *seq_out)
+rtw_tx_data_prepare(rtw_sta *s, const u8 *f, u32 len, u8 *out, u32 cap, u16 *seq_out, int qos_tid)
 {
-    u32 fc, hdr = 24, body, pos, i;
+    u32 fc, hdr = 24, ohdr = qos_tid >= 0 ? 26u : 24u, body, pos, i;
     u16 seq;
 
     if (len < 24) {
@@ -559,17 +560,23 @@ rtw_tx_data_prepare(rtw_sta *s, const u8 *f, u32 len, u8 *out, u32 cap, u16 *seq
         return 0;
     }
     body = len - hdr;
-    if (24 + 8 + body > cap) {
+    if (ohdr + 8 + body > cap) {
         return 0;
     }
     for (i = 0; i < 24; i++) {
         out[i] = f[i];
     }
-    out[0] = (u8)(out[0] & ~0x80u);
+    if (qos_tid >= 0) {
+        out[0] = (u8)(out[0] | 0x80u);                  /* QoS data */
+        out[24] = (u8)(qos_tid & 7);                    /* TID, normal ack policy */
+        out[25] = 0;
+    } else {
+        out[0] = (u8)(out[0] & ~0x80u);
+    }
     seq = (u16)(s->tx_seq & 0xFFFu);
     s->tx_seq = (u16)((s->tx_seq + 1u) & 0xFFFu);
     rtw_put_le16(out + 22, (u16)(seq << 4));
-    pos = 24;
+    pos = ohdr;
     if (s->ptk_valid) {
         u64 pn = s->tx_pn++;
 
@@ -963,4 +970,104 @@ rtw_rx_dup(rtw_rxdup *r, const u8 *f, u32 len)
     r->sc[tid] = sc;
     r->valid |= 1u << tid;
     return 0;
+}
+
+/* -------------------------------------------- TX block ack (W4c) */
+
+/* our ADDBA request: immediate block ack, no A-MSDU, timeout 0 */
+u32
+rtw_build_addba_req(u8 *f, u32 cap, const u8 *sa, const u8 *bssid, u8 token, u8 tid, u16 buf_size, u16 ssn)
+{
+    u32 i;
+
+    if (cap < 24 + 9) {
+        return 0;
+    }
+    rtw_put_le16(f, 0x00D0);
+    rtw_put_le16(f + 2, 0);
+    for (i = 0; i < 6; i++) {
+        f[4 + i] = bssid[i];
+        f[10 + i] = sa[i];
+        f[16 + i] = bssid[i];
+    }
+    rtw_put_le16(f + 22, 0);
+    f[24] = 3;
+    f[25] = 0;
+    f[26] = token;
+    rtw_put_le16(f + 27, (u16)((1u << 1) | ((u32)(tid & 15u) << 2) | ((u32)buf_size << 6)));
+    rtw_put_le16(f + 29, 0);
+    rtw_put_le16(f + 31, (u16)((ssn & 0xFFFu) << 4));
+    return 24 + 9;
+}
+
+/* the AP's ADDBA response (category 3 action 1): RTW_OK with token, status, TID, buffer size */
+int
+rtw_parse_addba_resp(const u8 *f, u32 len, rtw_addba *a, u16 *status)
+{
+    u16 param;
+
+    if (len < 24 + 9 || ((rtw_get_le16(f) >> 4) & 15u) != 13 || f[24] != 3 || f[25] != 1) {
+        return RTW_EINVAL;
+    }
+    a->token = f[26];
+    *status = rtw_get_le16(f + 27);
+    param = rtw_get_le16(f + 29);
+    a->amsdu = (u8)(param & 1u);
+    a->tid = (u8)((param >> 2) & 15u);
+    a->buf_size = (u16)(param >> 6);
+    a->timeout = rtw_get_le16(f + 31);
+    a->ssn = 0;
+    return RTW_OK;
+}
+
+/* the AP's A-MPDU minimum start spacing (HT capabilities, A-MPDU parameters bits 2..4) */
+u8
+rtw_body_ampdu_density(const u8 *body, u32 len)
+{
+    const u8 *ht = rtw_ie_find(body, len, 12, 45);
+
+    return (u8)(ht != 0 && ht[1] >= 3 ? (ht[4] >> 2) & 7u : 0u);
+}
+
+/* HT MCS 0..7 data rates at 20 MHz, kb/s: long GI, short GI */
+static const u32 ht20_kbps[2][8] = {
+    { 6500, 13000, 19500, 26000, 39000, 52000, 58500, 65000 },
+    { 7200, 14400, 21700, 28900, 43300, 57800, 65000, 72200 },
+};
+static const u32 legacy_kbps[12] = { 1000, 2000, 5500, 11000, 6000, 9000, 12000, 18000, 24000, 36000, 48000, 54000 };
+
+/*
+ * The firmware's RA report (C2H OUTSRC/RA/STS_RPT, struct rtw89_c2h_ra_rpt,
+ * the frame after its 8-byte header): RTW_OK with what it reports. Mode
+ * 0 legacy (rate 0..11), 1 HT (rate = MCS 0..15), 2 VHT, 3 HE.
+ */
+int
+rtw_parse_ra_rpt(const u8 *c2h, u32 len, rtw_ra_rpt *r)
+{
+    u32 w2, w3;
+
+    if (len < 16) {
+        return RTW_EINVAL;
+    }
+    w2 = rtw_get_le32(c2h + 8);
+    w3 = rtw_get_le32(c2h + 12);
+    r->macid = (u16)(w2 & 0xFFFFu);
+    r->rate = (u8)(w3 & 0x7Fu);
+    r->mode = (u8)((w3 >> 8) & 3u);
+    r->giltf = (u8)((w3 >> 10) & 7u);
+    r->bw = (u8)((w3 >> 13) & 3u);
+    r->kbps = 0;
+    if (r->mode == 0 && r->rate < 12) {
+        r->kbps = legacy_kbps[r->rate];
+    } else if (r->mode == 1) {
+        u32 mcs = r->rate & 0x1Fu;
+
+        if (mcs < 32) {
+            r->kbps = ht20_kbps[r->giltf ? 1 : 0][mcs & 7u] * ((mcs >> 3) + 1u);
+        }
+        if (r->bw == 1) {
+            r->kbps = r->kbps * 27u / 13u;   /* 40 MHz, not used here */
+        }
+    }
+    return RTW_OK;
 }

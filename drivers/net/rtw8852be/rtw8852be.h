@@ -144,6 +144,11 @@ typedef struct _RTW_DEVICE_CONTEXT {
     volatile ULONG LastReleaseMs;
     ULONG TxPoolFull, TxBusyMax, TxReleaseWakes, TxPumps, TxPumpMaxMs;
     BOOLEAN RaOn;                   /* firmware rate adaptation for MAC ID 0 */
+    /* TX block ack (TID 0): the worker owns it, the pump reads it */
+    BOOLEAN TxQos;                  /* the AP has WMM: data goes as QoS data, TID 0 */
+    volatile LONG BaTxState;        /* 0 none, 1 ADDBA sent, 2 aggregating, 3 given up */
+    UCHAR BaTxAggNum, BaTxDensity;
+    ULONG TxAggFrames;
     rtw_rxdup RxDup;                /* the DPC's, under the interrupt lock */
 #ifdef RTW_WIFICX
     NETADAPTER Adapter;

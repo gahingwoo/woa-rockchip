@@ -240,6 +240,27 @@ PutRecords(_In_ PRTW_WIFI W)
                      a0->sent, a0->released, ctx->TxPoolFull, ctx->TxReleaseWakes, ctx->TxPumps,
                      rtw_fq_count(&ctx->TxData), NowMs() - ctx->LastReleaseMs);
     }
+    {
+        rtw_ra_rpt r;
+        u8 raw[16];
+        ULONG nrpt;
+
+        WdfInterruptAcquireLock(ctx->Interrupt);
+        nrpt = ctx->W2.ra_rpts;
+        RtlCopyMemory(raw, ctx->W2.ra_rpt, sizeof(raw));
+        WdfInterruptReleaseLock(ctx->Interrupt);
+        RtlZeroMemory(&r, sizeof(r));
+        if (nrpt != 0) {
+            (VOID)rtw_parse_ra_rpt(raw, sizeof(raw), &r);
+        }
+        RtwRegString(ctx, L"W4RateNow", L"firmware RA reports %u, last: MAC ID %u mode %u (0 legacy, 1 HT) rate %u "
+                                        L"GI/LTF %u BW %u = %u kb/s; TX aggregation state %u (0 none, 1 asked, 2 on, "
+                                        L"3 refused), size %u, density %u, ADDBA tries %u status %u, sessions %u, "
+                                        L"DELBA %u, aggregated frames %u, QoS %u",
+                     nrpt, r.macid, r.mode, r.rate, r.giltf, r.bw, r.kbps, ctx->BaTxState, ctx->BaTxAggNum,
+                     ctx->BaTxDensity, W->BaTxTries, W->BaTxStatus, W->BaTxStarts, W->BaTxDelbas, ctx->TxAggFrames,
+                     ctx->TxQos);
+    }
     RtwRegString(ctx, L"W4Rx", L"retried frames %u, duplicates dropped %u; TX drops not linked %u, too big %u; "
                                L"last deauth/disassoc from the AP: subtype %u reason %u",
                  ctx->RxDup.retries, ctx->RxDup.dups, ctx->TxDropsNotLinked, ctx->TxDropsTooBig,
@@ -857,6 +878,12 @@ Join(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ UCHAR Channel, _In
      * (rtw89_phy_ra_assoc); without it data stays at a fixed low rate */
     ctx->RaOn = FALSE;
     RtlZeroMemory(W->BaTid, sizeof(W->BaTid));
+    ctx->TxQos = rtw_body_has_wmm(Body, BodyLen) != 0;
+    ctx->BaTxState = 0;
+    ctx->BaTxDensity = rtw_body_ampdu_density(Body, BodyLen);
+    W->BaTxTries = 0;
+    W->BaTxNextMs = NowMs() + 2000;
+    W->LastRaKbps = 0;
     if (W->RateAdaptation) {
         rtw_ra_from_body(Body, BodyLen, Channel > 14, (int)W->ConnRssi, &W->Ra);
         W->RaStatus = (ULONG)rtw_sta_set_ra(d, &ctx->Sta, &W->Ra);
@@ -945,7 +972,9 @@ IndicateLinkState(_In_ PRTW_WIFI W)
     {
         UINT32 best = 6000;
 
-        if (ctx->RaOn && (W->Ra.mode & RTW_RA_MODE_HT)) {
+        if (ctx->RaOn && W->LastRaKbps != 0) {
+            best = W->LastRaKbps;               /* what the firmware reports it uses */
+        } else if (ctx->RaOn && (W->Ra.mode & RTW_RA_MODE_HT)) {
             best = W->Ra.ss_num ? (W->Ra.sgi ? 144400 : 130000) : (W->Ra.sgi ? 72200 : 65000);
         } else if (ctx->RaOn) {
             best = 54000;
@@ -1024,6 +1053,8 @@ Leave(_In_ PRTW_WIFI W, _In_ BOOLEAN SendDeauth, _In_ WDI_ASSOC_STATUS Reason)
     InterlockedExchange(&ctx->Linked, 0);
     ctx->RaOn = FALSE;
     RtlZeroMemory(W->BaTid, sizeof(W->BaTid));
+    InterlockedExchange(&ctx->BaTxState, 0);
+    ctx->TxQos = FALSE;
     if (ctx->Sta.created && ctx->RadioReady && (ctx->Sta.assoc || ctx->Sta.sec_valid)) {
         (VOID)rtw_sta_disconnect(&ctx->Core, &ctx->Sta);
     }
@@ -1215,6 +1246,32 @@ BlockAck(_In_ PRTW_WIFI W, _In_reads_(Len) const UCHAR *F, _In_ ULONG Len)
     u32 n;
 
     W->ActionFrames++;
+    if (Len >= 24 + 9 && F[24] == 3 && F[25] == 1) {
+        u16 status = 0xFFFF;
+
+        /* the answer to our ADDBA request: aggregate TID 0 from now on */
+        if (rtw_parse_addba_resp(F, Len, &a, &status) == RTW_OK && a.tid == 0 && a.token == W->BaTxToken &&
+            ctx->BaTxState == 1) {
+            W->BaTxStatus = status;
+            if (status == 0) {
+                ctx->BaTxAggNum = (UCHAR)(a.buf_size == 0 || a.buf_size > 64 ? 64 : a.buf_size);
+                InterlockedExchange(&ctx->BaTxState, 2);
+                W->BaTxStarts++;
+            } else {
+                InterlockedExchange(&ctx->BaTxState, 3);        /* refused: not again on this link */
+            }
+        }
+        return;
+    }
+    if (Len >= 24 + 6 && F[24] == 3 && F[25] == 2 && ((rtw_get_le16(F + 26) >> 11) & 1u) == 0) {
+        /* DELBA from the recipient: our TX session for that TID ends */
+        if (((rtw_get_le16(F + 26) >> 12) & 15u) == 0 && ctx->BaTxState == 2) {
+            InterlockedExchange(&ctx->BaTxState, 0);
+            W->BaTxDelbas++;
+            W->BaTxNextMs = NowMs() + 10000;
+        }
+        return;
+    }
     if (Len >= 24 + 6 && F[24] == 3 && F[25] == 2) {
         UCHAR tid = (UCHAR)((rtw_get_le16(F + 26) >> 12) & 15u);
 
@@ -1285,6 +1342,44 @@ LinkEvents(_In_ PRTW_WIFI W)
         } else if (sub == 13) {
             BlockAck(W, W->Mgmt, len);
         }
+    }
+    /* TX aggregation: an ADDBA request for TID 0 once the port carries
+     * data (keys in, or an open network) and frames are going out */
+    if (!gone && W->AmpduTx && ctx->TxQos && (ctx->Sta.ptk_valid || W->ConnAkm == 0) && ctx->TxDataFrames > 16) {
+        if (ctx->BaTxState == 0 && (LONG)(NowMs() - W->BaTxNextMs) >= 0 && W->BaTxTries < 3) {
+            UCHAR frame[48];
+            u32 n;
+
+            W->BaTxToken++;
+            n = rtw_build_addba_req(frame, sizeof(frame), ctx->Core.mac_addr, ctx->ConnBssid, W->BaTxToken, 0, 64,
+                                    ctx->Sta.tx_seq);
+            if (n != 0 && RtwTxMgmt(ctx, frame, (USHORT)n) == RTW_OK) {
+                InterlockedExchange(&ctx->BaTxState, 1);
+                W->BaTxSentMs = NowMs();
+                W->BaTxTries++;
+            }
+        } else if (ctx->BaTxState == 1 && NowMs() - W->BaTxSentMs > 1000) {
+            InterlockedExchange(&ctx->BaTxState, 0);            /* no answer: again in 10 s */
+            W->BaTxNextMs = NowMs() + 10000;
+        }
+    }
+    /* the rate the firmware's RA settled on, up to Windows when it changes */
+    if (!gone && W->Connected && NowMs() - W->LastLinkMs > 5000) {
+        rtw_ra_rpt r;
+        u8 raw[16];
+        ULONG nrpt;
+
+        W->LastLinkMs = NowMs();
+        WdfInterruptAcquireLock(ctx->Interrupt);
+        nrpt = ctx->W2.ra_rpts;
+        RtlCopyMemory(raw, ctx->W2.ra_rpt, sizeof(raw));
+        WdfInterruptReleaseLock(ctx->Interrupt);
+        if (nrpt != W->LastRaRpts && rtw_parse_ra_rpt(raw, sizeof(raw), &r) == RTW_OK && r.kbps != 0 &&
+            r.kbps != W->LastRaKbps) {
+            W->LastRaKbps = r.kbps;
+            IndicateLinkState(W);
+        }
+        W->LastRaRpts = nrpt;
     }
     if (gone) {
         W->PeerDeauths++;
@@ -1580,6 +1675,7 @@ RtwWifiRun(_In_ PRTW_DEVICE_CONTEXT Ctx)
     W->LinkRxFilter = Knob(Ctx, L"LinkRxFilter", 1, 0, 1);
     W->RateAdaptation = Knob(Ctx, L"RateAdaptation", 1, 0, 1);
     W->AmpduRx = Knob(Ctx, L"AmpduRx", 1, 0, 1);
+    W->AmpduTx = Knob(Ctx, L"AmpduTx", 1, 0, 1);
     RtwRegString(Ctx, L"W4Worker", L"running");
     while (!Ctx->WorkerStop) {
         WIFIREQUEST r = Pop(W);

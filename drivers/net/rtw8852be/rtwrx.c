@@ -428,6 +428,15 @@ rtw_rx_handle(rtw_rx_stats *s, const u8 *buf, u32 size)
             if (h.is_done_ack) {
                 s->c2h_done_ack++;
             }
+            /* RTW89_C2H_CAT_OUTSRC, RTW89_PHY_C2H_CLASS_RA, RTW89_PHY_C2H_FUNC_STS_RPT */
+            if (h.cat == 2 && h.cls == 1 && h.func == 0 && p.len >= 16) {
+                u32 i;
+
+                s->ra_rpts++;
+                for (i = 0; i < 16; i++) {
+                    s->ra_rpt[i] = p.data[i];
+                }
+            }
         }
         break;
     case RTW89_CORE_RX_TYPE_WIFI:
