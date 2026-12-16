@@ -2,11 +2,12 @@
 
 A Windows 11 ARM64 driver for the Realtek RTL8852BE on the TaishanPi 4M
 (RK3588, `pcie2x1l0`, PCIe Gen2 x1, `PCI\VEN_10EC&DEV_B852&SUBSYS_B85210EC`).
-Status: the probe passed on the board (2026-12-15). W1 (power on,
-firmware download, efuse, MAC init) and the first half of W2 (INTx, RX
-rings, C2H) are ported and tested on a simulated chip in CI, not on the
-board. Next: BB/RF init from the firmware elements, channel setting and
-RF calibration (the radio half of W2), then W3. See [README.md](README.md).
+Status (2026-12-16, Windows 11 IoT 26300): the probe, W1 (power on,
+firmware download, efuse, MAC init) and W2 (INTx, RX rings, C2H) pass on
+the board. W3 (BB/RF init from the firmware elements, Wi-Fi-only coex,
+RCK/DACK/RX DCK, 20 MHz channel setting, passive scan into `W3Bss*`) is
+in code and tested on the simulated chip in CI, not on the board. Next:
+W3 on the board, then W4 (below). See [README.md](README.md).
 
 ## Why our own driver
 
@@ -88,6 +89,48 @@ this chip that boundary becomes the station MLME above: scan maps to
 firmware scan offload plus beacons from RXQ (rtwrx.c's BSS list), connect
 to host-built auth/assoc frames. The front end needs a core interface it
 does not have yet, so W3 starts with factoring that interface out.
+
+## W3 scope
+
+Ported for RX only: the BB, BB gain, radio A/B and NCTL tables (the
+firmware's elements, headline and branch selection as rtw89), the RF
+tables sent to the firmware, coex as Wi-Fi only (GNT_WL high, GNT_BT
+low), RCK, DACK (with ADDCK, the ADC DC calibration), RX DCK at init and
+on band changes, the channel (MAC, BB, RF, LCK check) at 20 MHz, PPDU
+status for the RSSI, and the scan RX filter. Left for W4: IQK, TSSI, DPK,
+TX power tables, efuse gain offsets (RSSI is a few dB off without them),
+DIG and the other trackers, 40/80 MHz.
+
+## W4: WiFiCx
+
+Windows 11 26H2 (26300) ships WiFiCx 1.2 and later; 22631 has 1.1. One
+binary built against WiFiCx 1.0 and NetAdapterCx 2.1 binds both (a client
+needs the same major and an equal or lower minor). What W4 needs:
+
+1. **Adapter and WDI front end**: reuse bcmwlsdio's `wificx.cpp`,
+   `wdicore.cpp` and `netadapter.c` (WifiDeviceInitConfig,
+   capabilities: one station port, 2.4/5 GHz, 20/40/80 MHz, WPA2/WPA3
+   ciphers, the MAC address from the efuse). Their `Bwl*` calls become a
+   small core interface here: scan, connect, disconnect, keys, TX, RX.
+2. **Scan task**: the W3 loop driven by WDI's scan request (channel list,
+   dwell, probe requests for active scan, which needs TX), BSS entries
+   with IEs reported as WDI scan results. Later: the firmware's scan
+   offload (`rtw89_hw_scan_*`).
+3. **NetAdapter rings**: RX from RXQ into the NetAdapter RX queue as
+   802.11 to Ethernet (LLC/SNAP strip); TX from the TX queue into ACH0..3
+   with TX WD pages and RPQ release reports; management frames on CH8.
+4. **Connection**: host-built auth (open, SAE for WPA3) and association
+   frames, a station MLME for the state, the firmware role, MAC ID, CMAC
+   table and address CAM (`rtw89_fw_h2c_role_maintain`, `join_info`,
+   `cam`), BA sessions and RX reordering, beacon loss and deauth handling.
+5. **Security**: WPA2-PSK first. The 4-way handshake runs in Windows'
+   supplicant: EAPOL frames pass as data, the PTK/GTK come back through
+   WDI and go into the security CAM (`rtw89_fw_h2c_sec_cam`); the chip
+   does CCMP/GCMP in hardware. WPA3-SAE: the commit/confirm exchange runs
+   in Windows too (WDI SAE indications), the driver only carries the auth
+   frames. Nothing runs in the firmware's own supplicant.
+6. **TX side of the radio**: TX power by rate and limits from the
+   elements, TSSI, IQK and DPK, as rtw89's `rfk_channel`.
 
 ## Port or rewrite
 
