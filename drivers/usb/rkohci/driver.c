@@ -114,6 +114,13 @@ OhciEvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     if (!NT_SUCCESS(status))
         return status;
 
+    WDF_TIMER_CONFIG_INIT(&timerConfig, OhciEvtResetTimer);
+    WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
+    attributes.ParentObject = device;
+    status = WdfTimerCreate(&timerConfig, &attributes, &Hc->ResetTimer);
+    if (!NT_SUCCESS(status))
+        return status;
+
     WDF_TIMER_CONFIG_INIT(&timerConfig, OhciEvtAddressTimer);
     WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
     attributes.ParentObject = device;
@@ -258,6 +265,7 @@ OhciEvtD0Exit(WDFDEVICE Device, WDF_POWER_DEVICE_STATE TargetState)
 
     UNREFERENCED_PARAMETER(TargetState);
     WdfTimerStop(Hc->Watchdog, TRUE);
+    WdfTimerStop(Hc->ResetTimer, TRUE);
     OhciStop(Hc);
     return STATUS_SUCCESS;
 }

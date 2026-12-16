@@ -154,6 +154,34 @@ OhciReport(POHCI_CONTROLLER Hc, PCWSTR Name, ULONG Value, BOOLEAN Flush)
     WdfRegistryClose(key);
 }
 
+/*
+ * DiagPortHistory: the port event ring, oldest first, as REG_BINARY pairs
+ * of little-endian ULONGs (event, HcRhPortStatus); see OHCI_HIST_*.
+ */
+static VOID
+OhciReportHistory(POHCI_CONTROLLER Hc)
+{
+    ULONG ring[OHCI_HIST_COUNT][2];
+    ULONG next = (ULONG)Hc->HistNext, n, i, j;
+    UNICODE_STRING name;
+    WDFKEY key;
+
+    n = min(next, (ULONG)OHCI_HIST_COUNT);
+    if (n == 0)
+        return;
+    for (i = 0; i < n; i++) {
+        j = (next - n + i) % OHCI_HIST_COUNT;
+        ring[i][0] = Hc->Hist[j][0];
+        ring[i][1] = Hc->Hist[j][1];
+    }
+    if (!NT_SUCCESS(WdfDeviceOpenRegistryKey(Hc->Device, PLUGPLAY_REGKEY_DEVICE,
+                                             KEY_SET_VALUE, WDF_NO_OBJECT_ATTRIBUTES, &key)))
+        return;
+    RtlInitUnicodeString(&name, L"DiagPortHistory");
+    (VOID)WdfRegistryAssignValue(key, &name, REG_BINARY, n * sizeof(ring[0]), ring);
+    WdfRegistryClose(key);
+}
+
 /* Before a step that can stall the bus: on disk before it is tried. */
 VOID
 OhciStage(POHCI_CONTROLLER Hc, ULONG Stage)
@@ -179,6 +207,9 @@ OhciEvtReportWork(WDFWORKITEM WorkItem)
     OhciReport(Hc, L"DiagStorm", Hc->Storm, FALSE);
     OhciReport(Hc, L"DiagStormStatus", Hc->StormStatus, FALSE);
     OhciReport(Hc, L"DiagStormEnable", Hc->StormEnable, FALSE);
+    OhciReport(Hc, L"DiagPortNotifies", Hc->PortNotifies, FALSE);
+    OhciReport(Hc, L"DiagPortEvents", (ULONG)Hc->HistNext, FALSE);
+    OhciReportHistory(Hc);
     OhciReport(Hc, L"ProbeStage", Hc->Stage, TRUE);
 }
 

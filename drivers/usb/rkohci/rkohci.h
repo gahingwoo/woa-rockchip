@@ -339,6 +339,15 @@ typedef struct _OHCI_CONTROLLER {
     ULONG           StormStatus;
     ULONG           StormEnable;
     ULONG           DpcCount;
+
+    /* Root hub change tracking (roothub.c) */
+    WDFTIMER        ResetTimer;     /* polls a port reset to its end */
+    ULONG           ResetPolls;
+    ULONG           ToldChange[OHCI_MAX_PORTS + 1];  /* change bits the hub was told of */
+    ULONG           PortNotifies;   /* UcxRootHubPortChanged calls */
+    volatile LONG   HistNext;
+    ULONG           Hist[OHCI_HIST_COUNT][2];      /* event, HcRhPortStatus */
+    ULONG           HistLastPs;     /* GetPortStatus value last recorded */
     BOOLEAN         Started;        /* in D0 and operational */
     BOOLEAN         SkeletonBuilt;
     BOOLEAN         RhscMasked;     /* RHSC off until the hub clears the changes */
@@ -527,6 +536,17 @@ EVT_WDF_TIMER      OhciEvtAddressTimer;
 #define OHCI_STAGE_RHSC              0x80u      /* first RHSC: a port changed */
 #define OHCI_STAGE_STORM             0xE0u      /* ISR storm cap tripped */
 
+/* Port event ring, DiagPortHistory (REG_BINARY, pairs of ULONGs). */
+#define OHCI_HIST_COUNT              32
+#define OHCI_HIST_GET_STATUS         0x01u      /* GetPortStatus returned a new value */
+#define OHCI_HIST_SET_FEATURE        0x02u      /* SetPortFeature(selector) */
+#define OHCI_HIST_CLEAR_FEATURE      0x03u      /* ClearPortFeature(selector) */
+#define OHCI_HIST_RHSC               0x04u      /* RHSC in the interrupt DPC */
+#define OHCI_HIST_POLL_NOTIFY        0x05u      /* watchdog or reset timer found a new change */
+#define OHCI_HIST_INTERRUPT_TX       0x06u      /* status change bitmap sent, map in the low byte */
+#define OHCI_HIST_RESET_DONE         0x07u      /* reset timer saw PRS clear */
+#define OHCI_HIST_RESET_TIMEOUT      0x08u      /* PRS still set after 50 polls */
+
 /* More ISR entries than this in one second and every source is masked. */
 #define OHCI_ISR_STORM_PER_SECOND    5000u
 
@@ -546,6 +566,9 @@ static __forceinline VOID OhciMark(POHCI_CONTROLLER Hc, ULONG Stage)
 /* ---- roothub.c ---- */
 NTSTATUS OhciRootHubCreate(POHCI_CONTROLLER Hc);
 VOID     OhciRootHubRecheckRhsc(POHCI_CONTROLLER Hc);
+BOOLEAN  OhciRootHubNewChanges(POHCI_CONTROLLER Hc);
+VOID     OhciHist(POHCI_CONTROLLER Hc, ULONG Code, ULONG Arg, ULONG PortStatus);
+EVT_WDF_TIMER OhciEvtResetTimer;
 
 /* ---- usbdevice.c ---- */
 EVT_UCX_CONTROLLER_USBDEVICE_ADD OhciEvtUsbDeviceAdd;

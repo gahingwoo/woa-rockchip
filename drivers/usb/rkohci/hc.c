@@ -623,6 +623,8 @@ OhciInterruptDpcWork(POHCI_CONTROLLER Hc)
         OhciWrite(Hc, OHCI_INTERRUPT_DISABLE, OHCI_INT_RHSC);
         Hc->RhscMasked = TRUE;
         portChanged = TRUE;
+        (VOID)OhciRootHubNewChanges(Hc);
+        OhciHist(Hc, OHCI_HIST_RHSC, 0, OhciRead(Hc, OHCI_RH_PORT_STATUS(1)));
         if (Hc->Stage < OHCI_STAGE_RHSC)
             OhciMark(Hc, OHCI_STAGE_RHSC);
     }
@@ -641,24 +643,36 @@ OhciInterruptDpcWork(POHCI_CONTROLLER Hc)
         OhciWrite(Hc, OHCI_INTERRUPT_ENABLE, OHCI_INT_MIE);
     WdfSpinLockRelease(Hc->Lock);
 
-    if (portChanged && Hc->RootHub != NULL)
+    if (portChanged && Hc->RootHub != NULL) {
+        Hc->PortNotifies++;
         UcxRootHubPortChanged(Hc->RootHub);
+    }
     if (needReset)
         UcxControllerNeedsReset(Hc->Ucx);
 }
 
-/* Every 100 ms: transfer timeouts and the RHSC mask. */
+/* Every 100 ms: transfer timeouts, the RHSC mask and missed port changes. */
 VOID
 OhciEvtWatchdog(WDFTIMER Timer)
 {
     POHCI_CONTROLLER Hc = OhciFdoContext(WdfTimerGetParentObject(Timer))->Hc;
+    BOOLEAN notify = FALSE;
 
     WdfSpinLockAcquire(Hc->Lock);
     if (Hc->Started) {
         OhciCheckTimeouts(Hc);
+        if (!Hc->Storm && OhciRootHubNewChanges(Hc)) {
+            notify = TRUE;
+            OhciHist(Hc, OHCI_HIST_POLL_NOTIFY, 0, OhciRead(Hc, OHCI_RH_PORT_STATUS(1)));
+        }
         OhciRootHubRecheckRhsc(Hc);
     }
     WdfSpinLockRelease(Hc->Lock);
+
+    if (notify && Hc->RootHub != NULL) {
+        Hc->PortNotifies++;
+        UcxRootHubPortChanged(Hc->RootHub);
+    }
 
     if (++Hc->ReportTicks >= 10) {
         Hc->ReportTicks = 0;

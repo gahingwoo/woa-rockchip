@@ -108,6 +108,17 @@ D0Entry, 0x51 USB reset, 0x55 operational, 0x57 D0Entry done, 0x60
 interrupt connected, 0x61 first ISR, 0x62 first DPC, 0x70 root hub info,
 0x71 port status, 0x80 first port change, 0xE0 storm cap tripped.
 
+Port events: `DiagPortHistory` (REG_BINARY) is the last 32 root hub
+events, oldest first, each two little-endian ULONGs: event (bits 31:24
+code, 23:16 selector or argument, 15:0 milliseconds) and HcRhPortStatus1
+at that moment. Codes: 1 GetPortStatus returned a new value (the value is
+the second ULONG), 2 SetPortFeature, 3 ClearPortFeature (selector: 4
+reset, 16 C_CONNECTION, 17 C_ENABLE, 20 C_RESET), 4 RHSC, 5 watchdog
+found a missed change, 6 status bitmap sent to the hub (map in 23:16),
+7 reset timer saw the reset end (23:16 = 1 if it notified), 8 reset
+still running after 500 ms. `DiagPortNotifies` counts
+UcxRootHubPortChanged calls, `DiagPortEvents` all events.
+
 `ProbeResult` bits: 0x1 USB root clocks gated, 0x2 hclk_host gated,
 0x4 utmi_ohci_clk48 gated, 0x8 host reset asserted, 0x10 PHY reset
 asserted, 0x20 PHY SIDDQ, 0x40 PHY forced suspend, 0x80 clkout_ctl was
@@ -213,4 +224,8 @@ driver's own fix is the one under test.
    ProbeStage 0x71 or more, DiagStorm 0, DiagIsrUnclaimed 0 or small,
    DiagIsrMaxPerSecond around 1000 at most. If it hangs anyway, rescue,
    set Disable, and read ProbeStage and the Diag values.
-4. A USB 1.1 keyboard on the combphy2 Type-A port (risk 1 above).
+4. A USB 1.1 keyboard on the combphy2 Type-A port. First run
+   (cb64d68): connect seen, then "Port Reset Failed". RHSC stays masked
+   while any change bit is set, so the PRSC at the end of a reset could
+   go unseen; a reset timer (10 ms polls) and the watchdog now report
+   such changes. Read DiagPortHistory for the sequence.

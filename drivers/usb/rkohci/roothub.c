@@ -108,6 +108,82 @@ OhciAnyPortChange(POHCI_CONTROLLER Hc)
     return (OhciRead(Hc, OHCI_RH_STATUS) & OHCI_RHS_OCIC) != 0;
 }
 
+/*
+ * One entry in the port event ring: code in bits 31:24, selector or
+ * argument in 23:16, milliseconds (interrupt time, low 16 bits) in 15:0.
+ */
+VOID
+OhciHist(POHCI_CONTROLLER Hc, ULONG Code, ULONG Arg, ULONG PortStatus)
+{
+    ULONG i = (ULONG)InterlockedIncrement(&Hc->HistNext) - 1;
+    ULONG ms = (ULONG)(KeQueryInterruptTime() / 10000);
+
+    i %= OHCI_HIST_COUNT;
+    Hc->Hist[i][0] = (Code << 24) | ((Arg & 0xFF) << 16) | (ms & 0xFFFF);
+    Hc->Hist[i][1] = PortStatus;
+}
+
+/*
+ * Hc->Lock held. TRUE when a port has a change bit that the hub has not
+ * been told about yet. RHSC stays masked while any change bit is set
+ * (it would fire again at once), so a change raised during that time,
+ * PRSC at the end of a port reset above all, is only seen here: the
+ * 100 ms watchdog and the reset timer call this, as Linux polls the root
+ * hub while RHSC is masked.
+ */
+BOOLEAN
+OhciRootHubNewChanges(POHCI_CONTROLLER Hc)
+{
+    BOOLEAN news = FALSE;
+    ULONG i, ch;
+
+    for (i = 1; i <= Hc->NumPorts; i++) {
+        ch = OhciRead(Hc, OHCI_RH_PORT_STATUS(i)) & OHCI_PS_CHANGE_MASK;
+        if (ch & ~Hc->ToldChange[i])
+            news = TRUE;
+        Hc->ToldChange[i] = ch;
+    }
+    return news;
+}
+
+/* After SetPortFeature(PORT_RESET): every 10 ms until PRS clears. */
+VOID
+OhciEvtResetTimer(WDFTIMER Timer)
+{
+    POHCI_CONTROLLER Hc = OhciFdoContext(WdfTimerGetParentObject(Timer))->Hc;
+    BOOLEAN notify = FALSE, again = FALSE;
+    ULONG i, ps = 0;
+
+    WdfSpinLockAcquire(Hc->Lock);
+    if (Hc->Started && !Hc->Storm) {
+        for (i = 1; i <= Hc->NumPorts; i++) {
+            ULONG p = OhciRead(Hc, OHCI_RH_PORT_STATUS(i));
+            if (p & OHCI_PS_PRS) {
+                again = TRUE;
+                ps = p;
+            }
+        }
+        if (OhciRootHubNewChanges(Hc))
+            notify = TRUE;
+        if (!again)
+            ps = OhciRead(Hc, OHCI_RH_PORT_STATUS(1));
+        if (again && ++Hc->ResetPolls >= 50) {
+            again = FALSE;
+            OhciHist(Hc, OHCI_HIST_RESET_TIMEOUT, 0, ps);
+        } else if (!again) {
+            OhciHist(Hc, OHCI_HIST_RESET_DONE, notify, ps);
+        }
+    }
+    WdfSpinLockRelease(Hc->Lock);
+
+    if (notify && Hc->RootHub != NULL) {
+        Hc->PortNotifies++;
+        UcxRootHubPortChanged(Hc->RootHub);
+    }
+    if (again)
+        WdfTimerStart(Timer, WDF_REL_TIMEOUT_IN_MS(10));
+}
+
 /* RHSC back on once every change bit has been cleared. Hc->Lock held. */
 VOID
 OhciRootHubRecheckRhsc(POHCI_CONTROLLER Hc)
@@ -198,6 +274,10 @@ OhciEvtGetPortStatus(UCXROOTHUB RootHub, WDFREQUEST Request)
     /* Ports without power switching are always powered. */
     if (Hc->RhDescA & OHCI_RHA_NPS)
         ps |= OHCI_PS_PPS;
+    if (ps != Hc->HistLastPs) {
+        Hc->HistLastPs = ps;
+        OhciHist(Hc, OHCI_HIST_GET_STATUS, port, ps);
+    }
     *out = ps;
     urb->UrbControlTransfer.TransferBufferLength = sizeof(ULONG);
     OhciHubComplete(Request, urb, USBD_STATUS_SUCCESS);
@@ -233,6 +313,12 @@ OhciEvtSetPortFeature(UCXROOTHUB RootHub, WDFREQUEST Request)
     }
     if (cmd)
         OhciWrite(Hc, OHCI_RH_PORT_STATUS(port), cmd);
+    OhciHist(Hc, OHCI_HIST_SET_FEATURE, s->wValue.W, OhciRead(Hc, OHCI_RH_PORT_STATUS(port)));
+    if (s->wValue.W == PORT_RESET) {
+        /* The controller drives reset for 10 ms, then sets PES and PRSC. */
+        Hc->ResetPolls = 0;
+        WdfTimerStart(Hc->ResetTimer, WDF_REL_TIMEOUT_IN_MS(15));
+    }
     OhciHubComplete(Request, urb, USBD_STATUS_SUCCESS);
 }
 
@@ -269,8 +355,11 @@ OhciEvtClearPortFeature(UCXROOTHUB RootHub, WDFREQUEST Request)
     }
     if (cmd)
         OhciWrite(Hc, OHCI_RH_PORT_STATUS(port), cmd);
+    OhciHist(Hc, OHCI_HIST_CLEAR_FEATURE, s->wValue.W, OhciRead(Hc, OHCI_RH_PORT_STATUS(port)));
 
     WdfSpinLockAcquire(Hc->Lock);
+    /* A cleared change bit may be raised again later: forget it was told. */
+    Hc->ToldChange[port] &= OhciRead(Hc, OHCI_RH_PORT_STATUS(port)) & OHCI_PS_CHANGE_MASK;
     OhciRootHubRecheckRhsc(Hc);
     WdfSpinLockRelease(Hc->Lock);
     OhciHubComplete(Request, urb, USBD_STATUS_SUCCESS);
@@ -317,6 +406,8 @@ OhciEvtInterruptTx(UCXROOTHUB RootHub, WDFREQUEST Request)
             if (OhciRead(Hc, OHCI_RH_PORT_STATUS(i)) & OHCI_PS_CHANGE_MASK)
                 map[i / 8] |= (UCHAR)(1 << (i % 8));
     }
+    OhciHist(Hc, OHCI_HIST_INTERRUPT_TX, map[0],
+             Hc->NumPorts ? OhciRead(Hc, OHCI_RH_PORT_STATUS(1)) : 0);
     OhciHubComplete(Request, urb, USBD_STATUS_SUCCESS);
 }
 
