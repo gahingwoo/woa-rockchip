@@ -153,12 +153,18 @@ RtwNetTxPump(_In_ PRTW_DEVICE_CONTEXT Ctx)
     BOOLEAN sent = FALSE;
     KIRQL irql;
 
+    ULONG budget = 64, t0 = (ULONG)(KeQueryInterruptTime() / 10000), took;
+
     Ctx->TxPumps++;
     InterlockedExchange(&Ctx->TxWaitingPages, 0);
     if (Ctx->Core.wd[RTW89_TXCH_ACH0].busy > Ctx->TxBusyMax) {
         Ctx->TxBusyMax = Ctx->Core.wd[RTW89_TXCH_ACH0].busy;
     }
-    while (Ctx->Linked && Ctx->RadioReady) {
+    /* at most Budget frames per call: under a steady stream (TCP ACKs while
+     * receiving fast, now that pages come back at once) the loop would
+     * otherwise never return, and the worker would leave WiFiCx's
+     * requests waiting until WiFiCx reset the device */
+    while (Ctx->Linked && Ctx->RadioReady && budget-- != 0) {
         const u8 *frame;
         rtw_tx_desc t;
         u32 len = 0, n;
@@ -216,6 +222,10 @@ RtwNetTxPump(_In_ PRTW_DEVICE_CONTEXT Ctx)
         KeAcquireSpinLock(&Ctx->DataLock, &irql);
         rtw_fq_pop(&Ctx->TxData);
         KeReleaseSpinLock(&Ctx->DataLock, irql);
+    }
+    took = (ULONG)(KeQueryInterruptTime() / 10000) - t0;
+    if (took > Ctx->TxPumpMaxMs) {
+        Ctx->TxPumpMaxMs = took;
     }
     KeAcquireSpinLock(&Ctx->DataLock, &irql);
     if (Ctx->TxNotify && Ctx->TxQueue != NULL && rtw_fq_count(&Ctx->TxData) < Ctx->TxData.slots / 2) {

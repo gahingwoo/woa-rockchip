@@ -142,7 +142,7 @@ typedef struct _RTW_DEVICE_CONTEXT {
     /* TX flow: the worker waits for pages after RTW_ENOSPC, the DPC wakes it */
     volatile LONG TxWaitingPages, TxReleaseWake;
     volatile ULONG LastReleaseMs;
-    ULONG TxPoolFull, TxBusyMax, TxReleaseWakes, TxPumps;
+    ULONG TxPoolFull, TxBusyMax, TxReleaseWakes, TxPumps, TxPumpMaxMs;
     BOOLEAN RaOn;                   /* firmware rate adaptation for MAC ID 0 */
     rtw_rxdup RxDup;                /* the DPC's, under the interrupt lock */
 #ifdef RTW_WIFICX
@@ -216,6 +216,8 @@ VOID RtwJoinWatch(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ BOOLEAN On, _In_ BOOLEAN Ke
 BOOLEAN RtwScanHeard(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_reads_(6) const UCHAR *Bssid, _Out_ BOOLEAN *ProbeResp);
 VOID RtwW4AfterDpc(_In_ PRTW_DEVICE_CONTEXT Ctx);
 VOID RtwW4AfterDpcRx(_In_ PRTW_DEVICE_CONTEXT Ctx);
+/* a link end or restart, kept in Device Parameters across restarts (W4Event*) */
+VOID RtwEvent(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ PCWSTR What);
 /* rtwnet.c: the worker hands NetAdapter's TX FIFO to the hardware */
 BOOLEAN RtwNetTxPump(_In_ PRTW_DEVICE_CONTEXT Ctx);
 VOID RtwNetFlush(_In_ PRTW_DEVICE_CONTEXT Ctx);

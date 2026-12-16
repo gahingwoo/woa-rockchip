@@ -198,13 +198,16 @@ PutRecords(_In_ PRTW_WIFI W)
     PWCHAR p = text;
     size_t left = RTL_NUMBER_OF(text);
     ULONG i, n = W->TraceCount < RTW_WIFI_TRACE ? W->TraceCount : RTW_WIFI_TRACE;
+    ULONG first = W->TraceCount - n;
 
     text[0] = 0;
     for (i = 0; i < n; i++) {
-        (VOID)RtlStringCchPrintfExW(p, left, &p, &left, 0, L"%u ", (unsigned)W->Trace[i]);
+        (VOID)RtlStringCchPrintfExW(p, left, &p, &left, 0, L"%u ", (unsigned)W->Trace[(first + i) % RTW_WIFI_TRACE]);
     }
     RtwRegString(ctx, L"WdiTrace", L"%s", text);
     RtwRegULong(ctx, L"WdiMessages", W->Msgs);
+    RtwRegString(ctx, L"WdiSlowest", L"message %u took %u ms on the worker; the longest pump %u ms",
+                 W->SlowestId, W->SlowestMs, ctx->TxPumpMaxMs);
     RtwRegULong(ctx, L"WdiUnsupported", W->Unsupported);
     RtwRegULong(ctx, L"WdiRefused", W->Refused);
     RtwRegULong(ctx, L"WdiIndications", W->Indications);
@@ -999,7 +1002,19 @@ Leave(_In_ PRTW_WIFI W, _In_ BOOLEAN SendDeauth, _In_ WDI_ASSOC_STATUS Reason)
 {
     PRTW_DEVICE_CONTEXT ctx = W->Ctx;
     UCHAR frame[32];
+    WCHAR what[160];
     u32 n;
+
+    if (ctx->Linked || W->Connected) {
+        (VOID)RtlStringCchPrintfW(what, RTL_NUMBER_OF(what),
+                                  L"link ended: WDI reason 0x%X, deauth sent %u, last WDI message %u, AP deauth "
+                                  L"subtype %u reason %u, beacon %u ms ago",
+                                  (ULONG)Reason, SendDeauth, W->TraceCount ? (ULONG)W->Trace[(W->TraceCount - 1) %
+                                  RTW_WIFI_TRACE] : 0u, W->LastDeauthSubtype, W->LastDeauthReason,
+                                  NowMs() - ctx->LastBeaconMs);
+        RtwEvent(ctx, what);
+        PutRecords(W);
+    }
 
     if (ctx->Linked && SendDeauth && ctx->RadioReady) {
         n = rtw_build_deauth(frame, sizeof(frame), ctx->Core.mac_addr, ctx->ConnBssid, 3, 0);
@@ -1176,6 +1191,7 @@ TaskDisconnect(_In_ PRTW_WIFI W, _In_ WIFIREQUEST Request, _In_ const WDI_MESSAG
 {
     WDI_MESSAGE_HEADER h = *H;
 
+    RtwEvent(W->Ctx, L"WDI TASK_DISCONNECT from Windows");
     Complete(Request, STATUS_SUCCESS);      /* M3 */
     if (W->Conn.Active) {
         ConnectFinish(W, NDIS_STATUS_REQUEST_ABORTED);
@@ -1367,6 +1383,7 @@ TaskSetRadioState(_In_ PRTW_WIFI W, _In_ WIFIREQUEST Request, _In_ const WDI_MES
     }
     Complete(Request, STATUS_SUCCESS);      /* M3 */
     if (!on) {
+        RtwEvent(W->Ctx, L"WDI SET_RADIO_STATE off from Windows");
         /* the radio stays up: off means no scans and no connection */
         AbortScan(W);
         if (W->Conn.Active) {
@@ -1401,6 +1418,7 @@ TaskDot11Reset(_In_ PRTW_WIFI W, _In_ WIFIREQUEST Request, _In_ const WDI_MESSAG
         Complete(Request, STATUS_DEVICE_NOT_READY);
         return;
     }
+    RtwEvent(W->Ctx, L"WDI DOT11_RESET from Windows");
     Complete(Request, STATUS_SUCCESS);      /* M3 */
     AbortScan(W);
     if (W->Conn.Active) {
@@ -1444,9 +1462,7 @@ Dispatch(_In_ PRTW_WIFI W, _In_ WIFIREQUEST Request)
     UINT16 id = WifiRequestGetMessageId(Request);
 
     W->Msgs++;
-    if (W->TraceCount < RTW_WIFI_TRACE) {
-        W->Trace[W->TraceCount] = id;
-    }
+    W->Trace[W->TraceCount % RTW_WIFI_TRACE] = id;     /* the last RTW_WIFI_TRACE, oldest first in WdiTrace */
     W->TraceCount++;
     if (h == NULL || inLen < sizeof(WDI_MESSAGE_HEADER)) {
         WifiRequestComplete(Request, STATUS_INVALID_PARAMETER, 0);
@@ -1569,7 +1585,14 @@ RtwWifiRun(_In_ PRTW_DEVICE_CONTEXT Ctx)
         WIFIREQUEST r = Pop(W);
 
         if (r != NULL) {
+            ULONG t0 = NowMs(), took;
+
             Dispatch(W, r);
+            took = NowMs() - t0;
+            if (took > W->SlowestMs) {
+                W->SlowestMs = took;
+                W->SlowestId = W->Trace[(W->TraceCount - 1) % RTW_WIFI_TRACE];
+            }
         } else {
             LARGE_INTEGER t;
 

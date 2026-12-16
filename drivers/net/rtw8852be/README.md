@@ -221,6 +221,8 @@ the gateway. Values (Device Parameters):
 | `W4Join` | the last join: target BSSID and channel, the step, frames and beacons heard on the channel and from which BSSIDs, the target's beacons and probe responses, whether the probe fallback was used |
 | `W4Rate` | rate adaptation on, mode, streams, rate mask; ADDBA requests and accepted; BA CAM TIDs |
 | `W4Rx` | retried and duplicate frames from the AP (many: our ACKs do not reach it), TX drops by cause, the AP's last deauthentication reason |
+| `W4EventCount`, `W4Event0`..`7`, `W4EventLast` | kept across device restarts: every link end (WDI reason, AP deauth reason, time since the last beacon), DOT11_RESET, disconnect and radio-off requests, suspend, release and start of the device, each with a UTC time and the data path counters just before |
+| `WdiSlowest` | the WDI request that held the worker longest, and the longest TX pump |
 | `W4Data` | data frames each way, EAPOL frames each way, keys installed and errors, disconnect reasons |
 
 Reading a failure: `step 'beacon'` no beacon from the target BSSID (the

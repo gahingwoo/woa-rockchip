@@ -95,6 +95,7 @@ typedef struct _RTW_WIFI {
     rtw_ra  Ra;
     ULONG   RaStatus;
     UCHAR   BaTid[2];                   /* BA CAM entries: TID + 1, 0 free */
+    ULONG   SlowestMs, SlowestId;           /* the WDI request that held the worker longest */
     ULONG   AddbaReqs, AddbaAccepted, Delbas, ActionFrames, LastDeauthReason, LastDeauthSubtype;
 
     /* records (Device Parameters) */

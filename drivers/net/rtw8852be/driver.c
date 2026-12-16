@@ -171,6 +171,7 @@ RtwEvtPrepareHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Raw, _In_ WDFCMRE
          * fails (code 10, as bcmwlsdio does): the values stay readable,
          * and Mode = bringup runs the stages instead.
          */
+        RtwEvent(ctx, L"prepare hardware (device start)");
         if (!RtwW4Prepare(ctx)) {
             return STATUS_DEVICE_NOT_READY;
         }
@@ -200,6 +201,9 @@ RtwEvtReleaseHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Translated)
     PAGED_CODE();
 
 #ifdef RTW_WIFICX
+    if (ctx->WifiMode) {
+        RtwEvent(ctx, L"release hardware (device stop or restart)");
+    }
     RtwStopWorker(ctx);
     RtwWifiReleaseHardware(ctx);
     InterlockedExchange(&ctx->RadioReady, 0);
@@ -268,6 +272,7 @@ RtwEvtSelfManagedIoSuspend(_In_ WDFDEVICE Device)
 
     /* before D0 exit: the worker stops touching the radio, and requests
      * until the restart are failed at once (WiFiCx may wait for one) */
+    RtwEvent(ctx, L"self-managed I/O suspend (power down or restart)");
     RtwStopWorker(ctx);
     RtwWifiPause(ctx);
     return STATUS_SUCCESS;

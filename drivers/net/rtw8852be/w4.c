@@ -60,6 +60,39 @@ W4Config(_In_ PRTW_DEVICE_CONTEXT Ctx, _Out_ rtw_w3_cfg *Cfg)
     Cfg->rf_h2c = (int)Knob(Ctx, L"W3RfH2c", 1, 0, 1);
 }
 
+/* ------------------------------------------------------ the event log */
+
+/*
+ * Events that end a link or restart the device, kept across restarts:
+ * W4EventCount (never reset), W4Event0..7 (the last eight, round robin)
+ * and W4EventLast, each "#n yyyy-mm-dd hh:mm:ss.mmm UTC | what | the
+ * data path just before". PASSIVE_LEVEL.
+ */
+VOID
+RtwEvent(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ PCWSTR What)
+{
+    LARGE_INTEGER now;
+    TIME_FIELDS tf;
+    WCHAR name[16];
+    ULONG n = 0;
+    const rtw_wd_pool *a0 = &Ctx->Core.wd[RTW89_TXCH_ACH0];
+
+    (VOID)RtwRegQueryULong(Ctx, L"W4EventCount", &n);
+    n++;
+    RtwRegULong(Ctx, L"W4EventCount", n);
+    KeQuerySystemTime(&now);
+    RtlTimeToTimeFields(&now, &tf);
+    (VOID)RtlStringCchPrintfW(name, RTL_NUMBER_OF(name), L"W4Event%u", n % 8);
+    RtwRegString(Ctx, name,
+                 L"#%u %04u-%02u-%02u %02u:%02u:%02u.%03u UTC | %s | linked %u radio %u, rx %u (to Windows %u, dropped %u), "
+                 L"tx %u, ACH0 busy %u sent %u released %u, TX FIFO %u, pool full %u, pumps %u, D0 starts %u",
+                 n, tf.Year, tf.Month, tf.Day, tf.Hour, tf.Minute, tf.Second, tf.Milliseconds, What, Ctx->Linked,
+                 Ctx->RadioReady, Ctx->RxDataFrames, Ctx->RxDelivered, Ctx->RxDataDrops, Ctx->TxDataFrames, a0->busy,
+                 a0->sent, a0->released, rtw_fq_count(&Ctx->TxData), Ctx->TxPoolFull, Ctx->TxPumps, Ctx->W4Starts);
+    RtwRegString(Ctx, L"W4EventLast", L"#%u %04u-%02u-%02u %02u:%02u:%02u.%03u UTC | %s", n, tf.Year, tf.Month,
+                 tf.Day, tf.Hour, tf.Minute, tf.Second, tf.Milliseconds, What);
+}
+
 /* ------------------------------------------------------- TX and FIFOs */
 
 #define RTW_W4_MGMT_SLOTS   32      /* CH8 */
@@ -454,6 +487,7 @@ RtwW4D0EntryPost(_In_ PRTW_DEVICE_CONTEXT Ctx)
 VOID
 RtwW4D0Exit(_In_ PRTW_DEVICE_CONTEXT Ctx)
 {
+    RtwEvent(Ctx, Ctx->Linked ? L"D0 exit while linked" : L"D0 exit");
     InterlockedExchange(&Ctx->RadioReady, 0);
     if (Ctx->Core.ops == NULL || !Ctx->Core.powered) {
         return;
