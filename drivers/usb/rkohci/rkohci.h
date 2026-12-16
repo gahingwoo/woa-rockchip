@@ -335,6 +335,9 @@ typedef struct _OHCI_CONTROLLER {
     ULONG           CfgProbeOnly;
     ULONG           CfgPhyClockOn;
     ULONG           CfgSkipPlatformCheck;
+    ULONG           CfgBringUp;
+    ULONG           CfgDiagRegistry;
+    BOOLEAN         ReportNow;      /* write Probe* values even without DiagRegistry */
 
     /* Diagnostics, written to Device Parameters once a second (platform.c) */
     volatile ULONG  Stage;          /* last OHCI_STAGE_* reached */

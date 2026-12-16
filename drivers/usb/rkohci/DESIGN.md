@@ -4,7 +4,7 @@ An OHCI 1.0a host controller driver for Windows on ARM64, so that USB 1.1
 keyboards and mice work on the RK3588 USB 2.0 hosts. Windows ships no OHCI
 driver for ARM64 (worproject Rockchip-Windows-Drivers issue #5).
 
-**Status: board runs on 2026-12-16 hung the SoC after D0Entry; the cause (ISR) is fixed but the fix is not board-tested.** It builds in CI. Every
+**Status: board-tested 2026-12-16 on the TaishanPi 4M, OHC0: a 2.4 GHz keyboard receiver (25A7:FA23) enumerates and types under Windows 11 26H2. OHC1, low speed mice, hubs and unplug cycles not tested yet.** It builds in CI. Every
 statement below about behaviour is from the specifications and the
 headers, not from a measurement.
 
@@ -94,13 +94,17 @@ Switches, REG_DWORD in `HKLM\SYSTEM\CurrentControlSet\Services\rkohci\Parameters
 | Value | Meaning |
 |---|---|
 | Disable = 1 | fail the start before anything is mapped |
-| ProbeOnly = 1 | checks only, read-only, fail the start (the INF's default) |
-| ProbeOnly = 2 | also the clkout_ctl fix and one read of each OHCI register, fail the start |
-| ProbeOnly = 0 | start the controller |
+| DiagRegistry = 1 | write Probe*, ProbeStage and, once a second, Diag* and DiagPortHistory (off by default; the Probe* values are written anyway when a check fails) |
+| BringUp = 1 | DiagRegistry, and ProbeOnly counts |
+| ProbeOnly = 1 | with BringUp: checks only, read-only, fail the start |
+| ProbeOnly = 2 | with BringUp: also the clkout_ctl fix and one read of each OHCI register, fail the start |
 | PhyClockOn = 0 | never write the PHY GRF |
 | SkipPlatformCheck = 1 | no checks (not an RK3588) |
 
-Once started, a work item writes `ProbeStage` and `DiagIsrCount`,
+The bring-up packages set ProbeOnly = 1 in Parameters; without BringUp
+it is ignored, so an upgrade starts the controller.
+
+With DiagRegistry, a work item writes `ProbeStage` and `DiagIsrCount`,
 `DiagIsrUnclaimed`, `DiagIsrMaxPerSecond`, `DiagIsrLastStatus`,
 `DiagDpcCount`, `DiagStorm`, `DiagStormStatus`, `DiagStormEnable` once a
 second, flushed. ProbeStage values are in rkohci.h (`OHCI_STAGE_*`): 0x50
@@ -108,25 +112,10 @@ D0Entry, 0x51 USB reset, 0x55 operational, 0x57 D0Entry done, 0x60
 interrupt connected, 0x61 first ISR, 0x62 first DPC, 0x70 root hub info,
 0x71 port status, 0x80 first port change, 0xE0 storm cap tripped.
 
-Port events: `DiagPortHistory` (REG_BINARY) is the last 32 root hub
-events, oldest first, each two little-endian ULONGs: event (bits 31:24
-code, 23:16 selector or argument, 15:0 milliseconds) and HcRhPortStatus1
-at that moment. Codes: 1 GetPortStatus returned a new value (the value is
-the second ULONG), 2 SetPortFeature, 3 ClearPortFeature (selector: 4
-reset, 16 C_CONNECTION, 17 C_ENABLE, 20 C_RESET), 4 RHSC, 5 watchdog
-found a missed change, 6 status bitmap sent to the hub (map in 23:16),
-7 reset timer saw the reset end (23:16 = 1 if it notified), 8 reset
-still running after 500 ms. `DiagPortNotifies` counts
-UcxRootHubPortChanged calls, `DiagPortEvents` all events.
-
 `ProbeResult` bits: 0x1 USB root clocks gated, 0x2 hclk_host gated,
 0x4 utmi_ohci_clk48 gated, 0x8 host reset asserted, 0x10 PHY reset
 asserted, 0x20 PHY SIDDQ, 0x40 PHY forced suspend, 0x80 clkout_ctl was
 set, 0x100 the driver cleared it, 0x8000 unknown MMIO base.
-
-Firmware (edk2-rk3588 tspi4m-i2c-fix 6c400a4) now opens those CRU gates
-and clears clkout_ctl on both host PHYs at load and at ExitBootServices,
-so with it the driver should find `ProbeResult` 0.
 
 ## Firmware
 
@@ -188,9 +177,9 @@ interrupt transfers go in 4096-byte chunks.
 
 ## Open risks
 
-1. Companion handoff: usbehci on ARM64 may never set `PORT_OWNER`
-   (ACPI EHCI, no PCI companion discovery), and with EHCI driverless the
-   ports stay routed to EHCI. Check on the board first, with EHC0 hidden.
+1. Companion handoff: works with rkcp0d20-ehci bound to EHC0 (it sets
+   `PORT_OWNER` for a full or low speed device). With EHCI driverless the
+   ports stay routed to EHCI and OHCI sees nothing.
 2. UCX may treat `ControllerTypeXhci` as more than a label for a root hub
    with only USB 2.0 ports and no TT. Not documented either way.
 3. `WdfIoQueuePurge` is assumed to cancel the request the driver holds
@@ -206,26 +195,7 @@ interrupt transfers go in 4096-byte chunks.
 
 ## Board test
 
-With KD attached and the package from CI. Firmware 6c400a4 first, or the
-driver's own fix is the one under test.
-
-1. If Windows does not boot because the old rkohci is installed: WinRE
-   command prompt, `reg load HKLM\S C:\Windows\System32\config\SYSTEM`,
-   `reg add HKLM\S\ControlSet001\Services\rkohci\Parameters /v Disable /t REG_DWORD /d 1 /f`,
-   `reg unload HKLM\S`. The old driver ignores Disable, so also set
-   `Services\rkohci` Start to 4 there, and back to 3 after the update.
-2. Install the new package (`pnputil /add-driver rkohci.inf /install`).
-   ProbeOnly is 1: nothing but CRU, PMU1CRU and PHY GRF reads. Read
-   `reg query "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP0D21\0\Device Parameters"`
-   (and `\1`). Expected with firmware 6c400a4: ProbeResult 0,
-   ProbePhyCon0 bit 0 clear. With older firmware: ProbeResult 0x80.
-3. ProbeOnly 0, `pnputil /restart-device "ACPI\RKCP0D21\0"`, KD
-   attached. Expected: Started, a "USB Root Hub (USB 3.0)" under it,
-   ProbeStage 0x71 or more, DiagStorm 0, DiagIsrUnclaimed 0 or small,
-   DiagIsrMaxPerSecond around 1000 at most. If it hangs anyway, rescue,
-   set Disable, and read ProbeStage and the Diag values.
-4. A USB 1.1 keyboard on the combphy2 Type-A port. First run
-   (cb64d68): connect seen, then "Port Reset Failed". RHSC stays masked
-   while any change bit is set, so the PRSC at the end of a reset could
-   go unseen; a reset timer (10 ms polls) and the watchdog now report
-   such changes. Read DiagPortHistory for the sequence.
+Done (2026-12-16, OHC0): Started, root hub, keyboard receiver enumerates
+and types; DiagStorm 0, DiagIsrMaxPerSecond 30. To do: OHC1, a low speed
+mouse, a full speed hub, ten unplug cycles. For a failing case set
+DiagRegistry (or BringUp with ProbeOnly) and read Device Parameters.

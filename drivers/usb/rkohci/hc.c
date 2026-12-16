@@ -674,7 +674,7 @@ OhciEvtWatchdog(WDFTIMER Timer)
         UcxRootHubPortChanged(Hc->RootHub);
     }
 
-    if (++Hc->ReportTicks >= 10) {
+    if (Hc->CfgDiagRegistry && ++Hc->ReportTicks >= 10) {
         Hc->ReportTicks = 0;
         WdfWorkItemEnqueue(Hc->ReportWork);
     }

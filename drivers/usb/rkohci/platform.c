@@ -21,28 +21,29 @@
  *  USB2PHY GRF CON2       bit 13 SIDDQ (analog off), bit 2 phy_sus
  *
  * clkout_ctl is the one this driver fixes itself (as Linux does by holding
- * the PHY clock), unless PhyClockOn is 0 or ProbeOnly is 1. Anything else
- * wrong fails the start with every value in the registry instead.
+ * the PHY clock), unless PhyClockOn is 0. Anything else wrong fails the
+ * start (Code 10) and writes every value to the registry.
  *
  * Switches (REG_DWORD), in HKLM\SYSTEM\CurrentControlSet\Services\rkohci\
  * Parameters for both controllers, or in the device's Device Parameters
  * key for one (that one wins):
  *
  *  Disable            1: fail the start before any register is mapped.
+ *  DiagRegistry       1: write the Probe* values, ProbeStage (flushed
+ *                        before each step that can stall) and, once a
+ *                        second, the Diag* counters and DiagPortHistory
+ *                        to Device Parameters. Off by default.
+ *  BringUp            1: board bring-up. Implies DiagRegistry and makes
+ *                        ProbeOnly count; without it ProbeOnly is ignored
+ *                        (a bring-up package set ProbeOnly = 1 by default).
  *  ProbeOnly          1: the checks above, read-only; fail the start.
  *                     2: also apply the PHY clock fix and read the OHCI
  *                        registers once each; fail the start.
- *                     0: start the controller.
  *  PhyClockOn         0: never write the PHY GRF (default 1).
- *  SkipPlatformCheck  1: none of the checks (another SoC, a board session
- *                        that wants the old behaviour).
+ *  SkipPlatformCheck  1: none of the checks (another SoC).
  *
- * What was found goes to the device's Device Parameters key (Probe*
- * values) and to the debugger (DbgPrintEx, IHVDRIVER, error level).
- * ProbeStage is written and flushed before each step that can stall, so
- * after a hang and a reboot with Disable set it says which step it was.
- * Once started, a work item writes ProbeStage and the Diag* interrupt
- * counters once a second.
+ * Registry values also go to the debugger (DbgPrintEx, IHVDRIVER, error
+ * level) when they are written.
  *
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
  * SPDX-License-Identifier: GPL-2.0-only
@@ -125,7 +126,9 @@ OhciReadConfig(POHCI_CONTROLLER Hc)
         dev = NULL;
 
     Hc->CfgDisable = OhciSetting(drv, dev, L"Disable", 0);
-    Hc->CfgProbeOnly = OhciSetting(drv, dev, L"ProbeOnly", 0);
+    Hc->CfgBringUp = OhciSetting(drv, dev, L"BringUp", 0);
+    Hc->CfgDiagRegistry = Hc->CfgBringUp || OhciSetting(drv, dev, L"DiagRegistry", 0);
+    Hc->CfgProbeOnly = Hc->CfgBringUp ? OhciSetting(drv, dev, L"ProbeOnly", 0) : 0;
     Hc->CfgPhyClockOn = OhciSetting(drv, dev, L"PhyClockOn", 1);
     Hc->CfgSkipPlatformCheck = OhciSetting(drv, dev, L"SkipPlatformCheck", 0);
 
@@ -142,6 +145,8 @@ OhciReport(POHCI_CONTROLLER Hc, PCWSTR Name, ULONG Value, BOOLEAN Flush)
     WDFKEY key;
     UNICODE_STRING n;
 
+    if (!Hc->CfgDiagRegistry && !Hc->ReportNow)
+        return;
     DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "rkohci %I64x: %ws = 0x%08x\n",
                Hc->RegsPa, Name, Value);
     if (!NT_SUCCESS(WdfDeviceOpenRegistryKey(Hc->Device, PLUGPLAY_REGKEY_DEVICE,
@@ -166,6 +171,8 @@ OhciReportHistory(POHCI_CONTROLLER Hc)
     UNICODE_STRING name;
     WDFKEY key;
 
+    if (!Hc->CfgDiagRegistry)
+        return;
     n = min(next, (ULONG)OHCI_HIST_COUNT);
     if (n == 0)
         return;
@@ -228,7 +235,9 @@ OhciPlatformCheck(POHCI_CONTROLLER Hc)
     } else if (Hc->RegsPa == RK3588_OHCI1_BASE) {
         idx = 1;
     } else {
+        Hc->ReportNow = TRUE;
         OhciReport(Hc, L"ProbeResult", OHCI_PROBE_UNKNOWN_BASE, TRUE);
+        Hc->ReportNow = FALSE;
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     }
 
@@ -251,15 +260,6 @@ OhciPlatformCheck(POHCI_CONTROLLER Hc)
     con2 = OhciPeek(grf, U2PHY_GRF_CON2) & 0xFFFF;
     ls = OhciPeek(grf, U2PHY_GRF_LS);
 
-    OhciReport(Hc, L"ProbeCruGate42", gate42, FALSE);
-    OhciReport(Hc, L"ProbeCruGate43", gate43, FALSE);
-    OhciReport(Hc, L"ProbeCruSrst42", srst42, FALSE);
-    OhciReport(Hc, L"ProbeCruSrst43", srst43, FALSE);
-    OhciReport(Hc, L"ProbePmu1CruSrst4", pmusrst4, FALSE);
-    OhciReport(Hc, L"ProbePhyCon0", con0, FALSE);
-    OhciReport(Hc, L"ProbePhyCon2", con2, FALSE);
-    OhciReport(Hc, L"ProbePhyLineState", (ls >> 9) & 3, FALSE);
-
     if (gate42 & CRU_GATE42_USB_ROOT)
         result |= OHCI_PROBE_USB_ROOT_GATED;
     if (gate42 & (3u << (10 + 2 * idx)))
@@ -278,6 +278,17 @@ OhciPlatformCheck(POHCI_CONTROLLER Hc)
         result |= OHCI_PROBE_PHY_SUSPENDED;
     if (con0 & U2PHY_CON0_CLKOUT_OFF)
         result |= OHCI_PROBE_PHY_CLKOUT_OFF;
+
+    /* Every start with DiagRegistry; otherwise only when something is off. */
+    Hc->ReportNow = result != 0;
+    OhciReport(Hc, L"ProbeCruGate42", gate42, FALSE);
+    OhciReport(Hc, L"ProbeCruGate43", gate43, FALSE);
+    OhciReport(Hc, L"ProbeCruSrst42", srst42, FALSE);
+    OhciReport(Hc, L"ProbeCruSrst43", srst43, FALSE);
+    OhciReport(Hc, L"ProbePmu1CruSrst4", pmusrst4, FALSE);
+    OhciReport(Hc, L"ProbePhyCon0", con0, FALSE);
+    OhciReport(Hc, L"ProbePhyCon2", con2, FALSE);
+    OhciReport(Hc, L"ProbePhyLineState", (ls >> 9) & 3, FALSE);
 
     /*
      * The one thing the driver puts right itself: what phy-rockchip-inno-
@@ -299,6 +310,7 @@ OhciPlatformCheck(POHCI_CONTROLLER Hc)
     }
 
     OhciReport(Hc, L"ProbeResult", result, TRUE);
+    Hc->ReportNow = FALSE;
 
     fatal = result & ~(OHCI_PROBE_PHY_CLKOUT_OFF | OHCI_PROBE_PHY_CLKOUT_FIXED);
     if ((result & OHCI_PROBE_PHY_CLKOUT_OFF) && !(result & OHCI_PROBE_PHY_CLKOUT_FIXED))

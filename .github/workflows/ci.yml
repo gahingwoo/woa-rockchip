@@ -1442,9 +1442,9 @@ jobs:
           Write-Host ("   rkohci.inf: {0}" -f ((Select-String -Path "$pkg\rkohci.inf" -Pattern '^DriverVer').Line))
 
           @(
-            'rkohci (OHCI on UCX, ACPI\RKCP0D21), test-signed, not board-tested. Needs test signing on and firmware with RKCP0D21 (edk2-rk3588 43d8872); firmware 6c400a4 keeps the OHCI clocks on.'
-            'Install: certutil -addstore -f Root signer.cer; certutil -addstore -f TrustedPublisher signer.cer; pnputil /add-driver rkohci.inf /install. As installed it only probes: Services\rkohci\Parameters ProbeOnly = 1.'
-            'Probe: reg query "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP0D21\0\Device Parameters" (ProbeResult 0 = clocks, resets and PHY fine; bits in DESIGN.md). ProbeOnly 2 reads the OHCI registers once (ProbeHcRevision 0x10), 0 starts it; then pnputil /restart-device "ACPI\RKCP0D21\0". Disable = 1 keeps it off the hardware.'
+            'rkohci (OHCI on UCX, ACPI\RKCP0D21), test-signed, board-tested on the TaishanPi 4M (OHC0, upper Type-A port). Needs test signing on and firmware with RKCP0D21 (edk2-rk3588 43d8872).'
+            'Install: certutil -addstore -f Root signer.cer; certutil -addstore -f TrustedPublisher signer.cer; pnputil /add-driver rkohci.inf /install. A ProbeOnly value left by a bring-up package is ignored unless BringUp = 1.'
+            'Diagnostics: set Services\rkohci\Parameters DiagRegistry = 1 and pnputil /restart-device "ACPI\RKCP0D21\0", then reg query "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP0D21\0\Device Parameters" (Probe*, Diag*, DiagPortHistory; DESIGN.md). Disable = 1 keeps it off the hardware.'
             'Controller: pnputil /enum-devices /instanceid "ACPI\RKCP0D21\0" /drivers shows rkohci.inf, Started; HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP0D21\0 Service = rkohci (\0 = OHC0, the combphy2 Type-A port; \1 = OHC1, behind the hub).'
             'Root hub: pnputil /enum-devices /connected /class USB lists a USB\ROOT_HUB30\... whose Parent (Get-PnpDeviceProperty -InstanceId <id> -KeyName DEVPKEY_Device_Parent) is ACPI\RKCP0D21\0.'
             'USB 1.1 keyboard on the combphy2 port: USB\VID_xxxx&PID_xxxx with that root hub as Parent, LocationInformation Port_#0001, and a "HID Keyboard Device" under Keyboards (pnputil /enum-devices /class Keyboard); if nothing appears, EHC0 kept the port (DESIGN.md risk 1).'

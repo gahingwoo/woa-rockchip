@@ -6,7 +6,7 @@
 ; \_SB.OHC0 and OHC1, which edk2-rk3588 publishes from Usb2Host.asl (older
 ; firmware names them PRP0001, and this INF does not bind there). The driver
 ; is a client of the inbox USB host controller extension (ucx01000), which
-; puts usbhub3 on its root hub. Not board-tested: see DESIGN.md.
+; puts usbhub3 on its root hub. Board-tested on the TaishanPi 4M (OHC0).
 ;
 ; Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
 ; SPDX-License-Identifier: GPL-2.0-only
@@ -51,13 +51,6 @@ ServiceType   = 1 ; SERVICE_KERNEL_DRIVER
 StartType     = 3 ; SERVICE_DEMAND_START
 ErrorControl  = 1 ; SERVICE_ERROR_NORMAL
 ServiceBinary = %13%\rkohci.sys
-AddReg        = RKOHCI_Service_AddReg
-
-; Bring-up default: check clocks and the PHY, read-only, and do not start
-; (platform.c). Set Parameters\ProbeOnly to 2 to read the OHCI registers
-; once, 0 to start. NOCLOBBER: a value set by hand survives a reinstall.
-[RKOHCI_Service_AddReg]
-HKR,Parameters,ProbeOnly,0x00010003,1
 
 [RKOHCI_Inst.NT.Wdf]
 KmdfService = rkohci, RKOHCI_wdfsect
