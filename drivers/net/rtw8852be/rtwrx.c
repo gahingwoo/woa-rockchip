@@ -198,28 +198,239 @@ rtw_beacon_parse(const u8 *f, u32 len, u8 ch, rtw_bss *b)
     return RTW_OK;
 }
 
-void
+int
 rtw_bss_list_add(rtw_bss_list *l, const rtw_bss *b, int rssi)
 {
-    u32 i;
+    u32 i, j;
 
     l->seen++;
     for (i = 0; i < l->count; i++) {
-        if (mac_eq(l->bss[i].bssid, b->bssid)) {
-            l->bss[i].beacons++;
-            l->bss[i].channel = b->channel;
-            if (rssi > l->bss[i].rssi) {
-                l->bss[i].rssi = rssi;
-            }
-            return;
+        rtw_bss *e = &l->bss[i];
+
+        if (!mac_eq(e->bssid, b->bssid)) {
+            continue;
         }
+        e->beacons++;
+        e->channel = b->channel;
+        if (e->ssid_len == 0 && b->ssid_len > 0) {
+            /* a probe response names a BSS whose beacon hides its SSID */
+            for (j = 0; j < sizeof(e->ssid); j++) {
+                e->ssid[j] = b->ssid[j];
+            }
+            e->ssid_len = b->ssid_len;
+        }
+        if (rssi > e->rssi) {
+            e->rssi = rssi;
+        }
+        return (int)i;
     }
     if (l->count >= RTW_BSS_MAX) {
         l->dropped++;
-        return;
+        return -1;
     }
     l->bss[l->count] = *b;
     l->bss[l->count].beacons = 1;
     l->bss[l->count].rssi = rssi;
     l->count++;
+    return (int)(l->count - 1);
+}
+
+/* the strongest report for this BSS; -128 means unknown */
+void
+rtw_bss_set_rssi(rtw_bss_list *l, int idx, int rssi)
+{
+    if (idx < 0 || (u32)idx >= l->count) {
+        return;
+    }
+    if (rssi > l->bss[idx].rssi) {
+        l->bss[idx].rssi = rssi;
+    }
+}
+
+void
+rtw_bss_sort(rtw_bss_list *l)
+{
+    u32 i, j;
+
+    /* insertion sort: at most RTW_BSS_MAX entries */
+    for (i = 1; i < l->count; i++) {
+        rtw_bss t = l->bss[i];
+
+        for (j = i; j > 0 && l->bss[j - 1].rssi < t.rssi; j--) {
+            l->bss[j] = l->bss[j - 1];
+        }
+        l->bss[j] = t;
+    }
+}
+
+u32
+rtw_ssid_utf16(const rtw_bss *b, u16 *out, u32 chars)
+{
+    const u8 *s = (const u8 *)b->ssid;
+    u32 i = 0, n = 0, len = b->ssid_len > 32 ? 32 : b->ssid_len;
+
+    if (chars == 0) {
+        return 0;
+    }
+    while (i < len && n + 1 < chars) {
+        u32 c = s[i], extra = 0, k;
+
+        if (c < 0x80) {
+            extra = 0;
+        } else if (c >= 0xC2 && c < 0xE0) {
+            c &= 0x1F;
+            extra = 1;
+        } else if (c >= 0xE0 && c < 0xF0) {
+            c &= 0x0F;
+            extra = 2;
+        } else if (c >= 0xF0 && c < 0xF5) {
+            c &= 0x07;
+            extra = 3;
+        } else {
+            c = '?';
+        }
+        if (i + extra >= len && extra != 0) {
+            c = '?';    /* truncated sequence: one '?' for its lead byte */
+            extra = 0;
+        }
+        for (k = 1; k <= extra; k++) {
+            if ((s[i + k] & 0xC0) != 0x80) {
+                c = '?';
+                extra = k - 1;
+                break;
+            }
+            c = (c << 6) | (s[i + k] & 0x3Fu);
+        }
+        /* overlong or surrogate code points */
+        if ((extra == 2 && (c < 0x800 || (c >= 0xD800 && c <= 0xDFFF))) || (extra == 3 && (c < 0x10000 || c > 0x10FFFF))) {
+            c = '?';
+        }
+        i += 1 + extra;
+        if (c < 0x20 || c == 0x7F) {
+            c = '?';
+        }
+        if (c >= 0x10000) {
+            if (n + 2 >= chars) {
+                break;
+            }
+            c -= 0x10000;
+            out[n++] = (u16)(0xD800 + (c >> 10));
+            out[n++] = (u16)(0xDC00 + (c & 0x3FF));
+        } else {
+            out[n++] = (u16)c;
+        }
+    }
+    out[n] = 0;
+    return n;
+}
+
+/* ---------------------------------------------------- the RXQ handler */
+
+void
+rtw_rx_handle(rtw_rx_stats *s, const u8 *buf, u32 size)
+{
+    rtw_rx_pkt p;
+    rtw_c2h h;
+    rtw_bss b;
+    int idx, rssi;
+
+    if (rtw_rx_parse(buf, size, &p) != RTW_OK) {
+        s->bad++;
+        return;
+    }
+    switch (p.pkt_type) {
+    case RTW89_CORE_RX_TYPE_C2H:
+        if (rtw_c2h_parse(p.data, p.len, &h) == RTW_OK) {
+            s->c2h++;
+            s->last_c2h = h;
+            if (h.is_done_ack) {
+                s->c2h_done_ack++;
+            }
+        }
+        break;
+    case RTW89_CORE_RX_TYPE_WIFI:
+        s->wifi++;
+        if (p.crc32_err) {
+            s->crc++;
+            break;
+        }
+        if (rtw_beacon_parse(p.data, p.len, s->channel, &b) == RTW_OK) {
+            s->beacons++;
+            if (s->chan_idx < RTW_RX_CHANNELS_MAX) {
+                s->chan_rx[s->chan_idx]++;
+            }
+            idx = rtw_bss_list_add(&s->bss, &b, -128);
+            s->ppdu_bss[p.ppdu_cnt & 7u] = idx + 1;
+        }
+        break;
+    case RTW89_CORE_RX_TYPE_PPDU_STAT:
+        s->ppdu++;
+        idx = s->ppdu_bss[p.ppdu_cnt & 7u] - 1;
+        if (idx < 0) {
+            s->ppdu_unmatched++;
+        } else if (rtw_ppdu_rssi(p.data, p.len, p.mac_info_valid, &rssi) == RTW_OK) {
+            rtw_bss_set_rssi(&s->bss, idx, rssi);
+            s->ppdu_rssi++;
+        } else {
+            s->ppdu_bad++;
+        }
+        s->ppdu_bss[p.ppdu_cnt & 7u] = 0;
+        break;
+    default:
+        s->other++;
+        break;
+    }
+}
+
+/* -------------------------------------------------------- PPDU status */
+
+/* struct rtw89_rxinfo (AX) and struct rtw89_phy_sts_hdr */
+#define RTW89_RXINFO_W0_USR_NUM         GENMASK(3, 0)
+#define RTW89_RXINFO_W0_RX_CNT_VLD      BIT(29)
+#define RTW89_RXINFO_W1_PLCP_LEN        GENMASK(23, 16)
+#define RTW89_PPDU_MAC_INFO_USR_SIZE    4u
+#define RTW89_PPDU_MAC_INFO_SIZE        8u
+#define RTW89_PPDU_MAC_RX_CNT_SIZE      96u
+#define RTW8852B_PPDU_MAX_USR           4u
+#define RTW89_PHY_STS_HDR_W0_VALID      BIT(7)
+#define RTW89_PHY_STS_HDR_W0_LEN        GENMASK(15, 8)
+#define RTW89_PHY_STS_HDR_W0_RSSI_AVG   GENMASK(31, 24)
+
+int
+rtw_ppdu_rssi(const u8 *data, u32 len, int mac_info_valid, int *rssi_dbm)
+{
+    u32 off = 0, w0, usr, rssi;
+
+    if (mac_info_valid) {
+        if (len < RTW89_PPDU_MAC_INFO_SIZE) {
+            return RTW_EINVAL;
+        }
+        w0 = rtw_get_le32(data);
+        usr = FIELD_GET32(RTW89_RXINFO_W0_USR_NUM, w0);
+        if (usr > RTW8852B_PPDU_MAX_USR) {
+            return RTW_EINVAL;
+        }
+        off = RTW89_PPDU_MAC_INFO_SIZE + usr * RTW89_PPDU_MAC_INFO_USR_SIZE;
+        if (usr & 1u) {
+            off += RTW89_PPDU_MAC_INFO_USR_SIZE;    /* 8-byte alignment */
+        }
+        if (w0 & RTW89_RXINFO_W0_RX_CNT_VLD) {
+            off += RTW89_PPDU_MAC_RX_CNT_SIZE;
+        }
+        off += FIELD_GET32(RTW89_RXINFO_W1_PLCP_LEN, rtw_get_le32(data + 4)) << 3;
+    }
+    if (off > len || len - off < 8) {
+        return RTW_EINVAL;
+    }
+    w0 = rtw_get_le32(data + off);
+    if (!(w0 & RTW89_PHY_STS_HDR_W0_VALID) || (FIELD_GET32(RTW89_PHY_STS_HDR_W0_LEN, w0) << 3) != len - off) {
+        return RTW_EINVAL;
+    }
+    rssi = FIELD_GET32(RTW89_PHY_STS_HDR_W0_RSSI_AVG, w0);
+    if (rssi == 0) {
+        return RTW_ENOENT;
+    }
+    /* RTW89_RSSI_RAW_TO_DBM: half-dB steps above -110 dBm */
+    *rssi_dbm = (int)(rssi >> 1) - 110;
+    return RTW_OK;
 }

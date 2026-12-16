@@ -113,3 +113,54 @@ void rtw_pci_deinit(rtw_dev *d);
 int rtw_pci_h2c_send(rtw_dev *d, const u8 *payload, u32 len, int with_hdr, int fwdl, u8 cat, u8 cls, u8 func,
                      u32 ack);
 u32 rtw_pci_txbd_hw_idx(rtw_dev *d, u32 ch);
+
+/* ------------------------------------------------- BB registers (W3) */
+
+/* rtw89_phy_gen_ax.cr_base: BB registers sit 0x10000 above the MAC */
+#define RTW_PHY_CR_BASE                 0x10000u
+#define MASKDWORD                       0xFFFFFFFFu
+#define RFREG_MASK                      0xFFFFFu
+#define INV_RF_DATA                     0xFFFFFFFFu
+#define BYPASS_CR_DATA                  0xBABECAFEu
+#define RTW89_RF_ADDR_ADSEL_MASK        BIT(16)
+#define RF_PATH_A                       0
+#define RF_PATH_B                       1
+
+RTW_INLINE u32 rtw_phy_rd32(rtw_dev *d, u32 a) { return rtw_rd32(d, a + RTW_PHY_CR_BASE); }
+RTW_INLINE void rtw_phy_wr32(rtw_dev *d, u32 a, u32 v) { rtw_wr32(d, a + RTW_PHY_CR_BASE, v); }
+
+RTW_INLINE u32 rtw_phy_rd32_mask(rtw_dev *d, u32 a, u32 mask)
+{
+    return FIELD_GET32(mask, rtw_phy_rd32(d, a));
+}
+
+/* rtw89_phy_write32_mask (rtw89_write32_mask: read, replace, write) */
+RTW_INLINE void rtw_phy_wr32_mask(rtw_dev *d, u32 a, u32 mask, u32 v)
+{
+    if (mask == MASKDWORD) {
+        rtw_phy_wr32(d, a, v);
+    } else {
+        rtw_mask32(d, a + RTW_PHY_CR_BASE, mask, v);
+    }
+}
+
+RTW_INLINE void rtw_phy_set32(rtw_dev *d, u32 a, u32 bits) { rtw_set32(d, a + RTW_PHY_CR_BASE, bits); }
+RTW_INLINE void rtw_phy_clr32(rtw_dev *d, u32 a, u32 bits) { rtw_clr32(d, a + RTW_PHY_CR_BASE, bits); }
+
+/* rtwmac.c, for rtw89_chip_reset_bb_rf */
+int rtw8852b_mac_enable_bb_rf(rtw_dev *d);
+int rtw8852b_mac_disable_bb_rf(rtw_dev *d);
+
+/* rtwrfk.c: struct rtw89_reg5_def and rtw89_rfk_parser */
+#define RTW89_RFK_F_WRF                 0
+#define RTW89_RFK_F_WM                  1
+#define RTW89_RFK_F_WS                  2
+#define RTW89_RFK_F_WC                  3
+#define RTW89_RFK_F_DELAY               4
+
+typedef struct rtw_reg5_def {
+    u8 flag, path;
+    u32 addr, mask, data;
+} rtw_reg5_def;
+
+void rtw_rfk_parser(rtw_dev *d, const rtw_reg5_def *defs, u32 n);

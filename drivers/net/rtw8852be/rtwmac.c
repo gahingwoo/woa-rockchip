@@ -1025,7 +1025,7 @@ rtw_mac_partial_init(rtw_dev *d)
 /* ------------------------------------------------------------- MAC init */
 
 /* __rtw8852bx_mac_enable_bb_rf */
-static int
+int
 rtw8852b_mac_enable_bb_rf(rtw_dev *d)
 {
     int ret;
@@ -1046,6 +1046,30 @@ rtw8852b_mac_enable_bb_rf(rtw_dev *d)
     }
     rtw_wr8(d, R_AX_PHYREG_SET, PHYREG_SET_XYN_CYCLE);
     return RTW_OK;
+}
+
+/* __rtw8852bx_mac_disable_bb_rf */
+int
+rtw8852b_mac_disable_bb_rf(rtw_dev *d)
+{
+    u8 v;
+    int ret;
+
+    rtw_clr32(d, R_AX_WLRF_CTRL, B_AX_AFC_AFEDIG);
+    rtw_clr8(d, R_AX_SYS_FUNC_EN, B_AX_FEN_BBRSTB | B_AX_FEN_BB_GLB_RSTN);
+    ret = rtw_mac_read_xtal_si(d, XTAL_SI_WL_RFC_S0, &v);
+    if (ret) {
+        return ret;
+    }
+    ret = rtw_mac_write_xtal_si(d, XTAL_SI_WL_RFC_S0, (u8)(v & ~XTAL_SI_RF00S_EN), FULL_BIT_MASK);
+    if (ret) {
+        return ret;
+    }
+    ret = rtw_mac_read_xtal_si(d, XTAL_SI_WL_RFC_S1, &v);
+    if (ret) {
+        return ret;
+    }
+    return rtw_mac_write_xtal_si(d, XTAL_SI_WL_RFC_S1, (u8)(v & ~XTAL_SI_RF10S_EN), FULL_BIT_MASK);
 }
 
 /* sys_init_ax: dmac_func_en_ax, cmac_func_en_ax(0, true), chip_func_en_ax */

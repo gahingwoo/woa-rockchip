@@ -39,6 +39,8 @@ typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;
 typedef unsigned long long u64;
+typedef signed char s8;
+typedef int s32;
 
 #ifndef BIT
 #define BIT(n)              (1u << (n))
@@ -175,6 +177,72 @@ typedef struct rtw_irq_stats {
     u32 last_isr0, last_isr10, last_hisr0;
 } rtw_irq_stats;
 
+/*
+ * W3: BB/RF state (rtwphy.c, rtwrfk.c). The tables point into the
+ * firmware file (fw_file), which the caller keeps for as long as the
+ * core runs.
+ */
+#define RTW_RF_PATHS        2
+#define RTW_GAIN_BANDS      4       /* RTW89_BB_GAIN_BAND_2G, 5G_L, 5G_M, 5G_H */
+#define RTW_LNA_GAIN_NUM    7
+#define RTW_TIA_GAIN_NUM    2
+#define RTW_RXSC_NUM_40     9
+#define RTW_RXSC_NUM_80     13
+#define RTW_RF_H2C_MAX      1500    /* RTW89_H2C_RF_PAGE_NUM x RTW89_H2C_RF_PAGE_SIZE */
+
+typedef struct rtw_phy_tbl {
+    const u8 *regs;         /* n pairs of little-endian {addr, data} */
+    u32 n;
+} rtw_phy_tbl;
+
+/* enum rtw89_band */
+#define RTW89_BAND_2G       0
+#define RTW89_BAND_5G       1
+
+/* enum rtw89_subband, the 2 GHz and 5 GHz part */
+#define RTW89_CH_2G         0
+#define RTW89_CH_5G_BAND_1  1
+#define RTW89_CH_5G_BAND_3  3
+#define RTW89_CH_5G_BAND_4  4
+
+/* a 20 MHz channel (rtw89_chan for RTW89_CHANNEL_WIDTH_20) */
+typedef struct rtw_chan {
+    u8 channel;             /* primary = central for 20 MHz */
+    u8 band;                /* RTW89_BAND_* */
+    u8 subband;             /* RTW89_CH_* */
+    u8 gain_band;           /* RTW89_BB_GAIN_BAND_* */
+    u16 freq;               /* MHz */
+} rtw_chan;
+
+typedef struct rtw_phy_state {
+    rtw_phy_tbl bb, bb_gain, radio[RTW_RF_PATHS], nctl;
+    int tables_ok;
+
+    /* rtw89_phy_bb_gain_info, the 2/5 GHz bands */
+    s8 lna_gain[RTW_GAIN_BANDS][RTW_RF_PATHS][RTW_LNA_GAIN_NUM];
+    s8 tia_gain[RTW_GAIN_BANDS][RTW_RF_PATHS][RTW_TIA_GAIN_NUM];
+    s8 rpl_ofst_20[RTW_GAIN_BANDS][RTW_RF_PATHS];
+    s8 rpl_ofst_40[RTW_GAIN_BANDS][RTW_RF_PATHS][RTW_RXSC_NUM_40];
+    s8 rpl_ofst_80[RTW_GAIN_BANDS][RTW_RF_PATHS][RTW_RXSC_NUM_80];
+    u32 offset_base, rssi_base;     /* R_P0_RPL1 / R_P1_RPL1 bias after the BB table */
+
+    /* what init did, for the registry */
+    u32 bb_writes, bb_gain_entries, nctl_writes;
+    u32 rf_writes[RTW_RF_PATHS], rf_h2c[RTW_RF_PATHS], rf_h2c_dropped;
+    int nctl_ok;
+    u32 rck[RTW_RF_PATHS];
+    int dack_done;
+    u32 dack_timeouts;      /* bit 0/1 ADDCK S0/S1, 2/3 MSBK, 4/5 DADCK */
+    u32 addck[RTW_RF_PATHS][2];
+    u32 rx_dck_runs;
+    u32 lck_retries, lck_timeouts;
+    u32 swsi_timeouts;
+
+    rtw_chan chan;          /* the channel the radio is on (channel 0: none yet) */
+    u8 rf_h2c_buf[RTW_RF_H2C_MAX * 4];  /* little-endian (addr << 20) | data words */
+    u32 rf_h2c_n;
+} rtw_phy_state;
+
 typedef struct rtw_dev {
     const rtw_hal_ops *ops;
     void *ctx;
@@ -186,6 +254,9 @@ typedef struct rtw_dev {
     /* firmware image to download: set by the caller (rtwfw_sections) */
     const u8 *fw_image;
     u32 fw_image_len;
+    /* the whole firmware file, for the BB/RF table elements (W3) */
+    const u8 *fw_file;
+    u32 fw_file_len;
     rtwfw_bin fw;
     u8 h2c_seq;
 
@@ -227,6 +298,9 @@ typedef struct rtw_dev {
     /* W2: interrupts (masked in the ISR, unmasked by the DPC) */
     u32 isr_pending[3];      /* HISR0, PCIE_HISR00, PCIE_HISR10 the ISR saw */
     rtw_irq_stats irq;
+
+    /* W3: BB, RF, calibration */
+    rtw_phy_state phy;
 } rtw_dev;
 
 /* ------------------------------------------------------------- helpers */
@@ -409,7 +483,39 @@ typedef struct rtw_bss_list {
 int rtw_rx_parse(const u8 *buf, u32 buf_size, rtw_rx_pkt *p);
 int rtw_c2h_parse(const u8 *data, u32 len, rtw_c2h *c);
 int rtw_beacon_parse(const u8 *frame, u32 len, u8 ch, rtw_bss *b);
-void rtw_bss_list_add(rtw_bss_list *l, const rtw_bss *b, int rssi);
+/* returns the entry's index, or -1 when the list is full */
+int rtw_bss_list_add(rtw_bss_list *l, const rtw_bss *b, int rssi);
+void rtw_bss_set_rssi(rtw_bss_list *l, int idx, int rssi);
+void rtw_bss_sort(rtw_bss_list *l);     /* strongest first, unknown RSSI last */
+/*
+ * What the DPC does with each RXQ buffer (W2, W3): C2H done ACKs, beacons
+ * and probe responses into the BSS list, and the RSSI from the PPDU
+ * status packet that follows a frame with the same PPDU counter (as
+ * rtw89_core_rx_pending_skb matches them).
+ */
+#define RTW_RX_CHANNELS_MAX 64
+typedef struct rtw_rx_stats {
+    u32 c2h, c2h_done_ack, wifi, ppdu, other, bad;
+    u32 beacons, crc, ppdu_rssi, ppdu_bad, ppdu_unmatched;
+    rtw_c2h last_c2h;
+    u8 channel;             /* the channel the radio is on, for beacons without a DS IE */
+    u32 chan_idx;           /* scan index for chan_rx (>= RTW_RX_CHANNELS_MAX: none) */
+    u32 chan_rx[RTW_RX_CHANNELS_MAX];
+    int ppdu_bss[8];        /* BSS index + 1 of the last beacon per PPDU counter */
+    rtw_bss_list bss;
+} rtw_rx_stats;
+
+void rtw_rx_handle(rtw_rx_stats *s, const u8 *buf, u32 size);
+
+/* the SSID (UTF-8 as sent) as NUL-terminated UTF-16; malformed bytes and controls become '?' */
+u32 rtw_ssid_utf16(const rtw_bss *b, u16 *out, u32 chars);
+/*
+ * A PPDU status packet (RTW89_CORE_RX_TYPE_PPDU_STAT, the data after the RX
+ * descriptor): the MAC info, then the PHY status header with the average
+ * RSSI (rtw89_core_rx_process_mac_ppdu / _phy_ppdu). RTW_OK and *Rssi in
+ * dBm, or an error when the report is not valid.
+ */
+int rtw_ppdu_rssi(const u8 *data, u32 len, int mac_info_valid, int *rssi_dbm);
 
 /* rtwmac.c: a firmware command once the firmware runs (rtw89_h2c_tx) */
 int rtw_fw_h2c(rtw_dev *d, u8 cat, u8 cls, u8 func, int rack, int dack, const u8 *payload, u32 len);
@@ -422,3 +528,54 @@ void rtw_core_snapshot(rtw_dev *d, rtw_snapshot *s);
 int rtw_core_chip_setup(rtw_dev *d);
 int rtw_core_start(rtw_dev *d);
 void rtw_core_stop(rtw_dev *d);
+
+/*
+ * W3 (rtwphy.c, rtwrfk.c): BB/RF init from the firmware elements, coex in
+ * Wi-Fi-only mode, the RF calibrations RX needs, channel setting and the
+ * scan RX filter. Ported from rtw89 phy.c, rtw8852b.c, rtw8852b_common.c,
+ * rtw8852b_rfk.c, mac.c. 20 MHz channels only (what a scan uses).
+ */
+typedef struct rtw_w3_cfg {
+    int rf_h2c;     /* send the RF tables to the firmware (rtw89_phy_config_rf_reg_fw) */
+    int dack;       /* DACK (with ADDCK, the ADC DC calibration) at init */
+    int rx_dck;     /* 0 never, 1 at init and on a band change, 2 on every channel */
+} rtw_w3_cfg;
+
+/* the passive scan list: 2.4 GHz 1..13, 5 GHz 36..64, 100..144, 149..165 */
+extern const u8 rtw_scan_channels[];
+extern const u32 rtw_scan_channel_count;
+
+int rtw_chan_make(u8 channel, rtw_chan *c);
+u8 rtw_encode_chan_idx(u8 central_ch, u8 band);
+u8 rtw_sco_mapping(u8 central_ch);
+
+/*
+ * The firmware element tables (BB_REG 2, BB_GAIN 3, RADIO_A 4, RADIO_B 5,
+ * RF_NCTL 8) in d->fw_file.
+ */
+int rtw_phy_find_tables(rtw_dev *d);
+
+/*
+ * rtw89_phy_sel_headline + rtw89_phy_init_reg: the headline that matches
+ * (Rfe, Cv), then every entry the if/elif/else/end branches select is
+ * handed to Fn (flow-control and bypass entries included, as rtw89's
+ * config functions see them). RTW_OK, RTW_EINVAL (no headline for this
+ * board), or RTW_EFAULT (an else branch with no matching case: rtw89
+ * stops loading there).
+ */
+typedef void (*rtw_phy_reg_fn)(rtw_dev *d, u32 addr, u32 data, void *ctx);
+int rtw_phy_walk(rtw_dev *d, const rtw_phy_tbl *t, u8 rfe, u8 cv, rtw_phy_reg_fn fn, void *ctx);
+
+u32 rtw_read_rf(rtw_dev *d, u32 path, u32 addr, u32 mask);
+void rtw_write_rf(rtw_dev *d, u32 path, u32 addr, u32 mask, u32 data);
+
+int rtw_phy_init(rtw_dev *d, const rtw_w3_cfg *cfg);
+int rtw_set_channel(rtw_dev *d, u8 channel, const rtw_w3_cfg *cfg);
+void rtw_mac_cfg_ppdu_status(rtw_dev *d, int enable);
+/* Scan: accept beacons and probe responses from every BSS (On), or restore */
+void rtw_scan_rx_filter(rtw_dev *d, int on, u32 override_fltr);
+
+/* rtwrfk.c */
+void rtw_rfk_rck(rtw_dev *d);
+void rtw_rfk_dack(rtw_dev *d);
+void rtw_rfk_rx_dck(rtw_dev *d);

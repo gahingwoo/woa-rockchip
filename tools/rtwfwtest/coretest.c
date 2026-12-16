@@ -14,6 +14,11 @@
  *      synthesized buffers, and the interrupt path on the simulator (the
  *      firmware's done ACK for an H2C arrives in RXQ, the ISR claims it
  *      and masks, the service routine delivers it and unmasks).
+ *   6. W3: channel math, the BB/RF table walk (headline selection and the
+ *      if/elif/else/end branches) on synthetic tables and on the real
+ *      firmware elements, PPDU status RSSI and SSID decoding, then PHY
+ *      init, every scan channel and a beacon with its RSSI through RXQ on
+ *      the simulator (which models the RF serial interface).
  *
  *   coretest <rtw8852b_fw-2.bin>
  *
@@ -27,6 +32,7 @@
 
 #include "../../drivers/net/rtw8852be/rtwcore.h"
 #include "../../drivers/net/rtw8852be/rtw89_reg_ax.h"
+#include "../../drivers/net/rtw8852be/rtw89_reg_phy.h"
 
 static int failures;
 
@@ -67,6 +73,10 @@ typedef struct sim {
     /* RXQ, for C2H the firmware sends back */
     u8 **rxq_va;
     u32 rxq_len, rxq_hw;
+    /* RF registers behind the serial interface (W3) */
+    u32 rf[2][256];
+    u32 swsi_writes, swsi_reads;
+    int rf_no_lock;     /* the synthesizer never reports lock */
 } sim;
 
 static u32 mrd32(sim *s, u32 o) { return rtw_get_le32(s->mmio + o); }
@@ -103,10 +113,49 @@ sim_before_read(sim *s, u32 reg)
     case R_AX_SYS_WL_EFUSE_CTRL:
         v |= B_AX_AUTOLOAD_SUS;
         break;
+    case R_AX_LTE_CTRL:
+        v |= BIT(29);       /* byte 3 bit 5: LTE indirect access ready */
+        break;
+    /* BB calibration engines report done at once */
+    case RTW_PHY_CR_BASE + R_DACK_S0P0:
+    case RTW_PHY_CR_BASE + R_DACK_S0P1:
+    case RTW_PHY_CR_BASE + R_DACK_S1P0:
+    case RTW_PHY_CR_BASE + R_DACK_S1P1:
+        v |= BIT(31);
+        break;
+    case RTW_PHY_CR_BASE + R_DACK_S0P2:
+    case RTW_PHY_CR_BASE + R_DACK_S0P3:
+    case RTW_PHY_CR_BASE + R_DACK10S:
+    case RTW_PHY_CR_BASE + R_DACK11S:
+        v |= BIT(2);
+        break;
+    case RTW_PHY_CR_BASE + R_DRCK_RS:
+        v |= B_DRCK_RS_DONE;
+        break;
+    case RTW_PHY_CR_BASE + R_ADDCKR0:
+    case RTW_PHY_CR_BASE + R_ADDCKR1:
+        v |= BIT(0);
+        break;
     default:
         break;
     }
     mwr32(s, reg, v);
+}
+
+/* what an RF register reads as: the status bits the RF sets on its own */
+static u32
+sim_rf_read(sim *s, u32 path, u32 addr)
+{
+    u32 v = s->rf[path][addr & 0xFF];
+
+    if (addr == RR_RCKS) {
+        v |= BIT(3);        /* RCK done */
+    } else if (addr == RR_SYNFB && !s->rf_no_lock) {
+        v |= RR_SYNFB_LK;   /* synthesizer locked */
+    } else if (addr == RR_LPF) {
+        v &= ~RR_LPF_BUSY;  /* LCK finished */
+    }
+    return v & 0xFFFFF;
 }
 
 static void sim_ch12_doorbell(sim *s, u32 wp);
@@ -210,6 +259,28 @@ sim_after_write(sim *s, u32 reg)
         }
         v = 0;
         break;
+    case RTW_PHY_CR_BASE + R_SWSI_DATA_V1: {
+        /* rtw89_phy_write_rf_a: path, address, data, optional bit mask */
+        u32 path = FIELD_GET32(B_SWSI_DATA_PATH_V1, v), addr = FIELD_GET32(B_SWSI_DATA_ADDR_V1, v);
+        u32 data = FIELD_GET32(B_SWSI_DATA_VAL_V1, v), mask = 0xFFFFF;
+
+        if (v & B_SWSI_DATA_BIT_MASK_EN_V1) {
+            mask = mrd32(s, RTW_PHY_CR_BASE + R_SWSI_BIT_MASK_V1) & 0xFFFFF;
+        }
+        if (path < 2) {
+            s->rf[path][addr] = (s->rf[path][addr] & ~mask) | (data & mask);
+        }
+        s->swsi_writes++;
+        break;
+    }
+    case RTW_PHY_CR_BASE + R_SWSI_READ_ADDR_V1: {
+        u32 a = FIELD_GET32(B_SWSI_READ_ADDR_V1, v);
+        u32 path = FIELD_GET32(B_SWSI_READ_ADDR_PATH_V1, a), addr = FIELD_GET32(B_SWSI_READ_ADDR_ADDR_V1, a);
+
+        mwr32(s, RTW_PHY_CR_BASE + R_SWSI_V1, (path < 2 ? sim_rf_read(s, path, addr) : 0) | B_SWSI_R_DATA_DONE_V1);
+        s->swsi_reads++;
+        break;
+    }
     default:
         break;
     }
@@ -781,6 +852,422 @@ test_w2_irq(const u8 *img, u32 len)
     fixture_free(&f);
 }
 
+/* ------------------------------------------------------------------- W3 */
+
+static void
+test_chan_math(void)
+{
+    static const struct { u8 ch; u16 freq; u8 band, sub, gband, idx, sco; } want[] = {
+        { 1, 2412, RTW89_BAND_2G, RTW89_CH_2G, 0, 0x01, 109 },
+        { 6, 2437, RTW89_BAND_2G, RTW89_CH_2G, 0, 0x06, 108 },
+        { 13, 2472, RTW89_BAND_2G, RTW89_CH_2G, 0, 0x0D, 106 },
+        { 14, 2484, RTW89_BAND_2G, RTW89_CH_2G, 0, 0x0E, 106 },
+        { 36, 5180, RTW89_BAND_5G, RTW89_CH_5G_BAND_1, 1, 0x20, 51 },
+        { 64, 5320, RTW89_BAND_5G, RTW89_CH_5G_BAND_1, 1, 0x2E, 49 },
+        { 100, 5500, RTW89_BAND_5G, RTW89_CH_5G_BAND_3, 2, 0x30, 48 },
+        { 128, 5640, RTW89_BAND_5G, RTW89_CH_5G_BAND_3, 2, 0x3E, 46 },
+        { 132, 5660, RTW89_BAND_5G, RTW89_CH_5G_BAND_3, 2, 0x40, 46 },
+        { 144, 5720, RTW89_BAND_5G, RTW89_CH_5G_BAND_3, 2, 0x46, 46 },
+        { 149, 5745, RTW89_BAND_5G, RTW89_CH_5G_BAND_4, 3, 0x50, 46 },
+        { 165, 5825, RTW89_BAND_5G, RTW89_CH_5G_BAND_4, 3, 0x58, 45 },
+    };
+    static const u8 bad[] = { 0, 15, 34, 35, 37, 66, 145, 148, 150, 152, 181, 255 };
+    rtw_chan c;
+    u32 i;
+
+    for (i = 0; i < sizeof(want) / sizeof(want[0]); i++) {
+        CHECK(rtw_chan_make(want[i].ch, &c) == RTW_OK, "channel %u refused", want[i].ch);
+        CHECK(c.freq == want[i].freq && c.band == want[i].band && c.subband == want[i].sub &&
+                  c.gain_band == want[i].gband, "channel %u: %u MHz band %u sub %u gain band %u", want[i].ch,
+              c.freq, c.band, c.subband, c.gain_band);
+        CHECK(rtw_encode_chan_idx(want[i].ch, c.band) == want[i].idx, "channel %u index 0x%02x", want[i].ch,
+              rtw_encode_chan_idx(want[i].ch, c.band));
+        CHECK(rtw_sco_mapping(want[i].ch) == want[i].sco, "channel %u sco %u", want[i].ch,
+              rtw_sco_mapping(want[i].ch));
+    }
+    for (i = 0; i < sizeof(bad); i++) {
+        CHECK(rtw_chan_make(bad[i], &c) == RTW_EINVAL, "channel %u accepted", bad[i]);
+    }
+    CHECK(rtw_scan_channel_count == 38, "%u scan channels", rtw_scan_channel_count);
+    for (i = 0; i < rtw_scan_channel_count; i++) {
+        CHECK(rtw_chan_make(rtw_scan_channels[i], &c) == RTW_OK, "scan channel %u invalid", rtw_scan_channels[i]);
+        CHECK(i == 0 || rtw_scan_channels[i] > rtw_scan_channels[i - 1], "scan list not ascending at %u", i);
+    }
+}
+
+typedef struct walk_log {
+    u32 n, addr[64], data[64];
+    u32 max_addr, flow, bypass;
+} walk_log;
+
+static void
+walk_cb(rtw_dev *d, u32 addr, u32 data, void *ctx)
+{
+    walk_log *w = ctx;
+
+    (void)d;
+    if (w->n < 64) {
+        w->addr[w->n] = addr;
+        w->data[w->n] = data;
+    }
+    w->n++;
+    if (addr >= 0xF9 && addr <= 0xFE) {
+        w->flow++;
+    } else if (data == 0xBABECAFEu) {
+        w->bypass++;
+    } else if (addr > w->max_addr) {
+        w->max_addr = addr;
+    }
+}
+
+static void
+put_pairs(u8 *b, const u32 *v, u32 n)
+{
+    u32 i;
+
+    for (i = 0; i < n; i++) {
+        rtw_put_le32(b + i * 4, v[i]);
+    }
+}
+
+static void
+test_phy_walk_synthetic(void)
+{
+    /* headlines: (rfe 1, cv 1) and (rfe 2, cv don't care); body with if/elif/else/end */
+    static const u32 t1[] = {
+        0xF0010001, 0, 0xF00200FF, 0,
+        0x00000100, 0xA,                    /* always */
+        0x80010001, 0, 0x40000000, 0,       /* if (rfe 1, cv 1) */
+        0x00000200, 0xB,
+        0x900200FF, 0, 0x40000000, 0,       /* elif (rfe 2, cv any) */
+        0x00000300, 0xC,
+        0xA0000000, 0, 0x40000000, 0,       /* else: rtw89 never applies it */
+        0x00000400, 0xD,
+        0xB0000000, 0,                      /* end */
+        0x00000500, 0xE,
+    };
+    /* no case for rfe 3 before the else: rtw89 stops loading */
+    static const u32 t2[] = {
+        0xF0010001, 0, 0xF0030000, 0,
+        0x80010001, 0, 0x40000000, 0, 0x00000200, 0xB,
+        0xA0000000, 0, 0x40000000, 0, 0x00000400, 0xD,
+        0xB0000000, 0, 0x00000500, 0xE,
+    };
+    u8 b1[sizeof(t1)], b2[sizeof(t2)];
+    rtw_phy_tbl t;
+    walk_log w;
+    rtw_dev d;
+
+    memset(&d, 0, sizeof(d));
+    put_pairs(b1, t1, sizeof(t1) / 4);
+    put_pairs(b2, t2, sizeof(t2) / 4);
+    t.regs = b1;
+    t.n = sizeof(t1) / 8;
+
+    memset(&w, 0, sizeof(w));
+    CHECK(rtw_phy_walk(&d, &t, 1, 1, walk_cb, &w) == RTW_OK, "walk rfe 1 cv 1");
+    CHECK(w.n == 3 && w.data[0] == 0xA && w.data[1] == 0xB && w.data[2] == 0xE, "rfe 1 cv 1: %u writes %x %x %x",
+          w.n, w.data[0], w.data[1], w.data[2]);
+
+    memset(&w, 0, sizeof(w));
+    CHECK(rtw_phy_walk(&d, &t, 2, 7, walk_cb, &w) == RTW_OK, "walk rfe 2 cv 7");
+    CHECK(w.n == 3 && w.data[1] == 0xC && w.data[2] == 0xE, "rfe 2 (cv don't care): %u writes, 2nd %x", w.n,
+          w.data[1]);
+
+    /* rfe 1 with another cv: case 3, the highest cv of rfe 1 (cv 1) */
+    memset(&w, 0, sizeof(w));
+    CHECK(rtw_phy_walk(&d, &t, 1, 2, walk_cb, &w) == RTW_OK && w.n == 3 && w.data[1] == 0xB, "rfe 1 cv 2");
+
+    /* no headline for rfe 5 and none with rfe don't care */
+    memset(&w, 0, sizeof(w));
+    CHECK(rtw_phy_walk(&d, &t, 5, 1, walk_cb, &w) == RTW_EINVAL && w.n == 0, "rfe 5 accepted");
+
+    /* the else with nothing matched */
+    t.regs = b2;
+    t.n = sizeof(t2) / 8;
+    memset(&w, 0, sizeof(w));
+    CHECK(rtw_phy_walk(&d, &t, 3, 0, walk_cb, &w) == RTW_EFAULT && w.n == 0, "else without a case: %u writes",
+          w.n);
+}
+
+static void
+test_phy_tables(const u8 *file, u32 len)
+{
+    static rtw_dev d;
+    walk_log w;
+    u32 path, cv, cut;
+
+    memset(&d, 0, sizeof(d));
+    d.fw_file = file;
+    d.fw_file_len = len;
+    CHECK(rtw_phy_find_tables(&d) == RTW_OK, "tables: %s", d.last_err);
+    CHECK(d.phy.bb.n == 8144 / 8 && d.phy.bb_gain.n == 528 / 8 && d.phy.radio[0].n == 80592 / 8 &&
+              d.phy.radio[1].n == 82560 / 8 && d.phy.nctl.n == 10552 / 8,
+          "element sizes: bb %u gain %u a %u b %u nctl %u", d.phy.bb.n, d.phy.bb_gain.n, d.phy.radio[0].n,
+          d.phy.radio[1].n, d.phy.nctl.n);
+    for (cv = CHIP_CBV; cv <= CHIP_CCV; cv++) {
+        memset(&w, 0, sizeof(w));
+        CHECK(rtw_phy_walk(&d, &d.phy.bb, 1, (u8)cv, walk_cb, &w) == RTW_OK, "bb walk cv %u", cv);
+        CHECK(w.n == 1018 && w.max_addr < 0x10000, "bb cv %u: %u entries, highest 0x%x", cv, w.n, w.max_addr);
+        printf("  BB table, RFE 1 cut %c: %u entries (%u flow, %u bypass), highest 0x%04x\n", 'A' + cv, w.n,
+               w.flow, w.bypass, w.max_addr);
+        for (path = 0; path < 2; path++) {
+            memset(&w, 0, sizeof(w));
+            CHECK(rtw_phy_walk(&d, &d.phy.radio[path], 1, (u8)cv, walk_cb, &w) == RTW_OK, "radio %u walk", path);
+            /*
+             * The pinned rtw8852b_fw-2.bin selects 948 (A) and 932 (B) of
+             * 10074 / 10320 entries for RFE 1 (14 board variants per branch);
+             * an independent walk of the same file gave the same counts.
+             */
+            CHECK(w.n == (path == 0 ? 948u : 932u) && w.max_addr < 0x20000, "radio %c: %u entries, highest 0x%x",
+                  'A' + path, w.n, w.max_addr);
+            if (cv == CHIP_CBV) {
+                printf("  radio %c, RFE 1 cut B: %u entries, highest 0x%05x\n", 'A' + path, w.n, w.max_addr);
+            }
+        }
+    }
+    memset(&w, 0, sizeof(w));
+    CHECK(rtw_phy_walk(&d, &d.phy.nctl, 1, CHIP_CBV, walk_cb, &w) == RTW_OK && w.n == 1319, "nctl walk: %u", w.n);
+    memset(&w, 0, sizeof(w));
+    CHECK(rtw_phy_walk(&d, &d.phy.bb_gain, 1, CHIP_CBV, walk_cb, &w) == RTW_OK && w.n == 66, "gain walk: %u", w.n);
+
+    /* a file cut inside the radio B table: refused, not read past */
+    cut = (u32)(d.phy.radio[1].regs - file) + 100;
+    memset(&d, 0, sizeof(d));
+    d.fw_file = file;
+    d.fw_file_len = cut;
+    CHECK(rtw_phy_find_tables(&d) != RTW_OK, "truncated file accepted");
+    d.fw_file_len = 64;
+    CHECK(rtw_phy_find_tables(&d) != RTW_OK, "64-byte file accepted");
+}
+
+/* RX descriptor with d1 (PPDU counter) and the MAC-info-valid bit */
+static u32
+build_rx2(u8 *buf, u32 type, const u8 *pkt, u32 len, u32 ppdu_cnt, int mac_info)
+{
+    u32 n = build_rx(buf, type, pkt, len, 0);
+
+    rtw_put_le32(buf + 4, rtw_get_le32(buf + 4) | (mac_info ? (1u << 23) : 0));
+    rtw_put_le32(buf + 8, (ppdu_cnt & 7u) << 4);
+    return n;
+}
+
+/* a PPDU status packet: MAC info for Usr users, 16 PLCP bytes, PHY status header with Rssi (raw) */
+static u32
+make_ppdu(u8 *p, u32 usr, u32 rssi_raw)
+{
+    u32 off, n;
+
+    memset(p, 0, 128);
+    rtw_put_le32(p, usr);
+    rtw_put_le32(p + 4, 2u << 16);          /* PLCP 2 x 8 bytes */
+    off = 8 + usr * 4 + ((usr & 1) ? 4 : 0) + 16;
+    n = off + 16;                            /* header (8) and one more 8-byte unit */
+    rtw_put_le32(p + off, (1u << 7) | (2u << 8) | (rssi_raw << 24));
+    return n;
+}
+
+static void
+test_ppdu_ssid(void)
+{
+    u8 p[128];
+    u16 out[40];
+    rtw_bss b;
+    rtw_bss_list l;
+    u32 n;
+    int rssi = 0;
+
+    n = make_ppdu(p, 1, 110);   /* (110 >> 1) - 110 = -55 dBm */
+    CHECK(rtw_ppdu_rssi(p, n, 1, &rssi) == RTW_OK && rssi == -55, "ppdu rssi %d", rssi);
+    n = make_ppdu(p, 2, 61);
+    CHECK(rtw_ppdu_rssi(p, n, 1, &rssi) == RTW_OK && rssi == -80, "ppdu rssi (2 users) %d", rssi);
+    CHECK(rtw_ppdu_rssi(p, n - 8, 1, &rssi) == RTW_EINVAL, "length mismatch accepted");
+    CHECK(rtw_ppdu_rssi(p, 6, 1, &rssi) == RTW_EINVAL, "short mac info accepted");
+    rtw_put_le32(p, 5);
+    CHECK(rtw_ppdu_rssi(p, n, 1, &rssi) == RTW_EINVAL, "5 users accepted");
+    /* no MAC info: the PHY status header comes first */
+    memset(p, 0, 16);
+    rtw_put_le32(p, (1u << 7) | (2u << 8) | (100u << 24));
+    CHECK(rtw_ppdu_rssi(p, 16, 0, &rssi) == RTW_OK && rssi == -60, "no mac info: %d", rssi);
+    rtw_put_le32(p, (2u << 8) | (100u << 24));
+    CHECK(rtw_ppdu_rssi(p, 16, 0, &rssi) == RTW_EINVAL, "invalid phy status accepted");
+
+    memset(&b, 0, sizeof(b));
+    memcpy(b.ssid, "Caf\xC3\xA9 \xE6\x97\xA0\xE7\xBA\xBF \xF0\x9F\x98\x80", 18);
+    b.ssid_len = 17;
+    n = rtw_ssid_utf16(&b, out, 40);
+    CHECK(n == 10 && out[3] == 0xE9 && out[5] == 0x65E0 && out[6] == 0x7EBF && out[8] == 0xD83D &&
+              out[9] == 0xDE00 && out[10] == 0, "utf-8 ssid: %u chars %04x %04x %04x %04x", n, out[3], out[5],
+          out[8], out[9]);
+    memcpy(b.ssid, "a\x01\xE6\x97", 4);     /* a control byte and a cut sequence */
+    b.ssid_len = 4;
+    n = rtw_ssid_utf16(&b, out, 40);
+    CHECK(n == 4 && out[0] == 'a' && out[1] == '?' && out[2] == '?' && out[3] == '?', "bad ssid: %u %c%c%c%c", n,
+          out[0], out[1], out[2], out[3]);
+    memcpy(b.ssid, "\xFF\xC0\x80", 3);
+    b.ssid_len = 3;
+    n = rtw_ssid_utf16(&b, out, 3);
+    CHECK(n == 2 && out[2] == 0, "output bound: %u", n);
+
+    /* sort: strongest first, unknown last */
+    memset(&l, 0, sizeof(l));
+    l.count = 4;
+    l.bss[0].rssi = -128;
+    l.bss[1].rssi = -70;
+    l.bss[2].rssi = -40;
+    l.bss[3].rssi = -90;
+    rtw_bss_sort(&l);
+    CHECK(l.bss[0].rssi == -40 && l.bss[1].rssi == -70 && l.bss[2].rssi == -90 && l.bss[3].rssi == -128, "sort");
+}
+
+/* the chip's side of RXQ: put a packet in the next buffer and raise the interrupt */
+static void
+sim_rxq_push(sim *s, const u8 *pkt, u32 n)
+{
+    memcpy(s->rxq_va[s->rxq_hw], pkt, n);
+    s->rxq_hw = (s->rxq_hw + 1) % s->rxq_len;
+    mwr32(s, R_AX_RXQ_RXBD_IDX & ~3u,
+          (mrd32(s, R_AX_RXQ_RXBD_IDX & ~3u) & ~TXBD_HW_IDX_MASK) | FIELD_PREP32(TXBD_HW_IDX_MASK, s->rxq_hw));
+    mwr32(s, R_AX_PCIE_HISR00, mrd32(s, R_AX_PCIE_HISR00) | B_AX_RXDMA_INT);
+}
+
+static void
+on_rx_w3(void *ctx, u32 ch, const u8 *buf, u32 size)
+{
+    if (ch == RTW89_RXCH_RXQ) {
+        rtw_rx_handle((rtw_rx_stats *)ctx, buf, size);
+    }
+}
+
+static void
+test_w3_sim(const u8 *file, u32 file_len, const u8 *img, u32 len)
+{
+    static const u8 bssid[6] = { 0x02, 0xAA, 0xBB, 0xCC, 0xDD, 0x01 };
+    static const rtw_w3_cfg cfg = { 1, 1, 1 };
+    static u8 buf[RTW_RX_BUF_SIZE];
+    static rtw_rx_stats st;
+    u8 frame[128], ppdu[128];
+    fixture f;
+    u32 i, n, cmds, t0, fltr;
+    int ret;
+
+    fixture_init(&f, img, len);
+    CHECK(rtw_core_chip_setup(&f.d) == RTW_OK && rtw_core_start(&f.d) == RTW_OK, "W1 for W3 failed");
+    f.d.fw_file = file;
+    f.d.fw_file_len = file_len;
+    cmds = f.s->h2c_cmds;
+    t0 = (u32)(f.s->now / 1000);
+
+    ret = rtw_phy_init(&f.d, &cfg);
+    CHECK(ret == RTW_OK, "phy init %d at '%s': %s", ret, f.d.step, f.d.last_err);
+    CHECK(f.d.phy.bb_writes == 1018 && f.d.phy.rf_writes[0] == 948 && f.d.phy.rf_writes[1] == 932,
+          "phy writes: bb %u rf %u/%u", f.d.phy.bb_writes, f.d.phy.rf_writes[0], f.d.phy.rf_writes[1]);
+    CHECK(f.d.phy.rf_h2c[0] == 294 && f.d.phy.rf_h2c[1] == 294 && f.s->h2c_cmds == cmds + 2 && f.s->bad_pkts == 0,
+          "rf h2c %u/%u, %u commands, %u bad", f.d.phy.rf_h2c[0], f.d.phy.rf_h2c[1], f.s->h2c_cmds - cmds,
+          f.s->bad_pkts);
+    CHECK(f.d.phy.nctl_ok && f.d.phy.nctl_writes == 1319 && f.d.phy.dack_done && f.d.phy.dack_timeouts == 0 &&
+              f.d.phy.rx_dck_runs == 1 && f.d.phy.swsi_timeouts == 0,
+          "nctl %d/%u dack %d/%x rxdck %u swsi %u", f.d.phy.nctl_ok, f.d.phy.nctl_writes, f.d.phy.dack_done,
+          f.d.phy.dack_timeouts, f.d.phy.rx_dck_runs, f.d.phy.swsi_timeouts);
+    CHECK(f.d.phy.bb_gain_entries == 66, "gain entries %u", f.d.phy.bb_gain_entries);
+    CHECK((mrd32(f.s, R_AX_PPDU_STAT) & B_AX_PPDU_STAT_RPT_EN) != 0, "PPDU status not enabled");
+    CHECK((mrd32(f.s, R_AX_SYS_SDIO_CTRL) & BIT(26)) != 0, "control path not WL");
+    printf("  phy init: BB %u, gain %u, RF %u/%u writes (%u SWSI), RF H2C %u/%u (dropped %u), NCTL %u, "
+           "%u ms simulated\n", f.d.phy.bb_writes, f.d.phy.bb_gain_entries, f.d.phy.rf_writes[0],
+           f.d.phy.rf_writes[1], f.s->swsi_writes, f.d.phy.rf_h2c[0], f.d.phy.rf_h2c[1], f.d.phy.rf_h2c_dropped,
+           f.d.phy.nctl_writes, (u32)(f.s->now / 1000) - t0);
+
+    /* every scan channel: RF 0x18 carries channel and band, BB the channel index */
+    for (i = 0; i < rtw_scan_channel_count; i++) {
+        u8 ch = rtw_scan_channels[i];
+        u32 rf18;
+
+        ret = rtw_set_channel(&f.d, ch, &cfg);
+        rf18 = f.s->rf[0][RR_CFGCH];
+        CHECK(ret == RTW_OK && FIELD_GET32(RR_CFGCH_CH, rf18) == ch &&
+                  FIELD_GET32(RR_CFGCH_BAND1, rf18) == (ch > 14 ? 1u : 0u) &&
+                  FIELD_GET32(RR_CFGCH_BW, rf18) == CFGCH_BW_20M &&
+                  FIELD_GET32(RR_CFGCH_CH, f.s->rf[1][RR_CFGCH]) == ch,
+              "channel %u: %d, RF 0x18 %05x / %05x", ch, ret, rf18, f.s->rf[1][RR_CFGCH]);
+        CHECK(FIELD_GET32(B_CH_IDX_SEG0, mrd32(f.s, RTW_PHY_CR_BASE + R_MAC_PIN_SEL)) ==
+                  rtw_encode_chan_idx(ch, ch > 14), "channel %u index", ch);
+        CHECK(FIELD_GET32(B_FC0_BW_INV, mrd32(f.s, RTW_PHY_CR_BASE + R_FC0_BW_V1)) == rtw_sco_mapping(ch),
+              "channel %u sco", ch);
+        CHECK(f.d.phy.chan.channel == ch, "channel %u not recorded", ch);
+    }
+    CHECK(f.d.phy.rx_dck_runs == 3, "RX DCK %u runs (init, first channel, 5 GHz)", f.d.phy.rx_dck_runs);
+    CHECK(rtw_set_channel(&f.d, 15, &cfg) == RTW_EINVAL, "channel 15 accepted");
+    printf("  %u channels set, LCK retries %u, %u ms simulated in all\n", rtw_scan_channel_count,
+           f.d.phy.lck_retries, (u32)(f.s->now / 1000) - t0);
+
+    /* scan filter on and off */
+    rtw_scan_rx_filter(&f.d, 1, 0);
+    fltr = mrd32(f.s, R_AX_RX_FLTR_OPT);
+    CHECK((fltr & (B_AX_A_A1_MATCH | B_AX_A_BC | B_AX_A_BCN_CHK_EN | B_AX_A_BC_CAM_MATCH)) == 0 &&
+              (fltr & B_AX_A_MC) != 0, "scan filter 0x%08x", fltr);
+    CHECK(FIELD_GET32(B_AX_RX_MPDU_MAX_LEN_MASK, fltr) != 0, "scan filter cleared the max MPDU length");
+
+    /* drain what MAC init left in RXQ (its done ACK) */
+    memset(&st, 0, sizeof(st));
+    rtw_pci_enable_intr(&f.d);
+    if (rtw_pci_isr(&f.d)) {
+        (void)rtw_pci_service(&f.d, on_rx_w3, &st, 64);
+    }
+    /* a beacon on channel 36, then its PPDU status: the BSS gets the RSSI */
+    memset(&st, 0, sizeof(st));
+    st.channel = 36;
+    st.chan_idx = 13;
+    n = make_beacon(frame, bssid, "TaishanPi-5G", 36);
+    sim_rxq_push(f.s, buf, build_rx2(buf, RTW89_CORE_RX_TYPE_WIFI, frame, n, 3, 0));
+    n = make_ppdu(ppdu, 1, 2 * (110 - 47));     /* -47 dBm */
+    sim_rxq_push(f.s, buf, build_rx2(buf, RTW89_CORE_RX_TYPE_PPDU_STAT, ppdu, n, 3, 1));
+    /* a PPDU status with no frame before it, and a frame with a CRC error */
+    sim_rxq_push(f.s, buf, build_rx2(buf, RTW89_CORE_RX_TYPE_PPDU_STAT, ppdu, n, 5, 1));
+    n = make_beacon(frame, bssid, "TaishanPi-5G", 36);
+    build_rx2(buf, RTW89_CORE_RX_TYPE_WIFI, frame, n, 6, 0);
+    rtw_put_le32(buf + 16, 1u << 9);
+    sim_rxq_push(f.s, buf, 4 + 16 + n);
+    CHECK(rtw_pci_isr(&f.d) == 1, "beacon interrupt not claimed");
+    n = rtw_pci_service(&f.d, on_rx_w3, &st, 64);
+    CHECK(n == 4 && st.beacons == 1 && st.bss.count == 1 && st.ppdu_rssi == 1 && st.ppdu_unmatched == 1 &&
+              st.crc == 1 && st.chan_rx[13] == 1, "scan rx: %u packets, %u beacons, %u bss, rssi %u, unmatched %u, "
+          "crc %u", n, st.beacons, st.bss.count, st.ppdu_rssi, st.ppdu_unmatched, st.crc);
+    CHECK(st.bss.bss[0].rssi == -47 && st.bss.bss[0].channel == 36 && strcmp(st.bss.bss[0].ssid, "TaishanPi-5G") == 0,
+          "bss: '%s' ch %u rssi %d", st.bss.bss[0].ssid, st.bss.bss[0].channel, st.bss.bss[0].rssi);
+    rtw_scan_rx_filter(&f.d, 0, 0);
+    CHECK((mrd32(f.s, R_AX_RX_FLTR_OPT) & B_AX_RX_FLTR_CFG_MASK) == (f.d.rx_fltr & B_AX_RX_FLTR_CFG_MASK),
+          "filter not restored");
+
+    rtw_core_stop(&f.d);
+    CHECK(!f.d.powered && !f.s->mac_on, "core stop after W3 left the MAC on");
+    CHECK(rtw_set_channel(&f.d, 1, &cfg) == RTW_EINVAL, "channel set with the MAC off");
+    fixture_free(&f);
+
+    /* the synthesizer never locks: LCK retries, but set_channel stays bounded */
+    fixture_init(&f, img, len);
+    CHECK(rtw_core_chip_setup(&f.d) == RTW_OK && rtw_core_start(&f.d) == RTW_OK, "W1 for W3 (no lock) failed");
+    f.d.fw_file = file;
+    f.d.fw_file_len = file_len;
+    f.s->rf_no_lock = 1;
+    CHECK(rtw_phy_init(&f.d, &cfg) == RTW_OK, "phy init (no lock)");
+    t0 = (u32)(f.s->now / 1000);
+    CHECK(rtw_set_channel(&f.d, 6, &cfg) == RTW_OK && f.d.phy.lck_retries == 3, "no lock: %u retries",
+          f.d.phy.lck_retries);
+    CHECK((u32)(f.s->now / 1000) - t0 < 100, "no-lock channel set took %u ms", (u32)(f.s->now / 1000) - t0);
+    rtw_core_stop(&f.d);
+    fixture_free(&f);
+
+    /* no table elements (an old firmware file): phy init refuses before writing anything */
+    fixture_init(&f, img, len);
+    CHECK(rtw_core_chip_setup(&f.d) == RTW_OK && rtw_core_start(&f.d) == RTW_OK, "W1 for W3 (no tables) failed");
+    f.d.fw_file = img;      /* a bare image: no container, no elements */
+    f.d.fw_file_len = len;
+    i = f.s->swsi_writes;
+    CHECK(rtw_phy_init(&f.d, &cfg) == RTW_ENOENT && f.s->swsi_writes == i, "no tables: not refused");
+    rtw_core_stop(&f.d);
+    fixture_free(&f);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -823,6 +1310,16 @@ main(int argc, char **argv)
     test_rx_parsing();
     printf("W2 interrupts on the simulated chip\n");
     test_w2_irq(img, info.image_size);
+    printf("W3 channel math\n");
+    test_chan_math();
+    printf("W3 table walk (synthetic)\n");
+    test_phy_walk_synthetic();
+    printf("W3 firmware table elements\n");
+    test_phy_tables(buf, (u32)n);
+    printf("W3 PPDU status and SSID\n");
+    test_ppdu_ssid();
+    printf("W3 radio and scan on the simulated chip\n");
+    test_w3_sim(buf, (u32)n, img, info.image_size);
 
     free(buf);
     printf("%s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
