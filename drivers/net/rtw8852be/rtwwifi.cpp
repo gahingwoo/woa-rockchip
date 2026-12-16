@@ -227,6 +227,16 @@ PutRecords(_In_ PRTW_WIFI W)
                  ctx->RaOn, (LONG)W->RaStatus, W->Ra.mode, W->Ra.ss_num + 1u, W->Ra.sgi, W->Ra.stbc, W->Ra.ldpc,
                  (ULONG)(W->Ra.mask >> 32), (ULONG)W->Ra.mask, W->Ra.init_lv, W->AddbaReqs, W->AddbaAccepted,
                  W->Delbas, (ULONG)W->BaTid[0], (ULONG)W->BaTid[1], W->ActionFrames);
+    {
+        const rtw_wd_pool *a0 = &ctx->Core.wd[RTW89_TXCH_ACH0];
+        ULONG hw = ctx->RadioReady ? rtw_pci_txbd_hw_idx(&ctx->Core, RTW89_TXCH_ACH0) : 0;
+
+        RtwRegString(ctx, L"W4TxRing", L"ACH0 BD wp %u hw %u, pages busy %u (max %u) of %u, sent %u released %u, "
+                                       L"pool full %u, release wakes %u, pumps %u, FIFO %u, last release %u ms ago",
+                     (ULONG)ctx->Core.tx[RTW89_TXCH_ACH0].wp, hw, a0->busy, ctx->TxBusyMax, (ULONG)a0->slots,
+                     a0->sent, a0->released, ctx->TxPoolFull, ctx->TxReleaseWakes, ctx->TxPumps,
+                     rtw_fq_count(&ctx->TxData), NowMs() - ctx->LastReleaseMs);
+    }
     RtwRegString(ctx, L"W4Rx", L"retried frames %u, duplicates dropped %u; TX drops not linked %u, too big %u; "
                                L"last deauth/disassoc from the AP: subtype %u reason %u",
                  ctx->RxDup.retries, ctx->RxDup.dups, ctx->TxDropsNotLinked, ctx->TxDropsTooBig,
@@ -1563,7 +1573,8 @@ RtwWifiRun(_In_ PRTW_DEVICE_CONTEXT Ctx)
         } else {
             LARGE_INTEGER t;
 
-            t.QuadPart = -10000LL * (LONGLONG)ScanWaitMs(W, 1000);
+            /* frames still to send: look again soon even without a wake */
+            t.QuadPart = -10000LL * (LONGLONG)ScanWaitMs(W, rtw_fq_count(&Ctx->TxData) != 0 ? 5 : 1000);
             (VOID)KeWaitForSingleObject(&Ctx->WakeEvent, Executive, KernelMode, FALSE, &t);
         }
         ScanStep(W);

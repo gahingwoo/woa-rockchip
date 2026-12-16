@@ -153,6 +153,11 @@ RtwNetTxPump(_In_ PRTW_DEVICE_CONTEXT Ctx)
     BOOLEAN sent = FALSE;
     KIRQL irql;
 
+    Ctx->TxPumps++;
+    InterlockedExchange(&Ctx->TxWaitingPages, 0);
+    if (Ctx->Core.wd[RTW89_TXCH_ACH0].busy > Ctx->TxBusyMax) {
+        Ctx->TxBusyMax = Ctx->Core.wd[RTW89_TXCH_ACH0].busy;
+    }
     while (Ctx->Linked && Ctx->RadioReady) {
         const u8 *frame;
         rtw_tx_desc t;
@@ -187,6 +192,11 @@ RtwNetTxPump(_In_ PRTW_DEVICE_CONTEXT Ctx)
             }
             ret = RtwTxSubmit(Ctx, &t, Ctx->TxFrame, (USHORT)n);
             if (ret == RTW_ENOSPC) {
+                /* no page or BD free: the DPC wakes the worker when the
+                 * release reports come back (before, it slept up to 1 s,
+                 * which stalled sustained TX) */
+                InterlockedExchange(&Ctx->TxWaitingPages, 1);
+                Ctx->TxPoolFull++;
                 Ctx->Sta.tx_seq = seq;          /* the same frame again */
                 if (Ctx->Sta.ptk_valid) {
                     Ctx->Sta.tx_pn--;

@@ -139,6 +139,10 @@ typedef struct _RTW_DEVICE_CONTEXT {
     ULONG RxDataFrames, RxDataDrops, RxDelivered, RxEapol, TxDataFrames, TxDataErrors, TxEapol, TxMgmtFrames;
     /* W4c */
     ULONG TxDropsNotLinked, TxDropsTooBig;
+    /* TX flow: the worker waits for pages after RTW_ENOSPC, the DPC wakes it */
+    volatile LONG TxWaitingPages, TxReleaseWake;
+    volatile ULONG LastReleaseMs;
+    ULONG TxPoolFull, TxBusyMax, TxReleaseWakes, TxPumps;
     BOOLEAN RaOn;                   /* firmware rate adaptation for MAC ID 0 */
     rtw_rxdup RxDup;                /* the DPC's, under the interrupt lock */
 #ifdef RTW_WIFICX

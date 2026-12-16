@@ -63,7 +63,7 @@ W4Config(_In_ PRTW_DEVICE_CONTEXT Ctx, _Out_ rtw_w3_cfg *Cfg)
 /* ------------------------------------------------------- TX and FIFOs */
 
 #define RTW_W4_MGMT_SLOTS   32      /* CH8 */
-#define RTW_W4_DATA_SLOTS   64      /* ACH0 */
+#define RTW_W4_DATA_SLOTS   128     /* ACH0 */
 #define RTW_W4_RXDATA_FQ    128
 #define RTW_W4_RXMGMT_FQ    16
 #define RTW_W4_TXDATA_FQ    128
@@ -332,6 +332,10 @@ RtwW4AfterDpc(_In_ PRTW_DEVICE_CONTEXT Ctx)
     NETPACKETQUEUE rx = NULL;
 
     if (InterlockedExchange(&Ctx->MgmtPending, 0) != 0) {
+        KeSetEvent(&Ctx->WakeEvent, IO_NO_INCREMENT, FALSE);
+    }
+    if (InterlockedExchange(&Ctx->TxReleaseWake, 0) != 0) {
+        Ctx->TxReleaseWakes++;
         KeSetEvent(&Ctx->WakeEvent, IO_NO_INCREMENT, FALSE);
     }
     if (InterlockedExchange(&Ctx->RxPending, 0) == 0) {

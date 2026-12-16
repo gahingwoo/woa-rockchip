@@ -55,6 +55,11 @@ RtwOnRelease(void *c, const rtw_rpp *r)
     PRTW_DEVICE_CONTEXT ctx = (PRTW_DEVICE_CONTEXT)c;
 
     ctx->TxStatus[r->tx_status & 3u]++;
+    ctx->LastReleaseMs = (ULONG)(KeQueryInterruptTime() / 10000);
+    /* pages came back while the worker waits for them: wake it after the DPC */
+    if (ctx->TxWaitingPages) {
+        ctx->TxReleaseWake = 1;
+    }
 }
 #endif
 
