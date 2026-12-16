@@ -304,6 +304,17 @@ typedef struct _OHCI_DEFERRED {
 
 #define OHCI_DEFERRED_COUNT 64
 
+/* Port event ring, DiagPortHistory (REG_BINARY, pairs of ULONGs). */
+#define OHCI_HIST_COUNT              32
+#define OHCI_HIST_GET_STATUS         0x01u      /* GetPortStatus returned a new value */
+#define OHCI_HIST_SET_FEATURE        0x02u      /* SetPortFeature(selector) */
+#define OHCI_HIST_CLEAR_FEATURE      0x03u      /* ClearPortFeature(selector) */
+#define OHCI_HIST_RHSC               0x04u      /* RHSC in the interrupt DPC */
+#define OHCI_HIST_POLL_NOTIFY        0x05u      /* watchdog or reset timer found a new change */
+#define OHCI_HIST_INTERRUPT_TX       0x06u      /* status change bitmap sent, map in the low byte */
+#define OHCI_HIST_RESET_DONE         0x07u      /* reset timer saw PRS clear */
+#define OHCI_HIST_RESET_TIMEOUT      0x08u      /* PRS still set after 50 polls */
+
 typedef struct _OHCI_CONTROLLER {
     WDFDEVICE       Device;
     UCXCONTROLLER   Ucx;
@@ -535,17 +546,6 @@ EVT_WDF_TIMER      OhciEvtAddressTimer;
 #define OHCI_STAGE_RH_PORT_STATUS    0x71u      /* first GetPortStatus */
 #define OHCI_STAGE_RHSC              0x80u      /* first RHSC: a port changed */
 #define OHCI_STAGE_STORM             0xE0u      /* ISR storm cap tripped */
-
-/* Port event ring, DiagPortHistory (REG_BINARY, pairs of ULONGs). */
-#define OHCI_HIST_COUNT              32
-#define OHCI_HIST_GET_STATUS         0x01u      /* GetPortStatus returned a new value */
-#define OHCI_HIST_SET_FEATURE        0x02u      /* SetPortFeature(selector) */
-#define OHCI_HIST_CLEAR_FEATURE      0x03u      /* ClearPortFeature(selector) */
-#define OHCI_HIST_RHSC               0x04u      /* RHSC in the interrupt DPC */
-#define OHCI_HIST_POLL_NOTIFY        0x05u      /* watchdog or reset timer found a new change */
-#define OHCI_HIST_INTERRUPT_TX       0x06u      /* status change bitmap sent, map in the low byte */
-#define OHCI_HIST_RESET_DONE         0x07u      /* reset timer saw PRS clear */
-#define OHCI_HIST_RESET_TIMEOUT      0x08u      /* PRS still set after 50 polls */
 
 /* More ISR entries than this in one second and every source is masked. */
 #define OHCI_ISR_STORM_PER_SECOND    5000u
