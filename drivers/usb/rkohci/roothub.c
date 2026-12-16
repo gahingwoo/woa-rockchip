@@ -112,7 +112,7 @@ OhciAnyPortChange(POHCI_CONTROLLER Hc)
 VOID
 OhciRootHubRecheckRhsc(POHCI_CONTROLLER Hc)
 {
-    if (!Hc->Started || !Hc->RhscMasked || OhciAnyPortChange(Hc))
+    if (!Hc->Started || Hc->Storm || !Hc->RhscMasked || OhciAnyPortChange(Hc))
         return;
     Hc->RhscMasked = FALSE;
     OhciWrite(Hc, OHCI_INTERRUPT_STATUS, OHCI_INT_RHSC);
@@ -180,6 +180,9 @@ OhciEvtGetPortStatus(UCXROOTHUB RootHub, WDFREQUEST Request)
     ULONG port = OhciPortOf(Hc, s);
     PULONG out = (PULONG)OhciUrbBuffer(urb, sizeof(ULONG));
     ULONG ps;
+
+    if (Hc->Stage < OHCI_STAGE_RH_PORT_STATUS)
+        OhciMark(Hc, OHCI_STAGE_RH_PORT_STATUS);
 
     if (port == 0 || out == NULL || s->wValue.W != 0) {
         OhciHubComplete(Request, urb, USBD_STATUS_STALL_PID);
@@ -322,6 +325,9 @@ OhciEvtGetInfo(UCXROOTHUB RootHub, WDFREQUEST Request)
 {
     POHCI_CONTROLLER Hc = OhciHcFromRootHub(RootHub);
     PROOTHUB_INFO info = (PROOTHUB_INFO)OhciArg1(Request);
+
+    if (Hc->Stage < OHCI_STAGE_RH_INFO)
+        OhciMark(Hc, OHCI_STAGE_RH_INFO);
 
     if (info == NULL || info->Size < sizeof(*info)) {
         WdfRequestComplete(Request, STATUS_INVALID_PARAMETER);

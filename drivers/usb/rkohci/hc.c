@@ -284,7 +284,7 @@ OhciDeschedulePipe(POHCI_CONTROLLER Hc, USHORT Pipe)
 VOID
 OhciArmFrameWait(POHCI_CONTROLLER Hc)
 {
-    if (!Hc->Started)
+    if (!Hc->Started || Hc->Storm)
         return;
     OhciWrite(Hc, OHCI_INTERRUPT_STATUS, OHCI_INT_SF);
     OhciWrite(Hc, OHCI_INTERRUPT_ENABLE, OHCI_INT_SF);
@@ -416,13 +416,20 @@ OhciStart(POHCI_CONTROLLER Hc)
     if ((OhciRead(Hc, OHCI_REVISION) & 0xFF) != 0x10)
         return STATUS_DEVICE_CONFIGURATION_ERROR;
 
-    /* Firmware or a previous owner may have it running: a USB reset first. */
+    /*
+     * Firmware or a previous owner may have it running, or (UEFI OhciDxe)
+     * leave UsbReset with PLE, CLE and BLE still set (HcControl 0x37): a
+     * USB reset with every list off, every interrupt off and acked.
+     */
     ctrl = OhciRead(Hc, OHCI_CONTROL);
     OhciWrite(Hc, OHCI_INTERRUPT_DISABLE, 0xFFFFFFFF);
-    if ((ctrl & OHCI_CTRL_HCFS_MASK) != OHCI_CTRL_HCFS_RESET) {
-        OhciWrite(Hc, OHCI_CONTROL, (ctrl & OHCI_CTRL_RWC) | OHCI_CTRL_HCFS_RESET);
+    OhciWrite(Hc, OHCI_INTERRUPT_STATUS, 0xFFFFFFFF);
+    OhciWrite(Hc, OHCI_CONTROL, (ctrl & OHCI_CTRL_RWC) | OHCI_CTRL_HCFS_RESET);
+    if ((ctrl & OHCI_CTRL_HCFS_MASK) != OHCI_CTRL_HCFS_RESET)
         OhciSleepMs(50);
-    }
+    Hc->Storm = FALSE;
+    Hc->IsrWindowCount = 0;
+    OhciStage(Hc, OHCI_STAGE_USB_RESET);
 
     fi = OhciRead(Hc, OHCI_FM_INTERVAL) & OHCI_FI_MASK;
     if (fi == 0)
@@ -437,6 +444,7 @@ OhciStart(POHCI_CONTROLLER Hc)
     }
     if (i == 100)
         return STATUS_IO_TIMEOUT;
+    OhciMark(Hc, OHCI_STAGE_HCR_DONE);
 
     /* The controller is in UsbSuspend now and must go Operational within 2 ms. */
     OhciWrite(Hc, OHCI_HCCA, Hc->DmaPa + OHCI_OFF_HCCA);
@@ -449,15 +457,18 @@ OhciStart(POHCI_CONTROLLER Hc)
     OhciWrite(Hc, OHCI_PERIODIC_START, fi * 9 / 10);
     OhciWrite(Hc, OHCI_LS_THRESHOLD, OHCI_LS_THRESHOLD_VALUE);
     OhciWrite(Hc, OHCI_INTERRUPT_STATUS, 0xFFFFFFFF);
+    OhciMark(Hc, OHCI_STAGE_REGS_SET);
     Hc->FrameHigh = 0;
     Hc->RhscMasked = FALSE;
     Hc->Started = TRUE;
     /* SF too: waits left from before a stop finish, then it turns itself off. */
     OhciWrite(Hc, OHCI_INTERRUPT_ENABLE, OHCI_INT_MIE | OHCI_INT_WDH | OHCI_INT_UE |
               OHCI_INT_FNO | OHCI_INT_RHSC | OHCI_INT_SO | OHCI_INT_SF);
+    OhciMark(Hc, OHCI_STAGE_INT_ENABLED);
     OhciWrite(Hc, OHCI_CONTROL, (ctrl & OHCI_CTRL_RWC) | OHCI_CTRL_CBSR_4_1 |
               OHCI_CTRL_PLE | OHCI_CTRL_CLE | OHCI_CTRL_BLE | OHCI_CTRL_HCFS_OPER);
     (VOID)OhciRead(Hc, OHCI_CONTROL);
+    OhciStage(Hc, OHCI_STAGE_OPERATIONAL);
 
     /* Some controllers take the frame interval only once operational. */
     if ((OhciRead(Hc, OHCI_FM_INTERVAL) & OHCI_FI_MASK) != fi)
@@ -569,6 +580,8 @@ OhciInterruptDpcWork(POHCI_CONTROLLER Hc)
     ULONG nFinished = 0, status, i;
     BOOLEAN portChanged = FALSE, needReset = FALSE;
 
+    if (Hc->DpcCount++ == 0)
+        OhciMark(Hc, OHCI_STAGE_FIRST_DPC);
     WdfSpinLockAcquire(Hc->Lock);
     if (!Hc->Started) {
         WdfSpinLockRelease(Hc->Lock);
@@ -610,6 +623,8 @@ OhciInterruptDpcWork(POHCI_CONTROLLER Hc)
         OhciWrite(Hc, OHCI_INTERRUPT_DISABLE, OHCI_INT_RHSC);
         Hc->RhscMasked = TRUE;
         portChanged = TRUE;
+        if (Hc->Stage < OHCI_STAGE_RHSC)
+            OhciMark(Hc, OHCI_STAGE_RHSC);
     }
 
     if (status & OHCI_INT_SO)
@@ -622,7 +637,8 @@ OhciInterruptDpcWork(POHCI_CONTROLLER Hc)
     }
 
     /* The ISR masked MIE; every source above has been handled. */
-    OhciWrite(Hc, OHCI_INTERRUPT_ENABLE, OHCI_INT_MIE);
+    if (!Hc->Storm)
+        OhciWrite(Hc, OHCI_INTERRUPT_ENABLE, OHCI_INT_MIE);
     WdfSpinLockRelease(Hc->Lock);
 
     if (portChanged && Hc->RootHub != NULL)
@@ -643,4 +659,9 @@ OhciEvtWatchdog(WDFTIMER Timer)
         OhciRootHubRecheckRhsc(Hc);
     }
     WdfSpinLockRelease(Hc->Lock);
+
+    if (++Hc->ReportTicks >= 10) {
+        Hc->ReportTicks = 0;
+        WdfWorkItemEnqueue(Hc->ReportWork);
+    }
 }

@@ -324,6 +324,21 @@ typedef struct _OHCI_CONTROLLER {
     ULONG           CfgProbeOnly;
     ULONG           CfgPhyClockOn;
     ULONG           CfgSkipPlatformCheck;
+
+    /* Diagnostics, written to Device Parameters once a second (platform.c) */
+    volatile ULONG  Stage;          /* last OHCI_STAGE_* reached */
+    WDFWORKITEM     ReportWork;
+    ULONG           ReportTicks;    /* watchdog ticks since the last report */
+    ULONG           IsrCount;       /* ISR entries; ISR-only writers */
+    ULONG           IsrUnclaimed;
+    ULONG           IsrWindowCount;
+    ULONG           IsrMaxPerSecond;
+    ULONGLONG       IsrWindowStart; /* KeQueryInterruptTime, 100 ns */
+    ULONG           IsrLastStatus;  /* HcInterruptStatus & enable at the last claim */
+    BOOLEAN         Storm;          /* ISR took every source down */
+    ULONG           StormStatus;
+    ULONG           StormEnable;
+    ULONG           DpcCount;
     BOOLEAN         Started;        /* in D0 and operational */
     BOOLEAN         SkeletonBuilt;
     BOOLEAN         RhscMasked;     /* RHSC off until the hub clears the changes */
@@ -496,12 +511,37 @@ EVT_WDF_TIMER      OhciEvtAddressTimer;
 #define OHCI_STAGE_REG_READ_DONE     0x2Fu
 #define OHCI_STAGE_START             0x30u      /* first OHCI access of a normal start */
 #define OHCI_STAGE_STARTED           0x40u      /* PrepareHardware done */
+#define OHCI_STAGE_D0_ENTRY          0x50u      /* EvtDeviceD0Entry called */
+#define OHCI_STAGE_USB_RESET         0x51u      /* OhciStart: UsbReset done, about to HCR */
+#define OHCI_STAGE_HCR_DONE          0x52u      /* HCR completed (not flushed: 2 ms rule) */
+#define OHCI_STAGE_REGS_SET          0x53u      /* HCCA, heads, FmInterval written (not flushed) */
+#define OHCI_STAGE_INT_ENABLED       0x54u      /* HcInterruptEnable written (not flushed) */
+#define OHCI_STAGE_OPERATIONAL       0x55u      /* UsbOperational, flushed */
+#define OHCI_STAGE_START_DONE        0x56u      /* OhciStart returned */
+#define OHCI_STAGE_D0_DONE           0x57u      /* D0Entry returning: KMDF connects the interrupt next */
+#define OHCI_STAGE_INT_CONNECTED     0x60u      /* D0EntryPostInterruptsEnabled: interrupt live */
+#define OHCI_STAGE_FIRST_ISR         0x61u      /* first ISR entry (not flushed) */
+#define OHCI_STAGE_FIRST_DPC         0x62u      /* first interrupt DPC (not flushed) */
+#define OHCI_STAGE_RH_INFO           0x70u      /* UCX asked for root hub info */
+#define OHCI_STAGE_RH_PORT_STATUS    0x71u      /* first GetPortStatus */
+#define OHCI_STAGE_RHSC              0x80u      /* first RHSC: a port changed */
+#define OHCI_STAGE_STORM             0xE0u      /* ISR storm cap tripped */
+
+/* More ISR entries than this in one second and every source is masked. */
+#define OHCI_ISR_STORM_PER_SECOND    5000u
 
 VOID     OhciReadConfig(POHCI_CONTROLLER Hc);
 VOID     OhciReport(POHCI_CONTROLLER Hc, PCWSTR Name, ULONG Value, BOOLEAN Flush);
 VOID     OhciStage(POHCI_CONTROLLER Hc, ULONG Stage);
 NTSTATUS OhciPlatformCheck(POHCI_CONTROLLER Hc);
 VOID     OhciProbeRegisters(POHCI_CONTROLLER Hc);
+EVT_WDF_WORKITEM OhciEvtReportWork;
+
+/* Stage without a flush, any IRQL; the report work item writes it. */
+static __forceinline VOID OhciMark(POHCI_CONTROLLER Hc, ULONG Stage)
+{
+    Hc->Stage = Stage;
+}
 
 /* ---- roothub.c ---- */
 NTSTATUS OhciRootHubCreate(POHCI_CONTROLLER Hc);

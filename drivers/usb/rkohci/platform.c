@@ -41,6 +41,8 @@
  * values) and to the debugger (DbgPrintEx, IHVDRIVER, error level).
  * ProbeStage is written and flushed before each step that can stall, so
  * after a hang and a reboot with Disable set it says which step it was.
+ * Once started, a work item writes ProbeStage and the Diag* interrupt
+ * counters once a second.
  *
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
  * SPDX-License-Identifier: GPL-2.0-only
@@ -156,7 +158,28 @@ OhciReport(POHCI_CONTROLLER Hc, PCWSTR Name, ULONG Value, BOOLEAN Flush)
 VOID
 OhciStage(POHCI_CONTROLLER Hc, ULONG Stage)
 {
+    Hc->Stage = Stage;
     OhciReport(Hc, L"ProbeStage", Stage, TRUE);
+}
+
+/*
+ * Once a second from the watchdog: the last stage and the interrupt
+ * counters, flushed, so they survive a hang that comes later.
+ */
+VOID
+OhciEvtReportWork(WDFWORKITEM WorkItem)
+{
+    POHCI_CONTROLLER Hc = OhciFdoContext(WdfWorkItemGetParentObject(WorkItem))->Hc;
+
+    OhciReport(Hc, L"DiagIsrCount", Hc->IsrCount, FALSE);
+    OhciReport(Hc, L"DiagIsrUnclaimed", Hc->IsrUnclaimed, FALSE);
+    OhciReport(Hc, L"DiagIsrMaxPerSecond", Hc->IsrMaxPerSecond, FALSE);
+    OhciReport(Hc, L"DiagIsrLastStatus", Hc->IsrLastStatus, FALSE);
+    OhciReport(Hc, L"DiagDpcCount", Hc->DpcCount, FALSE);
+    OhciReport(Hc, L"DiagStorm", Hc->Storm, FALSE);
+    OhciReport(Hc, L"DiagStormStatus", Hc->StormStatus, FALSE);
+    OhciReport(Hc, L"DiagStormEnable", Hc->StormEnable, FALSE);
+    OhciReport(Hc, L"ProbeStage", Hc->Stage, TRUE);
 }
 
 /* ---- The checks ---- */

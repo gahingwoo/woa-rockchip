@@ -27,6 +27,7 @@ static EVT_WDF_DEVICE_PREPARE_HARDWARE OhciEvtPrepareHardware;
 static EVT_WDF_DEVICE_RELEASE_HARDWARE OhciEvtReleaseHardware;
 static EVT_WDF_DEVICE_D0_ENTRY OhciEvtD0Entry;
 static EVT_WDF_DEVICE_D0_EXIT OhciEvtD0Exit;
+static EVT_WDF_DEVICE_D0_ENTRY_POST_INTERRUPTS_ENABLED OhciEvtD0EntryPostInterruptsEnabled;
 static EVT_WDF_INTERRUPT_ISR OhciEvtIsr;
 static EVT_WDF_INTERRUPT_DPC OhciEvtDpc;
 static EVT_WDF_IO_QUEUE_IO_DEVICE_CONTROL OhciEvtIoDeviceControl;
@@ -54,6 +55,7 @@ OhciEvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     WDF_INTERRUPT_CONFIG interruptConfig;
     WDF_DPC_CONFIG dpcConfig;
     WDF_TIMER_CONFIG timerConfig;
+    WDF_WORKITEM_CONFIG workConfig;
     UCX_CONTROLLER_CONFIG ucxConfig;
     POHCI_CONTROLLER Hc;
     WDFDEVICE device;
@@ -70,6 +72,7 @@ OhciEvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     pnp.EvtDeviceReleaseHardware = OhciEvtReleaseHardware;
     pnp.EvtDeviceD0Entry = OhciEvtD0Entry;
     pnp.EvtDeviceD0Exit = OhciEvtD0Exit;
+    pnp.EvtDeviceD0EntryPostInterruptsEnabled = OhciEvtD0EntryPostInterruptsEnabled;
     WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &pnp);
 
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attributes, OHCI_FDO_CONTEXT);
@@ -101,6 +104,13 @@ OhciEvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
     attributes.ParentObject = device;
     status = WdfTimerCreate(&timerConfig, &attributes, &Hc->Watchdog);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    WDF_WORKITEM_CONFIG_INIT(&workConfig, OhciEvtReportWork);
+    WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
+    attributes.ParentObject = device;
+    status = WdfWorkItemCreate(&workConfig, &attributes, &Hc->ReportWork);
     if (!NT_SUCCESS(status))
         return status;
 
@@ -220,10 +230,25 @@ OhciEvtD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE PreviousState)
     NTSTATUS status;
 
     UNREFERENCED_PARAMETER(PreviousState);
+    OhciStage(Hc, OHCI_STAGE_D0_ENTRY);
     status = OhciStart(Hc);
-    if (NT_SUCCESS(status))
-        WdfTimerStart(Hc->Watchdog, WDF_REL_TIMEOUT_IN_MS(100));
-    return status;
+    if (!NT_SUCCESS(status))
+        return status;
+    OhciStage(Hc, OHCI_STAGE_START_DONE);
+    WdfTimerStart(Hc->Watchdog, WDF_REL_TIMEOUT_IN_MS(100));
+    /* KMDF connects and enables the interrupt after this returns. */
+    OhciStage(Hc, OHCI_STAGE_D0_DONE);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+OhciEvtD0EntryPostInterruptsEnabled(WDFDEVICE Device, WDF_POWER_DEVICE_STATE PreviousState)
+{
+    POHCI_CONTROLLER Hc = OhciFdoContext(Device)->Hc;
+
+    UNREFERENCED_PARAMETER(PreviousState);
+    OhciStage(Hc, OHCI_STAGE_INT_CONNECTED);
+    return STATUS_SUCCESS;
 }
 
 static NTSTATUS
@@ -241,23 +266,68 @@ OhciEvtD0Exit(WDFDEVICE Device, WDF_POWER_DEVICE_STATE TargetState)
  * The ISR masks MIE and leaves every status bit to the DPC: WDH must stay
  * set until the done head has been read (the controller does not write the
  * HCCA done head while it is set), and RHSC needs the hub driver.
+ *
+ * MIE lives in HcInterruptEnable only: HcInterruptStatus bit 31 is
+ * reserved and reads 0. The first version tested MIE in status & enable,
+ * so it never claimed an interrupt; the level line stayed high and the
+ * CPU it was routed to took it forever at DIRQL (2026-12-16 board hang,
+ * right after D0Entry, when the SF interrupt enabled by OhciStart fired).
+ *
+ * The line is exclusive, so an unclaimed interrupt comes straight back.
+ * More than OHCI_ISR_STORM_PER_SECOND entries in a second, claimed or not,
+ * and every source is disabled and the ISR claims: the device dies, the
+ * system lives, and the report work item writes what was pending.
  */
 static BOOLEAN
 OhciEvtIsr(WDFINTERRUPT Interrupt, ULONG MessageId)
 {
     POHCI_CONTROLLER Hc = OhciFdoContext(WdfInterruptGetDevice(Interrupt))->Hc;
-    ULONG status;
+    ULONG status, enable;
+    ULONGLONG now;
 
     UNREFERENCED_PARAMETER(MessageId);
-    if (!Hc->Started || Hc->Regs == NULL)
+
+    if (Hc->IsrCount++ == 0)
+        OhciMark(Hc, OHCI_STAGE_FIRST_ISR);
+    now = KeQueryInterruptTime();
+    if (now - Hc->IsrWindowStart >= 10000000ULL) {
+        Hc->IsrWindowStart = now;
+        Hc->IsrWindowCount = 0;
+    }
+    if (++Hc->IsrWindowCount > Hc->IsrMaxPerSecond)
+        Hc->IsrMaxPerSecond = Hc->IsrWindowCount;
+
+    if (Hc->Regs == NULL) {
+        Hc->IsrUnclaimed++;
         return FALSE;
+    }
+
+    if (Hc->IsrWindowCount > OHCI_ISR_STORM_PER_SECOND) {
+        if (!Hc->Storm) {
+            Hc->StormEnable = OhciRead(Hc, OHCI_INTERRUPT_ENABLE);
+            Hc->StormStatus = OhciRead(Hc, OHCI_INTERRUPT_STATUS);
+            Hc->Storm = TRUE;
+            OhciMark(Hc, OHCI_STAGE_STORM);
+        }
+        OhciWrite(Hc, OHCI_INTERRUPT_DISABLE, 0xFFFFFFFF);
+        (VOID)OhciRead(Hc, OHCI_INTERRUPT_ENABLE);
+        return TRUE;
+    }
+
+    if (!Hc->Started) {
+        Hc->IsrUnclaimed++;
+        return FALSE;
+    }
+    enable = OhciRead(Hc, OHCI_INTERRUPT_ENABLE);
     status = OhciRead(Hc, OHCI_INTERRUPT_STATUS);
-    if (status == 0xFFFFFFFF)
+    if (status == 0xFFFFFFFF || !(enable & OHCI_INT_MIE) ||
+        !(status & enable & ~OHCI_INT_MIE)) {
+        Hc->IsrUnclaimed++;
         return FALSE;
-    status &= OhciRead(Hc, OHCI_INTERRUPT_ENABLE);
-    if (!(status & OHCI_INT_MIE) || !(status & ~OHCI_INT_MIE))
-        return FALSE;
+    }
+    Hc->IsrLastStatus = status & enable;
     OhciWrite(Hc, OHCI_INTERRUPT_DISABLE, OHCI_INT_MIE);
+    (VOID)OhciRead(Hc, OHCI_INTERRUPT_ENABLE);  /* the write reaches it before EOI */
     WdfInterruptQueueDpcForIsr(Interrupt);
     return TRUE;
 }
