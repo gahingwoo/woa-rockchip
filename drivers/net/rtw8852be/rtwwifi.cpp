@@ -219,10 +219,10 @@ PutRecords(_In_ PRTW_WIFI W)
     if (W->ScanProbe) {
         const rtw_wd_pool *p = &ctx->Core.wd[RTW89_TXCH_CH8];
         const rtw_scan_store *s = ctx->ScanStore;
-        ULONG i, probeResp = 0;
+        ULONG k, probeResp = 0;
 
-        for (i = 0; i < s->count && !W->ScanRadio; i++) {
-            probeResp += s->e[i].probe_resp;
+        for (k = 0; k < s->count && !W->ScanRadio; k++) {
+            probeResp += s->e[k].probe_resp;
         }
         RtwRegString(ctx, L"W4Tx", L"probe requests %u (errors %u), CH8 sent %u released %u busy %u full %u "
                                    L"bad %u; status done %u, retry limit %u, lifetime %u, MAC ID drop %u; "
