@@ -101,7 +101,7 @@ function Test-System { return [Security.Principal.WindowsIdentity]::GetCurrent()
 # ---- the charsiu command: npu\bin on the machine Path ------------------------
 #
 # npu\bin holds only charsiu.cmd, which runs npu\charsiu.ps1 (charsiu's
-# front door from woa-rk3576-npu) with the execution policy bypassed for
+# front door from woa-rockchip-npu) with the execution policy bypassed for
 # that process, so `charsiu` works in cmd and in PowerShell, elevated or not.
 # The front door sets the NPU variables (CHARSIU_NPU and the rest) from
 # [npu] in the user's config, with the board's defaults when there is none.
@@ -170,7 +170,7 @@ function Remove-NpuPath {
 # rknpu.sys lets only SYSTEM and administrators open \\.\RKNPU unless its
 # Device Parameters\UserAccess is 1 (and the IOMMU is on), which it reads
 # when the device starts, so it takes effect at the next restart. charsiu's
-# own installer sets it by default as well (woa-rk3576-npu docs/charsiu.md,
+# own installer sets it by default as well (woa-rockchip-npu docs/charsiu.md,
 # "Who may use the NPU", with what it means on a machine with several
 # users). This sets it only where no value exists: a UserAccess = 0 that
 # someone chose (charsiu-install.ps1 --admin-only) stays. The Enum keys are

@@ -16,9 +16,9 @@ env:
   WDK_VERSION: '10.0.26100.0'
   # The RK3576 tools bundle takes rknputest and charsiu (charsiu_run,
   # charsiu_serve, charsiu_check and the charsiu.ps1 front door, as
-  # win/mkpkg.sh packages them) from woa-rk3576-npu at this commit (its
+  # win/mkpkg.sh packages them) from woa-rockchip-npu at this commit (its
   # main), built with the same llvm-mingw pin as that repository's CI.
-  NPU_REPO: 'gahingwoo/woa-rk3576-npu'
+  NPU_REPO: 'gahingwoo/woa-rockchip-npu'
   NPU_REF: '3b07d220c55666a50e64c135b9c72b69e0389da8'
   LLVM_MINGW_TAG: '20261020'
   LLVM_MINGW_SHA256: '55064b60b991a1e1e8090b8c2f84e82b22cfe5903d12c159d65064cf5e8ae335'
@@ -545,8 +545,8 @@ jobs:
           cp "$pk/bin/charsiu.cmd" "$out/charsiu/bin/"
           cp external/charsiu/LICENSE "$out/licenses/charsiu-LICENSE.txt"
           cp port/libm/LICENSE.optimized-routines "$out/licenses/optimized-routines-LICENSE.txt"
-          cp LICENSE "$out/licenses/woa-rk3576-npu-LICENSE.txt"
-          printf 'woa-rk3576-npu %s\ncharsiu %s\n' "$(git rev-parse HEAD)" \
+          cp LICENSE "$out/licenses/woa-rockchip-npu-LICENSE.txt"
+          printf 'woa-rockchip-npu %s\ncharsiu %s\n' "$(git rev-parse HEAD)" \
             "$(git -C external/charsiu rev-parse HEAD)" > "$out/commits.txt"
           ls -la "$out"
       - uses: actions/upload-artifact@v4
@@ -1416,6 +1416,102 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+  rkohci-package:
+    name: rkohci package, test-signed (OHCI on UCX, RK3588)
+    # For a board session on the TaishanPi 4M: rkohci test-signed with a
+    # certificate made for this run, with signer.cer and a short README for
+    # pnputil and the readback. Not put on the WinPE media.
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: x64
+      - name: UCX on this runner (Windows Server 2022, 20348)
+        shell: pwsh
+        run: |
+          # Informational. The driver links the UCX 1.4 stub; ucx01000 checks
+          # the minor version when the stub binds, and the registry key
+          # below only names the service (it reads 1\1 on every build).
+          # WDK 26100 ships UCX headers up to 1.6, so 26100 and later
+          # (26300 too) carry at least 1.6, still major version 1.
+          $f = Get-Item "$env:SystemRoot\System32\drivers\ucx01000.sys"
+          Write-Host "ucx01000.sys $($f.VersionInfo.FileVersion)"
+          $k = 'HKLM:\SYSTEM\CurrentControlSet\Control\Wdf\Kmdf\Ucx\Versions\1'
+          if (Test-Path $k) {
+            Get-ChildItem $k | ForEach-Object { Write-Host "UCX 1.$($_.PSChildName): $((Get-ItemProperty $_.PSPath).Service)" }
+          } else {
+            Write-Host "no $k on this runner (no xHCI driver installed); not a failure"
+          }
+      - name: Build, catalog and sign
+        shell: pwsh
+        run: |
+          msbuild drivers\usb\rkohci\rkohci.vcxproj /p:Configuration=Release /p:Platform=ARM64 `
+                  /p:WindowsTargetPlatformVersion=$env:WDK_VERSION /p:SignMode=Off /m /nologo /v:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'msbuild failed for rkohci' }
+
+          $pkg = 'C:\rkohci-pkg'
+          New-Item -ItemType Directory -Force -Path $pkg | Out-Null
+          # the stamped INF and the .sys from the package directory, not obj
+          Get-ChildItem drivers\usb\rkohci\ARM64\Release\rkohci -Include *.sys,*.inf -Recurse |
+            Copy-Item -Destination $pkg -Force
+
+          $inf = Get-Content "$pkg\rkohci.inf" -Raw
+          # No upper bound on the models: every build from 16299 on, 26300 included.
+          if ($inf -notmatch '(?m)^%ProviderName%\s*=\s*Standard,NTARM64\.10\.0\.\.\.16299\s*$') { throw 'rkohci.inf: models are not NTARM64.10.0...16299 without an upper bound' }
+          if ($inf -notmatch 'ACPI\\RKCP0D21') { throw 'rkohci.inf does not bind ACPI\RKCP0D21' }
+          if ($inf -notmatch 'KmdfLibraryVersion\s*=\s*1\.31') { throw 'rkohci.inf does not ask for KMDF 1.31' }
+
+          $kits = 'C:\Program Files (x86)\Windows Kits\10'
+          $st   = Join-Path $kits "bin\$env:WDK_VERSION\x86\signtool.exe"
+          $i2c  = Join-Path $kits "bin\$env:WDK_VERSION\x86\inf2cat.exe"
+          $pw = [guid]::NewGuid().ToString()
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=woa-rk3576 rkohci test signing' `
+                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)
+          $pfx = Join-Path $env:RUNNER_TEMP 'rkohci.pfx'
+          Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString $pw -Force -AsPlainText) | Out-Null
+          Export-Certificate -Cert $cert -FilePath "$pkg\signer.cer" | Out-Null
+          # 26300 is still a 26xxx (10_GE) build for the catalog's OS attribute
+          & $i2c /driver:"$pkg" /os:10_VB_ARM64,10_CO_ARM64,10_NI_ARM64,10_GE_ARM64 /verbose
+          if ($LASTEXITCODE) { throw "inf2cat failed: $LASTEXITCODE" }
+          $files = Get-ChildItem $pkg -Include *.cat,*.sys -Recurse | Select-Object -ExpandProperty FullName
+          & $st sign /fd sha256 /f $pfx /p $pw $files
+          if ($LASTEXITCODE) { throw "signtool failed: $LASTEXITCODE" }
+          Remove-Item $pfx
+          foreach ($sig in Get-AuthenticodeSignature $files) {
+            Write-Host ("   {0,-14} {1}" -f $sig.Status, (Split-Path $sig.Path -Leaf))
+            if ($sig.Status -eq 'NotSigned') { throw "$($sig.Path) came out unsigned" }
+          }
+          certutil -f -addstore Root "$pkg\signer.cer" | Out-Null
+          & $st verify /pa /q /c "$pkg\rkohci.cat" "$pkg\rkohci.inf"
+          if ($LASTEXITCODE) { throw 'rkohci.inf is not in the catalog, or the catalog does not verify' }
+          & $st verify /pa /q /c "$pkg\rkohci.cat" "$pkg\rkohci.sys"
+          if ($LASTEXITCODE) { throw 'rkohci.sys is not in the catalog' }
+          certutil -delstore Root $cert.Thumbprint | Out-Null
+          $global:LASTEXITCODE = 0
+          foreach ($f in 'rkohci.inf', 'rkohci.sys', 'rkohci.cat', 'signer.cer') {
+            if (-not (Test-Path (Join-Path $pkg $f))) { throw "rkohci package: $f missing" }
+          }
+          Write-Host ("   rkohci.inf: {0}" -f ((Select-String -Path "$pkg\rkohci.inf" -Pattern '^DriverVer').Line))
+
+          @(
+            'rkohci (OHCI on UCX, ACPI\RKCP0D21), test-signed, board-tested on the TaishanPi 4M (OHC0, upper Type-A port). Needs test signing on and firmware with RKCP0D21 (edk2-rk3588 43d8872).'
+            'Install: certutil -addstore -f Root signer.cer; certutil -addstore -f TrustedPublisher signer.cer; pnputil /add-driver rkohci.inf /install. A ProbeOnly value left by a bring-up package is ignored unless BringUp = 1.'
+            'Diagnostics: set Services\rkohci\Parameters DiagRegistry = 1 and pnputil /restart-device "ACPI\RKCP0D21\0", then reg query "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP0D21\0\Device Parameters" (Probe*, Diag*, DiagPortHistory; DESIGN.md). Disable = 1 keeps it off the hardware.'
+            'Controller: pnputil /enum-devices /instanceid "ACPI\RKCP0D21\0" /drivers shows rkohci.inf, Started; HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP0D21\0 Service = rkohci (\0 = OHC0, the combphy2 Type-A port; \1 = OHC1, behind the hub).'
+            'Root hub: pnputil /enum-devices /connected /class USB lists a USB\ROOT_HUB30\... whose Parent (Get-PnpDeviceProperty -InstanceId <id> -KeyName DEVPKEY_Device_Parent) is ACPI\RKCP0D21\0.'
+            'USB 1.1 keyboard on the combphy2 port: USB\VID_xxxx&PID_xxxx with that root hub as Parent, LocationInformation Port_#0001, and a "HID Keyboard Device" under Keyboards (pnputil /enum-devices /class Keyboard); if nothing appears, EHC0 kept the port (DESIGN.md risk 1).'
+          ) | Set-Content "$pkg\README.txt" -Encoding ascii
+          "woa-rk3576 $env:GITHUB_SHA, run ${{ github.run_number }}" | Set-Content "$pkg\VERSION.txt" -Encoding ascii
+          Get-ChildItem $pkg -Recurse -File | Select-Object FullName, Length | Format-Table -AutoSize | Out-String | Write-Host
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rkohci-signed-arm64
+          path: C:\rkohci-pkg\
+          retention-days: 30
+          if-no-files-found: error
+
   rtw8852be-package:
     name: RTL8852BE package, test-signed (rtw8852be, rtw8852bewifi)
     # For a TaishanPi 4M board session: rtw8852be (the bring-up stages,
@@ -1602,6 +1698,7 @@ jobs:
           - { name: wifi-rtw8852bewifi, proj: drivers/net/rtw8852be/rtw8852bewifi.vcxproj }
           - { name: pageverify, proj: tools/pageverify/pageverify.vcxproj }
           - { name: nvme, proj: drivers/storage/rk3xnvme/rk3xnvme.vcxproj }
+          - { name: ohci, proj: drivers/usb/rkohci/rkohci.vcxproj }
     steps:
       - uses: actions/checkout@v4
 
@@ -1625,12 +1722,12 @@ jobs:
           # The class extensions do not all ship in Include\<ver>\km: SpbCx and
           # NetAdapterCx live in versioned class-extension trees that the WDK
           # targets add only when the project opts in. Locate them, do not guess.
-          foreach ($h in 'sdport.h','spbcx.h','gpioclx.h','netadaptercx.h','acpiioct.h','bthxddi.h','gpio.h','sercx.h','ntddsd.h') {
+          foreach ($h in 'sdport.h','spbcx.h','gpioclx.h','netadaptercx.h','acpiioct.h','bthxddi.h','gpio.h','sercx.h','ntddsd.h','ucxclass.h') {
             Get-ChildItem $kits -Recurse -Filter $h -ErrorAction SilentlyContinue |
               ForEach-Object { Write-Host ("{0,-18} {1}" -f $h, $_.FullName) }
           }
           Write-Host "--- class-extension import libs (arm64) ---"
-          foreach ($l in 'SpbCxStubs.lib','msgpioclxstub.lib','netadaptercxstub.lib','sdport.lib','sercx2.lib','sercx.lib','sdbus.lib') {
+          foreach ($l in 'SpbCxStubs.lib','msgpioclxstub.lib','netadaptercxstub.lib','sdport.lib','sercx2.lib','sercx.lib','sdbus.lib','ucxstub.lib') {
             Get-ChildItem $kits -Recurse -Filter $l -ErrorAction SilentlyContinue |
               Where-Object { $_.FullName -match 'arm64' } |
               ForEach-Object { Write-Host ("{0,-22} {1}" -f $l, $_.FullName) }

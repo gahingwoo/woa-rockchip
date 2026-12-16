@@ -95,7 +95,7 @@ the Headphones endpoint through es8323. `tools/adctest` reads any channel.
 
 ## NPU
 
-[woa-rk3576-npu](https://github.com/gahingwoo/woa-rk3576-npu) (TaishanPi 3M,
+[woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu) (TaishanPi 3M,
 ROCK 4D).
 
 ## Load and temperatures

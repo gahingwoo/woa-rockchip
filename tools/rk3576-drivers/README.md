@@ -139,7 +139,7 @@ stays readable.
 
 `.github/workflows/drivers.yml` builds and signs this repository's drivers
 from the same commit (`build-woa.ps1`), takes maliwddm and rknpu from the
-latest successful builds of wddm-mali and woa-rk3576-npu, and runs
+latest successful builds of wddm-mali and woa-rockchip-npu, and runs
 `assemble.py`, which fails if a driver Windows 10 gets asks for more than
 KMDF 1.31 (a warning for the GPU and NPU). `test_assemble.py` tests it; the workflow also plans an
 online install of each board on a Windows runner, and `test_online.ps1`

@@ -64,7 +64,7 @@
 
 ## NPU
 
-见 [woa-rk3576-npu](https://github.com/gahingwoo/woa-rk3576-npu)（TaishanPi 3M、ROCK 4D）。
+见 [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu)（TaishanPi 3M、ROCK 4D）。
 
 ## 负载和温度
 

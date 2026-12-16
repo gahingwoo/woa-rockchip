@@ -29,7 +29,7 @@ itself.
 | NVMe | PCIe | inbox stornvme | |
 | USB | `PNP0D10` | inbox usbxhci | |
 | GPU and display | `RKCP7402`, `RKCP7403` | [wddm-mali](https://github.com/gahingwoo/wddm-mali) | WDDM |
-| NPU | `RKCP3576` | [woa-rk3576-npu](https://github.com/gahingwoo/woa-rk3576-npu) | KMDF |
+| NPU | `RKCP3576` | [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu) | KMDF |
 | Video decoder (VDPU383) | `RKCP0383` | [vdpu383](../../drivers/video/vdpu383) ([video decode](video-decode.md)) | KMDF |
 
 ## Where the drivers come from

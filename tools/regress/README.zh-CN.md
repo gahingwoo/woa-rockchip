@@ -77,7 +77,7 @@ FAIL）、`"optional"`（缺失为 SKIP，用于不一定装配或不一定开�
 | `usb.controllers`、`usb.devices` | 至少两个 `ACPI\PNP0D10` xHCI 控制器正常；列出 USB 设备，CM5-IO 上必须有板载 Hub | |
 | `storage.emmc`、`storage.sd`、`storage.nvme` | `ACPI\RKCP0D40`（eMMC）、`ACPI\RKCPFE2C`（SD）下的磁盘，PCIe 上的磁盘（NVMe）；状态 Healthy | |
 | `storage.rw` | 以直写方式向系统盘写入 64 MiB（`-Quick` 时 16 MiB），读回，比较 SHA-256，删除 | Maskrom Studio 的自检 |
-| `npu.info`、`npu.m3` | 当 `ACPI\RKCP3576` 存在时（设置里开启了 NPU）：绑定到 `rknpu`，`rknputest info` 退出码 0 且报告清单 `npuCores` 个核心（2），`rknputest m3 --core both --iters 1` 退出码 0（逐位一致） | woa-rk3576-npu 的 `tools/rknputest` |
+| `npu.info`、`npu.m3` | 当 `ACPI\RKCP3576` 存在时（设置里开启了 NPU）：绑定到 `rknpu`，`rknputest info` 退出码 0 且报告清单 `npuCores` 个核心（2），`rknputest m3 --core both --iters 1` 退出码 0（逐位一致） | woa-rockchip-npu 的 `tools/rknputest` |
 | `vdec.warmup`、`vdec.<编码>.<码流>` | 当 `ACPI\RKCP0383` 存在时：绑定到 `vdpu383`，`vdpu383test warmup` 退出码 0，然后用 `vdpu383test decode` 解 [`streams.txt`](streams.txt) 里的每个码流，比较帧数、硬件错误为 0 以及输出的 MD5 | `tools/vdpu383test/hevc-conformance.ps1` |
 | `thermal.zones` | 至少三个 ACPI 热区，每个在 0 到 90 C 之间 | rk-monitor 用的计数器 |
 | `time.clock`、`time.rtc` | 年份在 2026..2040 之间，且与 `time.windows.com` 相差不超过 120 秒（`w32tm /stripchart`，只读）；`HYMB0001` 正常 | |

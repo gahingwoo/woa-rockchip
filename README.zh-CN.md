@@ -38,7 +38,7 @@ Windows 11 23H2（22631）。板测：在该板上实际跑通。仅 CI：CI 能
 | HDMI 音频 | 同上 | 板测 | 板测 | 板测 | 配合 wddm-mali |
 | 蓝牙 | bcm4345bt | 板测 | 板测 | 无 | 不能通话。CM5-IO：射频启动，没试过配对 |
 | Wi-Fi | bcmwlwifi（Windows 11）、bcmwlwdi（Windows 10） | 板测 | 板测 | 无 | 2.4 GHz；5 GHz 连不上某台用 36 信道的路由器。ROCK 4D：它的 AIC8800 没有驱动。[无线](docs/dev/wireless.zh-CN.md) |
-| NPU | [woa-rk3576-npu](https://github.com/gahingwoo/woa-rk3576-npu) | 板测 | 板测 | 板测 | CM5-IO：在 Windows 10 上测试 |
+| NPU | [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu) | 板测 | 板测 | 板测 | CM5-IO：在 Windows 10 上测试 |
 | 视频解码器（VDPU383） | vdpu383 | 板测 | 板测 | 板测 | 只有测试工具，播放器还不能用 |
 | ADC 按键 | [rk3xsaradc](drivers/adc/rk3xsaradc) | 板测 | 板测 | 板测 | TaishanPi 3M：Recovery 键作电源按钮 |
 | 电源键（RK806） | [rk806pwrkey](drivers/input/rk806pwrkey) | 板测 | 无此硬件 | 板测 | |

@@ -7,7 +7,7 @@
 #
 # --woa  build-woa.ps1's output: woa-drivers\<dir>\ and woa-drivers\signer.cer
 # --gpu  wddm-mali-g52's wddm-mali-g52-driver-arm64 artifact (driver\, *.cer)
-# --npu  woa-rk3576-npu's rknpu-windows-arm64.zip
+# --npu  woa-rockchip-npu's rknpu-windows-arm64.zip
 #
 # Writes DIR/rk3576-drivers/ and DIR/rk3576-drivers-arm64.zip (one folder,
 # rk3576-drivers\, entries sorted, fixed timestamps), and prints the list.
@@ -306,7 +306,7 @@ def main():
     # The signers, for trusting the packages on a running Windows (install.cmd /online).
     for name, src in (('woa-rk3576.cer', os.path.join(woa, 'signer.cer')),
                       ('wddm-mali-g52.cer', os.path.join(a.gpu, 'wddm-mali-g52-test.cer')),
-                      ('woa-rk3576-npu.cer', os.path.join(npu_tmp, 'signer.cer'))):
+                      ('woa-rockchip-npu.cer', os.path.join(npu_tmp, 'signer.cer'))):
         if not os.path.isfile(src):
             sys.exit(f'no signer certificate {src}')
         shutil.copy2(src, os.path.join(certs, name))

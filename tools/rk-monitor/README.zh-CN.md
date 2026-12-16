@@ -26,7 +26,7 @@ A53，4-7 号当作 A72。
 rk-monitor 每 30 秒重新查找一次，所以驱动装上或注册完成后它就会用上这些计数器：
 
 - GPU：maliwddm 驱动包（wddm-mali）里的 `maliwddm-counters.cmd install`，每次驱动更新后运行；
-- NPU：rknpu 驱动包（woa-rk3576-npu，docs/PERFCOUNTERS.md）里的 `rknpu-perfcounters.ps1`，以管理员身份运行，每次驱动更新后运行。
+- NPU：rknpu 驱动包（woa-rockchip-npu，docs/PERFCOUNTERS.md）里的 `rknpu-perfcounters.ps1`，以管理员身份运行，每次驱动更新后运行。
 
 （内核模式的计数器提供程序要用 lodctr 注册，而 INF 不能运行 lodctr。）
 
