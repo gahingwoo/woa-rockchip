@@ -96,9 +96,11 @@ RtwEvtTxAdvance(_In_ NETPACKETQUEUE Queue)
                 queued = TRUE;
             } else {
                 InterlockedIncrement((volatile LONG *)&ctx->TxDrops);
+                InterlockedIncrement((volatile LONG *)&ctx->TxDropsTooBig);
             }
         } else if (!pkt->Ignore) {
             InterlockedIncrement((volatile LONG *)&ctx->TxDrops);    /* not associated */
+            InterlockedIncrement((volatile LONG *)&ctx->TxDropsNotLinked);
         }
         fr->BeginIndex = NetRingAdvanceIndex(fr, pkt->FragmentIndex, pkt->FragmentCount);
         i = NetRingIncrementIndex(pr, i);
@@ -168,10 +170,16 @@ RtwNetTxPump(_In_ PRTW_DEVICE_CONTEXT Ctx)
         n = rtw_tx_data_prepare(&Ctx->Sta, frame, len, Ctx->TxFrame, sizeof(Ctx->TxFrame), &seq);
         if (n != 0) {
             BOOLEAN eapol = rtw_is_eapol(frame, len) != 0;
+            u8 band = Ctx->Core.phy.chan.channel > 14 ? RTW89_BAND_5G : RTW89_BAND_2G;
 
-            rtw_tx_desc_data(&t, (u16)n, (Ctx->TxFrame[4] & 1u) != 0, 0, RTW89_BAND_5G, 0, seq);
-            t.use_rate = 1;
-            t.data_rate = RTW89_HW_RATE_OFDM6;
+            rtw_tx_desc_data(&t, (u16)n, (Ctx->TxFrame[4] & 1u) != 0, 0, band, 0, seq);
+            if (!Ctx->RaOn || eapol) {
+                /* no rate adaptation, and EAPOL: a fixed low rate */
+                t.use_rate = 1;
+                t.dis_data_fb = 1;
+                t.data_rate = RTW89_HW_RATE_OFDM6;
+            }
+            /* else the firmware's rate adaptation picks the rate (use_rate 0) */
             if (Ctx->Sta.ptk_valid) {
                 t.sec_en = 1;
                 t.sec_type = 6;     /* RTW89_SEC_KEY_TYPE_CCMP128 */

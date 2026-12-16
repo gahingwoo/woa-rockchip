@@ -221,6 +221,16 @@ PutRecords(_In_ PRTW_WIFI W)
                  ctx->Linked, W->Connected, W->ConnChannel, W->ConnAkm, W->ConnStep, W->Joins, W->JoinFailures,
                  W->AuthTries, W->LastAuthStatus, W->AssocTries, W->LastAssocStatus, ctx->Sta.h2c_sent,
                  ctx->Sta.h2c_errors);
+    RtwRegString(ctx, L"W4Rate", L"RA %u (status %d), mode %u, streams %u, SGI %u, STBC %u, LDPC %u, mask %08X%08X, "
+                                 L"start level %u; ADDBA requests %u (accepted %u), DELBA %u, BA CAM TIDs %u %u, "
+                                 L"action frames %u",
+                 ctx->RaOn, (LONG)W->RaStatus, W->Ra.mode, W->Ra.ss_num + 1u, W->Ra.sgi, W->Ra.stbc, W->Ra.ldpc,
+                 (ULONG)(W->Ra.mask >> 32), (ULONG)W->Ra.mask, W->Ra.init_lv, W->AddbaReqs, W->AddbaAccepted,
+                 W->Delbas, (ULONG)W->BaTid[0], (ULONG)W->BaTid[1], W->ActionFrames);
+    RtwRegString(ctx, L"W4Rx", L"retried frames %u, duplicates dropped %u; TX drops not linked %u, too big %u; "
+                               L"last deauth/disassoc from the AP: subtype %u reason %u",
+                 ctx->RxDup.retries, ctx->RxDup.dups, ctx->TxDropsNotLinked, ctx->TxDropsTooBig,
+                 W->LastDeauthSubtype, W->LastDeauthReason);
     RtwRegString(ctx, L"W4Data", L"rx data %u (to Windows %u, dropped %u, EAPOL %u), tx data %u (errors %u, EAPOL %u), "
                                  L"tx mgmt %u; keys %u (errors %u, last 0x%08X), pairwise %u; disassociations %u, "
                                  L"peer deauth %u, beacon loss %u",
@@ -830,6 +840,18 @@ Join(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ UCHAR Channel, _In
         return ret;
     }
     ctx->Sta.tx_seq = 0;
+    /* firmware rate adaptation from the AP's rates and HT capabilities
+     * (rtw89_phy_ra_assoc); without it data stays at a fixed low rate */
+    ctx->RaOn = FALSE;
+    RtlZeroMemory(W->BaTid, sizeof(W->BaTid));
+    if (W->RateAdaptation) {
+        rtw_ra_from_body(Body, BodyLen, Channel > 14, (int)W->ConnRssi, &W->Ra);
+        W->RaStatus = (ULONG)rtw_sta_set_ra(d, &ctx->Sta, &W->Ra);
+        ctx->RaOn = W->RaStatus == RTW_OK && W->Ra.mask != 0;
+    }
+    WdfInterruptAcquireLock(ctx->Interrupt);
+    RtlZeroMemory(&ctx->RxDup, sizeof(ctx->RxDup));
+    WdfInterruptReleaseLock(ctx->Interrupt);
     ctx->LastBeaconMs = NowMs();
     RtwNetFlush(ctx);
     /* linked: rtw89's filter again, or (LinkRxFilter 1, default) still
@@ -906,8 +928,18 @@ IndicateLinkState(_In_ PRTW_WIFI W)
     ULONG tlvLen = 0;
 
     RtlCopyMemory(P.LinkStateChangeParameters.PeerMACAddress.Address, ctx->ConnBssid, 6);
-    P.LinkStateChangeParameters.TxLinkSpeed = 6000;     /* fixed OFDM 6M until rate adaptation (W4c) */
-    P.LinkStateChangeParameters.RxLinkSpeed = 144000;
+    /* the best rate both sides support (the firmware adapts below it), or the fixed 6M */
+    {
+        UINT32 best = 6000;
+
+        if (ctx->RaOn && (W->Ra.mode & RTW_RA_MODE_HT)) {
+            best = W->Ra.ss_num ? (W->Ra.sgi ? 144400 : 130000) : (W->Ra.sgi ? 72200 : 65000);
+        } else if (ctx->RaOn) {
+            best = 54000;
+        }
+        P.LinkStateChangeParameters.TxLinkSpeed = best;
+        P.LinkStateChangeParameters.RxLinkSpeed = best;
+    }
     P.LinkStateChangeParameters.LinkQuality = (UINT8)LinkQuality(W->ConnRssi);
     RtlZeroMemory(&link, sizeof(link));
     link.LinkID = 0;
@@ -965,6 +997,8 @@ Leave(_In_ PRTW_WIFI W, _In_ BOOLEAN SendDeauth, _In_ WDI_ASSOC_STATUS Reason)
         RtwDelayMs(10);
     }
     InterlockedExchange(&ctx->Linked, 0);
+    ctx->RaOn = FALSE;
+    RtlZeroMemory(W->BaTid, sizeof(W->BaTid));
     if (ctx->Sta.created && ctx->RadioReady && (ctx->Sta.assoc || ctx->Sta.sec_valid)) {
         (VOID)rtw_sta_disconnect(&ctx->Core, &ctx->Sta);
     }
@@ -1143,6 +1177,54 @@ TaskDisconnect(_In_ PRTW_WIFI W, _In_ WIFIREQUEST Request, _In_ const WDI_MESSAG
 
 /* Between requests while linked: the AP's deauthentication or
  * disassociation, and beacon loss. */
+/* an ADDBA request: accept it (BA CAM entry, immediate block ack, up to
+ * 64 frames), so the AP aggregates; a DELBA frees the entry */
+static VOID
+BlockAck(_In_ PRTW_WIFI W, _In_reads_(Len) const UCHAR *F, _In_ ULONG Len)
+{
+    PRTW_DEVICE_CONTEXT ctx = W->Ctx;
+    rtw_addba a;
+    UCHAR frame[48];
+    ULONG i, slot = MAXULONG;
+    u32 n;
+
+    W->ActionFrames++;
+    if (Len >= 24 + 6 && F[24] == 3 && F[25] == 2) {
+        UCHAR tid = (UCHAR)((rtw_get_le16(F + 26) >> 12) & 15u);
+
+        W->Delbas++;
+        for (i = 0; i < 2; i++) {
+            if (W->BaTid[i] == tid + 1) {
+                (VOID)rtw_sta_ba_cam(&ctx->Core, &ctx->Sta, 0, (u8)i, tid, 0, 64);
+                W->BaTid[i] = 0;
+            }
+        }
+        return;
+    }
+    if (rtw_parse_addba_req(F, Len, &a) != RTW_OK) {
+        return;
+    }
+    W->AddbaReqs++;
+    if (!W->AmpduRx) {
+        return;                         /* unanswered: the AP sends without aggregation */
+    }
+    for (i = 0; i < 2 && slot == MAXULONG; i++) {
+        if (W->BaTid[i] == a.tid + 1 || W->BaTid[i] == 0) {
+            slot = i;
+        }
+    }
+    /* no static entry left: the hardware makes a dynamic one (rtw89 fw.c) */
+    if (slot != MAXULONG && rtw_sta_ba_cam(&ctx->Core, &ctx->Sta, 1, (u8)slot, a.tid, a.ssn, a.buf_size) == RTW_OK) {
+        W->BaTid[slot] = (UCHAR)(a.tid + 1);
+    }
+    n = rtw_build_addba_resp(frame, sizeof(frame), ctx->Core.mac_addr, ctx->ConnBssid, &a);
+    if (n != 0 && RtwTxMgmt(ctx, frame, (USHORT)n) == RTW_OK) {
+        W->AddbaAccepted++;
+    }
+}
+
+/* Between requests while linked: the AP's management frames (block ack
+ * offers, deauthentication, disassociation) and beacon loss. */
 static VOID
 LinkEvents(_In_ PRTW_WIFI W)
 {
@@ -1159,15 +1241,23 @@ LinkEvents(_In_ PRTW_WIFI W)
         WdfInterruptAcquireLock(ctx->Interrupt);
         f = rtw_fq_peek(&ctx->RxMgmt, &len, NULL);
         if (f != NULL) {
-            sub = (f[0] >> 4) & 15u;
+            if (len > sizeof(W->Mgmt)) {
+                len = sizeof(W->Mgmt);
+            }
+            RtlCopyMemory(W->Mgmt, f, len);
             rtw_fq_pop(&ctx->RxMgmt);
         }
         WdfInterruptReleaseLock(ctx->Interrupt);
         if (f == NULL) {
             break;
         }
+        sub = (W->Mgmt[0] >> 4) & 15u;
         if (sub == 10 || sub == 12) {
-            gone = TRUE;    /* action frames (block ack offers) are not answered: no aggregation */
+            gone = TRUE;
+            W->LastDeauthSubtype = sub;
+            W->LastDeauthReason = len >= 26 ? rtw_get_le16(W->Mgmt + 24) : 0xFFFF;
+        } else if (sub == 13) {
+            BlockAck(W, W->Mgmt, len);
         }
     }
     if (gone) {
@@ -1462,6 +1552,8 @@ RtwWifiRun(_In_ PRTW_DEVICE_CONTEXT Ctx)
     W->ScanActive = Knob(Ctx, L"ScanActive", 1, 0, 1);
     W->BeaconLossMs = Knob(Ctx, L"BeaconLossMs", 8000, 1000, 60000);
     W->LinkRxFilter = Knob(Ctx, L"LinkRxFilter", 1, 0, 1);
+    W->RateAdaptation = Knob(Ctx, L"RateAdaptation", 1, 0, 1);
+    W->AmpduRx = Knob(Ctx, L"AmpduRx", 1, 0, 1);
     RtwRegString(Ctx, L"W4Worker", L"running");
     while (!Ctx->WorkerStop) {
         WIFIREQUEST r = Pop(W);

@@ -111,7 +111,7 @@ DIG and the other trackers, 40/80 MHz.
 |---|---|---|
 | W4a | Windows lists networks in the Wi-Fi flyout | board PASS 2026-12-16 |
 | W4b | connect to an open, WPA2-PSK and WPA2-Enterprise network, DHCP | in code |
-| W4c | throughput, WPA3-SAE | planned |
+| W4c | throughput, WPA3-SAE | in code: firmware rate adaptation, block ack RX, duplicate detection |
 
 W4a as built: a second binary, `rtw8852bewifi.sys` (`rtw8852bewifi.vcxproj`,
 `RTW_WIFICX`), from the same sources as the bring-up `rtw8852be.sys`, which

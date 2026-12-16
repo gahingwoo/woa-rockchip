@@ -777,3 +777,34 @@ int rtw_fq_push(rtw_fq *q, const u8 *data, u32 len, u32 tag);
 const u8 *rtw_fq_peek(const rtw_fq *q, u32 *len, u32 *tag);
 void rtw_fq_pop(rtw_fq *q);
 
+/* W4c (rtwsta.c): firmware rate adaptation, block ack, duplicates */
+#define RTW_RA_MODE_CCK     BIT(0)
+#define RTW_RA_MODE_OFDM    BIT(1)
+#define RTW_RA_MODE_HT      BIT(2)
+
+typedef struct rtw_ra {
+    u8 mode, ss_num, init_lv;
+    int sgi, stbc, ldpc;
+    u64 mask;               /* rtw89 RA mask: CCK 0..3, OFDM 4..11, HT 1SS 12..19, 2SS 24..31 */
+} rtw_ra;
+
+typedef struct rtw_addba {
+    u8 token, tid, amsdu;
+    u16 buf_size, timeout, ssn;
+} rtw_addba;
+
+typedef struct rtw_rxdup {
+    u32 valid;
+    u16 sc[17];             /* per TID, 16: non-QoS */
+    u32 retries, dups;
+} rtw_rxdup;
+
+void rtw_ra_from_body(const u8 *body, u32 len, int band_5g, int rssi_dbm, rtw_ra *ra);
+u32 rtw_h2c_ra(u8 *p, const rtw_ra *ra);
+int rtw_sta_set_ra(rtw_dev *d, rtw_sta *s, const rtw_ra *ra);
+u32 rtw_h2c_ba_cam(u8 *p, int valid, u8 entry, u8 tid, u16 ssn, u16 buf_size);
+int rtw_sta_ba_cam(rtw_dev *d, rtw_sta *s, int valid, u8 entry, u8 tid, u16 ssn, u16 buf_size);
+int rtw_parse_addba_req(const u8 *f, u32 len, rtw_addba *a);
+u32 rtw_build_addba_resp(u8 *f, u32 cap, const u8 *sa, const u8 *bssid, const rtw_addba *a);
+int rtw_rx_dup(rtw_rxdup *r, const u8 *f, u32 len);
+

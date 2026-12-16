@@ -219,6 +219,8 @@ the gateway. Values (Device Parameters):
 |---|---|
 | `W4Link` | `linked 1, connected 1`, the channel, the AKM (0 open, 1 802.1X, 2 PSK), the last join step, auth/assoc tries and the AP's status codes, station H2C errors |
 | `W4Join` | the last join: target BSSID and channel, the step, frames and beacons heard on the channel and from which BSSIDs, the target's beacons and probe responses, whether the probe fallback was used |
+| `W4Rate` | rate adaptation on, mode, streams, rate mask; ADDBA requests and accepted; BA CAM TIDs |
+| `W4Rx` | retried and duplicate frames from the AP (many: our ACKs do not reach it), TX drops by cause, the AP's last deauthentication reason |
 | `W4Data` | data frames each way, EAPOL frames each way, keys installed and errors, disconnect reasons |
 
 Reading a failure: `step 'beacon'` no beacon from the target BSSID (the

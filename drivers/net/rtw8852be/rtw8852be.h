@@ -137,6 +137,10 @@ typedef struct _RTW_DEVICE_CONTEXT {
     ULONG JoinFrames, JoinBeacons, JoinSeenCount, JoinTargetBeacons, JoinTargetProbeResp;
     UCHAR JoinSeen[4][6];
     ULONG RxDataFrames, RxDataDrops, RxDelivered, RxEapol, TxDataFrames, TxDataErrors, TxEapol, TxMgmtFrames;
+    /* W4c */
+    ULONG TxDropsNotLinked, TxDropsTooBig;
+    BOOLEAN RaOn;                   /* firmware rate adaptation for MAC ID 0 */
+    rtw_rxdup RxDup;                /* the DPC's, under the interrupt lock */
 #ifdef RTW_WIFICX
     NETADAPTER Adapter;
     NETPACKETQUEUE TxQueue, RxQueue;

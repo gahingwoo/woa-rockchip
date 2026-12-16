@@ -66,7 +66,7 @@ W4Config(_In_ PRTW_DEVICE_CONTEXT Ctx, _Out_ rtw_w3_cfg *Cfg)
 #define RTW_W4_DATA_SLOTS   64      /* ACH0 */
 #define RTW_W4_RXDATA_FQ    128
 #define RTW_W4_RXMGMT_FQ    16
-#define RTW_W4_TXDATA_FQ    64
+#define RTW_W4_TXDATA_FQ    128
 
 /* CH8 and ACH0 pages in one common buffer, and the frame FIFOs; kept until ReleaseHardware */
 static VOID
@@ -259,6 +259,9 @@ RtwOnFrame(void *C, const rtw_rx_pkt *P)
         }
     } else if (type == 2 && ctx->Linked && MacEq(f + 10, ctx->ConnBssid) &&
                ((f[4] & 1u) != 0 || MacEq(f + 4, ctx->Core.mac_addr))) {
+        if (rtw_rx_dup(&ctx->RxDup, f, P->len)) {
+            return;     /* a retry of a frame already taken (our ACK did not get through) */
+        }
         if (rtw_fq_push(&ctx->RxData, f, P->len, (u32)P->hw_dec)) {
             ctx->RxPending = 1;
             ctx->RxDataFrames++;

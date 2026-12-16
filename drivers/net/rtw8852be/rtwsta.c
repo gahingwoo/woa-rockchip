@@ -722,3 +722,245 @@ rtw_txpwr_default(rtw_dev *d, s8 half_dbm)
     rtw_phy_wr32_mask(d, 0x5800 + 8, B_DPD_TSSI_CW | B_DPD_PWR_CW | B_DPD_REF, cw);   /* CCK */
     rtw_phy_wr32_mask(d, 0x7800 + 8, B_DPD_TSSI_CW | B_DPD_PWR_CW | B_DPD_REF, cw);
 }
+
+/* ------------------------------------------- rate adaptation (W4c) */
+
+#define H2C_CAT_OUTSRC                  0x2
+#define H2C_CL_OUTSRC_RA                0x1
+#define H2C_FUNC_OUTSRC_RA_MACIDCFG     0x0
+#define RA_W0_MODE                      GENMASK(5, 1)
+#define RA_W0_BW_CAP                    GENMASK(7, 6)
+#define RA_W0_MACID                     GENMASK(15, 8)
+#define RA_W0_INIT_RATE_LV              GENMASK(19, 18)
+#define RA_W0_UPD_ALL                   BIT(20)
+#define RA_W0_SGI                       BIT(21)
+#define RA_W0_LDPC                      BIT(22)
+#define RA_W0_STBC                      BIT(23)
+#define RA_W0_SS_NUM                    GENMASK(26, 24)
+
+/* the legacy rate (500 kb/s units) to its bit in rtw89's RA mask */
+static int
+legacy_bit(u8 rate)
+{
+    static const u8 r[12] = { 2, 4, 11, 22, 12, 18, 24, 36, 48, 72, 96, 108 };
+    int i;
+
+    for (i = 0; i < 12; i++) {
+        if (r[i] == (rate & 0x7F)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/*
+ * rtw89_phy_ra_sta_update for an HT (or legacy) AP from its beacon or
+ * probe response body: the rates both sides have, HT MCS 0..15 as the AP
+ * receives them (our association offers HT20 2SS with short GI), CCK only
+ * on 2.4 GHz, and rtw89's high-rate mask (HT rates plus OFDM 6M and CCK
+ * 1M/5.5M only, the firmware brings the rest back as needed).
+ */
+void
+rtw_ra_from_body(const u8 *body, u32 len, int band_5g, int rssi_dbm, rtw_ra *ra)
+{
+    const u8 *ht = rtw_ie_find(body, len, 12, 45);
+    u8 ids[2] = { 1, 50 };
+    u64 legacy = 0, mask = 0;
+    u32 i, k;
+
+    for (i = 0; i < 2; i++) {
+        const u8 *ie = rtw_ie_find(body, len, 12, ids[i]);
+
+        for (k = 0; ie != 0 && k < ie[1]; k++) {
+            int b = legacy_bit(ie[2 + k]);
+
+            if (b >= 0 && !(band_5g && b < 4)) {
+                legacy |= 1ull << b;
+            }
+        }
+    }
+    ra->mode = 0;
+    if (legacy & 0xFull) {
+        ra->mode = (u8)(ra->mode | RTW_RA_MODE_CCK);
+    }
+    if (legacy & 0xFF0ull) {
+        ra->mode = (u8)(ra->mode | RTW_RA_MODE_OFDM);
+    }
+    ra->ss_num = 0;
+    ra->sgi = 0;
+    ra->stbc = 0;
+    ra->ldpc = 0;
+    if (ht != 0 && ht[1] >= 26) {
+        u16 cap = (u16)(ht[2] | ht[3] << 8);
+
+        mask = (u64)ht[5] << 12 | (u64)ht[6] << 24;     /* rx_mask[0], [1]: MCS 0..15 */
+        ra->mode = (u8)(ra->mode | RTW_RA_MODE_HT);
+        ra->ss_num = (u8)(ht[6] != 0 ? 1u : 0u);
+        ra->sgi = (cap & 0x0020u) != 0;
+        ra->stbc = (cap & 0x0300u) != 0;
+        ra->ldpc = (cap & 0x0001u) != 0;
+        /* high_rate_masks for two streams, the sub rates */
+        mask &= 0xFF0FF000ull;
+        mask |= legacy & 0x10ull;           /* RA_MASK_SUBOFDM_RATES */
+        mask |= legacy & 0x05ull;           /* RA_MASK_SUBCCK_RATES */
+    } else {
+        mask = legacy & (0xFF0ull | 0x05ull);
+    }
+    ra->mask = mask;
+    /* rtw89_phy_ra_assoc: the starting level from the RSSI (0..110 scale) */
+    i = rssi_dbm + 110 > 0 ? (u32)(rssi_dbm + 110) : 0u;
+    ra->init_lv = (u8)(i > 40 ? 1 : i > 20 ? 2 : i > 1 ? 3 : 0);
+}
+
+u32
+rtw_h2c_ra(u8 *p, const rtw_ra *ra)
+{
+    u32 i;
+
+    for (i = 0; i < 16; i++) {
+        p[i] = 0;
+    }
+    rtw_put_le32(p, FIELD_PREP32(RA_W0_MODE, ra->mode) | FIELD_PREP32(RA_W0_BW_CAP, 0) |
+                    FIELD_PREP32(RA_W0_MACID, 0) | FIELD_PREP32(RA_W0_INIT_RATE_LV, ra->init_lv) |
+                    FIELD_PREP32(RA_W0_UPD_ALL, 1) | FIELD_PREP32(RA_W0_SGI, ra->sgi ? 1u : 0u) |
+                    FIELD_PREP32(RA_W0_LDPC, ra->ldpc ? 1u : 0u) | FIELD_PREP32(RA_W0_STBC, ra->stbc ? 1u : 0u) |
+                    FIELD_PREP32(RA_W0_SS_NUM, ra->ss_num));
+    rtw_put_le32(p + 4, (u32)ra->mask);
+    rtw_put_le32(p + 8, (u32)(ra->mask >> 32) & 0x7FFFFFFFu);
+    return 16;
+}
+
+int
+rtw_sta_set_ra(rtw_dev *d, rtw_sta *s, const rtw_ra *ra)
+{
+    u8 p[16];
+    int ret;
+
+    (void)rtw_h2c_ra(p, ra);
+    ret = rtw_fw_h2c(d, H2C_CAT_OUTSRC, H2C_CL_OUTSRC_RA, H2C_FUNC_OUTSRC_RA_MACIDCFG, 0, 0, p, sizeof(p));
+    s->h2c_sent++;
+    if (ret != RTW_OK) {
+        s->h2c_errors++;
+    }
+    return ret;
+}
+
+/* ------------------------------------------------- block ack (W4c) */
+
+#define H2C_CL_BA_CAM                   0xc
+#define H2C_FUNC_MAC_BA_CAM             0x0
+
+/* rtw89_fw_h2c_ba_cam (RTW89_BACAM_V0) for MAC ID 0 */
+u32
+rtw_h2c_ba_cam(u8 *p, int valid, u8 entry, u8 tid, u16 ssn, u16 buf_size)
+{
+    u32 w0 = FIELD_PREP32(GENMASK(15, 8), 0) | FIELD_PREP32(GENMASK(3, 2), entry);
+
+    if (valid) {
+        w0 |= BIT(0) | FIELD_PREP32(GENMASK(7, 4), tid) | FIELD_PREP32(GENMASK(19, 16), buf_size > 64 ? 4u : 0u) |
+              BIT(1) | FIELD_PREP32(GENMASK(31, 20), ssn);
+    }
+    rtw_put_le32(p, w0);
+    rtw_put_le32(p + 4, 0);
+    return 8;
+}
+
+int
+rtw_sta_ba_cam(rtw_dev *d, rtw_sta *s, int valid, u8 entry, u8 tid, u16 ssn, u16 buf_size)
+{
+    u8 p[8];
+    int ret;
+
+    (void)rtw_h2c_ba_cam(p, valid, entry, tid, ssn, buf_size);
+    ret = rtw_fw_h2c(d, RTW_H2C_CAT_MAC, H2C_CL_BA_CAM, H2C_FUNC_MAC_BA_CAM, 0, 1, p, sizeof(p));
+    s->h2c_sent++;
+    if (ret != RTW_OK) {
+        s->h2c_errors++;
+    }
+    return ret;
+}
+
+/*
+ * An ADDBA request (action frame, category 3 action 0) from the AP:
+ * RTW_OK with its fields, else RTW_EINVAL.
+ */
+int
+rtw_parse_addba_req(const u8 *f, u32 len, rtw_addba *a)
+{
+    u16 param;
+
+    if (len < 24 + 9 || ((rtw_get_le16(f) >> 4) & 15u) != 13 || f[24] != 3 || f[25] != 0) {
+        return RTW_EINVAL;
+    }
+    a->token = f[26];
+    param = rtw_get_le16(f + 27);
+    a->amsdu = (u8)(param & 1u);
+    a->tid = (u8)((param >> 2) & 15u);
+    a->buf_size = (u16)(param >> 6);
+    a->timeout = rtw_get_le16(f + 29);
+    a->ssn = (u16)(rtw_get_le16(f + 31) >> 4);
+    return RTW_OK;
+}
+
+/* our ADDBA response: accepted, immediate block ack, no A-MSDU, at most 64 */
+u32
+rtw_build_addba_resp(u8 *f, u32 cap, const u8 *sa, const u8 *bssid, const rtw_addba *a)
+{
+    u16 size = a->buf_size == 0 || a->buf_size > 64 ? 64 : a->buf_size;
+
+    if (cap < 24 + 9) {
+        return 0;
+    }
+    {
+        u32 i;
+
+        rtw_put_le16(f, 0x00D0);        /* action */
+        rtw_put_le16(f + 2, 0);
+        for (i = 0; i < 6; i++) {
+            f[4 + i] = bssid[i];
+            f[10 + i] = sa[i];
+            f[16 + i] = bssid[i];
+        }
+        rtw_put_le16(f + 22, 0);
+    }
+    f[24] = 3;                  /* block ack */
+    f[25] = 1;                  /* ADDBA response */
+    f[26] = a->token;
+    rtw_put_le16(f + 27, 0);    /* success */
+    rtw_put_le16(f + 29, (u16)((1u << 1) | ((u32)(a->tid & 15u) << 2) | ((u32)size << 6)));
+    rtw_put_le16(f + 31, a->timeout);
+    return 24 + 9;
+}
+
+/*
+ * Receive duplicate detection (802.11 9.3.2.11): a retried frame with the
+ * sequence number last seen for its TID is a copy. Returns 1 to drop.
+ */
+int
+rtw_rx_dup(rtw_rxdup *r, const u8 *f, u32 len)
+{
+    u32 fc, tid = 16;
+    u16 sc;
+
+    if (len < 24) {
+        return 0;
+    }
+    fc = rtw_get_le16(f);
+    if ((fc & 0x0C) != 0x08 || (f[4] & 1u) != 0) {
+        return 0;               /* data to us only; group frames have no retries */
+    }
+    if ((fc & 0x80) && len >= 26) {
+        tid = f[24] & 15u;
+    }
+    sc = rtw_get_le16(f + 22);
+    if (fc & 0x0800) {
+        r->retries++;
+        if (r->valid & (1u << tid) && r->sc[tid] == sc) {
+            r->dups++;
+            return 1;
+        }
+    }
+    r->sc[tid] = sc;
+    r->valid |= 1u << tid;
+    return 0;
+}

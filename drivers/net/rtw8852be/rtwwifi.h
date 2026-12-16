@@ -90,6 +90,12 @@ typedef struct _RTW_WIFI {
     CHAR    ConnStep[48];               /* the last step a join reached */
     ULONG   AuthTries, AssocTries, LastAuthStatus, LastAssocStatus, Joins, JoinFailures, Disassociations;
     ULONG   Keys, KeyErrors, LastKeyStatus, BeaconLosses, PeerDeauths;
+    /* W4c */
+    ULONG   RateAdaptation, AmpduRx;    /* knobs */
+    rtw_ra  Ra;
+    ULONG   RaStatus;
+    UCHAR   BaTid[2];                   /* BA CAM entries: TID + 1, 0 free */
+    ULONG   AddbaReqs, AddbaAccepted, Delbas, ActionFrames, LastDeauthReason, LastDeauthSubtype;
 
     /* records (Device Parameters) */
     ULONG Msgs, Unsupported, Indications, IndicationErrors, ScanTasks, ScanDone, ScanAborted, ConnectTasks;

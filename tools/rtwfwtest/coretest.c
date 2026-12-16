@@ -1647,6 +1647,80 @@ test_sta(const u8 *img, u32 len)
     CHECK(rtw_fq_push(&q, f, RTW_FQ_SLOT, 0) == 0, "fq oversized");
 }
 
+/* W4c: RA from the AP's elements, the RA and BA CAM H2Cs, ADDBA, duplicates */
+static void
+test_w4c(void)
+{
+    static const u8 me[6] = { 0xFC, 0x23, 0xCD, 0x91, 0x09, 0x15 };
+    static const u8 ap[6] = { 0x02, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE };
+    u8 body[128], ht[26], p[16], f[64], g[64];
+    rtw_ra ra;
+    rtw_addba a, b;
+    rtw_rxdup d;
+    u32 n;
+
+    memset(body, 0, 12);
+    memset(ht, 0, sizeof(ht));
+    ht[0] = 0x21; ht[1] = 0x01;         /* LDPC, SGI20, RX STBC 1 */
+    ht[3] = 0xFF; ht[4] = 0xFF;         /* MCS 0..15 */
+    n = rtw_ie_put(body, 12, sizeof(body), 1, (const u8 *)"\x82\x84\x8b\x96\x0c\x12\x18\x24", 8);
+    n = rtw_ie_put(body, n, sizeof(body), 50, (const u8 *)"\x30\x48\x60\x6c", 4);
+    n = rtw_ie_put(body, n, sizeof(body), 45, ht, sizeof(ht));
+    rtw_ra_from_body(body, n, 0, -40, &ra);
+    CHECK(ra.mode == (RTW_RA_MODE_CCK | RTW_RA_MODE_OFDM | RTW_RA_MODE_HT) && ra.ss_num == 1 && ra.sgi && ra.stbc &&
+              ra.ldpc && ra.mask == (0xFF0FF000ull | 0x10ull | 0x05ull) && ra.init_lv == 1,
+          "ra 2.4: mode %u ss %u mask %llx lv %u", ra.mode, ra.ss_num, (unsigned long long)ra.mask, ra.init_lv);
+    rtw_ra_from_body(body, n, 1, -95, &ra);
+    CHECK(!(ra.mode & RTW_RA_MODE_CCK) && ra.mask == (0xFF0FF000ull | 0x10ull) && ra.init_lv == 3,
+          "ra 5 GHz: mode %u mask %llx lv %u", ra.mode, (unsigned long long)ra.mask, ra.init_lv);
+    ht[4] = 0;                          /* one stream AP */
+    n = rtw_ie_put(body, 12, sizeof(body), 1, (const u8 *)"\x8c\x12\x98\x24", 4);
+    n = rtw_ie_put(body, n, sizeof(body), 45, ht, sizeof(ht));
+    rtw_ra_from_body(body, n, 1, -60, &ra);
+    CHECK(ra.ss_num == 0 && ra.mask == (0xFF000ull | 0x10ull), "ra 1SS: mask %llx", (unsigned long long)ra.mask);
+    n = rtw_ie_put(body, 12, sizeof(body), 1, (const u8 *)"\x8c\x12\x98\x24", 4);
+    rtw_ra_from_body(body, n, 1, -60, &ra);
+    CHECK(ra.mode == RTW_RA_MODE_OFDM && ra.mask == 0xF0ull, "ra legacy: mode %u mask %llx", ra.mode,
+          (unsigned long long)ra.mask);
+    ra.mode = 7; ra.ss_num = 1; ra.sgi = 1; ra.stbc = 0; ra.ldpc = 0; ra.init_lv = 1; ra.mask = 0xFF0FF015ull;
+    CHECK(rtw_h2c_ra(p, &ra) == 16 && rtw_get_le32(p) == ((7u << 1) | (1u << 18) | BIT(20) | BIT(21) | (1u << 24)) &&
+              rtw_get_le32(p + 4) == 0xFF0FF015u && rtw_get_le32(p + 8) == 0, "ra h2c %08x", rtw_get_le32(p));
+    CHECK(rtw_h2c_ba_cam(p, 1, 1, 6, 0x123, 64) == 8 && rtw_get_le32(p) == (1u | 2u | (1u << 2) | (6u << 4) | (0x123u << 20)),
+          "ba cam %08x", rtw_get_le32(p));
+    (void)rtw_h2c_ba_cam(p, 0, 1, 6, 0x123, 64);
+    CHECK(rtw_get_le32(p) == (1u << 2), "ba cam off %08x", rtw_get_le32(p));
+
+    /* an ADDBA request and our response */
+    memset(f, 0, sizeof(f));
+    f[0] = 0xD0;
+    f[24] = 3; f[25] = 0; f[26] = 9;
+    rtw_put_le16(f + 27, (u16)(1u | 2u | (5u << 2) | (256u << 6)));
+    rtw_put_le16(f + 29, 0);
+    rtw_put_le16(f + 31, (u16)(0x456 << 4));
+    CHECK(rtw_parse_addba_req(f, 33, &a) == RTW_OK && a.token == 9 && a.tid == 5 && a.buf_size == 256 && a.ssn == 0x456 &&
+              a.amsdu == 1, "addba parse: tid %u size %u ssn %x", a.tid, a.buf_size, a.ssn);
+    n = rtw_build_addba_resp(g, sizeof(g), me, ap, &a);
+    CHECK(n == 33 && g[0] == 0xD0 && memcmp(g + 4, ap, 6) == 0 && memcmp(g + 10, me, 6) == 0 && g[24] == 3 &&
+              g[25] == 1 && g[26] == 9 && rtw_get_le16(g + 27) == 0 &&
+              rtw_get_le16(g + 29) == (u16)(2u | (5u << 2) | (64u << 6)), "addba resp %04x", rtw_get_le16(g + 29));
+    f[25] = 1;
+    CHECK(rtw_parse_addba_req(f, 33, &b) == RTW_EINVAL, "addba response parsed as request");
+
+    /* duplicates */
+    memset(&d, 0, sizeof(d));
+    memset(f, 0, sizeof(f));
+    f[0] = 0x88; memcpy(f + 4, me, 6); f[24] = 6;
+    rtw_put_le16(f + 22, 0x0120);
+    CHECK(rtw_rx_dup(&d, f, 40) == 0, "first frame dropped");
+    f[1] = 0x08;                        /* retry */
+    CHECK(rtw_rx_dup(&d, f, 40) == 1 && d.dups == 1 && d.retries == 1, "retry copy kept");
+    rtw_put_le16(f + 22, 0x0130);
+    CHECK(rtw_rx_dup(&d, f, 40) == 0, "new retried frame dropped");
+    f[24] = 0;
+    rtw_put_le16(f + 22, 0x0130);
+    CHECK(rtw_rx_dup(&d, f, 40) == 0, "other TID's frame dropped");
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1705,6 +1779,8 @@ main(int argc, char **argv)
     test_tx(img, info.image_size);
     printf("W4b station, frames and FIFO\n");
     test_sta(img, info.image_size);
+    printf("W4c rate adaptation, block ack, duplicates\n");
+    test_w4c();
 
     free(buf);
     printf("%s (%d failures)\n", failures ? "FAIL" : "PASS", failures);

@@ -97,6 +97,10 @@ HKR,,"ScanActive",0x00010003,1
 ; Linked: 1 every frame still reaches the driver, which keeps the AP's
 ; (the join always works that way); 0 rtw89's hardware RX filter.
 HKR,,"LinkRxFilter",0x00010003,1
+; Firmware rate adaptation (1) or a fixed OFDM 6M (0); answer the AP's
+; block ack offers so it aggregates (1) or not (0).
+HKR,,"RateAdaptation",0x00010003,1
+HKR,,"AmpduRx",0x00010003,1
 ; One TX power for every rate in dBm until the firmware's power tables are
 ; ported (0: leave the chip's own values).
 HKR,,"TxPowerDbm",0x00010003,14
