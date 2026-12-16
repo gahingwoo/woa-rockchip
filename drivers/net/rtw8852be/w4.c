@@ -367,6 +367,16 @@ RtwW4D0EntryPost(_In_ PRTW_DEVICE_CONTEXT Ctx)
     RtwRegString(Ctx, L"W3Rfk", L"RCK %05X/%05X, DACK %s (timeouts %02X), RX DCK %u runs, SWSI timeouts %u",
                  d->phy.rck[0], d->phy.rck[1], d->phy.dack_done ? L"done" : L"not run", d->phy.dack_timeouts,
                  d->phy.rx_dck_runs, d->phy.swsi_timeouts);
+    /* one TX power for all rates until rtw89's tables are ported (TxPowerDbm, 0: untouched) */
+    {
+        ULONG dbm = Knob(Ctx, L"TxPowerDbm", 14, 0, 20);
+
+        if (dbm != 0) {
+            rtw_txpwr_default(d, (s8)(dbm * 2));
+        }
+        RtwRegString(Ctx, L"W4TxPower", L"%u dBm for every rate (0: not set), reference %08X", dbm,
+                     rtw_txpwr_ref_cw(0));
+    }
     TxReset(Ctx);
     Ctx->Sta.created = 0;       /* MAC init cleared the firmware's station */
     InterlockedExchange(&Ctx->Linked, 0);

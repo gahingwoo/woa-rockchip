@@ -27,7 +27,8 @@ EXTERN_C_END
 #define RTW_WIFI_SCAN_MS        15000       /* a scan task ends (aborted) after this */
 #define RTW_WIFI_RADIO_WAIT_MS  5000        /* a request that needs the radio waits this long for D0 entry */
 #define RTW_WIFI_SCAN_CH_MAX    64
-#define RTW_WIFI_CANDIDATES     4           /* BSSIDs of one network tried per connect */
+#define RTW_WIFI_CANDIDATES     4
+#define RTW_WIFI_SCAN_SSIDS     4           /* directed probe SSIDs per scan */           /* BSSIDs of one network tried per connect */
 
 #ifndef NDIS_STATUS_REQUEST_ABORTED
 #define NDIS_STATUS_REQUEST_ABORTED ((NDIS_STATUS)0xC001000CL)
@@ -61,7 +62,18 @@ typedef struct _RTW_WIFI {
     BOOLEAN ScanRadio;                  /* RtwScanBegin done, RtwScanEnd not yet */
     UCHAR   ScanCh[RTW_WIFI_SCAN_CH_MAX];
     ULONG   ScanChCount, ScanIdx, ScanChanMs, ScanChErrors;
-    ULONG   ScanDwellMs, ScanBands, ScanProbe;
+    ULONG   ScanDwellMs, ScanBands, ScanProbe, ScanActive;
+    /* active scanning: the SSIDs Windows asked for (hidden networks), sent
+     * with a wildcard probe after each channel switch; on DFS channels
+     * only once a beacon was heard there */
+    UCHAR   ScanSsid[RTW_WIFI_SCAN_SSIDS][32];
+    UCHAR   ScanSsidLen[RTW_WIFI_SCAN_SSIDS];
+    ULONG   ScanSsidCount;
+    BOOLEAN ScanProbePending;
+    ULONG   ScanBeacons0;
+    ULONG   ScanChannelsAsked, ProbeRounds, ProbeRoundsDfs, ProbeRoundsSkipped;
+    UCHAR   ConnSsid[32];
+    ULONG   ConnSsidLen;
 
     /* the connection (W4b): one candidate after another, joined on the worker */
     RTW_WIFI_TASK Conn;

@@ -1574,16 +1574,28 @@ test_sta(const u8 *img, u32 len)
     n = rtw_ie_put(body, n, sizeof(body), 45, ies, 26);
     n = rtw_ie_put(body, n, sizeof(body), 221, (const u8 *)"\x00\x50\xf2\x02\x01\x01\x00", 7);
     CHECK(n != 0 && rtw_body_has_wmm(body, n), "AP body");
-    CHECK(rtw_build_assoc_ies(body, n, 1, ies, sizeof(ies), &i) == RTW_OK, "assoc IEs");
+    CHECK(rtw_build_assoc_ies(body, n, 1, NULL, 0, ies, sizeof(ies), &i) == RTW_OK, "assoc IEs");
     e = rtw_ie_find(ies, i, 0, 48);
     CHECK(ies[0] == 0 && ies[1] == 4 && memcmp(ies + 2, "Corp", 4) == 0 && ies[6] == 1 && e != 0 && e[1] == 20 &&
               e[19] == 1 && rtw_ie_find(ies, i, 0, 45) != 0 && rtw_ie_find(ies, i, 0, 45)[1] == 26 &&
               rtw_ie_find(ies, i, 0, 221) != 0,
           "assoc IEs: %u bytes", i);
-    CHECK(rtw_build_assoc_ies(body, n, 0, ies, sizeof(ies), &i) == RTW_OK && rtw_ie_find(ies, i, 0, 48) == 0,
+    CHECK(rtw_build_assoc_ies(body, n, 0, NULL, 0, ies, sizeof(ies), &i) == RTW_OK && rtw_ie_find(ies, i, 0, 48) == 0,
           "open assoc IEs carry RSN");
     body[12 + 6 + 6 + 2 + 2 + 3] = 2;   /* group cipher TKIP */
-    CHECK(rtw_build_assoc_ies(body, n, 2, ies, sizeof(ies), &i) == RTW_ENOTSUP, "TKIP group accepted");
+    CHECK(rtw_build_assoc_ies(body, n, 2, NULL, 0, ies, sizeof(ies), &i) == RTW_ENOTSUP, "TKIP group accepted");
+
+    /* a hidden network: the SSID comes from Windows */
+    body[12 + 6 + 6 + 2 + 2 + 3] = 4;
+    body[12 + 1] = 0;                   /* the beacon's SSID element emptied ... */
+    memmove(body + 14, body + 18, n - 18);
+    n -= 4;
+    CHECK(rtw_build_assoc_ies(body, n, 2, (const u8 *)"uni", 3, ies, sizeof(ies), &i) == RTW_OK && ies[0] == 0 &&
+              ies[1] == 3 && memcmp(ies + 2, "uni", 3) == 0 && rtw_ie_find(ies, i, 0, 48)[19] == 2,
+          "hidden SSID assoc IEs");
+
+    /* the default TX power and its reference (rtw8852bx_bb_cal_txpwr_ref, ref 0) */
+    CHECK(rtw_txpwr_ref_cw(0) == ((172u << 18) | (312u << 9)), "txpwr ref %08x", rtw_txpwr_ref_cw(0));
 
     /* RX: a protected QoS data frame the hardware decrypted */
     memset(f, 0, sizeof(f));

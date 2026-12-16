@@ -408,7 +408,8 @@ rtw_body_has_wmm(const u8 *body, u32 len)
 
 /*
  * The association request's elements for the BSS whose beacon or probe
- * response body (from the Timestamp on) is Body: its SSID, its rates,
+ * response body (from the Timestamp on) is Body: its SSID (or Ssid_in
+ * when not NULL: a hidden network's name), its rates,
  * an RSN element (pairwise CCMP, the AP's group cipher, AKM 1 802.1X or 2
  * PSK, no PMF) when Akm is not 0, HT capabilities (20 MHz, short GI, two
  * streams) when the AP has HT, and the WMM information element when the
@@ -416,7 +417,8 @@ rtw_body_has_wmm(const u8 *body, u32 len)
  * is not CCMP, RTW_EINVAL when something does not fit.
  */
 int
-rtw_build_assoc_ies(const u8 *body, u32 len, u32 akm, u8 *out, u32 cap, u32 *out_len)
+rtw_build_assoc_ies(const u8 *body, u32 len, u32 akm, const u8 *ssid_in, u32 ssid_in_len, u8 *out, u32 cap,
+                    u32 *out_len)
 {
     static const u8 ht_cap[26] = {
         0x2C, 0x01,             /* SM power save off, short GI 20 MHz, RX STBC 1 */
@@ -435,7 +437,12 @@ rtw_build_assoc_ies(const u8 *body, u32 len, u32 akm, u8 *out, u32 cap, u32 *out
     if (cap < 2) {
         return RTW_EINVAL;
     }
-    pos = rtw_ie_put(out, pos, cap, 0, ssid ? ssid + 2 : r, ssid ? ssid[1] : 0u);
+    if (ssid_in != 0) {
+        /* a hidden network: the name from Windows, not the beacon's blank one */
+        pos = rtw_ie_put(out, pos, cap, 0, ssid_in, ssid_in_len);
+    } else {
+        pos = rtw_ie_put(out, pos, cap, 0, ssid ? ssid + 2 : r, ssid ? ssid[1] : 0u);
+    }
     if (rates != 0) {
         pos = rtw_ie_put(out, pos, cap, 1, rates + 2, rates[1]);
     }
@@ -653,4 +660,65 @@ rtw_fq_pop(rtw_fq *q)
     if (q->tail != q->head) {
         q->head++;
     }
+}
+
+/* ------------------------------------------------------- TX power */
+
+#define R_AX_PWR_RATE_CTRL          0xD200
+#define B_AX_PWR_REF                GENMASK(27, 10)
+#define R_AX_PWR_RATE_OFST_CTRL     0xD204
+#define R_AX_PWR_BY_RATE_TABLE0     0xD2C0      /* 44 bytes: CCK 4, OFDM 8, MCS 12, DCM 4, then MCS 12, DCM 4 of 2 SS */
+#define R_AX_PWR_LMT_TABLE0         0xD2EC      /* 40 bytes per TX path */
+#define R_AX_PWR_RU_LMT_TABLE0      0xD33C      /* 24 bytes per TX path */
+#define B_DPD_TSSI_CW               GENMASK(26, 18)
+#define B_DPD_PWR_CW                GENMASK(17, 9)
+#define B_DPD_REF                   GENMASK(8, 0)
+
+/* rtw8852bx_bb_cal_txpwr_ref with no offset decrease */
+u32
+rtw_txpwr_ref_cw(int ref)
+{
+    int pwr = ref * 2 + (0x27 << 3);
+    u32 bb = (u32)pwr & 7u;
+    int rf = (pwr >> 3) & 0x3F;
+    u32 tssi;
+
+    if (rf < 15) {
+        rf = 15;
+    } else if (rf > 63) {
+        rf = 63;
+    }
+    tssi = (u32)(0x12C + ref * 2 - (16 << 3));
+    return FIELD_PREP32(B_DPD_TSSI_CW, tssi) | FIELD_PREP32(B_DPD_PWR_CW, ((u32)rf << 3) | bb) |
+           FIELD_PREP32(B_DPD_REF, (u32)ref);
+}
+
+/*
+ * One TX power for every rate (Half_dbm in 0.5 dBm, txpwr_factor_mac 1):
+ * the by-rate table, the limit and RU limit tables of both paths all at
+ * that value, no rate offsets, and rtw8852bx_set_txpwr_ref's reference.
+ * A stand-in for rtw89's tables from the firmware elements (by rate,
+ * limits per regulatory domain and channel), which are not ported yet.
+ */
+void
+rtw_txpwr_default(rtw_dev *d, s8 half_dbm)
+{
+    u32 v = (u32)(u8)half_dbm, w = v | v << 8 | v << 16 | v << 24, a, cw;
+
+    for (a = R_AX_PWR_BY_RATE_TABLE0; a < R_AX_PWR_BY_RATE_TABLE0 + 44; a += 4) {
+        rtw_wr32(d, a, w);
+    }
+    rtw_mask32(d, R_AX_PWR_RATE_OFST_CTRL, GENMASK(19, 0), 0);
+    for (a = R_AX_PWR_LMT_TABLE0; a < R_AX_PWR_LMT_TABLE0 + 2 * 40; a += 4) {
+        rtw_wr32(d, a, w);
+    }
+    for (a = R_AX_PWR_RU_LMT_TABLE0; a < R_AX_PWR_RU_LMT_TABLE0 + 2 * 24; a += 4) {
+        rtw_wr32(d, a, w);
+    }
+    rtw_mask32(d, R_AX_PWR_RATE_CTRL, B_AX_PWR_REF, 0);
+    cw = rtw_txpwr_ref_cw(0);
+    rtw_phy_wr32_mask(d, 0x5800 + 4, B_DPD_TSSI_CW | B_DPD_PWR_CW | B_DPD_REF, cw);   /* OFDM, path A */
+    rtw_phy_wr32_mask(d, 0x7800 + 4, B_DPD_TSSI_CW | B_DPD_PWR_CW | B_DPD_REF, cw);   /* path B */
+    rtw_phy_wr32_mask(d, 0x5800 + 8, B_DPD_TSSI_CW | B_DPD_PWR_CW | B_DPD_REF, cw);   /* CCK */
+    rtw_phy_wr32_mask(d, 0x7800 + 8, B_DPD_TSSI_CW | B_DPD_PWR_CW | B_DPD_REF, cw);
 }

@@ -90,6 +90,13 @@ HKR,,"ScanBands",0x00010003,3
 HKR,,"ScanProbe",0x00010003,0
 ; W4b: how long without a beacon from the AP before the link is given up (ms).
 HKR,,"BeaconLossMs",0x00010003,8000
+; Active scanning: probe requests (wildcard and the SSIDs Windows asks
+; for, so hidden networks show) after each channel switch; on DFS channels
+; only after a beacon was heard there. 0: listen only.
+HKR,,"ScanActive",0x00010003,1
+; One TX power for every rate in dBm until the firmware's power tables are
+; ported (0: leave the chip's own values).
+HKR,,"TxPowerDbm",0x00010003,14
 
 [RTW8852BE_Inst.NT.Services]
 AddService = rtw8852bewifi,0x00000002,RTW8852BE_Service

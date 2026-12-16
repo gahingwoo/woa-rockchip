@@ -757,7 +757,10 @@ int rtw_sta_set_key(rtw_dev *d, rtw_sta *s, int pairwise, u8 keyid, const u8 *ke
 const u8 *rtw_ie_find(const u8 *body, u32 len, u32 fixed, u8 id);
 int rtw_body_has_wmm(const u8 *body, u32 len);
 /* Akm: 0 open, 1 802.1X, 2 PSK */
-int rtw_build_assoc_ies(const u8 *body, u32 len, u32 akm, u8 *out, u32 cap, u32 *out_len);
+int rtw_build_assoc_ies(const u8 *body, u32 len, u32 akm, const u8 *ssid, u32 ssid_len, u8 *out, u32 cap,
+                        u32 *out_len);
+u32 rtw_txpwr_ref_cw(int ref);
+void rtw_txpwr_default(rtw_dev *d, s8 half_dbm);
 u32 rtw_rx_data_native(const u8 *f, u32 len, int hw_dec, u8 *out, u32 cap);
 u32 rtw_tx_data_prepare(rtw_sta *s, const u8 *f, u32 len, u8 *out, u32 cap, u16 *seq_out);
 int rtw_is_eapol(const u8 *f, u32 len);

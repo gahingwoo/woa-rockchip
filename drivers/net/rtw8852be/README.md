@@ -163,7 +163,12 @@ first: `pnputil /enum-drivers`, then `pnputil /delete-driver oemNN.inf
 and W1, D0 entry W2's check and W3's radio init (no scan); then Windows
 drives scans. Each scan listens on 38 channels for `ScanDwellMs` (120 ms,
 about 5 s in all) and hands every beacon and probe response to Windows.
-Nothing is transmitted during a scan, so hidden networks do not show.
+Scans are active: after each channel switch the driver sends a wildcard
+probe request and one for each SSID Windows asks for (a hidden network's
+profile), on DFS channels (52..144) only after a beacon was heard there;
+probe responses fill in the names of hidden networks. `ScanActive` = 0
+listens only. TX power is one value for every rate (`TxPowerDbm`, default
+14) until the firmware's power tables are ported.
 
 Pass: the taskbar's Wi-Fi flyout and `netsh wlan show networks mode=bssid`
 list the networks W3 found, with signal and channel. Under
@@ -201,7 +206,9 @@ that, DFS channels included), authenticates (open system), associates
 AP has it) and tells the firmware about the link. Windows then runs 802.1X
 (PEAP and the like) and the 4-way handshake over the data path; the keys
 go into the hardware (CCMP). Data is sent at OFDM 6 Mbps until rate
-adaptation is ported (W4c). Not yet: WPA3/SAE, PMF, TKIP, WEP, roaming
+adaptation is ported (W4c). Hidden networks: the SSID comes from the connect request, and a
+directed probe request goes out before authentication. Not yet:
+WPA3/SAE, PMF, TKIP, WEP, roaming
 between BSSIDs while connected (a scan while connected only listens on
 the current channel), power save, 40/80 MHz.
 

@@ -227,7 +227,7 @@ PutRecords(_In_ PRTW_WIFI W)
                  ctx->RxDataFrames, ctx->RxDelivered, ctx->RxDataDrops, ctx->RxEapol, ctx->TxDataFrames,
                  ctx->TxDataErrors, ctx->TxEapol, ctx->TxMgmtFrames, W->Keys, W->KeyErrors, W->LastKeyStatus,
                  ctx->Sta.ptk_valid, W->Disassociations, W->PeerDeauths, W->BeaconLosses);
-    if (W->ScanProbe) {
+    {
         const rtw_wd_pool *pool = &ctx->Core.wd[RTW89_TXCH_CH8];
         const rtw_scan_store *s = ctx->ScanStore;
         ULONG k, probeResp = 0;
@@ -237,10 +237,13 @@ PutRecords(_In_ PRTW_WIFI W)
         }
         RtwRegString(ctx, L"W4Tx", L"probe requests %u (errors %u), CH8 sent %u released %u busy %u full %u "
                                    L"bad %u; status done %u, retry limit %u, lifetime %u, MAC ID drop %u; "
-                                   L"last scan: %u BSS from probe responses",
+                                   L"last scan: %u BSS from probe responses; probe rounds %u (DFS after a beacon %u, "
+                                   L"DFS silent %u), SSIDs asked %u, channels %u",
                      ctx->ProbesSent, ctx->ProbeErrors, pool->sent, pool->released, pool->busy, pool->full,
                      pool->bad_release,
-                     ctx->TxStatus[0], ctx->TxStatus[1], ctx->TxStatus[2], ctx->TxStatus[3], probeResp);
+                     ctx->TxStatus[0], ctx->TxStatus[1], ctx->TxStatus[2], ctx->TxStatus[3], probeResp,
+                     W->ProbeRounds, W->ProbeRoundsDfs, W->ProbeRoundsSkipped, W->ScanSsidCount,
+                     W->ScanChannelsAsked);
     }
 }
 
@@ -323,6 +326,50 @@ ScanFinish(_In_ PRTW_WIFI W, _In_ NDIS_STATUS Status)
     PutRecords(W);
 }
 
+static BOOLEAN
+IsDfs(_In_ UCHAR Channel)
+{
+    return Channel >= 52 && Channel <= 144;
+}
+
+/* a wildcard probe request, then one per requested SSID, on the current channel */
+static VOID
+ProbeRound(_In_ PRTW_WIFI W, _In_ UCHAR Channel)
+{
+    PRTW_DEVICE_CONTEXT ctx = W->Ctx;
+    UCHAR frame[96];
+    u8 band = Channel > 14 ? RTW89_BAND_5G : RTW89_BAND_2G;
+    ULONG i;
+    u32 n;
+
+    n = rtw_build_probe_req(frame, sizeof(frame), ctx->Core.mac_addr, (const u8 *)"", 0, band);
+    if (n == 0 || RtwTxMgmt(ctx, frame, (USHORT)n) != RTW_OK) {
+        ctx->ProbeErrors++;
+    } else {
+        ctx->ProbesSent++;
+    }
+    for (i = 0; i < W->ScanSsidCount; i++) {
+        n = rtw_build_probe_req(frame, sizeof(frame), ctx->Core.mac_addr, W->ScanSsid[i], W->ScanSsidLen[i], band);
+        if (n == 0 || RtwTxMgmt(ctx, frame, (USHORT)n) != RTW_OK) {
+            ctx->ProbeErrors++;
+        } else {
+            ctx->ProbesSent++;
+        }
+    }
+    W->ProbeRounds++;
+}
+
+static ULONG
+BeaconsHeard(_In_ PRTW_DEVICE_CONTEXT Ctx)
+{
+    ULONG n;
+
+    WdfInterruptAcquireLock(Ctx->Interrupt);
+    n = Ctx->W2.beacons;
+    WdfInterruptReleaseLock(Ctx->Interrupt);
+    return n;
+}
+
 /* The next channel, or the end. On the worker, between requests. */
 static VOID
 ScanStep(_In_ PRTW_WIFI W)
@@ -336,7 +383,17 @@ ScanStep(_In_ PRTW_WIFI W)
         return;
     }
     if (W->ScanIdx != MAXULONG && NowMs() - W->ScanChanMs < W->ScanDwellMs) {
+        /* a DFS channel: probe once something was heard on it */
+        if (W->ScanProbePending && BeaconsHeard(W->Ctx) != W->ScanBeacons0) {
+            W->ScanProbePending = FALSE;
+            W->ProbeRoundsDfs++;
+            ProbeRound(W, W->ScanCh[W->ScanIdx]);
+        }
         return;
+    }
+    if (W->ScanProbePending) {
+        W->ScanProbePending = FALSE;
+        W->ProbeRoundsSkipped++;    /* a DFS channel that stayed silent: no TX there */
     }
     for (;;) {
         W->ScanIdx = W->ScanIdx == MAXULONG ? 0 : W->ScanIdx + 1;
@@ -347,9 +404,14 @@ ScanStep(_In_ PRTW_WIFI W)
         if (RtwScanChannel(W->Ctx, W->ScanCh[W->ScanIdx]) == RTW_OK) {
             UCHAR ch = W->ScanCh[W->ScanIdx];
 
-            /* the TX test: never on the 5 GHz DFS channels (52..144) */
-            if (W->ScanProbe && !W->Ctx->Linked && !(ch >= 52 && ch <= 144)) {
-                (VOID)RtwScanProbe(W->Ctx, ch);
+            /* active scanning: at once outside DFS, after a beacon on DFS channels */
+            if ((W->ScanActive || W->ScanProbe) && !W->Ctx->Linked) {
+                if (IsDfs(ch)) {
+                    W->ScanBeacons0 = BeaconsHeard(W->Ctx);
+                    W->ScanProbePending = TRUE;
+                } else {
+                    ProbeRound(W, ch);
+                }
             }
             break;
         }
@@ -368,12 +430,41 @@ ScanWaitMs(_In_ PRTW_WIFI W, _In_ ULONG Idle)
         return Idle;
     }
     spent = NowMs() - W->ScanChanMs;
-    return spent >= W->ScanDwellMs ? 1 : W->ScanDwellMs - spent;
+    if (spent >= W->ScanDwellMs) {
+        return 1;
+    }
+    /* waiting to hear a DFS channel before probing: look every 10 ms */
+    return W->ScanProbePending && W->ScanDwellMs - spent > 10 ? 10 : W->ScanDwellMs - spent;
+}
+
+/* in the requested channel list (none given: every channel) */
+static BOOLEAN
+Asked(_In_ const WDI_SCAN_PARAMETERS *P, _In_ UCHAR Channel)
+{
+    UINT32 b, c;
+    BOOLEAN any = FALSE;
+
+    if (!P->Optional.BandChannelList_IsPresent) {
+        return TRUE;
+    }
+    for (b = 0; b < P->BandChannelList.ElementCount; b++) {
+        const WDI_SCAN_BAND_CHANNEL_LIST_CONTAINER *e = &P->BandChannelList.pElements[b];
+
+        for (c = 0; c < e->ChannelList.ElementCount; c++) {
+            any = TRUE;
+            if (e->ChannelList.pElements[c] == Channel) {
+                return TRUE;
+            }
+        }
+    }
+    return !any;
 }
 
 static VOID
-TaskScan(_In_ PRTW_WIFI W, _In_ WIFIREQUEST Request, _In_ const WDI_MESSAGE_HEADER *H)
+TaskScan(_In_ PRTW_WIFI W, _In_ WIFIREQUEST Request, _In_ const WDI_MESSAGE_HEADER *H, _In_ UINT InLen)
 {
+    WDI_SCAN_PARAMETERS P;
+    NDIS_STATUS parsed;
     ULONG i, n = 0;
 
     if (!W->HwReady || !W->RadioOn || W->Scan.Active) {
@@ -384,6 +475,21 @@ TaskScan(_In_ PRTW_WIFI W, _In_ WIFIREQUEST Request, _In_ const WDI_MESSAGE_HEAD
         Complete(Request, STATUS_DEVICE_NOT_READY);
         return;
     }
+    /* the SSIDs to probe for (a hidden network's profile) and the channels */
+    parsed = ParseWdiTaskScanToIhv((ULONG)(InLen - sizeof(*H)), (const UINT8 *)(H + 1), &W->Tlv, &P);
+    W->ScanSsidCount = 0;
+    if (parsed == NDIS_STATUS_SUCCESS) {
+        for (i = 0; i < P.SSIDList.ElementCount && W->ScanSsidCount < RTW_WIFI_SCAN_SSIDS; i++) {
+            ULONG len = P.SSIDList.pElements[i].ElementCount;
+
+            if (len == 0 || len > 32) {
+                continue;
+            }
+            RtlCopyMemory(W->ScanSsid[W->ScanSsidCount], P.SSIDList.pElements[i].pElements, len);
+            W->ScanSsidLen[W->ScanSsidCount] = (UCHAR)len;
+            W->ScanSsidCount++;
+        }
+    }
     if (W->Ctx->Linked) {
         /* connected: listen on the link's channel only, the link stays up
          * (no off-channel scanning yet, so no roaming candidates) */
@@ -392,12 +498,20 @@ TaskScan(_In_ PRTW_WIFI W, _In_ WIFIREQUEST Request, _In_ const WDI_MESSAGE_HEAD
     for (i = 0; !W->Ctx->Linked && i < rtw_scan_channel_count && n < RTW_WIFI_SCAN_CH_MAX; i++) {
         UCHAR ch = rtw_scan_channels[i];
 
-        if ((ch <= 14 && (W->ScanBands & 1)) || (ch > 14 && (W->ScanBands & 2))) {
+        if (((ch <= 14 && (W->ScanBands & 1)) || (ch > 14 && (W->ScanBands & 2))) &&
+            (parsed != NDIS_STATUS_SUCCESS || Asked(&P, ch))) {
             W->ScanCh[n++] = ch;
         }
     }
+    CleanupParsedWdiTaskScanToIhv(&P);
+    W->ScanChannelsAsked = n;
+    if (n == 0) {
+        Complete(Request, STATUS_INVALID_PARAMETER);    /* none of the channels asked for */
+        return;
+    }
     W->ScanChCount = n;
     W->ScanIdx = MAXULONG;
+    W->ScanProbePending = FALSE;
     W->ScanTasks++;
     TaskStart(&W->Scan, H);
     RtwScanBegin(W->Ctx);
@@ -533,10 +647,29 @@ ForgetBss(_In_ PRTW_DEVICE_CONTEXT Ctx)
  * system authentication, the association request with our elements, and
  * the firmware told about the link. RTW_OK or the step's error.
  */
+/* the body names no SSID (missing, empty or zeros): a hidden network */
+static BOOLEAN
+SsidHidden(_In_reads_(Len) const UCHAR *Body, _In_ ULONG Len)
+{
+    const u8 *ie = rtw_ie_find(Body, Len, 12, 0);
+    ULONG i;
+
+    if (ie == NULL || ie[1] == 0) {
+        return TRUE;
+    }
+    for (i = 0; i < ie[1]; i++) {
+        if (ie[2 + i] != 0) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
 static int
 Join(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ UCHAR Channel, _In_ UINT32 Akm,
      _In_reads_(BodyLen) const UCHAR *Body, _In_ ULONG BodyLen)
 {
+    BOOLEAN hidden = SsidHidden(Body, BodyLen) && W->ConnSsidLen != 0;
     PRTW_DEVICE_CONTEXT ctx = W->Ctx;
     rtw_dev *d = &ctx->Core;
     UCHAR frame[24 + 4 + 512], ies[512];
@@ -572,6 +705,17 @@ Join(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ UCHAR Channel, _In
         return RTW_ETIMEOUT;
     }
 
+    /* a directed probe request first, as a station does before joining
+     * (the AP's answer also confirms it hears us); after the beacon, so
+     * DFS channels are covered too */
+    Step(W, "probe");
+    n = rtw_build_probe_req(frame, sizeof(frame), d->mac_addr, W->ConnSsid, W->ConnSsidLen,
+                            Channel > 14 ? RTW89_BAND_5G : RTW89_BAND_2G);
+    if (n != 0 && RtwTxMgmt(ctx, frame, (USHORT)n) == RTW_OK) {
+        ctx->ProbesSent++;
+        RtwDelayMs(30);
+    }
+
     Step(W, "authentication");
     status = 0xFFFF;
     for (tries = 0; tries < 3 && status == 0xFFFF; tries++) {
@@ -591,7 +735,8 @@ Join(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ UCHAR Channel, _In
     }
 
     Step(W, "association");
-    ret = rtw_build_assoc_ies(Body, BodyLen, Akm, ies, sizeof(ies), &ieLen);
+    ret = rtw_build_assoc_ies(Body, BodyLen, Akm, hidden ? W->ConnSsid : NULL, hidden ? W->ConnSsidLen : 0, ies,
+                              sizeof(ies), &ieLen);
     if (ret != RTW_OK) {
         return ret;
     }
@@ -823,6 +968,11 @@ TaskConnect(_In_ PRTW_WIFI W, _In_ WIFIREQUEST Request, _In_ const WDI_MESSAGE_H
         return;
     }
     cp = &P.ConnectParameters;
+    W->ConnSsidLen = 0;
+    if (cp->SSIDList.ElementCount != 0 && cp->SSIDList.pElements[0].ElementCount <= 32) {
+        W->ConnSsidLen = cp->SSIDList.pElements[0].ElementCount;
+        RtlCopyMemory(W->ConnSsid, cp->SSIDList.pElements[0].pElements, W->ConnSsidLen);
+    }
     for (i = 0; i < cp->AuthenticationAlgorithms.ElementCount; i++) {
         open = open || cp->AuthenticationAlgorithms.pElements[i] == WDI_AUTH_ALGO_80211_OPEN;
         psk = psk || cp->AuthenticationAlgorithms.pElements[i] == WDI_AUTH_ALGO_RSNA_PSK;
@@ -1145,7 +1295,7 @@ Dispatch(_In_ PRTW_WIFI W, _In_ WIFIREQUEST Request)
         TaskDot11Reset(W, Request, h);
         break;
     case WDI_TASK_SCAN:
-        TaskScan(W, Request, h);
+        TaskScan(W, Request, h, inLen);
         break;
     case WDI_ABORT_TASK:
         AbortTask(W, Request, h, inLen);
@@ -1244,6 +1394,7 @@ RtwWifiRun(_In_ PRTW_DEVICE_CONTEXT Ctx)
     W->ScanDwellMs = Knob(Ctx, L"ScanDwellMs", 120, 20, 1000);
     W->ScanBands = Knob(Ctx, L"ScanBands", 3, 1, 3);
     W->ScanProbe = Knob(Ctx, L"ScanProbe", 0, 0, 1);
+    W->ScanActive = Knob(Ctx, L"ScanActive", 1, 0, 1);
     W->BeaconLossMs = Knob(Ctx, L"BeaconLossMs", 8000, 1000, 60000);
     RtwRegString(Ctx, L"W4Worker", L"running");
     while (!Ctx->WorkerStop) {
@@ -1450,7 +1601,7 @@ RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
     mgmt[0] = unicast[0];
     RtlZeroMemory(&sta, sizeof(sta));
     sta.Size = sizeof(sta);
-    sta.ScanSSIDListSize = 1;
+    sta.ScanSSIDListSize = RTW_WIFI_SCAN_SSIDS;
     sta.DesiredSSIDListSize = 1;
     sta.PrivacyExemptionListSize = 8;
     sta.KeyMappingTableSize = 4;
