@@ -579,6 +579,34 @@ Step(_In_ PRTW_WIFI W, _In_ PCSTR Text)
     (VOID)RtlStringCchCopyA(W->ConnStep, sizeof(W->ConnStep), Text);
 }
 
+static BOOLEAN SsidHidden(_In_reads_(Len) const UCHAR *Body, _In_ ULONG Len);
+
+/* what the last join heard on its channel */
+static VOID
+PutJoin(_In_ PRTW_WIFI W)
+{
+    PRTW_DEVICE_CONTEXT ctx = W->Ctx;
+    WCHAR seen[4 * 19 + 1];
+    PWCHAR p = seen;
+    size_t left = RTL_NUMBER_OF(seen);
+    ULONG i;
+
+    seen[0] = 0;
+    for (i = 0; i < ctx->JoinSeenCount && i < 4; i++) {
+        const UCHAR *m = ctx->JoinSeen[i];
+
+        (VOID)RtlStringCchPrintfExW(p, left, &p, &left, 0, L"%s%02X:%02X:%02X:%02X:%02X:%02X", i ? L" " : L"",
+                                    m[0], m[1], m[2], m[3], m[4], m[5]);
+    }
+    RtwRegString(ctx, L"W4Join",
+                 L"target %02X:%02X:%02X:%02X:%02X:%02X ch %u, step '%S': frames %u, beacons/probe responses %u "
+                 L"from %s; target beacons %u, probe responses %u, fallback %u, hidden SSID %u",
+                 ctx->ConnBssid[0], ctx->ConnBssid[1], ctx->ConnBssid[2], ctx->ConnBssid[3], ctx->ConnBssid[4],
+                 ctx->ConnBssid[5], W->ConnChannel, W->ConnStep, ctx->JoinFrames, ctx->JoinBeacons,
+                 seen[0] ? seen : L"none", ctx->JoinTargetBeacons, ctx->JoinTargetProbeResp, W->JoinFallback,
+                 SsidHidden(W->ConnBody, W->ConnBodyLen));
+}
+
 /*
  * The next management frame from our AP with this subtype, within Ms;
  * TRUE with W->Mgmt and *Len (no FCS). A deauthentication or
@@ -700,9 +728,38 @@ Join(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ UCHAR Channel, _In
     if (ret != RTW_OK) {
         return ret;
     }
+    /* every frame to the host while joining (the hardware's address and
+     * beacon checks are not relied on), and a record of what was heard */
+    RtwJoinWatch(ctx, TRUE, FALSE);
     Step(W, "beacon");
+    W->JoinFallback = FALSE;
     if (!WaitBeacon(W, 1500)) {
-        return RTW_ETIMEOUT;
+        BOOLEAN probeResp = FALSE, heard = RtwScanHeard(ctx, Bssid, &probeResp);
+
+        /* no beacon by BSSID: if the last scan heard it, and the channel is
+         * not DFS or is in use (beacons from others), ask with a directed
+         * and a wildcard probe and take its probe response instead */
+        if (!heard || (IsDfs(Channel) && ctx->JoinBeacons == 0)) {
+            return RTW_ETIMEOUT;
+        }
+        Step(W, "probe for a silent AP");
+        W->JoinFallback = TRUE;
+        for (tries = 0; tries < 3 && !ctx->BeaconSeen; tries++) {
+            n = rtw_build_probe_req(frame, sizeof(frame), d->mac_addr, W->ConnSsid, W->ConnSsidLen,
+                                    Channel > 14 ? RTW89_BAND_5G : RTW89_BAND_2G);
+            if (n != 0 && RtwTxMgmt(ctx, frame, (USHORT)n) == RTW_OK) {
+                ctx->ProbesSent++;
+            }
+            n = rtw_build_probe_req(frame, sizeof(frame), d->mac_addr, (const u8 *)"", 0,
+                                    Channel > 14 ? RTW89_BAND_5G : RTW89_BAND_2G);
+            if (n != 0 && RtwTxMgmt(ctx, frame, (USHORT)n) == RTW_OK) {
+                ctx->ProbesSent++;
+            }
+            (VOID)WaitBeacon(W, 300);
+        }
+        if (!ctx->BeaconSeen) {
+            return RTW_ETIMEOUT;
+        }
     }
 
     /* a directed probe request first, as a station does before joining
@@ -775,6 +832,9 @@ Join(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ UCHAR Channel, _In
     ctx->Sta.tx_seq = 0;
     ctx->LastBeaconMs = NowMs();
     RtwNetFlush(ctx);
+    /* linked: rtw89's filter again, or (LinkRxFilter 1, default) still
+     * everything, filtered in RtwOnFrame */
+    RtwJoinWatch(ctx, FALSE, W->LinkRxFilter != 0);
     InterlockedExchange(&ctx->Linked, 1);
     return RTW_OK;
 }
@@ -909,6 +969,9 @@ Leave(_In_ PRTW_WIFI W, _In_ BOOLEAN SendDeauth, _In_ WDI_ASSOC_STATUS Reason)
         (VOID)rtw_sta_disconnect(&ctx->Core, &ctx->Sta);
     }
     RtwNetFlush(ctx);
+    if (ctx->JoinWatch || W->LinkRxFilter) {
+        RtwJoinWatch(ctx, FALSE, FALSE);
+    }
     IndicateDisassociation(W, Reason);
     ForgetBss(ctx);
 }
@@ -1042,7 +1105,9 @@ TaskConnect(_In_ PRTW_WIFI W, _In_ WIFIREQUEST Request, _In_ const WDI_MESSAGE_H
         W->ConnBodyLen = (USHORT)cand[k].Len;
         W->AssocReqLen = W->AssocRespLen = 0;
         ret = Join(W, cand[k].Bssid, cand[k].Channel, cand[k].Akm, W->ConnBody, W->ConnBodyLen);
+        PutJoin(W);
         if (ret != RTW_OK) {
+            RtwJoinWatch(ctx, FALSE, FALSE);
             W->JoinFailures++;
             Leave(W, FALSE, WDI_ASSOC_STATUS_ASSOC_EXCHANGE_FAILURE);
         }
@@ -1396,6 +1461,7 @@ RtwWifiRun(_In_ PRTW_DEVICE_CONTEXT Ctx)
     W->ScanProbe = Knob(Ctx, L"ScanProbe", 0, 0, 1);
     W->ScanActive = Knob(Ctx, L"ScanActive", 1, 0, 1);
     W->BeaconLossMs = Knob(Ctx, L"BeaconLossMs", 8000, 1000, 60000);
+    W->LinkRxFilter = Knob(Ctx, L"LinkRxFilter", 1, 0, 1);
     RtwRegString(Ctx, L"W4Worker", L"running");
     while (!Ctx->WorkerStop) {
         WIFIREQUEST r = Pop(W);

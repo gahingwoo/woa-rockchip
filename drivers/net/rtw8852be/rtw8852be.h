@@ -132,6 +132,10 @@ typedef struct _RTW_DEVICE_CONTEXT {
     BOOLEAN RxNotify, TxNotify;
     UCHAR TxGather[RTW_FQ_SLOT];    /* NetAdapter's TX queue serialises */
     UCHAR TxFrame[RTW_FQ_SLOT];     /* the worker's */
+    /* the join's RX watch: frames heard on the channel while joining */
+    volatile LONG JoinWatch;
+    ULONG JoinFrames, JoinBeacons, JoinSeenCount, JoinTargetBeacons, JoinTargetProbeResp;
+    UCHAR JoinSeen[4][6];
     ULONG RxDataFrames, RxDataDrops, RxDelivered, RxEapol, TxDataFrames, TxDataErrors, TxEapol, TxMgmtFrames;
 #ifdef RTW_WIFICX
     NETADAPTER Adapter;
@@ -198,6 +202,10 @@ int RtwTxSubmit(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ const rtw_tx_desc *T, _In_rea
 int RtwTxMgmt(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_reads_(Len) const u8 *Frame, _In_ USHORT Len);
 ULONG RtwTxBusy(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ ULONG Ch);
 VOID RtwW4AttachRx(_In_ PRTW_DEVICE_CONTEXT Ctx);
+/* the join: every frame to the host (On), or rtw89's filter (or still all, LinkRxFilter 1) */
+VOID RtwJoinWatch(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ BOOLEAN On, _In_ BOOLEAN KeepAll);
+/* the last scan heard this BSSID; *ProbeResp: by a probe response */
+BOOLEAN RtwScanHeard(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_reads_(6) const UCHAR *Bssid, _Out_ BOOLEAN *ProbeResp);
 VOID RtwW4AfterDpc(_In_ PRTW_DEVICE_CONTEXT Ctx);
 VOID RtwW4AfterDpcRx(_In_ PRTW_DEVICE_CONTEXT Ctx);
 /* rtwnet.c: the worker hands NetAdapter's TX FIFO to the hardware */

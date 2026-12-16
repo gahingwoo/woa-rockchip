@@ -94,6 +94,9 @@ HKR,,"BeaconLossMs",0x00010003,8000
 ; for, so hidden networks show) after each channel switch; on DFS channels
 ; only after a beacon was heard there. 0: listen only.
 HKR,,"ScanActive",0x00010003,1
+; Linked: 1 every frame still reaches the driver, which keeps the AP's
+; (the join always works that way); 0 rtw89's hardware RX filter.
+HKR,,"LinkRxFilter",0x00010003,1
 ; One TX power for every rate in dBm until the firmware's power tables are
 ; ported (0: leave the chip's own values).
 HKR,,"TxPowerDbm",0x00010003,14

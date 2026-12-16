@@ -223,10 +223,34 @@ RtwOnFrame(void *C, const rtw_rx_pkt *P)
     fc = rtw_get_le16(f);
     type = (fc >> 2) & 3u;
     sub = (fc >> 4) & 15u;
+    if (ctx->JoinWatch) {
+        ctx->JoinFrames++;
+        if (type == 0 && (sub == 8 || sub == 5)) {
+            ULONG i;
+
+            ctx->JoinBeacons++;
+            for (i = 0; i < ctx->JoinSeenCount && !MacEq(ctx->JoinSeen[i], f + 16); i++) {
+            }
+            if (i == ctx->JoinSeenCount && i < RTL_NUMBER_OF(ctx->JoinSeen)) {
+                RtlCopyMemory(ctx->JoinSeen[i], f + 16, 6);
+                ctx->JoinSeenCount++;
+            }
+        }
+    }
+    /* anything from the AP shows it is still there (beacon loss) */
+    if (MacEq(f + 10, ctx->ConnBssid)) {
+        ctx->LastBeaconMs = (ULONG)(KeQueryInterruptTime() / 10000);
+    }
     if (type == 0) {
         if ((sub == 8 || sub == 5) && MacEq(f + 16, ctx->ConnBssid)) {
+            /* by BSSID only: a hidden AP's beacon names no SSID */
             ctx->LastBeaconMs = (ULONG)(KeQueryInterruptTime() / 10000);
             ctx->BeaconSeen = 1;
+            if (sub == 8) {
+                ctx->JoinTargetBeacons++;
+            } else {
+                ctx->JoinTargetProbeResp++;
+            }
         } else if ((sub == 1 || sub == 3 || sub == 10 || sub == 11 || sub == 12 || sub == 13) &&
                    MacEq(f + 4, ctx->Core.mac_addr) && MacEq(f + 10, ctx->ConnBssid)) {
             if (rtw_fq_push(&ctx->RxMgmt, f, P->len - RTW_FCS_LEN, 0)) {
@@ -251,6 +275,39 @@ RtwW4AttachRx(_In_ PRTW_DEVICE_CONTEXT Ctx)
     Ctx->W2.frame_fn = RtwOnFrame;
     Ctx->W2.frame_ctx = Ctx;
     WdfInterruptReleaseLock(Ctx->Interrupt);
+}
+
+VOID
+RtwJoinWatch(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ BOOLEAN On, _In_ BOOLEAN KeepAll)
+{
+    WdfInterruptAcquireLock(Ctx->Interrupt);
+    if (On) {
+        Ctx->JoinFrames = Ctx->JoinBeacons = Ctx->JoinSeenCount = 0;
+        Ctx->JoinTargetBeacons = Ctx->JoinTargetProbeResp = 0;
+    }
+    Ctx->JoinWatch = On ? 1 : 0;
+    WdfInterruptReleaseLock(Ctx->Interrupt);
+    if (Ctx->RadioReady) {
+        /* the scan filter: no address or beacon checks in the hardware;
+         * RtwOnFrame keeps only what is ours */
+        rtw_scan_rx_filter(&Ctx->Core, (On || KeepAll) ? 1 : 0, 0);
+    }
+}
+
+BOOLEAN
+RtwScanHeard(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_reads_(6) const UCHAR *Bssid, _Out_ BOOLEAN *ProbeResp)
+{
+    const rtw_scan_store *s = Ctx->ScanStore;
+    ULONG i;
+
+    *ProbeResp = FALSE;
+    for (i = 0; s != NULL && i < s->count; i++) {
+        if (MacEq(s->e[i].bssid, Bssid)) {
+            *ProbeResp = s->e[i].probe_resp != 0;
+            return TRUE;
+        }
+    }
+    return FALSE;
 }
 
 /* PASSIVE_LEVEL: NetAdapter told about frames already in the RX FIFO */

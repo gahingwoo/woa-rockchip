@@ -218,9 +218,13 @@ the gateway. Values (Device Parameters):
 | Value | Says |
 |---|---|
 | `W4Link` | `linked 1, connected 1`, the channel, the AKM (0 open, 1 802.1X, 2 PSK), the last join step, auth/assoc tries and the AP's status codes, station H2C errors |
+| `W4Join` | the last join: target BSSID and channel, the step, frames and beacons heard on the channel and from which BSSIDs, the target's beacons and probe responses, whether the probe fallback was used |
 | `W4Data` | data frames each way, EAPOL frames each way, keys installed and errors, disconnect reasons |
 
-Reading a failure: `step 'beacon'` no beacon heard on the channel;
+Reading a failure: `step 'beacon'` no beacon from the target BSSID (the
+match is by BSSID only, hidden SSIDs included); when the last scan heard
+it, the driver probes for it and takes a probe response instead
+(`step 'probe for a silent AP'`, not on a silent DFS channel);
 `step 'authentication'` or `'association'` with status 0xFFFF the AP never
 answered (TX power, or the frame never left: see `W4Tx`), another status
 is the AP's refusal; `EAPOL` counts at 0 in one direction say which way

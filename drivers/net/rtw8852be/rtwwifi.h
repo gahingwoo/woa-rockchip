@@ -85,7 +85,8 @@ typedef struct _RTW_WIFI {
     UCHAR   ConnBody[RTW_SCAN_BODY_MAX];
     UCHAR   AssocReq[640], AssocResp[640];  /* bodies, from the capability field on */
     UCHAR   Mgmt[RTW_FQ_SLOT];
-    ULONG   BeaconLossMs;
+    ULONG   BeaconLossMs, LinkRxFilter;
+    BOOLEAN JoinFallback;               /* the last join: heard by a probe response after no beacon */
     CHAR    ConnStep[48];               /* the last step a join reached */
     ULONG   AuthTries, AssocTries, LastAuthStatus, LastAssocStatus, Joins, JoinFailures, Disassociations;
     ULONG   Keys, KeyErrors, LastKeyStatus, BeaconLosses, PeerDeauths;
