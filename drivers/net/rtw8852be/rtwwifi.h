@@ -1,0 +1,68 @@
+/*
+ * rtwwifi.h - the WiFiCx front end of rtw8852bewifi.sys (rtwwifi.cpp).
+ * It is bcmwlsdio's front end (wdicore.cpp, wificx.cpp, this repository)
+ * with the Broadcom core's calls replaced by this driver's station: the
+ * same request ring and worker, the same WDI message handling, a scan that
+ * steps the radio one channel at a time instead of asking a FullMAC
+ * firmware for one. Copied rather than shared because bcmwlsdio is
+ * board-tested and carries the Windows 10 WDI variant in the same files.
+ *
+ * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+ * SPDX-License-Identifier: GPL-2.0-only
+ */
+
+#pragma once
+
+#include "rtw8852be.h"
+#include <wificx.h>
+#include <TlvGeneratorParser.hpp>
+
+#define RTW_WIFI_TAG            'wWtR'
+#define RTW_WIFI_RING           32          /* WIFIREQUESTs waiting for the worker */
+#define RTW_WIFI_BSS_PER_IND    16          /* entries per BSS_ENTRY_LIST */
+#define RTW_WIFI_TRACE          64          /* message IDs kept for WdiTrace */
+#define RTW_WIFI_SCAN_MS        15000       /* a scan task ends (aborted) after this */
+#define RTW_WIFI_RADIO_WAIT_MS  5000        /* a request that needs the radio waits this long for D0 entry */
+#define RTW_WIFI_SCAN_CH_MAX    64
+
+#ifndef NDIS_STATUS_REQUEST_ABORTED
+#define NDIS_STATUS_REQUEST_ABORTED ((NDIS_STATUS)0xC001000CL)
+#endif
+
+typedef struct _RTW_WIFI_TASK {
+    BOOLEAN Active;         /* M3 sent, M4 not yet */
+    BOOLEAN Aborted;
+    UINT16  PortId;
+    UINT32  Tid;
+    UINT32  Ihv;
+    ULONG   StartMs;
+} RTW_WIFI_TASK;
+
+typedef struct _RTW_WIFI {
+    PRTW_DEVICE_CONTEXT Ctx;
+    TLV_CONTEXT Tlv;                    /* PeerVersion: the OS's WDI version */
+
+    KSPIN_LOCK Lock;                    /* the ring and Accepting */
+    WIFIREQUEST Ring[RTW_WIFI_RING];
+    ULONG RingHead, RingCount;
+    BOOLEAN Accepting;                  /* between PrepareHardware and ReleaseHardware */
+
+    BOOLEAN HwReady;                    /* firmware up, capabilities reported */
+    BOOLEAN RadioOn;                    /* Windows' software radio switch */
+    BOOLEAN AdapterUp;
+    UINT16  PortId;
+
+    /* the scan: the radio steps through ScanCh, dwelling ScanDwellMs on each */
+    RTW_WIFI_TASK Scan;
+    BOOLEAN ScanRadio;                  /* RtwScanBegin done, RtwScanEnd not yet */
+    UCHAR   ScanCh[RTW_WIFI_SCAN_CH_MAX];
+    ULONG   ScanChCount, ScanIdx, ScanChanMs, ScanChErrors;
+    ULONG   ScanDwellMs, ScanBands;
+
+    /* records (Device Parameters) */
+    ULONG Msgs, Unsupported, Indications, IndicationErrors, ScanTasks, ScanDone, ScanAborted, ConnectTasks;
+    ULONG BssIndicated, LastScanBss, LastScanMs, LastScanDropped, Refused;
+    USHORT Trace[RTW_WIFI_TRACE];
+    ULONG TraceCount;
+    ULONG LastRecordMs;
+} RTW_WIFI, *PRTW_WIFI;

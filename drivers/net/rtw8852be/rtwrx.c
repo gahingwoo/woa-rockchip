@@ -324,6 +324,85 @@ rtw_ssid_utf16(const rtw_bss *b, u16 *out, u32 chars)
     return n;
 }
 
+/* ------------------------------------------------------ the scan store */
+
+void
+rtw_scan_store_reset(rtw_scan_store *s)
+{
+    s->count = 0;
+    s->body_used = 0;
+    s->dropped = 0;
+    s->too_long = 0;
+}
+
+int
+rtw_scan_store_add(rtw_scan_store *s, const rtw_bss *b, const u8 *frame, u32 len)
+{
+    rtw_scan_entry *e = 0;
+    u32 i, k, body_len;
+    u8 probe;
+
+    if (len < RTW_80211_HDR + 12 + RTW_FCS_LEN) {
+        return -1;
+    }
+    body_len = len - RTW_80211_HDR - RTW_FCS_LEN;
+    if (body_len > RTW_SCAN_BODY_MAX) {
+        s->too_long++;
+        return -1;
+    }
+    probe = (u8)(((rtw_get_le16(frame) >> 4) & 0xFu) == 5u);
+    for (i = 0; i < s->count; i++) {
+        if (mac_eq(s->e[i].bssid, b->bssid)) {
+            e = &s->e[i];
+            break;
+        }
+    }
+    /* a probe response names a hidden SSID: a beacon does not replace it */
+    if (e != 0 && e->probe_resp && !probe) {
+        e->heard++;
+        return (int)i;
+    }
+    if (e == 0 || e->len < body_len) {
+        if (s->body_used + body_len > RTW_SCAN_BODY) {
+            s->dropped++;
+            return e != 0 ? (int)i : -1;    /* the old body stays */
+        }
+        if (e == 0) {
+            if (s->count >= RTW_SCAN_MAX) {
+                s->dropped++;
+                return -1;
+            }
+            i = s->count++;
+            e = &s->e[i];
+            for (k = 0; k < 6; k++) {
+                e->bssid[k] = b->bssid[k];
+            }
+            e->rssi = -128;
+            e->heard = 0;
+        }
+        e->off = s->body_used;
+        s->body_used += body_len;
+    }
+    for (k = 0; k < body_len; k++) {
+        s->body[e->off + k] = frame[RTW_80211_HDR + k];
+    }
+    e->len = body_len;
+    e->probe_resp = probe;
+    e->channel = b->channel;
+    e->heard++;
+    return (int)i;
+}
+
+void
+rtw_scan_store_set_rssi(rtw_scan_store *s, int idx, int rssi)
+{
+    if (idx < 0 || (u32)idx >= s->count) {
+        return;
+    }
+    /* the latest report: the body is the latest frame's too */
+    s->e[idx].rssi = rssi;
+}
+
 /* ---------------------------------------------------- the RXQ handler */
 
 void
@@ -361,10 +440,18 @@ rtw_rx_handle(rtw_rx_stats *s, const u8 *buf, u32 size)
             }
             idx = rtw_bss_list_add(&s->bss, &b, -128);
             s->ppdu_bss[p.ppdu_cnt & 7u] = idx + 1;
+            if (s->scan != 0) {
+                s->ppdu_scan[p.ppdu_cnt & 7u] = rtw_scan_store_add(s->scan, &b, p.data, p.len) + 1;
+            }
         }
         break;
     case RTW89_CORE_RX_TYPE_PPDU_STAT:
         s->ppdu++;
+        if (s->scan != 0 && s->ppdu_scan[p.ppdu_cnt & 7u] > 0 &&
+            rtw_ppdu_rssi(p.data, p.len, p.mac_info_valid, &rssi) == RTW_OK) {
+            rtw_scan_store_set_rssi(s->scan, s->ppdu_scan[p.ppdu_cnt & 7u] - 1, rssi);
+        }
+        s->ppdu_scan[p.ppdu_cnt & 7u] = 0;
         idx = s->ppdu_bss[p.ppdu_cnt & 7u] - 1;
         if (idx < 0) {
             s->ppdu_unmatched++;

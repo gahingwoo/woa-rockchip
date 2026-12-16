@@ -1268,6 +1268,105 @@ test_w3_sim(const u8 *file, u32 file_len, const u8 *img, u32 len)
     fixture_free(&f);
 }
 
+/*
+ * W4: the scan store keeps one body per BSSID for Windows (frame body
+ * without the 24-byte header and the FCS), a probe response over a beacon,
+ * the RSSI of the PPDU status that follows, and stays bounded.
+ */
+static void
+test_scan_store(void)
+{
+    static const u8 a[6] = { 0x02, 0x10, 0x20, 0x30, 0x40, 0x50 };
+    static rtw_scan_store st;
+    static rtw_rx_stats rx;
+    static u8 buf[RTW_RX_BUF_SIZE];
+    u8 frame[3000], ppdu[128];
+    rtw_bss b;
+    u32 n, i;
+    int idx;
+
+    rtw_scan_store_reset(&st);
+    n = make_beacon(frame, a, "Store-A", 6);
+    memset(frame + n, 0xEE, 4);                     /* the FCS the chip leaves on */
+    CHECK(rtw_beacon_parse(frame, n, 1, &b) == RTW_OK, "store: beacon parse");
+    idx = rtw_scan_store_add(&st, &b, frame, n + 4);
+    CHECK(idx == 0 && st.count == 1 && st.e[0].len == n - 24 && st.e[0].channel == 6 && !st.e[0].probe_resp &&
+              st.e[0].rssi == -128 && memcmp(st.body + st.e[0].off, frame + 24, n - 24) == 0,
+          "store: first beacon idx %d len %u", idx, st.e[0].len);
+
+    /* a longer probe response replaces the beacon */
+    n = make_beacon(frame, a, "Store-A-with-a-longer-name", 6);
+    frame[0] = 0x50;
+    memset(frame + n, 0xEE, 4);
+    CHECK(rtw_beacon_parse(frame, n, 1, &b) == RTW_OK, "store: probe response parse");
+    idx = rtw_scan_store_add(&st, &b, frame, n + 4);
+    CHECK(idx == 0 && st.count == 1 && st.e[0].probe_resp && st.e[0].len == n - 24 &&
+              memcmp(st.body + st.e[0].off, frame + 24, n - 24) == 0 && st.e[0].heard == 2,
+          "store: probe response not kept (len %u, probe %u)", st.e[0].len, st.e[0].probe_resp);
+
+    /* a beacon after it changes nothing but the count */
+    n = make_beacon(frame, a, "Store-A", 6);
+    memset(frame + n, 0xEE, 4);
+    (void)rtw_beacon_parse(frame, n, 1, &b);
+    idx = rtw_scan_store_add(&st, &b, frame, n + 4);
+    CHECK(idx == 0 && st.e[0].probe_resp && st.e[0].heard == 3, "store: beacon replaced the probe response");
+    rtw_scan_store_set_rssi(&st, 0, -55);
+    rtw_scan_store_set_rssi(&st, 7, -10);
+    CHECK(st.e[0].rssi == -55, "store: rssi");
+
+    /* runts and oversized bodies are refused */
+    CHECK(rtw_scan_store_add(&st, &b, frame, 24 + 4) == -1, "store: runt accepted");
+    memset(frame + 36, 0, sizeof(frame) - 36);
+    CHECK(rtw_scan_store_add(&st, &b, frame, 24 + RTW_SCAN_BODY_MAX + 1 + 4) == -1 && st.too_long == 1,
+          "store: oversized body accepted");
+
+    /* bounded: entries and body bytes */
+    rtw_scan_store_reset(&st);
+    for (i = 0; i < RTW_SCAN_MAX + 8; i++) {
+        u8 m[6] = { 0x02, 0, 0, 0, (u8)(i >> 8), (u8)i };
+
+        n = make_beacon(frame, m, "Store-many", 1);
+        memset(frame + n, 0xEE, 4);
+        (void)rtw_beacon_parse(frame, n, 1, &b);
+        (void)rtw_scan_store_add(&st, &b, frame, n + 4);
+    }
+    CHECK(st.count == RTW_SCAN_MAX && st.dropped == 8 && st.body_used <= RTW_SCAN_BODY, "store: %u entries %u dropped",
+          st.count, st.dropped);
+    rtw_scan_store_reset(&st);
+    for (i = 0; i < 64; i++) {
+        u8 m[6] = { 0x02, 1, 0, 0, 0, (u8)i };
+
+        n = make_beacon(frame, m, "Store-big", 1);
+        memset(frame + n, 0x11, 2000);
+        frame[n] = 221;                             /* one long vendor IE, 255 bytes, repeated */
+        n += 2000;
+        memset(frame + n, 0xEE, 4);
+        (void)rtw_beacon_parse(frame, n, 1, &b);
+        (void)rtw_scan_store_add(&st, &b, frame, n + 4);
+    }
+    CHECK(st.body_used <= RTW_SCAN_BODY && st.dropped > 0 && st.count < 64, "store: body bound (%u used, %u entries)",
+          st.body_used, st.count);
+
+    /* through the RXQ handler: a beacon and its PPDU status */
+    memset(&rx, 0, sizeof(rx));
+    rtw_scan_store_reset(&st);
+    rx.scan = &st;
+    rx.channel = 11;
+    rx.chan_idx = RTW_RX_CHANNELS_MAX;
+    n = make_beacon(frame, a, "Store-RX", 11);
+    memset(frame + n, 0xEE, 4);
+    rtw_rx_handle(&rx, buf, build_rx2(buf, RTW89_CORE_RX_TYPE_WIFI, frame, n + 4, 2, 0));
+    i = make_ppdu(ppdu, 1, 2 * (110 - 61));         /* -61 dBm */
+    rtw_rx_handle(&rx, buf, build_rx2(buf, RTW89_CORE_RX_TYPE_PPDU_STAT, ppdu, i, 2, 1));
+    CHECK(st.count == 1 && st.e[0].rssi == -61 && st.e[0].channel == 11 && st.e[0].len == n - 24 &&
+              rx.bss.count == 1 && rx.bss.bss[0].rssi == -61,
+          "store via RX: %u entries, rssi %d, len %u", st.count, st.e[0].rssi, st.e[0].len);
+    /* no store: the BSS list still works and nothing is written */
+    rx.scan = 0;
+    rtw_rx_handle(&rx, buf, build_rx2(buf, RTW89_CORE_RX_TYPE_WIFI, frame, n + 4, 3, 0));
+    CHECK(st.e[0].heard == 1 && rx.beacons == 2, "store written without a scan");
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1320,6 +1419,8 @@ main(int argc, char **argv)
     test_ppdu_ssid();
     printf("W3 radio and scan on the simulated chip\n");
     test_w3_sim(buf, (u32)n, img, info.image_size);
+    printf("W4 scan store\n");
+    test_scan_store();
 
     free(buf);
     printf("%s (%d failures)\n", failures ? "FAIL" : "PASS", failures);

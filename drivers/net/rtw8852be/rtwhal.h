@@ -494,6 +494,44 @@ void rtw_bss_sort(rtw_bss_list *l);     /* strongest first, unknown RSSI last */
  * rtw89_core_rx_pending_skb matches them).
  */
 #define RTW_RX_CHANNELS_MAX 64
+
+/*
+ * W4: the beacon and probe response bodies a scan heard, for Windows' BSS
+ * list (WDI wants the frame body, from the Timestamp on, without the FCS).
+ * One entry per BSSID with its latest body; the DPC fills it while a scan
+ * runs (rtw_rx_stats.scan set), the worker reads it once the DPC no
+ * longer points at it.
+ */
+#define RTW_SCAN_MAX        64
+#define RTW_SCAN_BODY       0xC000
+#define RTW_SCAN_BODY_MAX   2304    /* the largest frame body 802.11 allows */
+#define RTW_80211_HDR       24
+#define RTW_FCS_LEN         4
+
+typedef struct rtw_scan_entry {
+    u8 bssid[6];
+    u8 channel;
+    u8 probe_resp;          /* the body is a probe response (else a beacon) */
+    int rssi;               /* dBm; -128 while unknown */
+    u32 off, len;           /* the body, in rtw_scan_store.body */
+    u32 heard;
+} rtw_scan_entry;
+
+typedef struct rtw_scan_store {
+    u32 count, body_used, dropped, too_long;
+    rtw_scan_entry e[RTW_SCAN_MAX];
+    u8 body[RTW_SCAN_BODY];
+} rtw_scan_store;
+
+void rtw_scan_store_reset(rtw_scan_store *s);
+/*
+ * A received beacon or probe response (the whole 802.11 frame with its
+ * FCS, as the RX descriptor gives it). Channel: from the frame's IEs (the
+ * parsed BSS). Returns the entry's index, or -1 when it did not fit.
+ */
+int rtw_scan_store_add(rtw_scan_store *s, const rtw_bss *b, const u8 *frame, u32 len);
+void rtw_scan_store_set_rssi(rtw_scan_store *s, int idx, int rssi);
+
 typedef struct rtw_rx_stats {
     u32 c2h, c2h_done_ack, wifi, ppdu, other, bad;
     u32 beacons, crc, ppdu_rssi, ppdu_bad, ppdu_unmatched;
@@ -502,7 +540,9 @@ typedef struct rtw_rx_stats {
     u32 chan_idx;           /* scan index for chan_rx (>= RTW_RX_CHANNELS_MAX: none) */
     u32 chan_rx[RTW_RX_CHANNELS_MAX];
     int ppdu_bss[8];        /* BSS index + 1 of the last beacon per PPDU counter */
+    int ppdu_scan[8];       /* scan store index + 1, the same way */
     rtw_bss_list bss;
+    rtw_scan_store *scan;   /* W4: bodies for Windows while a scan runs, else NULL */
 } rtw_rx_stats;
 
 void rtw_rx_handle(rtw_rx_stats *s, const u8 *buf, u32 size);

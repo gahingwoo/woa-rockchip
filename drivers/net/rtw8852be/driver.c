@@ -2,8 +2,13 @@
  * driver.c - KMDF entry points of rtw8852be: bind the RTL8852BE, run the
  * read-only probe steps in probe.c at PrepareHardware, then the bring-up
  * milestones in w1.c up to the registry stop point (StopAfter), and record
- * each result under the device's Device Parameters key. No network
- * interface yet.
+ * each result under the device's Device Parameters key.
+ *
+ * The same file builds rtw8852bewifi.sys (RTW_WIFICX): under its Class Net
+ * INF with Mode = wificx (the INF's default) the device is a WiFiCx Wi-Fi
+ * adapter (W4: w4.c, rtwwifi.cpp, rtwnet.c). Any other Mode runs the
+ * bring-up stages as rtw8852be.sys does, so the device still loads for
+ * diagnostics when W4 is broken.
  *
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
  * SPDX-License-Identifier: GPL-2.0-only
@@ -16,6 +21,14 @@ static EVT_WDF_DRIVER_DEVICE_ADD RtwEvtDeviceAdd;
 static EVT_WDF_DEVICE_PREPARE_HARDWARE RtwEvtPrepareHardware;
 static EVT_WDF_DEVICE_RELEASE_HARDWARE RtwEvtReleaseHardware;
 static EVT_WDF_DEVICE_D0_ENTRY_POST_INTERRUPTS_ENABLED RtwEvtD0EntryPostInterruptsEnabled;
+#ifdef RTW_WIFICX
+static EVT_WDF_DEVICE_D0_ENTRY RtwEvtD0Entry;
+static EVT_WDF_DEVICE_D0_EXIT_PRE_INTERRUPTS_DISABLED RtwEvtD0ExitPreInterruptsDisabled;
+static EVT_WDF_DEVICE_SELF_MANAGED_IO_INIT RtwEvtSelfManagedIoInit;
+static EVT_WDF_DEVICE_SELF_MANAGED_IO_SUSPEND RtwEvtSelfManagedIoSuspend;
+static EVT_WDF_DEVICE_SELF_MANAGED_IO_RESTART RtwEvtSelfManagedIoRestart;
+static EVT_WDF_OBJECT_CONTEXT_CLEANUP RtwEvtDeviceCleanup;
+#endif
 
 #pragma alloc_text(INIT, DriverEntry)
 #pragma alloc_text(PAGE, RtwEvtDeviceAdd)
@@ -148,6 +161,29 @@ RtwEvtPrepareHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Raw, _In_ WDFCMRE
     RtwRegString(ctx, L"ProbeState", L"%s", ctx->ChipAlive ? L"probed" : L"probed: chip not readable");
     RTW_LOG("probe done, chip %s, cv %lu", ctx->ChipAlive ? "alive" : "not readable", ctx->ChipCv);
 
+#ifdef RTW_WIFICX
+    if (ctx->WifiMode) {
+        /*
+         * W4: W1 now (the MAC address goes into the capabilities), the
+         * radio at D0 entry. WiFiCx asks for the adapter after this
+         * returns and may send requests before SelfManagedIoInit, so the
+         * worker runs from here on. Without a working chip the start
+         * fails (code 10, as bcmwlsdio does): the values stay readable,
+         * and Mode = bringup runs the stages instead.
+         */
+        if (!RtwW4Prepare(ctx)) {
+            return STATUS_DEVICE_NOT_READY;
+        }
+        status = RtwWifiReportCapabilities(ctx);
+        RtwRegULong(ctx, L"WifiCapsStatus", (ULONG)status);
+        if (NT_SUCCESS(status)) {
+            status = RtwStartWorker(ctx);
+            RtwRegULong(ctx, L"WorkerStartStatus", (ULONG)status);
+        }
+        return status;
+    }
+#endif
+
     /* W1 and later, up to StopAfter (w1.c records its own state). */
     RtwW1Run(ctx);
 
@@ -163,6 +199,11 @@ RtwEvtReleaseHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Translated)
     UNREFERENCED_PARAMETER(Translated);
     PAGED_CODE();
 
+#ifdef RTW_WIFICX
+    RtwStopWorker(ctx);
+    RtwWifiReleaseHardware(ctx);
+    InterlockedExchange(&ctx->RadioReady, 0);
+#endif
     RtwW1Release(ctx);     /* powers the MAC off first, while BAR 2 is mapped */
     RtwFreeDma(ctx);
     RtwFreeFirmware(ctx);
@@ -174,16 +215,118 @@ RtwEvtReleaseHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Translated)
     return STATUS_SUCCESS;
 }
 
-/* W2 runs here: the interrupt is connected and enabled by now */
+/* W2 runs here (W4: the radio comes up here): the interrupt is connected and enabled by now */
 static NTSTATUS
 RtwEvtD0EntryPostInterruptsEnabled(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STATE PreviousState)
 {
+    PRTW_DEVICE_CONTEXT ctx = RtwGetContext(Device);
+
     UNREFERENCED_PARAMETER(PreviousState);
     PAGED_CODE();
 
-    RtwW2Run(RtwGetContext(Device));
+#ifdef RTW_WIFICX
+    if (ctx->WifiMode) {
+        RtwW4D0EntryPost(ctx);
+        return STATUS_SUCCESS;
+    }
+#endif
+    RtwW2Run(ctx);
     return STATUS_SUCCESS;
 }
+
+#ifdef RTW_WIFICX
+/* W4 only: after a low-power state the MAC is off and starts again here */
+static NTSTATUS
+RtwEvtD0Entry(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STATE PreviousState)
+{
+    UNREFERENCED_PARAMETER(PreviousState);
+    return RtwW4D0Entry(RtwGetContext(Device));
+}
+
+static NTSTATUS
+RtwEvtD0ExitPreInterruptsDisabled(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STATE TargetState)
+{
+    UNREFERENCED_PARAMETER(TargetState);
+    RtwW4D0Exit(RtwGetContext(Device));
+    return STATUS_SUCCESS;
+}
+
+/* the worker runs from PrepareHardware on; this only covers a start where it could not */
+static NTSTATUS
+RtwEvtSelfManagedIoInit(_In_ WDFDEVICE Device)
+{
+    return RtwStartWorker(RtwGetContext(Device));
+}
+
+static NTSTATUS
+RtwEvtSelfManagedIoSuspend(_In_ WDFDEVICE Device)
+{
+    PRTW_DEVICE_CONTEXT ctx = RtwGetContext(Device);
+
+    /* before D0 exit: the worker stops touching the radio, and requests
+     * until the restart are failed at once (WiFiCx may wait for one) */
+    RtwStopWorker(ctx);
+    RtwWifiPause(ctx);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+RtwEvtSelfManagedIoRestart(_In_ WDFDEVICE Device)
+{
+    PRTW_DEVICE_CONTEXT ctx = RtwGetContext(Device);
+
+    RtwWifiResume(ctx);
+    return RtwStartWorker(ctx);
+}
+
+static VOID
+RtwEvtDeviceCleanup(_In_ WDFOBJECT Object)
+{
+    PRTW_DEVICE_CONTEXT ctx = RtwGetContext((WDFDEVICE)Object);
+
+    RtwStopWorker(ctx);
+    RtwWifiCleanup(ctx);
+    if (ctx->ScanStore != NULL) {
+        ExFreePoolWithTag(ctx->ScanStore, RTW_POOL_TAG);
+        ctx->ScanStore = NULL;
+    }
+}
+
+/* Mode (REG_SZ) and the setup class, before the device exists: wificx under Class Net is W4. */
+static BOOLEAN
+ReadWifiMode(_In_ PWDFDEVICE_INIT DeviceInit)
+{
+    DECLARE_CONST_UNICODE_STRING(modeName, L"Mode");
+    DECLARE_CONST_UNICODE_STRING(wificx, L"wificx");
+    DECLARE_CONST_UNICODE_STRING(netClass, L"{4d36e972-e325-11ce-bfc1-08002be10318}");
+    WCHAR buf[64];
+    UNICODE_STRING value, got;
+    WDFKEY key;
+    ULONG len = 0;
+    BOOLEAN mode = FALSE;
+
+    value.Buffer = buf;
+    value.Length = 0;
+    value.MaximumLength = (USHORT)sizeof(buf) - sizeof(WCHAR);
+    if (NT_SUCCESS(WdfFdoInitOpenRegistryKey(DeviceInit, PLUGPLAY_REGKEY_DEVICE, KEY_READ,
+                                             WDF_NO_OBJECT_ATTRIBUTES, &key))) {
+        if (NT_SUCCESS(WdfRegistryQueryUnicodeString(key, &modeName, NULL, &value))) {
+            mode = RtlEqualUnicodeString(&value, &wificx, TRUE);
+        }
+        WdfRegistryClose(key);
+    }
+    if (!mode) {
+        return FALSE;
+    }
+    RtlZeroMemory(buf, sizeof(buf));
+    if (!NT_SUCCESS(WdfFdoInitQueryProperty(DeviceInit, DevicePropertyClassGuid, sizeof(buf) - sizeof(WCHAR), buf,
+                                            &len))) {
+        return FALSE;
+    }
+    RtlInitUnicodeString(&got, buf);
+    return RtlEqualUnicodeString(&got, &netClass, TRUE);
+}
+#endif
 
 static NTSTATUS
 RtwEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit)
@@ -194,16 +337,44 @@ RtwEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit)
     PRTW_DEVICE_CONTEXT ctx;
     NTSTATUS status;
 
+    BOOLEAN wifi = FALSE;
+
     UNREFERENCED_PARAMETER(Driver);
     PAGED_CODE();
+
+#ifdef RTW_WIFICX
+    wifi = ReadWifiMode(DeviceInit);
+    if (wifi) {
+        status = NetDeviceInitConfig(DeviceInit);
+        if (NT_SUCCESS(status)) {
+            status = RtwWifiPreDeviceCreate(DeviceInit);
+        }
+        if (!NT_SUCCESS(status)) {
+            RTW_LOG("WiFiCx init config failed 0x%08X", status);
+            return status;
+        }
+    }
+#endif
 
     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pnp);
     pnp.EvtDevicePrepareHardware = RtwEvtPrepareHardware;
     pnp.EvtDeviceReleaseHardware = RtwEvtReleaseHardware;
     pnp.EvtDeviceD0EntryPostInterruptsEnabled = RtwEvtD0EntryPostInterruptsEnabled;
+#ifdef RTW_WIFICX
+    if (wifi) {
+        pnp.EvtDeviceD0Entry = RtwEvtD0Entry;
+        pnp.EvtDeviceD0ExitPreInterruptsDisabled = RtwEvtD0ExitPreInterruptsDisabled;
+        pnp.EvtDeviceSelfManagedIoInit = RtwEvtSelfManagedIoInit;
+        pnp.EvtDeviceSelfManagedIoSuspend = RtwEvtSelfManagedIoSuspend;
+        pnp.EvtDeviceSelfManagedIoRestart = RtwEvtSelfManagedIoRestart;
+    }
+#endif
     WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &pnp);
 
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attrs, RTW_DEVICE_CONTEXT);
+#ifdef RTW_WIFICX
+    attrs.EvtCleanupCallback = RtwEvtDeviceCleanup;
+#endif
     status = WdfDeviceCreate(&DeviceInit, &attrs, &device);
     if (!NT_SUCCESS(status)) {
         RTW_LOG("WdfDeviceCreate failed 0x%08X", status);
@@ -212,6 +383,31 @@ RtwEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit)
     ctx = RtwGetContext(device);
     ctx->Device = device;
     ctx->DmaStatus = STATUS_PENDING;
+    ctx->WifiMode = wifi;
+    KeInitializeEvent(&ctx->WakeEvent, SynchronizationEvent, FALSE);
+#ifdef RTW_WIFICX
+    KeInitializeSpinLock(&ctx->DataLock);
+    RtwRegString(ctx, L"ActiveMode", L"%s", wifi ? L"wificx (W4)" : L"bring-up (StopAfter)");
+    if (wifi) {
+        ctx->ScanStore = (rtw_scan_store *)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(rtw_scan_store),
+                                                            RTW_POOL_TAG);
+        if (ctx->ScanStore == NULL) {
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        status = RtwWifiPostDeviceCreate(ctx);
+        RtwRegULong(ctx, L"WifiInitStatus", (ULONG)status);
+        if (!NT_SUCCESS(status)) {
+            return status;
+        }
+        /* the interrupt always: the radio needs the RX path */
+        status = RtwW2CreateInterrupt(ctx);
+        RtwRegULong(ctx, L"InterruptCreateStatus", (ULONG)status);
+        if (!NT_SUCCESS(status)) {
+            return status;
+        }
+        return STATUS_SUCCESS;
+    }
+#endif
 
     /*
      * The stop point decides whether the INTx line is connected at all: the

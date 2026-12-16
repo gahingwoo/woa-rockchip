@@ -3,11 +3,12 @@
 A Windows 11 ARM64 driver for the Realtek RTL8852BE on the TaishanPi 4M
 (RK3588, `pcie2x1l0`, PCIe Gen2 x1, `PCI\VEN_10EC&DEV_B852&SUBSYS_B85210EC`).
 Status (2026-12-16, Windows 11 IoT 26300): the probe, W1 (power on,
-firmware download, efuse, MAC init) and W2 (INTx, RX rings, C2H) pass on
-the board. W3 (BB/RF init from the firmware elements, Wi-Fi-only coex,
-RCK/DACK/RX DCK, 20 MHz channel setting, passive scan into `W3Bss*`) is
-in code and tested on the simulated chip in CI, not on the board. Next:
-W3 on the board, then W4 (below). See [README.md](README.md).
+firmware download, efuse, MAC init), W2 (INTx, RX rings, C2H) and W3
+(BB/RF init from the firmware elements, Wi-Fi-only coex, RCK/DACK/RX DCK,
+20 MHz channels, passive scan: 18 BSS on 2.4 and 5 GHz) pass on the board.
+W4a (rtw8852bewifi.sys: WiFiCx adapter, Windows-driven passive scans) is
+in code, not board-tested. Next: W4b (TX, connection). See
+[README.md](README.md).
 
 ## Why our own driver
 
@@ -102,6 +103,40 @@ TX power tables, efuse gain offsets (RSSI is a few dB off without them),
 DIG and the other trackers, 40/80 MHz.
 
 ## W4: WiFiCx
+
+### Stages and their board tests
+
+| Stage | Board test | State |
+|---|---|---|
+| W4a | Windows lists networks in the Wi-Fi flyout | in code (passive scan, no TX) |
+| W4b | connect to an open and a WPA2-PSK network, DHCP | planned |
+| W4c | throughput, WPA3-SAE | planned |
+
+W4a as built: a second binary, `rtw8852bewifi.sys` (`rtw8852bewifi.vcxproj`,
+`RTW_WIFICX`), from the same sources as the bring-up `rtw8852be.sys`, which
+binds no class extension and stays as board-tested. Under its Class Net
+INF `Mode` = `wificx` makes it a WiFiCx device; any other `Mode` runs the
+bring-up stages. The front end (`rtwwifi.cpp`, `rtwnet.c`) is a copy of
+bcmwlsdio's, not shared code: bcmwlsdio is board-tested and its files
+carry the Windows 10 WDI variant. Chip lifecycle (`w4.c`): W1 in
+PrepareHardware (the MAC address goes into the capabilities), W2's check
+and `rtw_phy_init` at D0 entry, MAC off at D0 exit. A scan is a state
+machine on the worker thread: one `rtw_set_channel` per channel, the DPC
+keeping each BSS's latest body and RSSI in the scan store (`rtwrx.c`,
+host-tested), then BSS_ENTRY_LIST and SCAN_COMPLETE. The scan request's
+own channel list, SSIDs and dwell are ignored for now.
+
+W4b, what remains, in order: TX WD descriptors and the ACH/CH8 rings with
+RPQ release reports (rtw89 `rtw89_core_fill_txdesc`, `pci.c` TX path);
+probe requests (active scan, hidden networks); TX power by rate and limits
+from the firmware elements; the station role in the firmware (`role_maintain`,
+`join_info`, address CAM, CMAC table); host-built authentication and
+association; RX data to NetAdapter; keys into the security CAM; firmware
+rate adaptation (`ra_info`). IQK and TSSI are expected to be needed for a
+usable link; DPK probably not for a first connection.
+
+### The original plan
+
 
 Windows 11 26H2 (26300) ships WiFiCx 1.2 and later; 22631 has 1.1. One
 binary built against WiFiCx 1.0 and NetAdapterCx 2.1 binds both (a client

@@ -481,6 +481,8 @@ RtwProbeFirmware(_In_ PRTW_DEVICE_CONTEXT Ctx)
                      e->cv, e->type, e->type == RTWFW_TYPE_NORMAL_CE ? L"normal CE" : L"normal", e->shift, e->size);
     }
     RtwRegString(Ctx, L"FwVersion", L"%u.%u.%u.%u", info->ver_major, info->ver_minor, info->ver_sub, info->ver_idx);
+    (VOID)RtlStringCchPrintfA(Ctx->FwVer, sizeof(Ctx->FwVer), "%u.%u.%u.%u", info->ver_major, info->ver_minor,
+                              info->ver_sub, info->ver_idx);
     RtwRegULong(Ctx, L"FwCommit", info->commit);
     RtwRegString(Ctx, L"FwBuilt", L"%04u-%02u-%02u %02u:%02u, header v%u, %u sections", info->year, info->month,
                  info->day, info->hour, info->minute, info->hdr_ver, info->sections);

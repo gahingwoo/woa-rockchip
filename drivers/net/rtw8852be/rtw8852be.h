@@ -11,6 +11,12 @@
 #include <ntddk.h>
 #include <wdf.h>
 #include <ntstrsafe.h>
+#ifdef RTW_WIFICX
+#include <netadaptercx.h>
+#include <net/virtualaddress.h>
+#endif
+
+EXTERN_C_START
 
 #include "rtwhal.h"      /* the portable core (rtwmac.c, rtwpci.c, rtwcore.c) */
 #include "rtw89_regs.h"
@@ -66,6 +72,7 @@ typedef struct _RTW_DEVICE_CONTEXT {
     ULONG FwImageOffset;
     ULONG FwImageLen;
     BOOLEAN FwSelected;
+    CHAR FwVer[24];             /* "0.29.29.19" */
 
     /* W1: the portable core and the DMA memory it runs on */
     ULONG Stage;
@@ -87,6 +94,27 @@ typedef struct _RTW_DEVICE_CONTEXT {
 
     /* W3: the BSS list copied out of the DPC's, sorted */
     rtw_bss_list W3Bss;
+
+    /*
+     * W4 (rtw8852bewifi.sys only; Mode = wificx under the Class Net INF):
+     * a WiFiCx Wi-Fi adapter. The chip is started at D0 entry and stopped
+     * at D0 exit; the worker thread (w4.c) runs Windows' requests and the
+     * scan, and is the only thread that changes the radio's channel.
+     */
+    BOOLEAN WifiMode;
+    volatile LONG RadioReady;   /* MAC on, PHY up, interrupt on: the worker may use the radio */
+    PKTHREAD Worker;
+    volatile LONG WorkerStop;
+    KEVENT WakeEvent;
+    rtw_scan_store *ScanStore;  /* non-paged, from DeviceAdd on */
+    struct _RTW_WIFI *Wifi;     /* rtwwifi.cpp */
+    ULONG W4Starts;
+#ifdef RTW_WIFICX
+    NETADAPTER Adapter;
+    NETPACKETQUEUE TxQueue, RxQueue;
+    KSPIN_LOCK DataLock;
+    ULONG TxDrops, RxFrames;
+#endif
 } RTW_DEVICE_CONTEXT, *PRTW_DEVICE_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(RTW_DEVICE_CONTEXT, RtwGetContext)
@@ -119,7 +147,40 @@ VOID RtwW1Release(_In_ PRTW_DEVICE_CONTEXT Ctx);
 
 /* w2.c */
 NTSTATUS RtwW2CreateInterrupt(_In_ PRTW_DEVICE_CONTEXT Ctx);
+BOOLEAN RtwW2Check(_In_ PRTW_DEVICE_CONTEXT Ctx);
 VOID RtwW2Run(_In_ PRTW_DEVICE_CONTEXT Ctx);
 
 /* w3.c */
 VOID RtwW3Run(_In_ PRTW_DEVICE_CONTEXT Ctx);
+
+#ifdef RTW_WIFICX
+/* w4.c: the chip and the radio in Wi-Fi mode, the worker thread, the scan steps */
+BOOLEAN RtwW4Prepare(_In_ PRTW_DEVICE_CONTEXT Ctx);
+NTSTATUS RtwW4D0Entry(_In_ PRTW_DEVICE_CONTEXT Ctx);
+VOID RtwW4D0EntryPost(_In_ PRTW_DEVICE_CONTEXT Ctx);
+VOID RtwW4D0Exit(_In_ PRTW_DEVICE_CONTEXT Ctx);
+NTSTATUS RtwStartWorker(_In_ PRTW_DEVICE_CONTEXT Ctx);
+VOID RtwStopWorker(_In_ PRTW_DEVICE_CONTEXT Ctx);
+/* the radio may be used: TRUE at once, or after waiting at most Ms for D0 entry */
+BOOLEAN RtwWaitRadio(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ ULONG Ms);
+VOID RtwScanBegin(_In_ PRTW_DEVICE_CONTEXT Ctx);
+int RtwScanChannel(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ UCHAR Channel);
+VOID RtwScanEnd(_In_ PRTW_DEVICE_CONTEXT Ctx);
+VOID RtwDelayMs(_In_ ULONG Ms);
+
+/* rtwnet.c: the station's NetAdapter (no data path before W4b) */
+NTSTATUS RtwNetCreateAdapter(_In_ PRTW_DEVICE_CONTEXT Ctx, _Inout_ NETADAPTER_INIT *Init);
+NTSTATUS RtwNetStart(_In_ PRTW_DEVICE_CONTEXT Ctx);
+
+/* rtwwifi.cpp: the WiFiCx front end */
+NTSTATUS RtwWifiPreDeviceCreate(_Inout_ PWDFDEVICE_INIT DeviceInit);
+NTSTATUS RtwWifiPostDeviceCreate(_In_ PRTW_DEVICE_CONTEXT Ctx);
+NTSTATUS RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx);
+VOID RtwWifiRun(_In_ PRTW_DEVICE_CONTEXT Ctx);
+VOID RtwWifiPause(_In_ PRTW_DEVICE_CONTEXT Ctx);
+VOID RtwWifiResume(_In_ PRTW_DEVICE_CONTEXT Ctx);
+VOID RtwWifiReleaseHardware(_In_ PRTW_DEVICE_CONTEXT Ctx);
+VOID RtwWifiCleanup(_In_ PRTW_DEVICE_CONTEXT Ctx);
+#endif
+
+EXTERN_C_END

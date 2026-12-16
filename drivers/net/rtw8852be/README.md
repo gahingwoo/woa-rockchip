@@ -1,11 +1,18 @@
-# rtw8852be: RTL8852BE bring-up
+# rtw8852be: RTL8852BE Wi-Fi
 
 A Windows driver for the Realtek RTL8852BE (Wi-Fi 6, PCIe) on the JLCLab
-(LCKFB) TaishanPi 4M's M.2 E-key slot, built in stages that each end in
-registry values. On the board (Windows 11 IoT 26300, 2026-12-16): the
-probe, W1 (power on, firmware download, efuse, MAC init) and W2 (interrupt,
-RX path) pass. W3 (radio up, passive scan) is not board-tested. No network
-adapter yet. Plan: [DESIGN.md](DESIGN.md).
+(LCKFB) TaishanPi 4M's M.2 E-key slot, built in stages. On the board
+(Windows 11 IoT 26300, 2026-12-16): the probe, W1 (power on, firmware
+download, efuse, MAC init), W2 (interrupt, RX path) and W3 (radio up,
+passive scan) pass. W4a (Windows lists networks) is in code and not
+board-tested; no connection yet. Plan: [DESIGN.md](DESIGN.md).
+
+Two drivers from the same sources, install one:
+
+| Package folder | Class | What it does |
+|---|---|---|
+| `rtw8852be` | System | the bring-up stages (`StopAfter`), results in the registry |
+| `rtw8852bewifi` | Net | W4: a Wi-Fi adapter for Windows (`Mode` = `wificx`) |
 
 ## Install (Windows 11, test signing on)
 
@@ -17,6 +24,8 @@ certutil -addstore -f TrustedPublisher signer.cer
 powershell -ExecutionPolicy Bypass -File install-firmware.ps1
 pnputil /add-driver rtw8852be\rtw8852be.inf /install
 ```
+
+(or `rtw8852bewifi\rtw8852bewifi.inf` for the Wi-Fi adapter, see W4 below)
 
 `install-firmware.ps1` downloads `rtw8852b_fw-2.bin` and `-1.bin` from
 linux-firmware at a pinned commit (or `-Dir` copies them from a folder)
@@ -143,3 +152,35 @@ W3 knobs (REG_DWORD): `W3DwellMs` (20..2000, default 150), `W3Bands`
 `W3Dack` (1), `W3RxDck` (0 off, 1 at init and band change, 2 every
 channel), `W3RfH2c` (1: send the RF tables to the firmware, as rtw89),
 `W3RxFilter` (raw `R_AX_RX_FLTR_OPT` for the scan, 0: rtw89's scan filter).
+
+## W4a: Windows lists networks
+
+Install `rtw8852bewifi\rtw8852bewifi.inf` (remove the bring-up package
+first: `pnputil /enum-drivers`, then `pnputil /delete-driver oemNN.inf
+/uninstall` for `rtw8852be.inf`). The device moves to Network adapters as
+"Realtek RTL8852BE Wi-Fi 6 (PCIe, WiFiCx)". PrepareHardware runs the probe
+and W1, D0 entry W2's check and W3's radio init (no scan); then Windows
+drives scans. Each scan listens on 38 channels for `ScanDwellMs` (120 ms,
+about 5 s in all) and hands every beacon and probe response to Windows.
+Nothing is transmitted, so hidden networks do not show, and connecting is
+refused until W4b.
+
+Pass: the taskbar's Wi-Fi flyout and `netsh wlan show networks mode=bssid`
+list the networks W3 found, with signal and channel. Under
+`Device Parameters`:
+
+| Value | Expected |
+|---|---|
+| `ActiveMode` | `wificx (W4)` |
+| `W4State` | `radio ready` |
+| `WifiCapsStatus`, `AdapterStartStatus`, `W3PhyInitStatus` | 0 |
+| `W4Scan` | `tasks N (done N, aborted 0), last: M BSS indicated ...` with M above 0 |
+| `WdiTrace` | the WDI message IDs Windows sent (scan is 4) |
+
+If the adapter does not appear: `W4State` names the step (`failed: W1`,
+`failed: RX path`, `failed: phy init`, with `W4Error`); the W1/W2/W3
+values above say more. `Mode` = `bringup` (REG_SZ) and disable/enable the
+device runs the bring-up stages under this driver instead (`StopAfter`,
+default `W3` here). Knobs: `ScanDwellMs` (20..1000), `ScanBands` (1, 2, 3),
+and the `W3Dack`, `W3RxDck`, `W3RfH2c` ones above.
+

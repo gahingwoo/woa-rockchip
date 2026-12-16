@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  WDK / EWDK KMDF driver project for rtw8852bewifi.sys (Windows on ARM64):
+  the RTL8852BE as a WiFiCx Wi-Fi adapter (W4, rtw8852bewifi.inf). The same
+  sources as rtw8852be.vcxproj (the bring-up, which binds no class
+  extension and stays as board-tested), built with RTW_WIFICX and the
+  WiFiCx front end. See DESIGN.md.
+
+  Build (EWDK prompt, after LaunchBuildEnv.cmd):
+      msbuild rtw8852bewifi.vcxproj /p:Configuration=Release /p:Platform=ARM64
+-->
+<Project DefaultTargets="Build" ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|ARM64">
+      <Configuration>Debug</Configuration>
+      <Platform>ARM64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|ARM64">
+      <Configuration>Release</Configuration>
+      <Platform>ARM64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{6E1B0A2D-8064-4B6F-9C1E-35888852BE02}</ProjectGuid>
+    <TemplateGuid>{dd38f7fc-d7bd-488b-9242-7d8754cde80d}</TemplateGuid>
+    <RootNamespace>rtw8852bewifi</RootNamespace>
+    <MinimumVisualStudioVersion>14.0</MinimumVisualStudioVersion>
+    <Configuration>Release</Configuration>
+    <Platform Condition="'$(Platform)' == ''">ARM64</Platform>
+  </PropertyGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+
+  <PropertyGroup Label="Configuration">
+    <TargetVersion>Windows10</TargetVersion>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Debug'">true</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Release'">false</UseDebugLibraries>
+    <PlatformToolset>WindowsKernelModeDriver10.0</PlatformToolset>
+    <ConfigurationType>Driver</ConfigurationType>
+    <DriverType>KMDF</DriverType>
+    <DriverTargetPlatform>Universal</DriverTargetPlatform>
+    <Inf2CatWindowsVersionList>10_CO_ARM64,10_NI_ARM64</Inf2CatWindowsVersionList>
+    <KMDF_VERSION_MAJOR>1</KMDF_VERSION_MAJOR>
+    <KMDF_VERSION_MINOR>33</KMDF_VERSION_MINOR>
+    <!--
+      NetAdapterCx 2.1 and WiFiCx 1.0, as bcmwlsdio: the KMDF stub binds
+      both before DriverEntry, and a client binds a class extension with the
+      same major version and an equal or higher minor. 22631 registers
+      NetAdapterCx 2.1 and WiFiCx 1.1; 26xxx registers later minors.
+    -->
+    <NetAdapterDriver>true</NetAdapterDriver>
+    <NETADAPTER_VERSION_MAJOR>2</NETADAPTER_VERSION_MAJOR>
+    <NETADAPTER_VERSION_MINOR>1</NETADAPTER_VERSION_MINOR>
+    <WifiDriver>true</WifiDriver>
+    <WIFI_VERSION_MAJOR>1</WIFI_VERSION_MAJOR>
+    <WIFI_VERSION_MINOR>0</WIFI_VERSION_MINOR>
+  </PropertyGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+
+  <!-- Its own output and object directories: rtw8852be.vcxproj builds the
+       same source names in this directory. -->
+  <PropertyGroup>
+    <OutDir>$(MSBuildProjectDirectory)\$(Platform)\$(Configuration)\wifi\</OutDir>
+    <IntDir>$(MSBuildProjectDirectory)\$(Platform)\$(Configuration)\wifi\obj\</IntDir>
+    <TargetName>rtw8852bewifi</TargetName>
+  </PropertyGroup>
+
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>Level4</WarningLevel>
+      <TreatWarningAsError>true</TreatWarningAsError>
+      <!-- the WDI TLV generator/parser is in km\wlan\2.0 -->
+      <AdditionalIncludeDirectories>$(DDK_INC_PATH)wlan\2.0;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>RTW_WIFICX=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <Link>
+      <!-- WificxTLVGenParse.lib: Microsoft's WDI TLV library (C++);
+           libcntpr.lib: the __security_push/pop_cookie it references. -->
+      <AdditionalDependencies>$(DDK_LIB_PATH)ntstrsafe.lib;$(DDK_LIB_PATH)wlan\2.0\WificxTLVGenParse.lib;$(DDK_LIB_PATH)libcntpr.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+    <Inf>
+      <SpecifyArchitecture>true</SpecifyArchitecture>
+      <Architecture>arm64</Architecture>
+    </Inf>
+  </ItemDefinitionGroup>
+
+  <ItemGroup>
+    <ClCompile Include="driver.c" />
+    <ClCompile Include="probe.c" />
+    <ClCompile Include="rtwfw.c" />
+    <ClCompile Include="rtwmac.c" />
+    <ClCompile Include="rtwpci.c" />
+    <ClCompile Include="rtwh2c.c" />
+    <ClCompile Include="rtwcore.c" />
+    <ClCompile Include="rtwrx.c" />
+    <ClCompile Include="rtwphy.c" />
+    <ClCompile Include="rtwrfk.c" />
+    <ClCompile Include="w1.c" />
+    <ClCompile Include="w2.c" />
+    <ClCompile Include="w3.c" />
+    <ClCompile Include="w4.c" />
+    <ClCompile Include="rtwnet.c" />
+    <!-- C++: the WDI messages. No sized deallocation: with it the array
+         placement new in arrayofelements.hpp is ill-formed (C2956). -->
+    <ClCompile Include="rtwwifi.cpp">
+      <AdditionalOptions>/Zc:sizedDealloc- %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Inf Include="rtw8852bewifi.inf" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <FilesToPackage Include="$(TargetPath)" />
+    <FilesToPackage Include="@(Inf->'%(CopyOutput)')" Condition="'@(Inf)'!=''" />
+  </ItemGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

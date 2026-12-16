@@ -27,7 +27,7 @@ static EVT_WDF_INTERRUPT_ENABLE RtwEvtIntEnable;
 static EVT_WDF_INTERRUPT_DISABLE RtwEvtIntDisable;
 
 #pragma alloc_text(PAGE, RtwW2CreateInterrupt)
-#pragma alloc_text(PAGE, RtwW2Run)
+#pragma alloc_text(PAGE, RtwW2Check)
 
 /* --------------------------------------------------------- interrupt */
 
@@ -138,9 +138,13 @@ RecordW2(_In_ PRTW_DEVICE_CONTEXT Ctx)
                  w->ppdu, w->other, w->bad, w->bss.count, w->bss.dropped);
 }
 
-/* at PASSIVE_LEVEL, after the interrupt is connected and enabled */
-VOID
-RtwW2Run(_In_ PRTW_DEVICE_CONTEXT Ctx)
+/*
+ * At PASSIVE_LEVEL, interrupt connected and enabled, MAC on, firmware
+ * running: one more firmware command that asks for a done ACK, and wait
+ * for it. TRUE when it came (W2State says so either way).
+ */
+BOOLEAN
+RtwW2Check(_In_ PRTW_DEVICE_CONTEXT Ctx)
 {
     static const u8 ofld_cfg[8] = { 0x09, 0x00, 0x00, 0x00, 0x5e, 0x00, 0x00, 0x00 };
     LARGE_INTEGER t;
@@ -149,13 +153,10 @@ RtwW2Run(_In_ PRTW_DEVICE_CONTEXT Ctx)
 
     PAGED_CODE();
 
-    if (Ctx->Stage < RTW_STAGE_W2) {
-        return;
-    }
     if (Ctx->Interrupt == NULL || !Ctx->Core.powered || !Ctx->Core.fw_ready) {
         RtwRegString(Ctx, L"W2State", L"skipped: %s", Ctx->Interrupt == NULL ? L"no interrupt object"
                                                                             : L"W1 did not finish");
-        return;
+        return FALSE;
     }
     RtwRegString(Ctx, L"W2State", L"running");
 
@@ -177,20 +178,40 @@ RtwW2Run(_In_ PRTW_DEVICE_CONTEXT Ctx)
 
     if (ret != RTW_OK) {
         RtwRegString(Ctx, L"W2State", L"failed: H2C %d", ret);
-    } else if (Ctx->W2.c2h_done_ack == before) {
-        RtwRegString(Ctx, L"W2State", L"failed: no done ACK in 500 ms (interrupts %u)", Ctx->Core.irq.isr_ours);
-    } else {
-        RtwRegString(Ctx, L"W2State", L"rx path ok (%u done ACKs)", Ctx->W2.c2h_done_ack);
-        /* W3 needs the RX path W2 just proved: radio up, passive scan */
-        if (Ctx->Stage >= RTW_STAGE_W3) {
-            RtwW3Run(Ctx);
-        }
+        return FALSE;
     }
-    if (Ctx->Stage >= RTW_STAGE_W3 && (ret != RTW_OK || Ctx->W2.c2h_done_ack == before)) {
+    if (Ctx->W2.c2h_done_ack == before) {
+        RtwRegString(Ctx, L"W2State", L"failed: no done ACK in 500 ms (interrupts %u)", Ctx->Core.irq.isr_ours);
+        return FALSE;
+    }
+    RtwRegString(Ctx, L"W2State", L"rx path ok (%u done ACKs)", Ctx->W2.c2h_done_ack);
+    return TRUE;
+}
+
+/* at PASSIVE_LEVEL, after the interrupt is connected and enabled */
+VOID
+RtwW2Run(_In_ PRTW_DEVICE_CONTEXT Ctx)
+{
+    BOOLEAN ok;
+
+    PAGED_CODE();
+
+    if (Ctx->Stage < RTW_STAGE_W2) {
+        return;
+    }
+    ok = RtwW2Check(Ctx);
+    if (ok && Ctx->Stage >= RTW_STAGE_W3) {
+        /* W3 needs the RX path W2 just proved: radio up, passive scan */
+        RtwW3Run(Ctx);
+    }
+    if (Ctx->Stage >= RTW_STAGE_W3 && !ok) {
         RtwRegString(Ctx, L"W3State", L"skipped: W2 failed");
     }
+    if (Ctx->Interrupt == NULL) {
+        return;
+    }
 
-    /* No network adapter yet: every stage ends like W1, interrupts masked, MAC off. */
+    /* No network adapter in the bring-up: every stage ends like W1, interrupts masked, MAC off. */
     WdfInterruptAcquireLock(Ctx->Interrupt);
     rtw_pci_disable_intr(&Ctx->Core);
     WdfInterruptReleaseLock(Ctx->Interrupt);
