@@ -216,6 +216,20 @@ PutRecords(_In_ PRTW_WIFI W)
                  W->ScanTasks, W->ScanDone, W->ScanAborted, W->LastScanBss, W->LastScanMs, W->LastScanDropped,
                  W->ScanChErrors, W->ScanDwellMs, W->BssIndicated);
     RtwRegULong(ctx, L"NetTxDrops", ctx->TxDrops);
+    if (W->ScanProbe) {
+        const rtw_wd_pool *p = &ctx->Core.wd[RTW89_TXCH_CH8];
+        const rtw_scan_store *s = ctx->ScanStore;
+        ULONG i, probeResp = 0;
+
+        for (i = 0; i < s->count && !W->ScanRadio; i++) {
+            probeResp += s->e[i].probe_resp;
+        }
+        RtwRegString(ctx, L"W4Tx", L"probe requests %u (errors %u), CH8 sent %u released %u busy %u full %u "
+                                   L"bad %u; status done %u, retry limit %u, lifetime %u, MAC ID drop %u; "
+                                   L"last scan: %u BSS from probe responses",
+                     ctx->ProbesSent, ctx->ProbeErrors, p->sent, p->released, p->busy, p->full, p->bad_release,
+                     ctx->TxStatus[0], ctx->TxStatus[1], ctx->TxStatus[2], ctx->TxStatus[3], probeResp);
+    }
 }
 
 /* ---------------------------------------------------------------- scan */
@@ -319,6 +333,12 @@ ScanStep(_In_ PRTW_WIFI W)
             return;
         }
         if (RtwScanChannel(W->Ctx, W->ScanCh[W->ScanIdx]) == RTW_OK) {
+            UCHAR ch = W->ScanCh[W->ScanIdx];
+
+            /* the TX test: never on the 5 GHz DFS channels (52..144) */
+            if (W->ScanProbe && !(ch >= 52 && ch <= 144)) {
+                (VOID)RtwScanProbe(W->Ctx, ch);
+            }
             break;
         }
         W->ScanChErrors++;      /* skip it; the rest of the scan goes on */
@@ -600,6 +620,7 @@ RtwWifiRun(_In_ PRTW_DEVICE_CONTEXT Ctx)
     }
     W->ScanDwellMs = Knob(Ctx, L"ScanDwellMs", 120, 20, 1000);
     W->ScanBands = Knob(Ctx, L"ScanBands", 3, 1, 3);
+    W->ScanProbe = Knob(Ctx, L"ScanProbe", 0, 0, 1);
     RtwRegString(Ctx, L"W4Worker", L"running");
     while (!Ctx->WorkerStop) {
         WIFIREQUEST r = Pop(W);

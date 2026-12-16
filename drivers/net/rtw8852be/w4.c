@@ -14,7 +14,9 @@
  * The worker thread runs rtwwifi.cpp (Windows' WDI requests). A scan is
  * driven from there one channel at a time (RtwScanChannel), while the DPC
  * (w2.c) puts every beacon and probe response with its RSSI into the scan
- * store (rtwrx.c). Nothing is transmitted before W4b.
+ * store (rtwrx.c). Nothing is transmitted unless ScanProbe is 1: then
+ * each scan sends one wildcard probe request on every channel outside the
+ * 5 GHz DFS range (rtwtx.c, CH8), a first test of the TX path before W4b.
  *
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
  * SPDX-License-Identifier: GPL-2.0-only
@@ -57,6 +59,78 @@ W4Config(_In_ PRTW_DEVICE_CONTEXT Ctx, _Out_ rtw_w3_cfg *Cfg)
     Cfg->rf_h2c = (int)Knob(Ctx, L"W3RfH2c", 1, 0, 1);
 }
 
+/* ------------------------------------------------------------- TX test */
+
+#define RTW_W4_TX_SLOTS 32
+
+/* CH8's pages for W4a's probe requests; kept until ReleaseHardware */
+static VOID
+TxAlloc(_In_ PRTW_DEVICE_CONTEXT Ctx)
+{
+    NTSTATUS status;
+
+    if (Ctx->TxPool != NULL || Ctx->Dma == NULL) {
+        return;
+    }
+    status = WdfCommonBufferCreate(Ctx->Dma, RTW_W4_TX_SLOTS * RTW_TX_SLOT_SIZE, WDF_NO_OBJECT_ATTRIBUTES,
+                                   &Ctx->TxPool);
+    RtwRegULong(Ctx, L"W4TxPoolStatus", (ULONG)status);
+    if (!NT_SUCCESS(status)) {
+        Ctx->TxPool = NULL;
+    }
+}
+
+/* the pool from empty, at each D0 entry (MAC init starts every ring at 0) */
+static VOID
+TxReset(_In_ PRTW_DEVICE_CONTEXT Ctx)
+{
+    u8 *va;
+
+    if (Ctx->TxPool == NULL) {
+        return;
+    }
+    va = (u8 *)WdfCommonBufferGetAlignedVirtualAddress(Ctx->TxPool);
+    RtlZeroMemory(va, RTW_W4_TX_SLOTS * RTW_TX_SLOT_SIZE);
+    (VOID)rtw_tx_pool_init(&Ctx->Core, RTW89_TXCH_CH8, va,
+                           (u64)WdfCommonBufferGetAlignedLogicalAddress(Ctx->TxPool).QuadPart, RTW_W4_TX_SLOTS);
+}
+
+VOID
+RtwTxFree(_In_ PRTW_DEVICE_CONTEXT Ctx)
+{
+    RtlZeroMemory(&Ctx->Core.wd, sizeof(Ctx->Core.wd));
+    if (Ctx->TxPool != NULL) {
+        WdfObjectDelete(Ctx->TxPool);
+        Ctx->TxPool = NULL;
+    }
+}
+
+int
+RtwScanProbe(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ UCHAR Channel)
+{
+    rtw_tx_desc t;
+    u8 frame[64];
+    u32 n;
+    int ret;
+
+    if (!Ctx->RadioReady || Ctx->Core.wd[RTW89_TXCH_CH8].slots == 0) {
+        return RTW_EPERM;
+    }
+    n = rtw_build_probe_req(frame, sizeof(frame), Ctx->Core.mac_addr, (const u8 *)"", 0,
+                            Channel > 14 ? RTW89_BAND_5G : RTW89_BAND_2G);
+    rtw_tx_desc_mgmt(&t, (u16)n, 1, Channel > 14 ? RTW89_BAND_5G : RTW89_BAND_2G, 0);
+    /* the DPC frees pages under the same lock */
+    WdfInterruptAcquireLock(Ctx->Interrupt);
+    ret = n != 0 ? rtw_tx_submit(&Ctx->Core, &t, frame, (u16)n) : RTW_EINVAL;
+    WdfInterruptReleaseLock(Ctx->Interrupt);
+    if (ret == RTW_OK) {
+        Ctx->ProbesSent++;
+    } else {
+        Ctx->ProbeErrors++;
+    }
+    return ret;
+}
+
 /* PrepareHardware, after the probe: W1 with the MAC left on. */
 BOOLEAN
 RtwW4Prepare(_In_ PRTW_DEVICE_CONTEXT Ctx)
@@ -74,6 +148,7 @@ RtwW4Prepare(_In_ PRTW_DEVICE_CONTEXT Ctx)
         RtwRegString(Ctx, L"W4State", L"failed: no MAC address in the efuse");
         return FALSE;
     }
+    TxAlloc(Ctx);
     RtwRegString(Ctx, L"W4State", L"W1 done, waiting for D0 entry");
     return TRUE;
 }
@@ -133,6 +208,7 @@ RtwW4D0EntryPost(_In_ PRTW_DEVICE_CONTEXT Ctx)
     RtwRegString(Ctx, L"W3Rfk", L"RCK %05X/%05X, DACK %s (timeouts %02X), RX DCK %u runs, SWSI timeouts %u",
                  d->phy.rck[0], d->phy.rck[1], d->phy.dack_done ? L"done" : L"not run", d->phy.dack_timeouts,
                  d->phy.rx_dck_runs, d->phy.swsi_timeouts);
+    TxReset(Ctx);
     InterlockedExchange(&Ctx->RadioReady, 1);
     RtwRegString(Ctx, L"W4State", L"radio ready");
     KeSetEvent(&Ctx->WakeEvent, IO_NO_INCREMENT, FALSE);

@@ -109,6 +109,10 @@ typedef struct _RTW_DEVICE_CONTEXT {
     rtw_scan_store *ScanStore;  /* non-paged, from DeviceAdd on */
     struct _RTW_WIFI *Wifi;     /* rtwwifi.cpp */
     ULONG W4Starts;
+    /* W4a's optional TX test (ScanProbe): CH8 pages, release report statuses */
+    WDFCOMMONBUFFER TxPool;
+    ULONG TxStatus[4];          /* RTW_TX_DONE, _RETRY_LIMIT, _LIFE_TIME, _MACID_DROP */
+    ULONG ProbesSent, ProbeErrors;
 #ifdef RTW_WIFICX
     NETADAPTER Adapter;
     NETPACKETQUEUE TxQueue, RxQueue;
@@ -166,6 +170,9 @@ BOOLEAN RtwWaitRadio(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ ULONG Ms);
 VOID RtwScanBegin(_In_ PRTW_DEVICE_CONTEXT Ctx);
 int RtwScanChannel(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ UCHAR Channel);
 VOID RtwScanEnd(_In_ PRTW_DEVICE_CONTEXT Ctx);
+/* a wildcard probe request on the current channel (ScanProbe); RTW_OK or an error */
+int RtwScanProbe(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ UCHAR Channel);
+VOID RtwTxFree(_In_ PRTW_DEVICE_CONTEXT Ctx);
 VOID RtwDelayMs(_In_ ULONG Ms);
 
 /* rtwnet.c: the station's NetAdapter (no data path before W4b) */

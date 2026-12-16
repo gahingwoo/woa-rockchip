@@ -184,3 +184,10 @@ device runs the bring-up stages under this driver instead (`StopAfter`,
 default `W3` here). Knobs: `ScanDwellMs` (20..1000), `ScanBands` (1, 2, 3),
 and the `W3Dack`, `W3RxDck`, `W3RfH2c` ones above.
 
+Optional TX test (`ScanProbe` = 1, then disable/enable): each scan also
+sends one probe request per channel outside 52..144 (no TX on DFS
+channels). TX power is not programmed yet, so this only shows whether the
+TX path works: `W4Tx` counts the frames sent, their release reports
+(`status done` above 0 means the chip took them) and how many BSS answered
+with a probe response (above 0 means something reached the air).
+

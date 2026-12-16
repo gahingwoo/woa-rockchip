@@ -47,6 +47,17 @@ RtwEvtIsr(_In_ WDFINTERRUPT Interrupt, _In_ ULONG MessageId)
     return TRUE;
 }
 
+#ifdef RTW_WIFICX
+/* a release report: count its status (DISPATCH_LEVEL, interrupt lock held) */
+static void
+RtwOnRelease(void *c, const rtw_rpp *r)
+{
+    PRTW_DEVICE_CONTEXT ctx = (PRTW_DEVICE_CONTEXT)c;
+
+    ctx->TxStatus[r->tx_status & 3u]++;
+}
+#endif
+
 /* RX buffers (DISPATCH_LEVEL): C2H, beacons, PPDU status (rtw_rx_handle) */
 static void
 RtwOnRx(void *c, u32 ch, const u8 *buf, u32 size)
@@ -54,7 +65,11 @@ RtwOnRx(void *c, u32 ch, const u8 *buf, u32 size)
     PRTW_DEVICE_CONTEXT ctx = (PRTW_DEVICE_CONTEXT)c;
 
     if (ch != RTW89_RXCH_RXQ) {
-        return;     /* RPQ: TX release reports, none expected before TX */
+#ifdef RTW_WIFICX
+        /* RPQ: TX release reports (W4a's ScanProbe); none from the bring-up */
+        (VOID)rtw_tx_release(&ctx->Core, buf, size, RtwOnRelease, ctx);
+#endif
+        return;
     }
     rtw_rx_handle(&ctx->W2, buf, size);
 }

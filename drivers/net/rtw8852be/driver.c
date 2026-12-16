@@ -205,6 +205,9 @@ RtwEvtReleaseHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Translated)
     InterlockedExchange(&ctx->RadioReady, 0);
 #endif
     RtwW1Release(ctx);     /* powers the MAC off first, while BAR 2 is mapped */
+#ifdef RTW_WIFICX
+    RtwTxFree(ctx);
+#endif
     RtwFreeDma(ctx);
     RtwFreeFirmware(ctx);
     if (ctx->Mmio != NULL) {

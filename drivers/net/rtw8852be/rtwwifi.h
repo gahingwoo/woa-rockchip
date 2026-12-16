@@ -57,7 +57,7 @@ typedef struct _RTW_WIFI {
     BOOLEAN ScanRadio;                  /* RtwScanBegin done, RtwScanEnd not yet */
     UCHAR   ScanCh[RTW_WIFI_SCAN_CH_MAX];
     ULONG   ScanChCount, ScanIdx, ScanChanMs, ScanChErrors;
-    ULONG   ScanDwellMs, ScanBands;
+    ULONG   ScanDwellMs, ScanBands, ScanProbe;
 
     /* records (Device Parameters) */
     ULONG Msgs, Unsupported, Indications, IndicationErrors, ScanTasks, ScanDone, ScanAborted, ConnectTasks;
