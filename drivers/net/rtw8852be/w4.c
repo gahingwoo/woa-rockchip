@@ -24,6 +24,10 @@
 
 static KSTART_ROUTINE RtwWorkerMain;
 
+/* in ntifs.h, not ntddk.h; ntoskrnl exports it */
+NTSYSAPI NTSTATUS NTAPI ZwWaitForSingleObject(_In_ HANDLE Handle, _In_ BOOLEAN Alertable,
+                                              _In_opt_ PLARGE_INTEGER Timeout);
+
 VOID
 RtwDelayMs(_In_ ULONG Ms)
 {
