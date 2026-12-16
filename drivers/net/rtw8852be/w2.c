@@ -9,8 +9,8 @@
  * The check at D0 entry: the firmware answers an H2C that asks for a done
  * ACK with a C2H in RXQ, so a done ACK in the registry proves RX DMA into
  * the common buffers, the interrupt and the DPC, without the radio.
- * Beacons from a channel scan need BB/RF init, channel setting and RF
- * calibration first: not ported yet (W2State says so).
+ * With StopAfter W3 the radio part follows (w3.c): BB/RF init, RF
+ * calibration and a passive scan, with the DPC below collecting beacons.
  *
  * The interrupt object exists only with StopAfter W2 or later, so the
  * probe and W1 never connect the line.
@@ -47,46 +47,16 @@ RtwEvtIsr(_In_ WDFINTERRUPT Interrupt, _In_ ULONG MessageId)
     return TRUE;
 }
 
-/* RX buffers (DISPATCH_LEVEL): count, parse C2H, collect beacons */
+/* RX buffers (DISPATCH_LEVEL): C2H, beacons, PPDU status (rtw_rx_handle) */
 static void
 RtwOnRx(void *c, u32 ch, const u8 *buf, u32 size)
 {
     PRTW_DEVICE_CONTEXT ctx = (PRTW_DEVICE_CONTEXT)c;
-    PRTW_W2_STATS w = &ctx->W2;
-    rtw_rx_pkt p;
-    rtw_c2h h;
-    rtw_bss b;
 
     if (ch != RTW89_RXCH_RXQ) {
         return;     /* RPQ: TX release reports, none expected before TX */
     }
-    if (rtw_rx_parse(buf, size, &p) != RTW_OK) {
-        w->RxBad++;
-        return;
-    }
-    switch (p.pkt_type) {
-    case RTW89_CORE_RX_TYPE_C2H:
-        if (rtw_c2h_parse(p.data, p.len, &h) == RTW_OK) {
-            w->C2h++;
-            w->LastC2h = h;
-            if (h.is_done_ack) {
-                w->C2hDoneAck++;
-            }
-        }
-        break;
-    case RTW89_CORE_RX_TYPE_WIFI:
-        w->RxWifi++;
-        if (!p.crc32_err && rtw_beacon_parse(p.data, p.len, w->Channel, &b) == RTW_OK) {
-            rtw_bss_list_add(&w->Bss, &b, -128);
-        }
-        break;
-    case RTW89_CORE_RX_TYPE_PPDU_STAT:
-        w->RxPpdu++;
-        break;
-    default:
-        w->RxOther++;
-        break;
-    }
+    rtw_rx_handle(&ctx->W2, buf, size);
 }
 
 static VOID
@@ -159,13 +129,13 @@ RecordW2(_In_ PRTW_DEVICE_CONTEXT Ctx)
                  q->txdma_stuck, q->rxdma_stuck, q->last_isr0, q->last_isr10, q->last_hisr0);
     RtwRegULong(Ctx, L"IsrClaimed", q->isr_ours);
     RtwRegULong(Ctx, L"RxqPackets", q->rxq_pkts);
-    RtwRegULong(Ctx, L"C2hCount", w->C2h);
-    RtwRegULong(Ctx, L"C2hDoneAck", w->C2hDoneAck);
+    RtwRegULong(Ctx, L"C2hCount", w->c2h);
+    RtwRegULong(Ctx, L"C2hDoneAck", w->c2h_done_ack);
     RtwRegString(Ctx, L"LastC2h", L"cat %u class %u func %u len %u; for H2C class %u func %u seq %u return %u",
-                 w->LastC2h.cat, w->LastC2h.cls, w->LastC2h.func, w->LastC2h.len, w->LastC2h.h2c_cls,
-                 w->LastC2h.h2c_func, w->LastC2h.h2c_seq, w->LastC2h.h2c_return);
-    RtwRegString(Ctx, L"W2Rx", L"wifi %u, PPDU status %u, other %u, unparsable %u, BSS %u (dropped %u)", w->RxWifi,
-                 w->RxPpdu, w->RxOther, w->RxBad, w->Bss.count, w->Bss.dropped);
+                 w->last_c2h.cat, w->last_c2h.cls, w->last_c2h.func, w->last_c2h.len, w->last_c2h.h2c_cls,
+                 w->last_c2h.h2c_func, w->last_c2h.h2c_seq, w->last_c2h.h2c_return);
+    RtwRegString(Ctx, L"W2Rx", L"wifi %u, PPDU status %u, other %u, unparsable %u, BSS %u (dropped %u)", w->wifi,
+                 w->ppdu, w->other, w->bad, w->bss.count, w->bss.dropped);
 }
 
 /* at PASSIVE_LEVEL, after the interrupt is connected and enabled */
@@ -195,25 +165,32 @@ RtwW2Run(_In_ PRTW_DEVICE_CONTEXT Ctx)
      */
     t.QuadPart = -10 * 1000 * 50;       /* 50 ms */
     (VOID)KeDelayExecutionThread(KernelMode, FALSE, &t);
-    before = Ctx->W2.C2hDoneAck;
+    before = Ctx->W2.c2h_done_ack;
     ret = rtw_fw_h2c(&Ctx->Core, RTW_H2C_CAT_MAC, RTW_H2C_CL_MAC_FW_OFLD, RTW_H2C_FUNC_OFLD_CFG, 0, 1, ofld_cfg,
                      sizeof(ofld_cfg));
     RtwRegULong(Ctx, L"W2H2cStatus", (ULONG)ret);
     t.QuadPart = -10 * 1000 * 10;       /* 10 ms steps, 500 ms */
-    for (i = 0; ret == RTW_OK && i < 50 && Ctx->W2.C2hDoneAck == before; i++) {
+    for (i = 0; ret == RTW_OK && i < 50 && Ctx->W2.c2h_done_ack == before; i++) {
         (VOID)KeDelayExecutionThread(KernelMode, FALSE, &t);
     }
     RecordW2(Ctx);
 
     if (ret != RTW_OK) {
         RtwRegString(Ctx, L"W2State", L"failed: H2C %d", ret);
-    } else if (Ctx->W2.C2hDoneAck == before) {
+    } else if (Ctx->W2.c2h_done_ack == before) {
         RtwRegString(Ctx, L"W2State", L"failed: no done ACK in 500 ms (interrupts %u)", Ctx->Core.irq.isr_ours);
     } else {
-        RtwRegString(Ctx, L"W2State", L"rx path ok (%u done ACKs); radio scan not ported yet", Ctx->W2.C2hDoneAck);
+        RtwRegString(Ctx, L"W2State", L"rx path ok (%u done ACKs)", Ctx->W2.c2h_done_ack);
+        /* W3 needs the RX path W2 just proved: radio up, passive scan */
+        if (Ctx->Stage >= RTW_STAGE_W3) {
+            RtwW3Run(Ctx);
+        }
+    }
+    if (Ctx->Stage >= RTW_STAGE_W3 && (ret != RTW_OK || Ctx->W2.c2h_done_ack == before)) {
+        RtwRegString(Ctx, L"W3State", L"skipped: W2 failed");
     }
 
-    /* The radio half is not there yet: W2 ends like W1, interrupts masked, MAC off. */
+    /* No network adapter yet: every stage ends like W1, interrupts masked, MAC off. */
     WdfInterruptAcquireLock(Ctx->Interrupt);
     rtw_pci_disable_intr(&Ctx->Core);
     WdfInterruptReleaseLock(Ctx->Interrupt);

@@ -7,8 +7,9 @@
  *   rtw_core_start       power on, firmware download, MAC init
  *
  * and record every result under Device Parameters. StopAfter (REG_SZ:
- * probe, W1, W2, W3) says how far PrepareHardware goes; at StopAfter W1
- * the MAC is powered off again once the values are written.
+ * probe, W1, W2, W3; default W2) says how far it goes; at StopAfter W1
+ * the MAC is powered off again once the values are written, W2 and W3
+ * continue at D0 entry (w2.c, w3.c) and power off there.
  *
  * DMA memory: every BD ring, every RX buffer and the firmware command
  * slots are WDF common buffers, which Windows maps uncached for this
@@ -169,7 +170,7 @@ RtwReadStage(_In_ PRTW_DEVICE_CONTEXT Ctx)
     PAGED_CODE();
 
     if (!NT_SUCCESS(RtwRegQueryString(Ctx, L"StopAfter", buf, ARRAYSIZE(buf)))) {
-        return RTW_STAGE_W1;    /* the INF sets it; a missing value means the default */
+        return RTW_STAGE_W2;    /* the INF sets it; a missing value means the default */
     }
     if (_wcsicmp(buf, L"probe") == 0) {
         return RTW_STAGE_PROBE;
@@ -396,6 +397,8 @@ RtwW1Run(_In_ PRTW_DEVICE_CONTEXT Ctx)
     d->efuse_log = Ctx->EfuseLog;
     d->fw_image = Ctx->FwFile + Ctx->FwImageOffset;
     d->fw_image_len = Ctx->FwImageLen;
+    d->fw_file = Ctx->FwFile;           /* W3 reads the BB/RF table elements from it */
+    d->fw_file_len = Ctx->FwFileLen;
     if (rtwfw_sections(d->fw_image, d->fw_image_len, &d->fw) != RTWFW_OK) {
         RtwRegString(Ctx, L"W1State", L"failed: firmware image layout (rtwfw error %d)", d->fw.err);
         return;

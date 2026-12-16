@@ -4,9 +4,10 @@
 ; TaishanPi 4M (RK3588, pcie2x1l0). See DESIGN.md.
 ;
 ; PrepareHardware runs the read-only probe, then the bring-up milestones up
-; to StopAfter (W1: power on, firmware download, efuse, MAC init), and
-; records everything under Device Parameters. No network interface yet;
-; no interrupt is connected before W2.
+; to StopAfter (W1: power on, firmware download, efuse, MAC init; W2: the
+; interrupt and RX path; W3: radio up and a passive scan), and records
+; everything under Device Parameters. No network interface yet; no
+; interrupt is connected before W2.
 ;
 ; Target: Windows 11 on ARM64, build 22000 and later.
 ;
@@ -55,9 +56,11 @@ HKR,,"FirmwareDir",0x00000002,"\SystemRoot\System32\drivers\rtw89"
 HKR,,"XtalSiRead",0x00010003,1
 ; 32: DMA buffers below 4 GiB. 36: the 64-bit profile (what rtw89 uses).
 HKR,,"DmaAddressBits",0x00010003,32
-; How far PrepareHardware goes: probe, W1 (power on, firmware, MAC init,
-; then power off again), W2, W3. NOCLOBBER: a value set on the board stays.
-HKR,,"StopAfter",0x00010000,"W1"
+; How far bring-up goes: probe, W1 (power on, firmware, MAC init, then
+; power off again), W2 (+ interrupt and RX path, board-tested), W3 (+ BB/RF,
+; calibration, passive scan; not board-tested). NOCLOBBER: a value set on
+; the board stays.
+HKR,,"StopAfter",0x00010000,"W2"
 ; 1: bind and touch nothing at all.
 HKR,,"Disable",0x00010003,0
 ; RX BDs per ring (RXQ and RPQ), 16..256, each with an 11.5 KB buffer.

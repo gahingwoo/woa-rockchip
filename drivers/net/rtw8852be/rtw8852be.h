@@ -33,20 +33,18 @@ enum {
 enum {
     RTW_STAGE_PROBE = 0,    /* read-only probe (the first branch's behaviour) */
     RTW_STAGE_W1,           /* + power on, firmware download, efuse, MAC init */
-    RTW_STAGE_W2,           /* + interrupts and RX (monitor scan) */
-    RTW_STAGE_W3,           /* + WiFiCx adapter */
+    RTW_STAGE_W2,           /* + interrupts and RX (a firmware done ACK through RXQ) */
+    RTW_STAGE_W3,           /* + BB/RF init, calibration, passive scan into W3Bss* */
 };
+
+#define RTW_W3_DWELL_DEFAULT    150     /* ms per channel; W3DwellMs overrides, 20..2000 */
+#define RTW_W3_CHANNELS_MAX     RTW_RX_CHANNELS_MAX
 
 #define RTW_W1_RXBD_DEFAULT 64  /* RX BDs per ring (RXQ, RPQ); RxBdNum overrides, 16..256 */
 #define RTW_W1_RXBD_MAX     256
 
-/* W2: what the DPC saw (written at DISPATCH_LEVEL, read at PASSIVE) */
-typedef struct _RTW_W2_STATS {
-    ULONG C2h, C2hDoneAck, RxWifi, RxPpdu, RxOther, RxBad;
-    rtw_c2h LastC2h;
-    u8 Channel;             /* the channel the radio is on, for beacons without a DS IE */
-    rtw_bss_list Bss;
-} RTW_W2_STATS, *PRTW_W2_STATS;
+/* W2/W3: what the DPC saw (written at DISPATCH_LEVEL under the interrupt lock) */
+typedef rtw_rx_stats RTW_W2_STATS, *PRTW_W2_STATS;
 
 typedef struct _RTW_DEVICE_CONTEXT {
     WDFDEVICE Device;
@@ -86,6 +84,9 @@ typedef struct _RTW_DEVICE_CONTEXT {
     /* W2 */
     WDFINTERRUPT Interrupt;     /* only with StopAfter W2 or later */
     RTW_W2_STATS W2;
+
+    /* W3: the BSS list copied out of the DPC's, sorted */
+    rtw_bss_list W3Bss;
 } RTW_DEVICE_CONTEXT, *PRTW_DEVICE_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(RTW_DEVICE_CONTEXT, RtwGetContext)
@@ -119,3 +120,6 @@ VOID RtwW1Release(_In_ PRTW_DEVICE_CONTEXT Ctx);
 /* w2.c */
 NTSTATUS RtwW2CreateInterrupt(_In_ PRTW_DEVICE_CONTEXT Ctx);
 VOID RtwW2Run(_In_ PRTW_DEVICE_CONTEXT Ctx);
+
+/* w3.c */
+VOID RtwW3Run(_In_ PRTW_DEVICE_CONTEXT Ctx);
