@@ -23,6 +23,7 @@
  */
 
 #include "rtw8852be.h"
+#include "rtwcore.h"
 
 static KSTART_ROUTINE RtwWorkerMain;
 

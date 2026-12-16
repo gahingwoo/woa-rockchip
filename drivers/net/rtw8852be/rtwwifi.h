@@ -14,6 +14,9 @@
 #pragma once
 
 #include "rtw8852be.h"
+EXTERN_C_START
+#include "rtwcore.h"     /* rtw_get_le16 */
+EXTERN_C_END
 #include <wificx.h>
 #include <TlvGeneratorParser.hpp>
 
