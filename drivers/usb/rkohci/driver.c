@@ -10,7 +10,8 @@
  * on it as on any xHCI root hub.
  *
  * This file: the WDF device, its resources, power and the interrupt.
- * hc.c: controller start and the schedule. roothub.c: the root hub.
+ * platform.c: clock, reset and PHY checks before the first register
+ * access, and the Disable and ProbeOnly switches. hc.c: controller start and the schedule. roothub.c: the root hub.
  * usbdevice.c: devices and endpoints. transfer.c: transfers.
  * DESIGN.md says what is untested.
  *
@@ -139,8 +140,21 @@ OhciEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESLIST Translat
     POHCI_CONTROLLER Hc = OhciFdoContext(Device)->Hc;
     ULONG i, n = WdfCmResourceListGetCount(Translated);
     PCM_PARTIAL_RESOURCE_DESCRIPTOR mem = NULL;
+    NTSTATUS status;
 
     UNREFERENCED_PARAMETER(Raw);
+
+    /*
+     * Nothing is mapped or read before the switches and the platform
+     * checks (platform.c): an OHCI access without its clock stalls the
+     * SoC, which no status code can report.
+     */
+    OhciReadConfig(Hc);
+    if (Hc->CfgDisable) {
+        DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+                   "rkohci: Disable is set, not starting\n");
+        return STATUS_NOT_SUPPORTED;
+    }
 
     for (i = 0; i < n; i++) {
         PCM_PARTIAL_RESOURCE_DESCRIPTOR d = WdfCmResourceListGetDescriptor(Translated, i);
@@ -149,6 +163,15 @@ OhciEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESLIST Translat
     }
     if (mem == NULL || mem->u.Memory.Length < OHCI_REG_SPAN)
         return STATUS_DEVICE_CONFIGURATION_ERROR;
+    Hc->RegsPa = (ULONGLONG)mem->u.Memory.Start.QuadPart;
+
+    if (!Hc->CfgSkipPlatformCheck) {
+        status = OhciPlatformCheck(Hc);
+        if (!NT_SUCCESS(status))
+            return status;
+    }
+    if (Hc->CfgProbeOnly == 1)
+        return STATUS_DEVICE_NOT_READY;
 
     Hc->RegsLength = OHCI_REG_SPAN;
     Hc->Regs = (PUCHAR)MmMapIoSpaceEx(mem->u.Memory.Start, Hc->RegsLength,
@@ -156,6 +179,12 @@ OhciEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESLIST Translat
     if (Hc->Regs == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
 
+    if (Hc->CfgProbeOnly != 0) {
+        OhciProbeRegisters(Hc);
+        return STATUS_DEVICE_NOT_READY;
+    }
+
+    OhciStage(Hc, OHCI_STAGE_START);
     if ((OhciRead(Hc, OHCI_REVISION) & 0xFF) != 0x10)
         return STATUS_DEVICE_CONFIGURATION_ERROR;
 
@@ -165,7 +194,10 @@ OhciEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESLIST Translat
     if (Hc->NumPorts == 0)
         return STATUS_DEVICE_CONFIGURATION_ERROR;
 
-    return OhciAllocateDma(Hc);
+    status = OhciAllocateDma(Hc);
+    if (NT_SUCCESS(status))
+        OhciReport(Hc, L"ProbeStage", OHCI_STAGE_STARTED, FALSE);
+    return status;
 }
 
 static NTSTATUS

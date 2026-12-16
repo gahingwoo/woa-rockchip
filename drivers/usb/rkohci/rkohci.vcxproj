@@ -79,6 +79,7 @@
   <ItemGroup>
     <ClCompile Include="driver.c" />
     <ClCompile Include="hc.c" />
+    <ClCompile Include="platform.c" />
     <ClCompile Include="roothub.c" />
     <ClCompile Include="transfer.c" />
     <ClCompile Include="usbdevice.c" />

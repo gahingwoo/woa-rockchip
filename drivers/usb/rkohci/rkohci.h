@@ -319,6 +319,11 @@ typedef struct _OHCI_CONTROLLER {
 
     PUCHAR          Regs;
     SIZE_T          RegsLength;
+    ULONGLONG       RegsPa;         /* 0xFC840000 OHC0, 0xFC8C0000 OHC1 */
+    ULONG           CfgDisable;     /* registry switches, platform.c */
+    ULONG           CfgProbeOnly;
+    ULONG           CfgPhyClockOn;
+    ULONG           CfgSkipPlatformCheck;
     BOOLEAN         Started;        /* in D0 and operational */
     BOOLEAN         SkeletonBuilt;
     BOOLEAN         RhscMasked;     /* RHSC off until the hub clears the changes */
@@ -471,6 +476,32 @@ VOID     OhciFreeAddress(POHCI_CONTROLLER Hc, UCHAR Address);
 EVT_WDF_DPC        OhciEvtCompletionDpc;
 EVT_WDF_TIMER      OhciEvtWatchdog;
 EVT_WDF_TIMER      OhciEvtAddressTimer;
+
+/* ---- platform.c ---- */
+/* ProbeResult bits (Device Parameters) */
+#define OHCI_PROBE_USB_ROOT_GATED    0x0001u    /* aclk/hclk_usb(_root) */
+#define OHCI_PROBE_HCLK_GATED        0x0002u    /* hclk_host<n>, hclk_host_arb<n> */
+#define OHCI_PROBE_CLK48_GATED       0x0004u    /* utmi_ohci_clk48_host<n> */
+#define OHCI_PROBE_HOST_RESET        0x0008u    /* a host soft reset asserted */
+#define OHCI_PROBE_PHY_RESET         0x0010u    /* SRST_OTGPHY_U2_<n> asserted */
+#define OHCI_PROBE_PHY_SIDDQ         0x0020u    /* PHY analog powered down */
+#define OHCI_PROBE_PHY_SUSPENDED     0x0040u    /* phy_sus forced */
+#define OHCI_PROBE_PHY_CLKOUT_OFF    0x0080u    /* clkout_ctl set: clocks may stop in suspend */
+#define OHCI_PROBE_PHY_CLKOUT_FIXED  0x0100u    /* ... and the driver cleared it */
+#define OHCI_PROBE_UNKNOWN_BASE      0x8000u    /* not an RK3588 OHCI address */
+
+/* ProbeStage values, written and flushed before the step */
+#define OHCI_STAGE_PLATFORM          0x10u      /* reading CRU, PMU1CRU, PHY GRF */
+#define OHCI_STAGE_REG_READ          0x20u      /* + n: the n-th OHCI register read (ProbeOnly 2) */
+#define OHCI_STAGE_REG_READ_DONE     0x2Fu
+#define OHCI_STAGE_START             0x30u      /* first OHCI access of a normal start */
+#define OHCI_STAGE_STARTED           0x40u      /* PrepareHardware done */
+
+VOID     OhciReadConfig(POHCI_CONTROLLER Hc);
+VOID     OhciReport(POHCI_CONTROLLER Hc, PCWSTR Name, ULONG Value, BOOLEAN Flush);
+VOID     OhciStage(POHCI_CONTROLLER Hc, ULONG Stage);
+NTSTATUS OhciPlatformCheck(POHCI_CONTROLLER Hc);
+VOID     OhciProbeRegisters(POHCI_CONTROLLER Hc);
 
 /* ---- roothub.c ---- */
 NTSTATUS OhciRootHubCreate(POHCI_CONTROLLER Hc);

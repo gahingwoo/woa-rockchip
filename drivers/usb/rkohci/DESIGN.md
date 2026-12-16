@@ -4,7 +4,7 @@ An OHCI 1.0a host controller driver for Windows on ARM64, so that USB 1.1
 keyboards and mice work on the RK3588 USB 2.0 hosts. Windows ships no OHCI
 driver for ARM64 (worproject Rockchip-Windows-Drivers issue #5).
 
-**Status: nothing here has run on a board.** It builds in CI. Every
+**Status: one board run (2026-12-16), which stalled the SoC at load (see Clocks).** It builds in CI. Every
 statement below about behaviour is from the specifications and the
 headers, not from a measurement.
 
@@ -61,9 +61,16 @@ What this means:
   keyboards, not this driver. If the hub chip is full speed only, OHC1
   matters there too. The hub's part number was not checked.
 - Clocks: OHCI and EHCI share HCLK_HOST, HCLK_HOST_ARB, ACLK_USB and the
-  PHY's 480 MHz clock, and there are no resets. Linux ohci-platform only
-  enables those and the PHY. Firmware already does this for EHCI, so the
-  driver touches no CRU or GRF register.
+  PHY's output clock (`<&u2phy2>`). Linux holds that PHY clock while
+  ohci-platform is bound; preparing it clears clkout_ctl (bit 0 of
+  USB2PHY_GRF_CON0), which keeps the PHY PLL, and so the OHCI 48 MHz
+  clock, running while the port is suspended. Under Windows nothing
+  clears it, and EHCI suspends an idle port. The first version assumed
+  "firmware does this for EHCI" and touched no CRU or GRF register; on
+  the board (26H2, 2026-12-16) the SoC stalled the moment it loaded:
+  no bugcheck, no KD break-in, audio DMA looping. The likely cause is
+  the first OHCI read (HcRevision, in EvtPrepareHardware) without that
+  clock. Not proven: see the board test.
 - Companion routing: EHCI `CONFIGFLAG` = 1 routes every port to EHCI. A
   full or low speed device reaches OHCI only when the EHCI driver sets
   `PORT_OWNER` for it, which needs usbehci running (and `N_CC` > 0 in
@@ -71,6 +78,36 @@ What this means:
   UEFI having left `CONFIGFLAG` at 1, OHCI never sees the device. For a
   first test, hide EHC0 or clear `CONFIGFLAG` in firmware at
   ExitBootServices.
+
+## Before the first register access (platform.c)
+
+EvtPrepareHardware reads the registry switches, then the CRU gates and
+resets of its host, the PHY reset in PMU1CRU and the PHY GRF, all
+read-only, and fails the start (Code 10) if anything is off. The one
+fix it applies itself is clearing clkout_ctl, as Linux does. Every value
+goes to `Device Parameters` (`Probe*`) and to the debugger. `ProbeStage`
+is flushed to disk before each step that can stall.
+
+Switches, REG_DWORD in `HKLM\SYSTEM\CurrentControlSet\Services\rkohci\Parameters`
+(both controllers) or the device's `Device Parameters` (one controller):
+
+| Value | Meaning |
+|---|---|
+| Disable = 1 | fail the start before anything is mapped |
+| ProbeOnly = 1 | checks only, read-only, fail the start (the INF's default) |
+| ProbeOnly = 2 | also the clkout_ctl fix and one read of each OHCI register, fail the start |
+| ProbeOnly = 0 | start the controller |
+| PhyClockOn = 0 | never write the PHY GRF |
+| SkipPlatformCheck = 1 | no checks (not an RK3588) |
+
+`ProbeResult` bits: 0x1 USB root clocks gated, 0x2 hclk_host gated,
+0x4 utmi_ohci_clk48 gated, 0x8 host reset asserted, 0x10 PHY reset
+asserted, 0x20 PHY SIDDQ, 0x40 PHY forced suspend, 0x80 clkout_ctl was
+set, 0x100 the driver cleared it, 0x8000 unknown MMIO base.
+
+Firmware (edk2-rk3588 tspi4m-i2c-fix 6c400a4) now opens those CRU gates
+and clears clkout_ctl on both host PHYs at load and at ExitBootServices,
+so with it the driver should find `ProbeResult` 0.
 
 ## Firmware
 
@@ -148,13 +185,24 @@ interrupt transfers go in 4096-byte chunks.
 6. Interrupt TDs all ask for an interrupt (DI 0). Fine for a keyboard and
    a mouse; heavy bulk traffic would raise many.
 
-## First board test
+## Board test
 
-1. Firmware with RKCP0D21 and EHC0 hidden (so the port routes to OHC0).
-2. Install the test-signed package, boot, check `ACPI\RKCP0D21\0` is
-   started and a "USB Root Hub (USB 3.0)" sits under it.
-3. A USB 1.1 keyboard on the combphy2 Type-A port: HID keyboard in Device
-   Manager, keys work. Then a low speed mouse. Then both behind a full
-   speed hub.
-4. Unplug and replug ten times; check no TD or ED leaks (the driver does
-   not log yet: watch for transfers stopping).
+With KD attached and the package from CI. Firmware 6c400a4 first, or the
+driver's own fix is the one under test.
+
+1. If Windows does not boot because the old rkohci is installed: WinRE
+   command prompt, `reg load HKLM\S C:\Windows\System32\config\SYSTEM`,
+   `reg add HKLM\S\ControlSet001\Services\rkohci\Parameters /v Disable /t REG_DWORD /d 1 /f`,
+   `reg unload HKLM\S`. The old driver ignores Disable, so also set
+   `Services\rkohci` Start to 4 there, and back to 3 after the update.
+2. Install the new package (`pnputil /add-driver rkohci.inf /install`).
+   ProbeOnly is 1: nothing but CRU, PMU1CRU and PHY GRF reads. Read
+   `reg query "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP0D21\0\Device Parameters"`
+   (and `\1`). Expected with firmware 6c400a4: ProbeResult 0,
+   ProbePhyCon0 bit 0 clear. With older firmware: ProbeResult 0x80.
+3. ProbeOnly 2, `pnputil /restart-device "ACPI\RKCP0D21\0"`: expect
+   ProbeHcRevision 0x10 and ProbeStage 0x2F. A stall here, with
+   ProbeResult 0, means the cause is not the PHY clock: ProbeStage says
+   which read.
+4. ProbeOnly 0, restart the device: started, a root hub under it, then a
+   USB 1.1 keyboard on the combphy2 Type-A port (risk 1 above).
