@@ -243,6 +243,23 @@ typedef struct rtw_phy_state {
     u32 rf_h2c_n;
 } rtw_phy_state;
 
+/*
+ * W4b (rtwtx.c): the WD pages of one TX channel. Each slot is
+ * RTW_TX_SLOT_SIZE bytes of DMA-coherent memory: the WD page (descriptor,
+ * wp_info, addr_info) in its first RTW_TXWD_PAGE_SIZE bytes and a copy of
+ * the frame after it. A slot is busy from submit until its release report.
+ */
+#define RTW_TXWD_PAGE_SIZE  128     /* RTW89_PCI_TXWD_PAGE_SIZE */
+#define RTW_TX_SLOT_SIZE    2560
+#define RTW_TX_POOL_MAX     256
+
+typedef struct rtw_wd_pool {
+    u8 *va;
+    u64 dma;
+    u16 slots, next;
+    u32 busy, sent, released, failed, bad_release, full;
+} rtw_wd_pool;
+
 typedef struct rtw_dev {
     const rtw_hal_ops *ops;
     void *ctx;
@@ -301,6 +318,9 @@ typedef struct rtw_dev {
 
     /* W3: BB, RF, calibration */
     rtw_phy_state phy;
+
+    /* W4b: TX pages per channel (ACH0..3, CH8, CH9; none for CH12) */
+    rtw_wd_pool wd[RTW89_TXCH_NUM];
 } rtw_dev;
 
 /* ------------------------------------------------------------- helpers */
@@ -449,6 +469,7 @@ typedef struct rtw_rx_pkt {
     int ok, fs, ls, long_rxdesc, mac_info_valid, crc32_err, icv_err;
     u32 tag, pkt_size, drv_info_size, pkt_type, ppdu_type, ppdu_cnt, data_rate, bw, frame_type;
     u32 offset, len;
+    u32 write_size;         /* what the chip wrote into the buffer, rxbd_info included */
     const u8 *data;         /* the packet (802.11 frame, C2H, PPDU status...) */
 } rtw_rx_pkt;
 
@@ -619,3 +640,81 @@ void rtw_scan_rx_filter(rtw_dev *d, int on, u32 override_fltr);
 void rtw_rfk_rck(rtw_dev *d);
 void rtw_rfk_dack(rtw_dev *d);
 void rtw_rfk_rx_dck(rtw_dev *d);
+
+/*
+ * W4b (rtwtx.c): TX descriptors, WD pages, submitting and releasing
+ * frames, 802.11 management frames. Not used by the driver yet.
+ */
+#define RTW_TXWD_INFO_SIZE      24      /* struct rtw89_txwd_info */
+#define RTW_TXWP_INFO_SIZE      8       /* struct rtw89_pci_tx_wp_info */
+#define RTW_TXADDR_INFO_SIZE    8       /* struct rtw89_pci_tx_addr_info_32 */
+
+/* enum rtw89_tx_qsel (the band 0 part) */
+#define RTW89_TX_QSEL_BE_0      0x00
+#define RTW89_TX_QSEL_BK_0      0x01
+#define RTW89_TX_QSEL_VI_0      0x02
+#define RTW89_TX_QSEL_VO_0      0x03
+#define RTW89_TX_QSEL_BE_1      0x04
+#define RTW89_TX_QSEL_BK_1      0x05
+#define RTW89_TX_QSEL_VI_1      0x06
+#define RTW89_TX_QSEL_VO_1      0x07
+#define RTW89_TX_QSEL_BE_2      0x08
+#define RTW89_TX_QSEL_BK_2      0x09
+#define RTW89_TX_QSEL_VI_2      0x0a
+#define RTW89_TX_QSEL_VO_2      0x0b
+#define RTW89_TX_QSEL_BE_3      0x0c
+#define RTW89_TX_QSEL_BK_3      0x0d
+#define RTW89_TX_QSEL_VI_3      0x0e
+#define RTW89_TX_QSEL_VO_3      0x0f
+#define RTW89_TX_QSEL_B0_HI     0x11
+#define RTW89_TX_QSEL_B0_MGMT   0x12
+
+#define RTW89_HW_RATE_CCK1      0x0
+#define RTW89_HW_RATE_OFDM6     0x4
+
+/* release report status (RTW89_TX_DONE ...) */
+#define RTW_TX_DONE             0
+#define RTW_TX_RETRY_LIMIT      1
+#define RTW_TX_LIFE_TIME        2
+#define RTW_TX_MACID_DROP       3
+
+/* struct rtw89_tx_desc_info, the fields the RTL8852B's descriptor carries */
+typedef struct rtw_tx_desc {
+    u16 pkt_size, seq, data_rate, data_retry_lowest_rate;
+    u8 ch_dma, qsel, mac_id, hdr_llc_len, wp_offset, hw_ssn_sel, hw_seq_mode;
+    u8 data_bw, gi_ltf, sec_type, sec_cam_idx, port, ampdu_density, ampdu_num, tx_cnt_lmt, sn;
+    u8 en_wd_info, wd_page, use_rate, dis_data_fb, is_bmc, tid_indicate, agg_en, bk, sec_en, report;
+    u8 tx_cnt_lmt_en, stbc, ldpc;
+} rtw_tx_desc;
+
+typedef struct rtw_rpp {
+    u16 seq;
+    u8 qsel, tx_status, mac_id, txch;
+} rtw_rpp;
+
+typedef void (*rtw_rpp_fn)(void *ctx, const rtw_rpp *r);
+
+u8 rtw_qsel_to_ch(u8 qsel);
+u8 rtw_tid_to_qsel(u8 tid);
+/* the descriptor (body, and the info part when en_wd_info): 24 or 48 bytes */
+u32 rtw_txwd_fill(const rtw_tx_desc *t, u8 *wd);
+/* a WD page: descriptor, wp_info (WdSeq), one addr_info for the frame; its length */
+u32 rtw_txwd_page(const rtw_tx_desc *t, u8 *page, u16 wd_seq, u64 frame_dma, u16 frame_len);
+void rtw_tx_desc_mgmt(rtw_tx_desc *t, u16 len, int is_bmc, u8 band, u8 mac_id);
+void rtw_tx_desc_data(rtw_tx_desc *t, u16 len, int is_bmc, u8 tid, u8 band, u8 mac_id, u16 seq);
+/* Va/Dma: Slots x RTW_TX_SLOT_SIZE bytes of DMA-coherent memory for channel Ch */
+int rtw_tx_pool_init(rtw_dev *d, u32 ch, u8 *va, u64 dma, u16 slots);
+/* copy the frame into the next slot, write the BD, ring the doorbell; RTW_ENOSPC when full */
+int rtw_tx_submit(rtw_dev *d, const rtw_tx_desc *t, const u8 *frame, u16 len);
+/* an RPQ buffer: frees a slot per release report; the number of reports */
+u32 rtw_tx_release(rtw_dev *d, const u8 *buf, u32 size, rtw_rpp_fn fn, void *ctx);
+
+/* 802.11 frames (no FCS); the length, or 0 if Cap is too small */
+u32 rtw_ie_put(u8 *f, u32 pos, u32 cap, u8 id, const u8 *data, u32 len);
+u32 rtw_build_probe_req(u8 *f, u32 cap, const u8 *sa, const u8 *ssid, u32 ssid_len, u8 band);
+u32 rtw_build_auth(u8 *f, u32 cap, const u8 *sa, const u8 *bssid, u16 alg, u16 seq, u16 status, const u8 *extra,
+                   u32 extra_len);
+u32 rtw_build_deauth(u8 *f, u32 cap, const u8 *sa, const u8 *bssid, u16 reason, int disassoc);
+u32 rtw_build_assoc_req(u8 *f, u32 cap, const u8 *sa, const u8 *bssid, u16 capab, u16 listen, const u8 *ies,
+                        u32 ies_len);
+

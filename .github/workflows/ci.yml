@@ -379,7 +379,8 @@ jobs:
     # firmware's own elements (exact entry counts for RFE 1), PPDU status
     # RSSI, SSID decoding, PHY init, every scan channel and a beacon with
     # its RSSI through RXQ on the simulator, and W4's scan store (frame
-    # bodies for Windows), under ASan/UBSan. The files
+    # bodies for Windows) and W4b's TX descriptors, WD pages, release
+    # reports and management frames, under ASan/UBSan. The files
     # are only downloaded into the runner, never stored or uploaded.
     runs-on: ubuntu-latest
     steps:
@@ -407,7 +408,7 @@ jobs:
           head -c 100 rtw8852b_fw-2.bin > short.bin
           if ./rtwfwtest short.bin 1; then echo "short file should fail"; exit 1; fi
           # the core: freestanding with -Wconversion, then the simulator tests
-          CORE="$D/rtwmac.c $D/rtwpci.c $D/rtwh2c.c $D/rtwcore.c $D/rtwrx.c $D/rtwfw.c $D/rtwphy.c $D/rtwrfk.c"
+          CORE="$D/rtwmac.c $D/rtwpci.c $D/rtwh2c.c $D/rtwcore.c $D/rtwrx.c $D/rtwfw.c $D/rtwphy.c $D/rtwrfk.c $D/rtwtx.c"
           for f in $CORE; do
             gcc -std=c99 -ffreestanding -Wall -Wextra -Wconversion -Wno-sign-conversion -Werror -c $f -o /dev/null
           done

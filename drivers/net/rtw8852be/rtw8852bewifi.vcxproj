@@ -97,6 +97,8 @@
     <ClCompile Include="rtwrx.c" />
     <ClCompile Include="rtwphy.c" />
     <ClCompile Include="rtwrfk.c" />
+    <!-- W4b groundwork, built so MSVC checks it; nothing calls it yet -->
+    <ClCompile Include="rtwtx.c" />
     <ClCompile Include="w1.c" />
     <ClCompile Include="w2.c" />
     <ClCompile Include="w3.c" />

@@ -88,6 +88,7 @@ rtw_rx_parse(const u8 *buf, u32 buf_size, rtw_rx_pkt *p)
     if (write_size > buf_size || write_size < p->offset) {
         return RTW_EINVAL;
     }
+    p->write_size = write_size;
     avail = write_size - p->offset;
     p->len = avail < p->pkt_size ? avail : p->pkt_size;
     p->data = buf + p->offset;

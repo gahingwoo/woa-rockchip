@@ -1367,6 +1367,132 @@ test_scan_store(void)
     CHECK(st.e[0].heard == 1 && rx.beacons == 2, "store written without a scan");
 }
 
+/*
+ * W4b groundwork: TX descriptors bit for bit against rtw89's layout, the
+ * WD page, the pool and the CH8 ring on the simulated chip, release
+ * reports, and the management frames.
+ */
+static void
+test_tx(const u8 *img, u32 len)
+{
+    static const u8 sa[6] = { 0xFC, 0x23, 0xCD, 0x91, 0x09, 0x15 };
+    static const u8 ap[6] = { 0x02, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE };
+    static u8 rpq[RTW_RX_BUF_SIZE];
+    rtw_tx_desc t;
+    fixture f;
+    u8 wd[64], page[RTW_TXWD_PAGE_SIZE], frame[256], rpp[16], *pool, *bd;
+    u32 n;
+    int ret;
+
+    /* a broadcast management frame on 2.4 GHz: CH8, CCK 1M, hardware sequence */
+    rtw_tx_desc_mgmt(&t, 60, 1, RTW89_BAND_2G, 0);
+    n = rtw_txwd_fill(&t, wd);
+    CHECK(n == 48 && rtw_get_le32(wd) == 0x00480085u && rtw_get_le32(wd + 8) == 0x0024003Cu &&
+              rtw_get_le32(wd + 12) == 0 && rtw_get_le32(wd + 24) == 0x40000400u &&
+              rtw_get_le32(wd + 28) == 0 && rtw_get_le32(wd + 40) == 0x80000000u,
+          "mgmt desc: %u bytes, %08x %08x info0 %08x info4 %08x", n, rtw_get_le32(wd), rtw_get_le32(wd + 8),
+          rtw_get_le32(wd + 24), rtw_get_le32(wd + 40));
+    rtw_tx_desc_mgmt(&t, 60, 0, RTW89_BAND_5G, 0);
+    (void)rtw_txwd_fill(&t, wd);
+    CHECK(rtw_get_le32(wd + 24) == (0x40000400u | (4u << 16)) && rtw_get_le32(wd + 40) == 0x88000000u,
+          "mgmt desc 5 GHz unicast: info0 %08x info4 %08x", rtw_get_le32(wd + 24), rtw_get_le32(wd + 40));
+
+    /* a QoS data frame, TID 6 (voice), MAC ID 3, software sequence */
+    rtw_tx_desc_data(&t, 100, 0, 6, RTW89_BAND_5G, 3, 0x1123);
+    n = rtw_txwd_fill(&t, wd);
+    CHECK(n == 48 && rtw_get_le32(wd) == 0x00430080u && rtw_get_le32(wd + 8) == 0x03060064u &&
+              rtw_get_le32(wd + 12) == 0x123u && rtw_get_le32(wd + 24) == 0 && rtw_get_le32(wd + 28) == 0x00040000u &&
+              rtw_get_le32(wd + 40) == 0x88000000u,
+          "data desc: %08x %08x %08x info1 %08x", rtw_get_le32(wd), rtw_get_le32(wd + 8), rtw_get_le32(wd + 12),
+          rtw_get_le32(wd + 28));
+    rtw_tx_desc_data(&t, 100, 0, 5, RTW89_BAND_2G, 3, 0);
+    CHECK(t.qsel == RTW89_TX_QSEL_VI_0 && t.ch_dma == RTW89_TXCH_ACH2 && t.tid_indicate == 1, "TID 5 queue");
+    CHECK(rtw_tid_to_qsel(0) == RTW89_TX_QSEL_BE_0 && rtw_tid_to_qsel(1) == RTW89_TX_QSEL_BK_0 &&
+              rtw_qsel_to_ch(RTW89_TX_QSEL_BK_0) == RTW89_TXCH_ACH1 && rtw_qsel_to_ch(RTW89_TX_QSEL_B0_HI) == 9,
+          "queue mapping");
+
+    /* the WD page: descriptor, wp_info with the page's sequence, one addr_info */
+    rtw_tx_desc_data(&t, 100, 0, 0, RTW89_BAND_2G, 0, 0);
+    n = rtw_txwd_page(&t, page, 7, 0x123456780ull, 100);
+    CHECK(n == 64 && rtw_get_le16(page + 48) == 0x8007u && rtw_get_le16(page + 50) == 0 &&
+              rtw_get_le16(page + 56) == 100 && rtw_get_le16(page + 58) == 0x8041u &&
+              rtw_get_le32(page + 60) == 0x23456780u,
+          "WD page: %u bytes, wp %04x, addr %u/%04x/%08x", n, rtw_get_le16(page + 48), rtw_get_le16(page + 56),
+          rtw_get_le16(page + 58), rtw_get_le32(page + 60));
+
+    /* the pool on CH8 of the simulated chip */
+    fixture_init(&f, img, len);
+    CHECK(rtw_core_chip_setup(&f.d) == RTW_OK && rtw_core_start(&f.d) == RTW_OK, "W1 for TX failed");
+    pool = calloc(4, RTW_TX_SLOT_SIZE);
+    CHECK(rtw_tx_pool_init(&f.d, RTW89_TXCH_CH12, pool, 0x10000000ull, 4) == RTW_EINVAL, "pool on CH12 accepted");
+    CHECK(rtw_tx_pool_init(&f.d, RTW89_TXCH_CH8, pool, 0x10000000ull, 4) == RTW_OK, "pool init");
+    n = rtw_build_probe_req(frame, sizeof(frame), sa, (const u8 *)"", 0, RTW89_BAND_2G);
+    rtw_tx_desc_mgmt(&t, (u16)n, 1, RTW89_BAND_2G, 0);
+    ret = rtw_tx_submit(&f.d, &t, frame, (u16)n);
+    bd = f.d.tx[RTW89_TXCH_CH8].va;
+    CHECK(ret == RTW_OK && rtw_get_le16(bd) == 64 && rtw_get_le32(bd + 4) == 0x10000000u &&
+              (rtw_get_le16(bd + 2) & RTW89_PCI_TXBD_OPT_LS) != 0 &&
+              (mrd32(f.s, f.d.tx[RTW89_TXCH_CH8].reg_idx) & 0xFFFFu) == 1,
+          "submit: %d, BD %u bytes at %08x, doorbell %08x", ret, rtw_get_le16(bd), rtw_get_le32(bd + 4),
+          mrd32(f.s, f.d.tx[RTW89_TXCH_CH8].reg_idx));
+    CHECK(memcmp(pool + RTW_TXWD_PAGE_SIZE, frame, n) == 0 && rtw_get_le32(pool + 60) == 0x10000000u + RTW_TXWD_PAGE_SIZE &&
+              rtw_get_le16(pool + 56) == n && rtw_get_le16(pool + 48) == 0x8000u,
+          "submit: frame or addr_info wrong");
+    ret = rtw_tx_submit(&f.d, &t, frame, (u16)n);
+    ret |= rtw_tx_submit(&f.d, &t, frame, (u16)n);
+    CHECK(ret == RTW_OK && rtw_get_le32(bd + 2 * 8 + 4) == 0x10000000u + 2 * RTW_TX_SLOT_SIZE &&
+              rtw_get_le16(pool + 2 * RTW_TX_SLOT_SIZE + 48) == 0x8002u, "submit: slots 1 and 2");
+    CHECK(rtw_tx_submit(&f.d, &t, frame, (u16)n) == RTW_ENOSPC && f.d.wd[RTW89_TXCH_CH8].full == 1,
+          "a full pool took a frame");
+    CHECK(rtw_tx_submit(&f.d, &t, frame, RTW_TX_SLOT_SIZE) == RTW_EINVAL, "an oversized frame was taken");
+
+    /* release reports: done, retry limit, and one for a page that does not exist */
+    rtw_put_le32(rpp, (0u << 16) | (RTW89_TX_QSEL_B0_MGMT << 8));
+    rtw_put_le32(rpp + 4, (1u << 16) | (RTW_TX_RETRY_LIMIT << 13) | (RTW89_TX_QSEL_B0_MGMT << 8));
+    rtw_put_le32(rpp + 8, (9u << 16) | (RTW89_TX_QSEL_B0_MGMT << 8));
+    n = rtw_tx_release(&f.d, rpq, build_rx(rpq, 1, rpp, 12, 0), 0, 0);
+    CHECK(n == 2 && f.d.wd[8].busy == 1 && f.d.wd[8].released == 2 && f.d.wd[8].failed == 1 &&
+              f.d.wd[8].bad_release == 1, "release: %u reports, busy %u, failed %u, bad %u", n, f.d.wd[8].busy,
+          f.d.wd[8].failed, f.d.wd[8].bad_release);
+    CHECK(rtw_tx_submit(&f.d, &t, frame, (u16)n + 40) == RTW_OK &&
+              rtw_get_le16(pool + 3 * RTW_TX_SLOT_SIZE + 48) == 0x8003u, "submit after release");
+    rtw_core_stop(&f.d);
+    CHECK(rtw_tx_submit(&f.d, &t, frame, 40) == RTW_EINVAL, "submit with the MAC off");
+    free(pool);
+    fixture_free(&f);
+
+    /* frames */
+    n = rtw_build_probe_req(frame, sizeof(frame), sa, (const u8 *)"TaishanPi", 9, RTW89_BAND_2G);
+    CHECK(n == 24 + 11 + 10 + 6 && rtw_get_le16(frame) == 0x0040 && frame[4] == 0xFF && memcmp(frame + 10, sa, 6) == 0 &&
+              frame[16] == 0xFF && frame[24] == 0 && frame[25] == 9 && frame[35] == 1 && frame[36] == 8 &&
+              frame[45] == 50, "probe request: %u bytes", n);
+    n = rtw_build_probe_req(frame, sizeof(frame), sa, (const u8 *)"", 0, RTW89_BAND_5G);
+    CHECK(n == 24 + 2 + 10 && frame[26] == 1 && frame[28] == 0x8C, "probe request 5 GHz: %u bytes", n);
+    CHECK(rtw_build_probe_req(frame, 30, sa, (const u8 *)"", 0, RTW89_BAND_2G) == 0, "probe request overflow");
+    n = rtw_build_auth(frame, sizeof(frame), sa, ap, 0, 1, 0, 0, 0);
+    CHECK(n == 30 && rtw_get_le16(frame) == 0x00B0 && memcmp(frame + 4, ap, 6) == 0 && memcmp(frame + 16, ap, 6) == 0 &&
+              rtw_get_le16(frame + 24) == 0 && rtw_get_le16(frame + 26) == 1 && rtw_get_le16(frame + 28) == 0,
+          "auth: %u bytes", n);
+    n = rtw_build_auth(frame, sizeof(frame), sa, ap, 3, 1, 0, (const u8 *)"\x13\x00", 2);
+    CHECK(n == 32 && rtw_get_le16(frame + 24) == 3 && frame[30] == 0x13, "SAE auth: %u bytes", n);
+    n = rtw_build_deauth(frame, sizeof(frame), sa, ap, 3, 0);
+    CHECK(n == 26 && rtw_get_le16(frame) == 0x00C0 && rtw_get_le16(frame + 24) == 3, "deauth");
+    n = rtw_build_deauth(frame, sizeof(frame), sa, ap, 8, 1);
+    CHECK(n == 26 && rtw_get_le16(frame) == 0x00A0, "disassoc");
+    {
+        u8 ies[64];
+        u32 k = rtw_ie_put(ies, 1, sizeof(ies), 0, (const u8 *)"AP", 2) - 1;
+
+        memmove(ies, ies + 1, k);
+        n = rtw_build_assoc_req(frame, sizeof(frame), sa, ap, 0x0431, 10, ies, k);
+        CHECK(n == 28 + 4 && rtw_get_le16(frame) == 0 && rtw_get_le16(frame + 24) == 0x0431 &&
+                  rtw_get_le16(frame + 26) == 10 && frame[28] == 0 && frame[29] == 2 && frame[30] == 'A',
+              "assoc request: %u bytes", n);
+    }
+    CHECK(rtw_ie_put(frame, 0, sizeof(frame), 0, frame, 1) == 0 && rtw_ie_put(frame, 250, 253, 0, frame, 2) == 0,
+          "IE overflow");
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1421,6 +1547,8 @@ main(int argc, char **argv)
     test_w3_sim(buf, (u32)n, img, info.image_size);
     printf("W4 scan store\n");
     test_scan_store();
+    printf("W4b TX descriptors, pool and frames\n");
+    test_tx(img, info.image_size);
 
     free(buf);
     printf("%s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
