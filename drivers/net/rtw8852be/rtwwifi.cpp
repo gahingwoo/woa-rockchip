@@ -217,7 +217,7 @@ PutRecords(_In_ PRTW_WIFI W)
                  W->ScanChErrors, W->ScanDwellMs, W->BssIndicated);
     RtwRegULong(ctx, L"NetTxDrops", ctx->TxDrops);
     if (W->ScanProbe) {
-        const rtw_wd_pool *p = &ctx->Core.wd[RTW89_TXCH_CH8];
+        const rtw_wd_pool *pool = &ctx->Core.wd[RTW89_TXCH_CH8];
         const rtw_scan_store *s = ctx->ScanStore;
         ULONG k, probeResp = 0;
 
@@ -227,7 +227,8 @@ PutRecords(_In_ PRTW_WIFI W)
         RtwRegString(ctx, L"W4Tx", L"probe requests %u (errors %u), CH8 sent %u released %u busy %u full %u "
                                    L"bad %u; status done %u, retry limit %u, lifetime %u, MAC ID drop %u; "
                                    L"last scan: %u BSS from probe responses",
-                     ctx->ProbesSent, ctx->ProbeErrors, p->sent, p->released, p->busy, p->full, p->bad_release,
+                     ctx->ProbesSent, ctx->ProbeErrors, pool->sent, pool->released, pool->busy, pool->full,
+                     pool->bad_release,
                      ctx->TxStatus[0], ctx->TxStatus[1], ctx->TxStatus[2], ctx->TxStatus[3], probeResp);
     }
 }
