@@ -86,6 +86,15 @@ typedef struct _GT_POINT {
     USHORT  Y;
 } GT_POINT;
 
+/* How raw points map onto the panel (dsd.c). */
+typedef struct _GT_MAPPING {
+    ULONG   RangeX;
+    ULONG   RangeY;
+    BOOLEAN InvertX;
+    BOOLEAN InvertY;
+    BOOLEAN SwapXY;
+} GT_MAPPING, *PGT_MAPPING;
+
 typedef struct _GT_DEVICE_CONTEXT {
     WDFDEVICE       Device;
     WDFIOTARGET     SpbTarget;
@@ -104,9 +113,15 @@ typedef struct _GT_DEVICE_CONTEXT {
     ULONG           DownCount;
 
     ULONG           ReadErrors;
+
+    GT_MAPPING      Map;
 } GT_DEVICE_CONTEXT, *PGT_DEVICE_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(GT_DEVICE_CONTEXT, GtGetContext)
+
+_IRQL_requires_(PASSIVE_LEVEL)
+VOID GtReadMapping(_In_ PGT_DEVICE_CONTEXT Ctx, _In_ ULONG ConfigX, _In_ ULONG ConfigY);
+VOID GtMapPoint(_In_ PGT_DEVICE_CONTEXT Ctx, _Inout_ PUSHORT X, _Inout_ PUSHORT Y);
 
 #define GT_LOG(fmt, ...) \
     DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "gt9271: " fmt "\n", __VA_ARGS__)

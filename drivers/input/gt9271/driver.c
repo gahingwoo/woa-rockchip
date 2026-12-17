@@ -173,12 +173,8 @@ GtServiceLocked(
         x = (USHORT)(p[1] | (p[2] << 8));
         y = (USHORT)(p[3] | (p[4] << 8));
 
-        if (x > GT_LOGICAL_MAX_X) {
-            x = GT_LOGICAL_MAX_X;
-        }
-        if (y > GT_LOGICAL_MAX_Y) {
-            y = GT_LOGICAL_MAX_Y;
-        }
+        /* Raw to the panel's native portrait range (dsd.c). */
+        GtMapPoint(Ctx, &x, &y);
 
         /* A track id twice in one frame: keep the first. */
         {
@@ -385,6 +381,9 @@ GtEvtPrepareHardware(
            fw[0] | (fw[1] << 8),
            res[0] | (res[1] << 8), res[2] | (res[3] << 8),
            ctx->Polled ? "polled (no interrupt in _CRS)" : "interrupt");
+
+    /* Raw range, inversion and exchange: configured range, then _DSD. */
+    GtReadMapping(ctx, res[0] | (res[1] << 8), res[2] | (res[3] << 8));
 
     if (!ctx->VhfStarted) {
         status = VhfStart(ctx->Vhf);

@@ -56,6 +56,18 @@ ACPI\RKCP9271   gt9271.sys  (this driver; class HIDClass)
   ten contacts; when lifts plus new contacts would, the lifts go first in a
   frame of their own.
 
+Raw points are mapped onto the panel's native portrait range (0..799 by
+0..1279) the way Linux applies its touchscreen properties: invert raw X
+and/or Y, then exchange them, then scale (`dsd.c`). The numbers come from
+the device's `_DSD` (`touchscreen-size-x`, `touchscreen-size-y`,
+`touchscreen-inverted-x`, `touchscreen-inverted-y`,
+`touchscreen-swapped-x-y`); without `_DSD` the controller's configured
+output range (0x8048) is used as is. The TaishanPi 3M's controller (LCKFB
+config 0x5F) reports 800 x 1280 and needs nothing. The TaishanPi 4M's
+10.1 inch screen (config 0x60) reports 1280 x 800 with module_switch1 X2Y
+set; its DSDT gives size 1280 x 800, inverted-y 1, swapped-x-y 1, as
+measured on the board.
+
 Coordinates are the panel's native portrait ones, which is the orientation
 the Windows desktop has on this screen. Whether touch follows a rotated
 (landscape) desktop has not been checked.

@@ -1416,6 +1416,59 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+  gt9271-package:
+    name: gt9271 package, test-signed (GT9271 touch, _DSD mapping)
+    # For a board session on the TaishanPi 4M DSI panel: gt9271 test-signed
+    # with a certificate made for this run, plus signer.cer.
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: x64
+      - name: Build, catalog and sign
+        shell: pwsh
+        run: |
+          msbuild drivers\input\gt9271\gt9271.vcxproj /p:Configuration=Release /p:Platform=ARM64 `
+                  /p:WindowsTargetPlatformVersion=$env:WDK_VERSION /p:SignMode=Off /m /nologo /v:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'msbuild failed for gt9271' }
+
+          $pkg = 'C:\gt9271-pkg'
+          New-Item -ItemType Directory -Force -Path $pkg | Out-Null
+          Get-ChildItem drivers\input\gt9271\ARM64\Release\gt9271 -Include *.sys,*.inf -Recurse |
+            Copy-Item -Destination $pkg -Force
+          $inf = Get-Content "$pkg\gt9271.inf" -Raw
+          if ($inf -notmatch 'ACPI\\RKCP9271') { throw 'gt9271.inf does not bind ACPI\RKCP9271' }
+
+          $kits = 'C:\Program Files (x86)\Windows Kits\10'
+          $st   = Join-Path $kits "bin\$env:WDK_VERSION\x86\signtool.exe"
+          $i2c  = Join-Path $kits "bin\$env:WDK_VERSION\x86\inf2cat.exe"
+          $pw = [guid]::NewGuid().ToString()
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=woa-rk3576 gt9271 test signing' `
+                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)
+          $pfx = Join-Path $env:RUNNER_TEMP 'gt9271.pfx'
+          Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString $pw -Force -AsPlainText) | Out-Null
+          Export-Certificate -Cert $cert -FilePath "$pkg\signer.cer" | Out-Null
+          & $i2c /driver:"$pkg" /os:10_VB_ARM64,10_CO_ARM64,10_NI_ARM64,10_GE_ARM64 /verbose
+          if ($LASTEXITCODE) { throw "inf2cat failed: $LASTEXITCODE" }
+          $files = Get-ChildItem $pkg -Include *.cat,*.sys -Recurse | Select-Object -ExpandProperty FullName
+          & $st sign /fd sha256 /f $pfx /p $pw $files
+          if ($LASTEXITCODE) { throw "signtool failed: $LASTEXITCODE" }
+          Remove-Item $pfx
+          foreach ($sig in Get-AuthenticodeSignature $files) {
+            Write-Host ("   {0,-14} {1}" -f $sig.Status, (Split-Path $sig.Path -Leaf))
+            if ($sig.Status -eq 'NotSigned') { throw "$($sig.Path) came out unsigned" }
+          }
+          foreach ($f in 'gt9271.inf', 'gt9271.sys', 'gt9271.cat', 'signer.cer') {
+            if (-not (Test-Path (Join-Path $pkg $f))) { throw "gt9271 package: $f missing" }
+          }
+          $global:LASTEXITCODE = 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gt9271-signed-arm64
+          path: C:\gt9271-pkg
+
   rkohci-package:
     name: rkohci package, test-signed (OHCI on UCX, RK3588)
     # For a board session on the TaishanPi 4M: rkohci test-signed with a
