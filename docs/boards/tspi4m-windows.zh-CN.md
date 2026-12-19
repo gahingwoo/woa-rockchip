@@ -2,19 +2,18 @@
 
 [English](tspi4m-windows.md) | 简体中文
 
-TaishanPi 4M（RK3588）上的 Windows 11，装在 eMMC 上。还不是正式版：这是板测用的流程。
+TaishanPi 4M（RK3588）上的 Windows 11，装在 eMMC 上，从 0.8.0 正式版起支持。
 在 Windows 11 IoT Enterprise 26H2（26300）上测过。
 
 ## 需要
 
-- eMMC 上装好 [gahingwoo/edk2-rk3588](https://github.com/gahingwoo/edk2-rk3588) 的 4M UEFI 固件。目前还没有正式版。HDMI IN 需要 2026-12-19 及以后的 master 构建的固件。
+- eMMC 上装好 4M UEFI 固件 [edk2-rk3588 v1.1-tspi4m.1](https://github.com/gahingwoo/edk2-rk3588/releases/tag/v1.1-tspi4m.1)（预发布版）或更新版本。
 - Windows 11 23H2（22631）或更新版本。NPU 驱动按版本选择：23H2 上是 rknpu（KMDF），24H2 及更新版本上是 rknpumcdm（MCDM，任务管理器里能看到）。
 - 打开测试签名（`bcdedit /set testsigning on`）。
 
 ## 安装驱动
 
-用驱动包（`rk3576-drivers-arm64-<版本>.zip`；正式版包含 4M 之前，从
-[`ci` 预发布版](https://github.com/gahingwoo/woa-rockchip/releases/tag/ci)下载），在有网络时以管理员身份运行，然后重启：
+用 [0.8.0 正式版](https://github.com/gahingwoo/woa-rockchip/releases/tag/0.8.0)或更新版本的驱动包（`rk3576-drivers-arm64-<版本>.zip`），在有网络时以管理员身份运行，然后重启：
 
     install.cmd /online tspi4m
 

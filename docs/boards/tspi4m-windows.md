@@ -2,26 +2,24 @@
 
 English | [简体中文](tspi4m-windows.zh-CN.md)
 
-Windows 11 on the TaishanPi 4M (RK3588), on its eMMC. Not a release yet:
-this is the board-test path. Tested on Windows 11 IoT Enterprise 26H2
-(26300).
+Windows 11 on the TaishanPi 4M (RK3588), on its eMMC, from release 0.8.0
+on. Tested on Windows 11 IoT Enterprise 26H2 (26300).
 
 ## You need
 
-- The 4M UEFI firmware from
-  [gahingwoo/edk2-rk3588](https://github.com/gahingwoo/edk2-rk3588) on the
-  eMMC. There is no release yet. HDMI IN needs firmware built from master on
-  2026-12-19 or later.
+- The 4M UEFI firmware
+  [edk2-rk3588 v1.1-tspi4m.1](https://github.com/gahingwoo/edk2-rk3588/releases/tag/v1.1-tspi4m.1)
+  (a pre-release) or later on the eMMC.
 - Windows 11 23H2 (22631) or later. The NPU driver follows the build:
   rknpu (KMDF) on 23H2, rknpumcdm (MCDM, in Task Manager) on 24H2 and later.
 - Test signing on (`bcdedit /set testsigning on`).
 
 ## Install the drivers
 
-From the driver package (`rk3576-drivers-arm64-<version>.zip`, the
-[`ci` pre-release](https://github.com/gahingwoo/woa-rockchip/releases/tag/ci)
-until a release has the 4M), as administrator, with a network, then
-restart:
+From the driver package of
+[release 0.8.0](https://github.com/gahingwoo/woa-rockchip/releases/tag/0.8.0)
+or later (`rk3576-drivers-arm64-<version>.zip`), as administrator, with a
+network, then restart:
 
     install.cmd /online tspi4m
 
