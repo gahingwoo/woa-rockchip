@@ -52,7 +52,7 @@ TaishanPi 1M 和 4M 有各自的页面：[TaishanPi 1M](docs/boards/tspi1m-windo
 
 ## 正式版
 
-[0.7.0 正式版](https://github.com/gahingwoo/woa-rockchip/releases/tag/0.7.0)包含 WinPE 映像（`woa-rk3576-winpe-0.7.0.img.xz`）、四块板共用的驱动包（`rk3576-drivers-arm64-0.7.0.zip`，带 `install.cmd`）、工具包（`rk3576-tools-arm64-0.7.0.zip`）和 `SHA256SUMS.txt`。RK3576 板子配合 edk2-rk3576 0.6.2 固件，TaishanPi 1M 配合 quartz64_uefi v2.3-tspi1m.4 固件。
+[0.8.0 正式版](https://github.com/gahingwoo/woa-rockchip/releases/tag/0.8.0)包含 WinPE 映像（`woa-rk3576-winpe-0.8.0.img.xz`）、五块板共用的驱动包（`rk3576-drivers-arm64-0.8.0.zip`，带 `install.cmd`）、工具包（`rk3576-tools-arm64-0.8.0.zip`）和 `SHA256SUMS.txt`。RK3576 板子配合 edk2-rk3576 0.6.2 固件，TaishanPi 1M 配合 quartz64_uefi v2.3-tspi1m.4 固件，TaishanPi 4M 配合 edk2-rk3588 v1.1-tspi4m.1 固件（预发布版）。
 
 [`ci`](https://github.com/gahingwoo/woa-rockchip/releases/tag/ci) 预发布版是 `main` 最近一次成功构建的 WinPE 映像（`woa-rk3576-winpe-ci-<sha>.img.xz`）。每次构建成功都会替换它，整体没有测试过。除非需要只在 `main` 上的改动，否则请用正式版。Maskrom Studio 的 CI 档用的就是它。
 

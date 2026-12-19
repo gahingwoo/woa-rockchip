@@ -72,12 +72,13 @@ The TaishanPi 1M and 4M have their own pages:
 
 ## Releases
 
-[Release 0.7.0](https://github.com/gahingwoo/woa-rockchip/releases/tag/0.7.0)
-carries the WinPE image (`woa-rk3576-winpe-0.7.0.img.xz`), one driver
-package for all four boards (`rk3576-drivers-arm64-0.7.0.zip`, with
-`install.cmd`), the tools (`rk3576-tools-arm64-0.7.0.zip`) and
-`SHA256SUMS.txt`. Use it with firmware edk2-rk3576 0.6.2 on the RK3576 boards and
-quartz64_uefi v2.3-tspi1m.4 on the TaishanPi 1M.
+[Release 0.8.0](https://github.com/gahingwoo/woa-rockchip/releases/tag/0.8.0)
+carries the WinPE image (`woa-rk3576-winpe-0.8.0.img.xz`), one driver
+package for all five boards (`rk3576-drivers-arm64-0.8.0.zip`, with
+`install.cmd`), the tools (`rk3576-tools-arm64-0.8.0.zip`) and
+`SHA256SUMS.txt`. Use it with firmware edk2-rk3576 0.6.2 on the RK3576 boards,
+quartz64_uefi v2.3-tspi1m.4 on the TaishanPi 1M and edk2-rk3588
+v1.1-tspi4m.1 (a pre-release) on the TaishanPi 4M.
 
 The [`ci`](https://github.com/gahingwoo/woa-rockchip/releases/tag/ci)
 pre-release holds the WinPE image of the latest successful build of `main`
