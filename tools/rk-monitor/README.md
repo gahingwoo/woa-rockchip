@@ -2,9 +2,10 @@
 
 English | [简体中文](README.zh-CN.md)
 
-A tray icon for RK3576 boards under Windows on Arm. Windows 11 23H2, the
-newest release these boards run, has no NPU page in Task Manager and shows
-no temperatures; this shows them, with CPU and GPU state next to them.
+A tray icon for RK3576 and RK3588 boards under Windows on Arm. Task Manager
+shows no temperatures, and on 23H2 no NPU; this shows them, with CPU and GPU
+state next to them. The popup's title is the SoC, read from the processor
+name the firmware reports.
 
 The icon is the hottest ACPI thermal zone in degrees Celsius (red from
 85 C). Its tooltip has CPU use per cluster, the temperature, GPU use and
@@ -12,18 +13,19 @@ NPU busy. A left click opens the popup, refreshed every second:
 
 | section | row | source |
 |---|---|---|
-| CPU | `A53, cores 0-3`, `A72, cores 4-7`: use and clock, with a 60 second history | `\Processor(*)\% Processor Time`, `\Processor Information(*)\Processor Frequency` |
-| CPU | one row per thermal zone | `\Thermal Zone Information(*)\High Precision Temperature` (tenths of a kelvin). Not WMI's `MSAcpi_ThermalZoneTemperature`, which returns a stale cached value on these boards |
+| CPU | one row per cluster (`A53`/`A72` on the RK3576, `A55`/`A76` on the RK3588): use and clock, with a 60 second history | `\Processor(*)\% Processor Time`, `\Processor Information(*)\Processor Frequency` |
+| CPU | one row per thermal zone, named after its TSADC channel (RK3588: SoC, big cores, little cores, GPU, NPU) | `\Thermal Zone Information(*)\High Precision Temperature` (tenths of a kelvin). Not WMI's `MSAcpi_ThermalZoneTemperature`, which returns a stale cached value on these boards |
 | GPU | utilization, per engine type, with history | `\GPU Engine(*)\Utilization Percentage`, summed per engine as Task Manager does, Mali adapter only |
 | GPU | memory | `\GPU Adapter Memory(*)\Shared Usage` and `Dedicated Usage`, Mali adapter only |
-| GPU | busy, temperature, clock, throttling | `\RK3576 GPU(*)\% busy`, `Temperature (C)`, `Clock (MHz)`, `Throttled` from maliwddm |
-| NPU | `core0`, `core1`: % busy and jobs per second, with history | `\RK3576 NPU(*)\% Busy Time`, `Jobs/sec` from rknpu.sys |
+| GPU | busy, temperature, clock, throttling | `\RK3576 GPU(*)\% busy`, `Temperature (C)`, `Clock (MHz)`, `Throttled` from maliwddm (same set name on the RK3588). Without the temperature: the GPU thermal zone. A clock of 0 shows as not reported |
+| NPU | one row per core: % busy and jobs per second, with history | `\RK3576 NPU(*)\% Busy Time`, `Jobs/sec` from rknpu.sys |
+| NPU (MCDM) | one row per core, memory, temperature | rknpumcdm (RK3588, 24H2 and later) has no counter set: its engines in `\GPU Engine(*)` (`engtype_rk3588 npu core N`), its `\GPU Adapter Memory(*)\Shared Usage`, the NPU thermal zone |
 
 GPU rows count only the Mali adapter, found by name through DXGI. Without maliwddm Windows runs Microsoft's Basic Render Driver, which draws on the CPU; its engine counters are not the GPU's, so the popup says "Mali driver not installed" instead.
 
 The clusters come from the efficiency classes Windows reports; when it
-reports one class for every core and there are 8, cores 0-3 are taken as
-the A53s and 4-7 as the A72s.
+reports one class for every core and there are 8, cores 0-3 and 4-7. The
+core names come from the MIDR part number in the registry.
 
 A counter set that is not there is not an error. The row says so (`not
 reported`, `driver has no counters`) with the command that registers it,

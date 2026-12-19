@@ -2,8 +2,9 @@
 
 English | [简体中文](README.zh-CN.md)
 
-The user-facing programs for RK3576 boards under Windows on Arm, in one
-bundle that installs into `%ProgramFiles%\RK3576`:
+The user-facing programs for RK3576 and RK3588 boards under Windows on Arm
+("Rockchip tools" in Settings, Apps and the Start menu), in one bundle that
+installs into `%ProgramFiles%\RK3576` (the folder keeps its name):
 
 | file | what it is | from |
 |---|---|---|
@@ -33,15 +34,16 @@ administrator rights). It:
   on (each user can turn it off in the tray menu), through the task
   `\RK3576\RK3576 Monitor` (any user's logon, run as that user, not
   elevated, no delay). It shows "..." for about 5 s until the first sample;
-- adds `Start menu\Programs\RK3576`: RK3576 Monitor, RK3576 tools folder,
-  Charsiu chat, Uninstall RK3576 tools; and the entry in Settings, Apps;
+- adds `Start menu\Programs\Rockchip`: Rockchip Monitor, Rockchip tools
+  folder, Charsiu chat, Uninstall Rockchip tools (an older bundle's
+  `RK3576` folder is removed); and the entry in Settings, Apps;
 - puts `%ProgramFiles%\RK3576\npu\bin` on the machine Path, so `charsiu`
   works in every new console, cmd or PowerShell, elevated or not. It sets
   the NPU variables itself (`charsiu --show` prints them); models and the
   config are per user, in `%LOCALAPPDATA%\charsiu`
   ([charsiu on Windows](https://github.com/gahingwoo/woa-rockchip-npu/blob/main/docs/charsiu.md));
 - lets ordinary users open the NPU: `Device Parameters\UserAccess` = 1 on
-  `ACPI\RKCP3576`, only where no value is set (a `0` someone chose stays).
+  `ACPI\RKCP3576` and `ACPI\RKCP3588`, only where no value is set (a `0` someone chose stays).
   rknpu.sys reads it when the device starts, so **it works from the next
   restart**; until then only an administrator console or app gets the NPU,
   and charsiu says so and answers on the CPU. With the NPU off in the

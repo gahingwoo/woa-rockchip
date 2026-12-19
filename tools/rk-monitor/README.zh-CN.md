@@ -2,25 +2,26 @@
 
 [English](README.md) | 简体中文
 
-RK3576 板子在 Windows on Arm 下用的托盘图标。这些板子能跑的最新版本 Windows 11 23H2，任务管理器里没有 NPU 页，
-也不显示温度；这个工具把它们显示出来，旁边还有 CPU 和 GPU 的状态。
+RK3576 和 RK3588 板子在 Windows on Arm 下用的托盘图标。任务管理器不显示温度，23H2 上也没有 NPU；这个工具把它们
+显示出来，旁边还有 CPU 和 GPU 的状态。弹窗标题是 SoC 名称，取自固件报告的处理器名。
 
 图标显示的是最热的 ACPI 热区的温度，单位摄氏度（85 C 起变红）。鼠标悬停提示里有每个簇的 CPU 占用、温度、GPU 占用和
 NPU 忙碌度。左键单击打开弹出窗口，每秒刷新一次：
 
 | 分区 | 行 | 数据来源 |
 |---|---|---|
-| CPU | `A53, cores 0-3`、`A72, cores 4-7`：占用和频率，带 60 秒历史 | `\Processor(*)\% Processor Time`、`\Processor Information(*)\Processor Frequency` |
-| CPU | 每个热区一行 | `\Thermal Zone Information(*)\High Precision Temperature`（单位为十分之一开尔文）。不用 WMI 的 `MSAcpi_ThermalZoneTemperature`，它在这些板子上返回的是过时的缓存值 |
+| CPU | 每个簇一行（RK3576 为 `A53`/`A72`，RK3588 为 `A55`/`A76`）：占用和频率，带 60 秒历史 | `\Processor(*)\% Processor Time`、`\Processor Information(*)\Processor Frequency` |
+| CPU | 每个热区一行，按 TSADC 通道命名（RK3588：SoC、大核、小核、GPU、NPU） | `\Thermal Zone Information(*)\High Precision Temperature`（单位为十分之一开尔文）。不用 WMI 的 `MSAcpi_ThermalZoneTemperature`，它在这些板子上返回的是过时的缓存值 |
 | GPU | 利用率，按引擎类型，带历史 | `\GPU Engine(*)\Utilization Percentage`，像任务管理器那样按引擎求和，只算 Mali |
 | GPU | 显存 | `\GPU Adapter Memory(*)\Shared Usage` 和 `Dedicated Usage`，只算 Mali |
 | GPU | 忙碌度、温度、频率、降频 | 来自 maliwddm 的 `\RK3576 GPU(*)\% busy`、`Temperature (C)`、`Clock (MHz)`、`Throttled` |
-| NPU | `core0`、`core1`：忙碌百分比和每秒任务数，带历史 | 来自 rknpu.sys 的 `\RK3576 NPU(*)\% Busy Time`、`Jobs/sec` |
+| NPU | 每个核心一行：忙碌百分比和每秒任务数，带历史 | 来自 rknpu.sys 的 `\RK3576 NPU(*)\% Busy Time`、`Jobs/sec` |
+| NPU (MCDM) | 每个核心一行、内存、温度 | rknpumcdm（RK3588，24H2 及以后）没有自己的计数器组：用 `\GPU Engine(*)` 里它的引擎（`engtype_rk3588 npu core N`）、`\GPU Adapter Memory(*)\Shared Usage` 和 NPU 热区 |
 
 GPU 这几行只统计 Mali 适配器（通过 DXGI 按名字找到）。没装 maliwddm 时 Windows 用的是微软基本渲染驱动，它在 CPU 上画图，它的引擎计数器不是 GPU 的，所以弹窗会显示 "Mali driver not installed"。
 
-簇的划分来自 Windows 报告的效率等级；如果它对所有核心只报告一个等级，并且共有 8 个核心，就把 0-3 号核心当作
-A53，4-7 号当作 A72。
+簇的划分来自 Windows 报告的效率等级；如果它对所有核心只报告一个等级，并且共有 8 个核心，就分为 0-3 和 4-7。
+核心名称来自注册表里的 MIDR 部件号。
 
 缺少某组计数器不算错误。对应的行会注明（`not reported`、`driver has no counters`），并给出注册它的命令；
 rk-monitor 每 30 秒重新查找一次，所以驱动装上或注册完成后它就会用上这些计数器：

@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-RK3576 板子在 Windows on Arm 下给用户用的程序，打成一个包，安装到 `%ProgramFiles%\RK3576`：
+RK3576 和 RK3588 板子在 Windows on Arm 下给用户用的程序（设置、应用和开始菜单里叫 "Rockchip tools"），打成一个包，安装到 `%ProgramFiles%\RK3576`（文件夹名不变）：
 
 | 文件 | 是什么 | 来自 |
 |---|---|---|
@@ -27,12 +27,12 @@ rk-monitor 来自本仓库，rknputest 和 charsiu（按它的 `win/mkpkg.sh` �
 - 把 `RK3576\` 复制到 `%ProgramFiles%\RK3576`（再运行一次就是原地升级；正在运行的 rk-monitor 会先被停止，之后自动重新启动）；
 - 让 rk-monitor 在每次登录时为所有用户启动，并打开桌面小部件（每个用户都可以在托盘菜单里关掉它），通过任务
   `\RK3576\RK3576 Monitor`（任何用户登录时触发，以该用户身份运行，不提权，没有延迟）。第一个样本之前约 5 秒显示 "..."；
-- 添加 `Start menu\Programs\RK3576`：RK3576 Monitor、RK3576 tools folder、Charsiu chat、Uninstall RK3576 tools；并在
+- 添加 `Start menu\Programs\Rockchip`：Rockchip Monitor、Rockchip tools folder、Charsiu chat、Uninstall Rockchip tools（删除旧版的 `RK3576` 文件夹）；并在
   Settings、Apps（设置、应用）里添加一项；
 - 把 `%ProgramFiles%\RK3576\npu\bin` 加到系统 Path，之后打开的任何控制台（cmd 或 PowerShell，提权与否）都能用
   `charsiu`。NPU 环境变量由它自己设置（`charsiu --show` 会列出来）；模型和配置按用户存放在 `%LOCALAPPDATA%\charsiu`
   （[charsiu on Windows](https://github.com/gahingwoo/woa-rockchip-npu/blob/main/docs/zh-CN/charsiu.md)）；
-- 让普通用户也能打开 NPU：在 `ACPI\RKCP3576` 上设置 `Device Parameters\UserAccess` = 1，只在还没有这个值时设置
+- 让普通用户也能打开 NPU：在 `ACPI\RKCP3576` 和 `ACPI\RKCP3588` 上设置 `Device Parameters\UserAccess` = 1，只在还没有这个值时设置
   （别人特意设的 `0` 保持不变）。rknpu.sys 在设备启动时读取它，所以**下次重启后生效**；在那之前只有管理员控制台或
   程序能用 NPU，charsiu 会提示并改用 CPU。固件里没开 NPU 时还没有这个设备：开启 NPU 之后的第一次开机，计数器任务会补上。
   多用户的机器请先看上面页面里的 "Who may use the NPU"；
