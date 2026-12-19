@@ -19,11 +19,10 @@ TaishanPi 4M（RK3588）上的 Windows 11，装在 eMMC 上。还不是正式版
     install.cmd /online tspi4m
 
 它还会从 linux-firmware 下载 GPU 固件（`mali_csffw.bin`）和 Wi-Fi 固件（RTL8852B）。
-`install.cmd /online tspi4m /optional` 另外装上 ADC 按键和 LED。
 
 ## 状态
 
-板测：在这块板上看到能用。未试：在驱动包或 WinPE U 盘里，但没在这块板上跑过。
+板测：在这块板上看到能用。未试：在驱动包里，但没在这块板上跑过。
 
 | 功能 | 驱动 | 状态 | 说明 |
 |---|---|---|---|
@@ -39,7 +38,8 @@ TaishanPi 4M（RK3588）上的 Windows 11，装在 eMMC 上。还不是正式版
 | NPU，24H2 及更新版本 | [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu) rknpumcdm | 板测 | 任务管理器里能看到 |
 | NPU，23H2 | woa-rockchip-npu rknpu（KMDF） | 未试 | 同一个驱动在这块板的 26H2 上跑过 |
 | HDMI 音频、耳机口 | worproject rk3xi2sbus、csaudiork3x、es8323 | 板测 | |
-| ADC 按键、LED | rk3xsaradc、rkled | 未试 | `/optional` |
+| Recovery 键 | rk3xsaradc | 板测 | 电源键（System Power Down） |
+| 状态 LED | rkled | 板测 | 心跳闪烁 |
 | 蓝牙、视频解码 | 无 | | |
 
 ## 维护说明

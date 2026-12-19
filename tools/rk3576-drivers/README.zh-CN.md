@@ -26,7 +26,7 @@ Maskrom Studio 按所选的板子安装它。从 [0.7.0 正式版](https://githu
   USB 2.0 口上的 USB 1.1 设备（`rkohci`）、RTL8852BE Wi-Fi（`rtw8852bewifi`）、GPU（maliwddm，Mali-G610），
   以及 NPU：24H2 之前是 `rknpu-kmdf`（rknpu，KMDF），24H2 起是 `rknpumcdm`（MCDM）；两者都绑定 RKCP3588，所以按版本只装一个。SD 卡和音频用 worproject v0.2 正式版里的 RK3588 版本，未经改动
   （`wp-dwcmshc`、`wp-rk3xi2sbus`、`wp-csaudiork3x`、`wp-es8323`）：我们的同名驱动面向 RK3576。
-  ADC 按键和 LED 只在 `/optional` 时安装（还没在这块板上试过）。
+  另有 Recovery 键（`rk3xsaradc`，作电源键）和状态 LED（`rkled`）。
 
 Windows 10（19041 到 19045）和 Windows 11 各装适合自己版本号的驱动：Windows 10 上以太网用
 `dwc_eqos10`（NetAdapterCx 2.0），不用 `dwc_eqos`。目标 Windows 版本还没有构建的驱动，`install.cmd` 会逐个说明。

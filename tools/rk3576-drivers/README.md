@@ -37,8 +37,8 @@ has the untested build of `main`).
   picks one. SD card
   and audio are worproject's RK3588 builds from their v0.2 release,
   unchanged (`wp-dwcmshc`, `wp-rk3xi2sbus`, `wp-csaudiork3x`, `wp-es8323`):
-  ours of the same name drive the RK3576 blocks. ADC keys and LEDs only
-  with `/optional` (not tried on that board).
+  ours of the same name drive the RK3576 blocks. Also the Recovery key
+  (`rk3xsaradc`, as the power button) and the status LED (`rkled`).
 
 Windows 10 (19041 to 19045) and Windows 11 get the drivers for their
 build: on Windows 10, Ethernet is `dwc_eqos10` (NetAdapterCx 2.0) instead of

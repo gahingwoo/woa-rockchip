@@ -45,10 +45,10 @@ dwc_eqos     all,tspi1m,tspi4m -      woa    win11  Ethernet (GMAC)
 dwc_eqos10   all,tspi1m     -         woa    win10:dwc_eqos  Ethernet (GMAC), NetAdapterCx 2.0 build for Windows 10
 rk3xspi      all            -         woa    SPI
 vdpu383      all            -         woa    Video decoder (VDPU383)
-rk3xsaradc   all,tspi1m     tspi4m    woa    ADC keys and headphone detect (SARADC)
+rk3xsaradc   all,tspi1m,tspi4m -      woa    ADC keys and headphone detect (SARADC)
 rk3xuart     all            -         woa    40-pin UART
 rk806pwrkey  cm5io,rock4d,tspi1m -    woa    Power button (RK806; RK809 on the TaishanPi 1M)
-rkled        all,tspi1m     tspi4m    woa    Board LEDs
+rkled        all,tspi1m,tspi4m -      woa    Board LEDs
 rkeeprom     rock4d         -         woa    HAT EEPROM (ROCK 4D)
 gt9271       tspi3m,tspi4m  -         woa    Touch screen (GT9271)
 ft5x06       tspi1m         -         woa    Touch screen of the TaishanPi 1M 3.1in screen (FT5x06)

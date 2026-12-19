@@ -25,13 +25,12 @@ restart:
     install.cmd /online tspi4m
 
 It also downloads the GPU firmware (`mali_csffw.bin`) and the Wi-Fi
-firmware (RTL8852B) from linux-firmware. `install.cmd /online tspi4m
-/optional` adds the ADC keys and LEDs.
+firmware (RTL8852B) from linux-firmware.
 
 ## Status
 
-board-tested: seen working on this board. not tried: in the package or
-on the WinPE stick, not run here.
+board-tested: seen working on this board. not tried: in the package, not
+run here.
 
 | Feature | Driver | Status | Note |
 |---|---|---|---|
@@ -47,7 +46,8 @@ on the WinPE stick, not run here.
 | NPU, 24H2 and later | [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu) rknpumcdm | board-tested | Task Manager lists it |
 | NPU, 23H2 | woa-rockchip-npu rknpu (KMDF) | not tried | the same driver ran on this board on 26H2 |
 | HDMI audio, headphone jack | worproject rk3xi2sbus, csaudiork3x, es8323 | board-tested | |
-| ADC keys, LEDs | rk3xsaradc, rkled | not tried | `/optional` |
+| Recovery key | rk3xsaradc | board-tested | power button (System Power Down) |
+| Status LED | rkled | board-tested | heartbeat |
 | Bluetooth, video decoder | none | | |
 
 ## Maintainer notes

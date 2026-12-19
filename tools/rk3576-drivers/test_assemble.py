@@ -39,7 +39,8 @@ TSPI1M = ('dwcsdhc', 'dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', '
 # The TaishanPi 4M (RK3588): what it runs Windows with, worproject's SD and
 # audio drivers in place of ours that share their IDs with the RK3576.
 TSPI4M = ('dwcsdhc', 'wp-dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', 'gt9271',
-          'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323', 'rkohci', 'rtw8852bewifi', 'maliwddm', 'rknpumcdm', 'rknpu-kmdf')
+          'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323', 'rkohci', 'rtw8852bewifi', 'maliwddm', 'rknpumcdm', 'rknpu-kmdf',
+          'rk3xsaradc', 'rkled')
 WP = ('dwcmshc', 'rk3xi2sbus', 'csaudiork3x', 'es8323')
 
 
@@ -144,7 +145,7 @@ class Assemble(unittest.TestCase):
                         self.assertIn(eth if d == 'dwc_eqos' else d, got, f'{b}{osk} has no {d}')
             self.assertEqual(m['boards'], ['tspi3m', 'cm5io', 'rock4d', 'tspi1m', 'tspi4m'])
             self.assertEqual(sorted(d['dir'] for d in m['drivers'] if 'tspi4m' in d['default']), sorted(TSPI4M))
-            self.assertEqual(sorted(d['dir'] for d in m['drivers'] if 'tspi4m' in d['optional']), ['rk3xsaradc', 'rkled'])
+            self.assertFalse([d['dir'] for d in m['drivers'] if 'tspi4m' in d['optional']])
             for d in WP:
                 self.assertEqual(sorted(os.listdir(os.path.join(root, 'drivers', 'wp-' + d))), [d + '.cat', d + '.inf', d + '.sys'])
             self.assertEqual(sorted(os.listdir(os.path.join(root, 'certs'))),
@@ -255,8 +256,8 @@ class Assemble(unittest.TestCase):
                 t = f.read()
             t = t.replace('rk3xspi      all            -         woa    SPI',
                           'rk3xspi      all            -         woa    win11 SPI')
-            t = t.replace('rkled        all,tspi1m     tspi4m    woa    Board LEDs',
-                          'rkled        all,tspi1m     tspi4m    woa    26100- Board LEDs')
+            t = t.replace('rkled        all,tspi1m,tspi4m -      woa    Board LEDs',
+                          'rkled        all,tspi1m,tspi4m -      woa    26100- Board LEDs')
             t += 'rk3xspi10    cm5io          -         woa    win10 SPI, Windows 10 build\n'
             t += 'rkled2      all            -         woa    22000-26099:rkled Board LEDs, 23H2 build\n'
             self.assertIn('woa    win11 SPI', t)

@@ -272,8 +272,8 @@ jobs:
           t4 = sorted(d['dir'] for d in m['drivers'] if 'tspi4m' in d['default'])
           assert t4 == sorted(['dwcsdhc', 'wp-dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', 'gt9271',
                                'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323', 'rkohci', 'rtw8852bewifi',
-                               'maliwddm', 'rknpumcdm', 'rknpu-kmdf']), t4
-          assert sorted(d['dir'] for d in m['drivers'] if 'tspi4m' in d['optional']) == ['rk3xsaradc', 'rkled']
+                               'maliwddm', 'rknpumcdm', 'rknpu-kmdf', 'rk3xsaradc', 'rkled']), t4
+          assert not [d['dir'] for d in m['drivers'] if 'tspi4m' in d['optional']]
           for d in ('wp-dwcmshc', 'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323'):
               n = d[3:]
               assert sorted(os.listdir(f'drivers/{d}')) == [n + '.cat', n + '.inf', n + '.sys'], d
@@ -453,10 +453,11 @@ jobs:
             if ($LASTEXITCODE -ne 0) { $o | Out-Host; throw "tspi4m plan for $($case[0]): exit $LASTEXITCODE" }
             foreach ($d in @(@('wp-dwcmshc', 'ACPI\RKCPFE2C'), @('wp-rk3xi2sbus', 'ACPI\RKCP3003'), @('wp-csaudiork3x', 'CSAUDIO\RK&CLTR'),
                              @('wp-es8323', 'ACPI\ESSX8388'), @('maliwddm', 'ACPI\RKCP7410'), @('rkohci', 'ACPI\RKCP0D21'),
-                             @('rtw8852bewifi', 'PCI\VEN_10EC&DEV_B852'), @('dwcsdhc', 'ACPI\RKCP0D40'), @('dwc_eqos', 'ACPI\RKCP6543'))) {
+                             @('rtw8852bewifi', 'PCI\VEN_10EC&DEV_B852'), @('dwcsdhc', 'ACPI\RKCP0D40'), @('dwc_eqos', 'ACPI\RKCP6543'),
+                             @('rk3xsaradc', 'ACPI\RKCP0ADC'), @('rkled', 'ACPI\RKCP1ED0'))) {
               if (-not ($o | Where-Object { $_ -like "$($d[0]): would stage *$($d[1])*" })) { $o | Out-Host; throw "tspi4m $($case[0]): $($d[0]) not planned for $($d[1])" }
             }
-            foreach ($d in 'dwcmshc', 'rk3xspi', 'rk3xi2sbus', 'csaudiork3x', 'es8323', 'rknpu', 'vdpu383', 'malivop', 'rk3576-null', 'rk3xsaradc', 'rkled') {
+            foreach ($d in 'dwcmshc', 'rk3xspi', 'rk3xi2sbus', 'csaudiork3x', 'es8323', 'rknpu', 'vdpu383', 'malivop', 'rk3576-null') {
               if ($o | Where-Object { $_ -like "${d}: would stage *" }) { $o | Out-Host; throw "tspi4m $($case[0]): $d planned" }
             }
             # NPU: rknpumcdm (MCDM) from 26100, rknpu (KMDF, rknpu-kmdf)
@@ -468,10 +469,6 @@ jobs:
             foreach ($d in @(@('maliwddm', 'install-gpu-firmware.ps1'), @('rtw8852bewifi', 'drivers\rtw8852bewifi\install-firmware.ps1'))) {
               if (-not ($o | Where-Object { $_ -like "$($d[0]): would run $($d[1]) *" })) { $o | Out-Host; throw "tspi4m $($case[0]): no firmware step for $($d[0])" }
             }
-          }
-          $o = & powershell -NoProfile -ExecutionPolicy Bypass -File pkg\rk3576-drivers\install-online.ps1 -Board tspi4m -Plan -Optional -Build 26300
-          foreach ($d in 'rk3xsaradc', 'rkled') {
-            if (-not ($o | Where-Object { $_ -like "${d}: would stage *" })) { $o | Out-Host; throw "tspi4m /optional: $d not planned" }
           }
           $o = & powershell -NoProfile -ExecutionPolicy Bypass -File pkg\rk3576-drivers\install-online.ps1 -Board nosuch -Plan
           if ($LASTEXITCODE -ne 2) { throw "an unknown board should exit 2, got $LASTEXITCODE" }
