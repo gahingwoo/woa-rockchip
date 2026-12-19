@@ -9,7 +9,9 @@ name the firmware reports.
 
 The icon is the hottest ACPI thermal zone in degrees Celsius (red from
 85 C). Its tooltip has CPU use per cluster, the temperature, GPU use and
-NPU busy. A left click opens the popup, refreshed every second:
+NPU busy. A left click opens the popup, refreshed every second. Drag it
+anywhere by its background; it opens there again (per user,
+`PopupX`/`PopupY`) until that monitor is gone:
 
 | section | row | source |
 |---|---|---|

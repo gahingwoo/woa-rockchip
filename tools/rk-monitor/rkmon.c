@@ -1554,7 +1554,24 @@ static void PopupApplyFrame(void)
     DwmSetWindowAttribute(g_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
 }
 
-/* Above the tray icon, inside the work area of its monitor. */
+/* The popup's own place, once the user has dragged it (PopupX, PopupY in
+ * HKCU\Software\RK3576\Monitor), if a monitor still shows its top left. */
+static BOOL g_popupPlaced;
+
+static BOOL PopupSavedPos(POINT *p)
+{
+    RECT r;
+
+    if (!SettingHas(L"PopupX") || !SettingHas(L"PopupY"))
+        return FALSE;
+    p->x = (LONG)SettingGet(L"PopupX", 0);
+    p->y = (LONG)SettingGet(L"PopupY", 0);
+    SetRect(&r, p->x, p->y, p->x + 40, p->y + 20);
+    return MonitorFromRect(&r, MONITOR_DEFAULTTONULL) != NULL;
+}
+
+/* Above the tray icon, inside the work area of its monitor; or where the
+ * user last dragged it. */
 static void PopupShow(void)
 {
     NOTIFYICONIDENTIFIER id;
@@ -1572,6 +1589,9 @@ static void PopupShow(void)
         GetCursorPos(&cur);
         SetRect(&icon, cur.x, cur.y, cur.x + 1, cur.y + 1);
     }
+    g_popupPlaced = PopupSavedPos(&cur);
+    if (g_popupPlaced)
+        SetRect(&icon, cur.x, cur.y, cur.x + 1, cur.y + 1);
     mon = MonitorFromRect(&icon, MONITOR_DEFAULTTONEAREST);
     mi.cbSize = sizeof(mi);
     GetMonitorInfoW(mon, &mi);
@@ -1593,6 +1613,15 @@ static void PopupShow(void)
     else
         y = work.top + gap;
     if (y < work.top + gap) y = work.top + gap;
+    if (g_popupPlaced) {
+        /* where it was dropped, kept on that monitor whole */
+        x = cur.x;
+        y = cur.y;
+        if (x + w > work.right) x = work.right - w;
+        if (y + h > work.bottom) y = work.bottom - h;
+        if (x < work.left) x = work.left;
+        if (y < work.top) y = work.top;
+    }
 
     PopupApplyFrame();
     SetWindowPos(g_hwnd, HWND_TOPMOST, x, y, w, h, SWP_SHOWWINDOW);
@@ -2141,8 +2170,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 int h = Layout(NULL, S(POPUP_W));
                 GetWindowRect(hwnd, &rc);
                 if (rc.bottom - rc.top != h)    /* a zone or an NPU core came or went */
-                    SetWindowPos(hwnd, NULL, rc.left, rc.bottom - h, S(POPUP_W), h,
-                                 SWP_NOZORDER | SWP_NOACTIVATE);
+                    SetWindowPos(hwnd, NULL, rc.left, g_popupPlaced ? rc.top : rc.bottom - h,
+                                 S(POPUP_W), h, SWP_NOZORDER | SWP_NOACTIVATE);
                 InvalidateRect(hwnd, NULL, FALSE);
             }
         }
@@ -2175,6 +2204,19 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (LOWORD(wp) == WA_INACTIVE)
             PopupHide();
         return 0;
+    case WM_NCHITTEST: {
+        /* the whole popup is its title bar: drag it anywhere */
+        LRESULT r = DefWindowProcW(hwnd, msg, wp, lp);
+        return r == HTCLIENT ? HTCAPTION : r;
+    }
+    case WM_EXITSIZEMOVE: {
+        RECT rc;
+        GetWindowRect(hwnd, &rc);
+        SettingSet(L"PopupX", (DWORD)rc.left);
+        SettingSet(L"PopupY", (DWORD)rc.top);
+        g_popupPlaced = TRUE;
+        return 0;
+    }
     case WM_KEYDOWN:
         if (wp == VK_ESCAPE)
             PopupHide();
