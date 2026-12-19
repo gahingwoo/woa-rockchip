@@ -605,6 +605,7 @@ typedef struct rtw_w3_cfg {
     int rf_h2c;     /* send the RF tables to the firmware (rtw89_phy_config_rf_reg_fw) */
     int dack;       /* DACK (with ADDCK, the ADC DC calibration) at init */
     int rx_dck;     /* 0 never, 1 at init and on a band change, 2 on every channel */
+    int coex;       /* antenna with BT: 0 Wi-Fi only, 1 PTA (hardware grants), 2 free run */
 } rtw_w3_cfg;
 
 /* the passive scan list: 2.4 GHz 1..13, 5 GHz 36..64, 100..144, 149..165 */

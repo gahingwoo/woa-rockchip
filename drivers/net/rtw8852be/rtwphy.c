@@ -667,12 +667,15 @@ set_trx_mask(rtw_dev *d, u32 path, u32 group, u32 val)
 /*
  * __rtw8852bx_btc_init_cfg (rtw89_mac_coex_init in RTK mode, inner
  * direction; WL TX response and beacon at high priority; the shared
- * antenna TRX masks RFE type 1 gets), then the Wi-Fi-only antenna: GNT_WL
- * forced high and GNT_BT low on both paths (coex BTC_ANT_WONLY), control
- * path to WL (rtw89_mac_cfg_ctrl_path).
+ * antenna TRX masks RFE type 1 gets), then the antenna by Mode
+ * (rtw89 _set_ant), control path to WL (rtw89_mac_cfg_ctrl_path):
+ *   0  BTC_ANT_WONLY: GNT_WL forced high, GNT_BT low; BT gets no antenna
+ *   1  BTC_ANT_PTA: both grants from the PTA hardware, BT PTA LUT on GNT_WL
+ *   2  BTC_ANT_FREERUN: both forced high (Wi-Fi on 5 GHz, BT on its own)
+ * No TDMA: the Wi-Fi firmware gets no coex H2C, the PTA arbitrates alone.
  */
 static int
-coex_wl_only(rtw_dev *d)
+coex_init(rtw_dev *d, int mode)
 {
     u32 v32;
     u16 v16;
@@ -721,12 +724,20 @@ coex_wl_only(rtw_dev *d)
     rtw_wr32(d, R_BTC_BREAK_TABLE, BTC_BREAK_PARAM);
     rtw_set32(d, R_AX_CSR_MODE, B_AX_BT_CNT_RST | B_AX_STATIS_BT_EN);
 
-    /* rtw89_mac_cfg_gnt: both paths, GNT_WL software high, GNT_BT software low */
-    ret = write_lte(d, R_AX_LTE_SW_CFG_1,
-                    B_AX_GNT_WL_RFC_S0_SW_VAL | B_AX_GNT_WL_BB_S0_SW_VAL | B_AX_GNT_WL_RFC_S0_SW_CTRL |
-                    B_AX_GNT_WL_BB_S0_SW_CTRL | B_AX_GNT_BT_RFC_S0_SW_CTRL | B_AX_GNT_BT_BB_S0_SW_CTRL |
-                    B_AX_GNT_WL_RFC_S1_SW_VAL | B_AX_GNT_WL_BB_S1_SW_VAL | B_AX_GNT_WL_RFC_S1_SW_CTRL |
-                    B_AX_GNT_WL_BB_S1_SW_CTRL | B_AX_GNT_BT_RFC_S1_SW_CTRL | B_AX_GNT_BT_BB_S1_SW_CTRL);
+    /* rtw89_mac_cfg_gnt, both paths */
+    v32 = B_AX_GNT_WL_RFC_S0_SW_VAL | B_AX_GNT_WL_BB_S0_SW_VAL | B_AX_GNT_WL_RFC_S0_SW_CTRL |
+          B_AX_GNT_WL_BB_S0_SW_CTRL | B_AX_GNT_BT_RFC_S0_SW_CTRL | B_AX_GNT_BT_BB_S0_SW_CTRL |
+          B_AX_GNT_WL_RFC_S1_SW_VAL | B_AX_GNT_WL_BB_S1_SW_VAL | B_AX_GNT_WL_RFC_S1_SW_CTRL |
+          B_AX_GNT_WL_BB_S1_SW_CTRL | B_AX_GNT_BT_RFC_S1_SW_CTRL | B_AX_GNT_BT_BB_S1_SW_CTRL;
+    if (mode == 1) {
+        v32 = 0;    /* every grant from the hardware */
+    } else if (mode == 2) {
+        v32 |= B_AX_GNT_BT_RFC_S0_SW_VAL | B_AX_GNT_BT_BB_S0_SW_VAL | B_AX_GNT_BT_RFC_S1_SW_VAL |
+               B_AX_GNT_BT_BB_S1_SW_VAL;
+    }
+    ret = write_lte(d, R_AX_LTE_SW_CFG_1, v32);
+    /* _set_bt_plut(GNT_WL, GNT_WL), MAC 0: rtw89_mac_cfg_plt_ax */
+    rtw_wr16(d, R_AX_BT_PLT, (u16)(B_AX_TX_PLT_GNT_WL | B_AX_RX_PLT_GNT_WL | B_AX_PLT_EN));
     /* rtw89_mac_cfg_ctrl_path(wl) */
     rtw_set8(d, R_AX_SYS_SDIO_CTRL + 3, BIT(2));
     return ret;
@@ -896,7 +907,7 @@ rtw_phy_init(rtw_dev *d, const rtw_w3_cfg *cfg)
     }
 
     d->step = "coex";
-    ret = coex_wl_only(d);
+    ret = coex_init(d, cfg->coex);
     if (ret) {
         return ret;
     }

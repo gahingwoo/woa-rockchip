@@ -1143,7 +1143,7 @@ static void
 test_w3_sim(const u8 *file, u32 file_len, const u8 *img, u32 len)
 {
     static const u8 bssid[6] = { 0x02, 0xAA, 0xBB, 0xCC, 0xDD, 0x01 };
-    static const rtw_w3_cfg cfg = { 1, 1, 1 };
+    static const rtw_w3_cfg cfg = { 1, 1, 1, 0 };
     static u8 buf[RTW_RX_BUF_SIZE];
     static rtw_rx_stats st;
     u8 frame[128], ppdu[128];

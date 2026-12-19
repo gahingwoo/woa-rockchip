@@ -111,6 +111,7 @@ RtwW3Run(_In_ PRTW_DEVICE_CONTEXT Ctx)
     cfg.dack = (int)Knob(Ctx, L"W3Dack", 1, 0, 1);
     cfg.rx_dck = (int)Knob(Ctx, L"W3RxDck", 1, 0, 2);
     cfg.rf_h2c = (int)Knob(Ctx, L"W3RfH2c", 1, 0, 1);
+    cfg.coex = (int)Knob(Ctx, L"Coex", 0, 0, 2);
 
     RtwRegString(Ctx, L"W3State", L"running: phy init");
     RtwRegString(Ctx, L"W3Error", L"");

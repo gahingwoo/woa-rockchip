@@ -58,6 +58,8 @@ W4Config(_In_ PRTW_DEVICE_CONTEXT Ctx, _Out_ rtw_w3_cfg *Cfg)
     Cfg->dack = (int)Knob(Ctx, L"W3Dack", 1, 0, 1);
     Cfg->rx_dck = (int)Knob(Ctx, L"W3RxDck", 1, 0, 2);
     Cfg->rf_h2c = (int)Knob(Ctx, L"W3RfH2c", 1, 0, 1);
+    /* RTL8852BE Bluetooth (rtkbtusb) shares the antennas: see rtwphy.c */
+    Cfg->coex = (int)Knob(Ctx, L"Coex", 0, 0, 2);
 }
 
 /* ------------------------------------------------------ the event log */
