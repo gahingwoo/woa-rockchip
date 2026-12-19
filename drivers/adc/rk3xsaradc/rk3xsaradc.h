@@ -57,6 +57,9 @@
 #define RKADC_MAX_TIMEOUTS      10u          /* in a row: stop polling */
 
 /* HID report ids of the descriptor in hid.c */
+/* How often the timer rewrites the Diag* registry values at the least. */
+#define RKADC_DIAG_REFRESH_MS   5000
+
 #define RKADC_REPORT_CONSUMER   1
 #define RKADC_REPORT_SYSTEM     2
 #define RKADC_REPORT_VENDOR     3
@@ -88,6 +91,8 @@ typedef struct _RKADC_CONTEXT {
     SARADC_DEBOUNCE KeyDebounce;
     SARADC_KEYARM KeyArm;           /* no key until seen released (start, resume) */
     BOOLEAN KeyArmSaved;            /* DiagKeysArmed written since the last arm */
+    ULONGLONG DiagSavedMs;          /* when the Diag* values were last written */
+    ULONG DiagSavedHidReports;      /* HidReports at that time */
     SARADC_HID_STATE HidLast;
 
     BOOLEAN HaveJack;

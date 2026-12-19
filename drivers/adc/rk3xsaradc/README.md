@@ -89,7 +89,8 @@ Written by the driver: `DiagDsdStatus`, `DiagVrefMicrovolts`, `DiagPollMs`,
 `DiagJackConnected` (0xFFFFFFFF before the first decision),
 `DiagJackMicrovolts`, `DiagConversions`, `DiagTimeouts`, `DiagStopped`,
 `DiagNotifications`, `DiagHidReports`, `DiagKeysArmed`, `DiagResetAvailable`,
-`DiagResets`.
+`DiagResets`. They are rewritten at each key report and at least every 5 s
+while polling runs; `IOCTL_RK3X_SARADC_GET_INFO` reads the live counters.
 
 ## The jack interface for es8323
 

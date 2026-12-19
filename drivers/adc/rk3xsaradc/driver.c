@@ -263,6 +263,8 @@ RkAdcDiagSave(
         return;
     }
     WdfWaitLockAcquire(ctx->Lock, NULL);
+    ctx->DiagSavedMs = KeQueryInterruptTime() / 10000;
+    ctx->DiagSavedHidReports = ctx->HidReports;
     snap = *ctx;
     WdfWaitLockRelease(ctx->Lock);
 
@@ -317,6 +319,7 @@ RkAdcEvtTimer(
     ULONG keysUv = 0;
     BOOLEAN haveKeysSample = FALSE;
     BOOLEAN armedNow = FALSE;
+    BOOLEAN diagDue;
     NTSTATUS status;
 
     WdfWaitLockAcquire(ctx->Lock, NULL);
@@ -374,13 +377,18 @@ RkAdcEvtTimer(
         }
     }
 
+    /* The counters (DiagConversions, DiagHidReports) in the registry: at
+     * each HID report and every RKADC_DIAG_REFRESH_MS, so a tester reading
+     * them back sees them move (the timer runs at PASSIVE_LEVEL). */
+    diagDue = (BOOLEAN)(ctx->HidReports != ctx->DiagSavedHidReports ||
+                        nowMs - ctx->DiagSavedMs >= RKADC_DIAG_REFRESH_MS);
     RkAdcArmTimerLocked(ctx);
     WdfWaitLockRelease(ctx->Lock);
 
     if (jackChanged) {
         RkAdcJackNotify(ctx);
     }
-    if (jackChanged || stopped || armedNow) {
+    if (jackChanged || stopped || armedNow || diagDue) {
         RkAdcDiagSave(ctx);
     }
 }
