@@ -9,13 +9,15 @@
 #
 #   -Dir PATH    copy rtw8852b_fw-2.bin / -1.bin from PATH instead (no
 #                download; the hashes are still checked)
+#   -WindowsDir W:\Windows   an offline Windows (the driver package's
+#                install.cmd W:\ tspi4m); default: this Windows
 #
 # Run as administrator. Exits 0 when both files are in place.
 #
 # Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
 # SPDX-License-Identifier: GPL-2.0-only
 
-param([string]$Dir = '')
+param([string]$Dir = '', [string]$WindowsDir = '')
 
 $ErrorActionPreference = 'Stop'
 
@@ -28,7 +30,8 @@ $files  = [ordered]@{
     'rtw8852b_fw-1.bin' = '5b68415e3bfe72715d63a70703d4471b04b5475b8ff69cfdc8cdf48233cd5d3a'
 }
 
-$dest = Join-Path $env:SystemRoot 'System32\drivers\rtw89'
+if (-not $WindowsDir) { $WindowsDir = $env:SystemRoot }
+$dest = Join-Path $WindowsDir 'System32\drivers\rtw89'
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
 
 $ok = $true
