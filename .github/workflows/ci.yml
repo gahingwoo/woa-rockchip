@@ -100,14 +100,16 @@ jobs:
           T=tools/vdpu383test
           gcc -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror \
               -o vdpu383test $T/main.c $T/h264parse.c $T/hevcparse.c $T/vp9parse.c $T/av1parse.c $T/dev.c $T/md5.c \
-              $T/dxva_check.c $L/vdpu383_h264.c $L/vdpu383_cabac.c $L/vdpu383_hevc.c $L/vdpu383_hevc_cabac.c \
-              $L/vdpu383_vp9.c $L/vdpu383_vp9_probs.c $L/vdpu383_av1.c $L/vdpu383_av1_cdf.c
+              $T/dxva_check.c $L/vdpu383_h264.c $L/vdpu381_h264.c $L/vdpu383_cabac.c $L/vdpu383_hevc.c \
+              $L/vdpu383_hevc_cabac.c $L/vdpu383_vp9.c $L/vdpu383_vp9_probs.c $L/vdpu383_av1.c $L/vdpu383_av1_cdf.c
           ./vdpu383test selftest
           # the driver's session rules (vdpu383_check.h) on the null device
           ./vdpu383test --null sessiontest
           # the library alone, freestanding: no libc headers, no floats
           gcc -std=c99 -ffreestanding -nostdinc -fno-builtin -mgeneral-regs-only -Wall -Wextra -Werror \
               -c $L/vdpu383_h264.c -o /dev/null
+          gcc -std=c99 -ffreestanding -nostdinc -fno-builtin -mgeneral-regs-only -Wall -Wextra -Werror \
+              -c $L/vdpu381_h264.c -o /dev/null
           gcc -std=c99 -ffreestanding -nostdinc -Wall -Wextra -Werror -c $L/vdpu383_cabac.c -o /dev/null
           gcc -std=c99 -ffreestanding -nostdinc -fno-builtin -mgeneral-regs-only -Wall -Wextra -Werror \
               -c $L/vdpu383_hevc.c -o /dev/null
@@ -118,6 +120,24 @@ jobs:
           gcc -std=c99 -ffreestanding -nostdinc -fno-builtin -mgeneral-regs-only -Wall -Wextra -Werror \
               -c $L/vdpu383_av1.c -o /dev/null
           gcc -std=c99 -ffreestanding -nostdinc -Wall -Wextra -Werror -c $L/vdpu383_av1_cdf.c -o /dev/null
+      - name: H.264 streams through the VDPU381 (RK3588) register builder (no device)
+        run: |
+          # The board's H.264 regression set (drivers/video/vdpu383/README.md),
+          # built for the VDPU381 and run on the null device as a session:
+          # every picture builds, every address register is in a buffer of
+          # the caller, and the frame count is the parser's.
+          set -eu
+          mkdir -p h264 && cd h264
+          fail=0
+          for s in BA1_Sony_D.jsv:17 CABA1_SVA_B.264:17 CABA3_SVA_B.264:33 FRext/FRExt1_Panasonic.avc:8 \
+                   FRext/HPCAQ2LQ_BRCM_B.264:100 MR2_TANDBERG_E.264:300; do
+            path=${s%%:*}; frames=${s##*:}; name=$(basename "$path")
+            curl -sfL --retry 3 -o "$name" "https://fate-suite.ffmpeg.org/h264-conformance/$path"
+            out=$(../vdpu383test --null --session decode --ip 381 "$name") || { echo "$name: exit $?"; fail=1; continue; }
+            echo "$out" | grep -q "frames out $frames, hardware errors 0" || { echo "$name: $(echo "$out" | grep '^pictures')"; fail=1; }
+            echo "$out" | grep -q "session check: 0 decodes refused" || { echo "$name: refused"; fail=1; }
+          done
+          exit $fail
       - name: HEVC conformance streams through the parser and the register builder (no device)
         run: |
           # FFmpeg's fate-suite copies of the JCT-VC conformance streams. Each

@@ -15,8 +15,10 @@
 
 #include "dev.h"
 #include "../../drivers/video/vdpu383/vdpu383_check.h"
+#include "../../drivers/video/vdpu383/lib/vdpu381_h264.h"
 
 static int  g_null;
+static unsigned g_ip = 383;     /* the null device checks addresses as this decoder */
 static char g_err[256];
 static uint32_t g_fake_dma = 0x10000000;
 
@@ -75,6 +77,7 @@ static unsigned null_lookup(void *ctx, unsigned addr)
 }
 
 void dev_null_sessions(int on) { g_sessions = on; }
+void dev_null_set_ip(unsigned ip) { g_ip = ip; }
 void dev_null_select(unsigned session) { g_session = session; }
 unsigned dev_null_refused(void) { return g_refused; }
 const VDPU383_RUN_IN *dev_null_last_run(void) { return &g_last_run; }
@@ -324,13 +327,13 @@ int dev_run(const VDPU383_RUN_IN *in, VDPU383_RUN_OUT *out)
     memset(out, 0, sizeof(*out));
     if (g_null) {
         out->result = VDPU383_RUN_OK;
-        out->status = V383_STA_FRAME_RDY;
+        out->status = g_ip == 381 ? V381_STA_FRAME_RDY : V383_STA_FRAME_RDY;
         if (g_sessions) {
             /* driver.c V383RunGated for a session */
             unsigned bad = 0;
             g_last_run = *in;
             v383_session_sanitize_run(&g_last_run);
-            out->result = v383_check_addrs(g_last_run.regs, g_last_run.write_mask, null_lookup, NULL, &bad);
+            out->result = v38x_check_addrs(g_ip, g_last_run.regs, g_last_run.write_mask, null_lookup, NULL, &bad);
             out->bad_reg = bad;
             if (out->result != VDPU383_RUN_OK) {
                 out->status = 0;

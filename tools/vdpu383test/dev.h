@@ -46,6 +46,8 @@ const char *dev_error(void);
  * decodes come back as the driver returns them. For CI and `sessiontest`.
  */
 void dev_null_sessions(int on);
+/* the decoder the null device checks a decode for: 383 (default) or 381 */
+void dev_null_set_ip(unsigned ip);
 void dev_null_select(unsigned session);          /* 1, 2, ...: the caller from now on */
 void dev_null_close(unsigned session);           /* its buffers and imports go */
 unsigned dev_null_refused(void);                 /* decodes the check refused */
