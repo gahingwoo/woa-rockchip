@@ -58,7 +58,7 @@ TaishanPi 1M 和 4M 有各自的页面：[TaishanPi 1M](docs/boards/tspi1m-windo
 
 ## 开发文档
 
-[架构](docs/dev/architecture.zh-CN.md)、[编译](docs/dev/building.zh-CN.md)、[调试](docs/dev/debugging.zh-CN.md)、[崩溃转储](docs/dev/crashdump.md)、[音频](docs/dev/audio.zh-CN.md)、[显示](docs/dev/display.zh-CN.md)、[无线](docs/dev/wireless.zh-CN.md)、[视频解码](docs/dev/video-decode.zh-CN.md)、[EC20 4G](docs/dev/ec20.zh-CN.md)、[历史记录](docs/history/README.md)。
+[架构](docs/dev/architecture.zh-CN.md)、[编译](docs/dev/building.zh-CN.md)、[调试](docs/dev/debugging.zh-CN.md)、[崩溃转储](docs/dev/crashdump.md)、[音频](docs/dev/audio.zh-CN.md)、[显示](docs/dev/display.zh-CN.md)、[无线](docs/dev/wireless.zh-CN.md)、[视频解码](docs/dev/video-decode.zh-CN.md)、[EC20 4G](docs/dev/ec20.zh-CN.md)。
 
 ## 致谢
 

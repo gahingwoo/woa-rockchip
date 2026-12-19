@@ -10,9 +10,6 @@
 上合成，由 VOP2 输出，支持旋转、DSI 亮度、按显示器自己的时序进行 HDMI 热插拔，以及 HDMI 音频。它绑定固件的 ACPI 设备
 `RKCP7402`（GPU）和 `RKCP7403`（显示）。已在 TaishanPi 3M 上板测。本仓库与它无关。
 
-在这个驱动出现之前的笔记见
-[history](../history/2026-10-01-display-notes.md)。
-
 ## 显示相关模块
 
 | 模块 | 基址 | Compatible |

@@ -60,8 +60,7 @@ Written for this repository:
   patchram, which `install-firmware.ps1` fetches.
 - es8323's RK3576 sequence for the ES8388 codec.
 
-worproject's RK3588 README, as imported, is in
-[history](../history/upstream-README-rk3588.md). Licences per driver:
+Upstream: [worproject/Rockchip-Windows-Drivers](https://github.com/worproject/Rockchip-Windows-Drivers). Licences per driver:
 [THIRD_PARTY.md](../../THIRD_PARTY.md).
 
 ## Layout

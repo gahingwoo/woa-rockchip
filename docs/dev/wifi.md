@@ -1,17 +1,16 @@
 # Wi-Fi driver for the JLCLab (LCKFB) TaishanPi 3M (BCM43456 over SDIO): design
 
-Status, 2026-11-26: W1 to W3 are on woa-rockchip `main` and passed on the
-TaishanPi 3M (BCM43456 rev 9, firmware 7.45.96.2 running, CLM loaded, no
-SDIO errors). W4, the Wi-Fi adapter for Windows (WiFiCx 1.0, Stage 3), is
-on branch `bcmwlsdio-wificx`: tested on the host against a simulated chip
-and access points (`tools/bwltest`), built by CI, **not run on a board**.
+Status: W1 to W4 are on `main`. bcmwlsdio is board-tested on the
+TaishanPi 3M (Windows 10 and 11, 2.4 and 5 GHz) and the CM5-IO (BCM43752,
+2.4 GHz); see [wireless](wireless.md). Windows 10 uses the WDI build
+([wifi-win10](wifi-win10.md)).
 
-[docs/WIFI.md](../WIFI.md) has the hardware, the firmware option and the
-W1/W2 board tests. This page is the plan from W3 on: the driver model, the
-stages, how each one is accepted on the board, licences and firmware files.
+This page is the design: the hardware, the driver model, the stages,
+licences and firmware files.
 
 ## Contents
 
+- [The hardware](#the-hardware)
 - [The choice of driver model](#the-choice-of-driver-model)
 - [Architecture](#architecture)
 - [SDIO from a Windows function driver](#sdio-from-a-windows-function-driver)
@@ -21,7 +20,26 @@ stages, how each one is accepted on the board, licences and firmware files.
 - [Firmware files](#firmware-files)
 - [Tests](#tests)
 - [Risks and open questions](#risks-and-open-questions)
-- [Other boards: ROCK 4D, Dragon Q6A, CM5-IO](#other-boards-rock-4d-dragon-q6a-cm5-io)
+- [Other boards](#other-boards)
+
+## The hardware
+
+| | |
+|---|---|
+| Module | AMPAK AP6256: Broadcom BCM43456 (chip 0x4345 rev 9), FullMAC |
+| Bus | SDIO, 4-bit, `sdio: mmc@2a320000`, `rockchip,rk3576-dw-mshc` |
+| Controller | Synopsys DesignWare MSHC (**dw_mmc**, not SDHCI). This is the same IP as the SD slot at 0x2a310000, so `drivers/sd/dwcmshc` already drives it |
+| Pins | sdmmc1m0: D0..D3 GPIO1 PB4..PB7, CMD PC0, CLK PC1, function 2 |
+| Card clock | CRU CLKSEL_CON104 (`cclk_src_sdio`, mux [7:6], div [5:0]), GATE_CON42 bits 11/12, SOFTRST_CON42 bit 12 |
+| Interrupt | GIC SPI 252 (GSIV 284). The SDIO card interrupt is RINTSTS/INTMASK bit 24 (Rockchip `sdio_irq = 8`) |
+| WL_REG_ON | GPIO1 PC6, active high (`sdio_pwrseq` `reset-gpios`, active low, 200 ms post-power-on delay) |
+| HOST_WAKE | GPIO0 PB0, level high (out-of-band interrupt, used later) |
+| VBAT | always on. The Q9 switch on GPIO0 PD1 (`vcc_3v3_wl`) is not fitted, see the firmware's `Tspi3mBluetooth.c` |
+| 32 kHz LPO | HYM8563 CLKOUT, which the firmware already keeps on for Bluetooth |
+| Firmware files | `brcmfmac43456-sdio.bin`, `.clm_blob` and the AP6256 NVRAM `.txt`. None of them can be shipped here; an install script downloads them on the board, as `bcm4345bt` does for its patchram |
+
+Sources: mainline Linux `rk3576.dtsi`, `rk3576-lckfb-tspi-3m.dts`,
+`clk-rk3576.c`, `rst-rk3576.c`, `dw_mmc-rockchip.c`, `dw_mmc.c`, and brcmfmac.
 
 ## The choice of driver model
 
@@ -170,7 +188,6 @@ Acceptance on the board (W3 passes when all hold):
   `ClmStatus` 0; `MacAddress` set; `FwConsole` has the firmware's start-up
   log.
 
-Board steps: see [Board session for W2 and W3](#board-session-for-w2-and-w3).
 
 ### W4: the Wi-Fi adapter (WiFiCx 1.0), Stage 3 (code done)
 
@@ -205,7 +222,6 @@ uses the same one.
 - Not in it: hidden networks, WPA3, PMF, TKIP, roaming offload, power
   save, wake on WLAN, `GET_STATISTICS`.
 
-Board steps: see [Board test for W4](#board-test-for-w4).
 
 ## Registry values (W3)
 
@@ -253,121 +269,6 @@ associated, 3 keys in), `ConnStatus`, `ConnEvent`, `DisconnectReason`,
 `FwKeys`, `FlowHold`, `NetTx*`, `NetRx*`, `ServiceErrors`. Settings:
 `PollMs`, `IdlePollMs`, `ConnectTimeoutMs`, `Country`, `FwSupplicant`,
 `Passphrase`, `FwSupSsid`, `WdiVersion`.
-
-## Board test for W4
-
-TaishanPi 3M, Windows 11 23H2, test signing, Ethernet for access,
-firmware with SDIO Wi-Fi on, W3 passing (Stage 2 on function 1). CI
-artifact `wifi-bringup-signed-arm64` from branch `bcmwlsdio-wificx`.
-
-The switch from the old bring-up package to this one must not remove a
-running bcmwlsdio device that has no bwlsdflt below it: that removal is
-the 0xC2/0x99 of the section below, and it is what the three crashes of
-2026-11-26 were (the old W3 driver going away, not the new package). So
-the new package is never installed over a running instance:
-
-1. Firmware setup: SDIO Wi-Fi off, boot Windows. The SD function devices
-   are now absent.
-2. `pnputil /delete-driver oemNN.inf /force` for every old `bcmwlsdio.inf`
-   (`pnputil /enum-drivers`), then `pnputil /add-driver bcmwlsdio\bcmwlwifi.inf`
-   (no `/install`). For each function device
-   (`SD\VID_02D0&PID_A9BF&FN_1..3\...`): ConfigFlags 0x20 under its Enum
-   key, so that it is installed again when it next appears; on function
-   1's `Device Parameters` set `Stage` 3. Turn the kernel debugger on
-   (serial, see Reading a failure).
-3. Firmware setup: SDIO Wi-Fi on, boot. The devices come up fresh with the
-   filter below them.
-
-Alternative: the same offline from the rescue Windows (`dism /Image:D:\
-/Remove-Driver` and `/Add-Driver`, the values in the loaded SYSTEM hive).
-
-4. Pass: one "Broadcom BCM43456 Wi-Fi (SDIO, WiFiCx)" without a problem
-   code; `ActiveMode` 1, `FwState` `station up`, `WifiInitStatus`, every
-   `Wifi*CapsStatus` and `WorkerStartStatus` 0, `AdapterStartStatus` 0;
-   `netsh wlan show drivers` lists it. Function 2 and 3: `ActiveMode` 0,
-   `FwState` `idle: not function 1` (or `stage 0`); note their problem
-   code, if any (they are Net-class devices without an adapter). The KD
-   log shows `bwlsdflt: refused GUID_REENUMERATE_SELF_INTERFACE_STANDARD`
-   once per function.
-5. Taskbar Wi-Fi list: networks appear (`WdiScanTasks`, `WdiBssIndicated`).
-6. Join a WPA2-PSK network, then an open one (a phone hotspot): connected,
-   DHCP address, `ping` the gateway, a 100 MB download (note the speed);
-   `WdiKeys` 2, `LinkState` 3, `netsh wlan show interfaces` shows rate and
-   signal. Disconnect and reconnect; router off and on.
-7. Optional: the firmware's supplicant: `FwSupplicant` 1, `Passphrase`
-   (REG_SZ) on the function 1 key, restart, join that network.
-8. CM5-IO (BCM43752): the same with `install-firmware.ps1 -Chip 43752`.
-9. TaishanPi 1M (BCM43430): the same with `install-firmware.ps1 -Chip 43430`,
-   firmware in ACPI mode; expect `CpuCore` 0x82a, `RamBase` 0, `SrSize`
-   0x10000, `Has5GHz` 0, 2.4 GHz networks only.
-
-The binary binds NetAdapterCx 2.1 and WiFiCx 1.0 (the KMDF stub does it
-before DriverEntry, under either INF). A Windows build must register at
-least those: `reg query HKLM\SYSTEM\CurrentControlSet\Control\Wdf\Kmdf\NetAdapterCx\Versions /s`
-and `...\WifiCx\Versions /s` (the TaishanPi 3M's 22631 lists 2.1 and
-1.1). The 2026-11-26 bugchecks were first blamed on a 2.2 bind; the KD
-capture showed the old W3 driver's removal instead (see below).
-
-Reading a failure: `PreEntry` (same key as below) is written by the
-image's entry point before any WDF code, with the versions it binds;
-`PreEntryStatus` is 0xFFFFFFFF until the KMDF stub returns. `PreEntry`
-without `EarlyTrace` means the stub failed (a class extension bind);
-neither means the image never ran. For a bind failure also look at the
-System event log (Wdf01000 and WdfLdr sources), and with the kernel
-debugger attached set `DbgPrintOn` 1 under `Control\Wdf\Kmdf\Diagnostics`
-for the loader's messages, or `VerifierOn` 1 and `VerboseOn` 1 under
-`Services\bcmwlsdio\Parameters\Wdf` for KMDF's verifier. Before the device
-exists (DriverEntry, DeviceAdd)
-nothing can go to Device Parameters, so the driver appends each early step
-to `EarlyTrace` in `HKLM\SYSTEM\CurrentControlSet\Services\bcmwlsdio\Parameters`,
-flushed (one line per step, every instance; started afresh at each boot).
-After that, `FwState` and `LastStep` name the step; no networks
-with `ScanResults` 0 means escan gave nothing (`WlanFwStatus`); "can't
-connect" with `RxEapol` 0 means message 1 never came, `TxEapol` 1 and no
-message 3 points at the RSN element or the message 2 path, `ConnStatus`
-holds the firmware's join status. Back out: Stage 2 (or 0), restart.
-
-## Board session for W2 and W3
-
-Prerequisites: firmware from edk2-rk3576 `main` (cbbb844 or later), which
-has the SDIO Wi-Fi option. Keep the UEFI variables when reflashing (back up
-nvdata first). Full Windows on the eMMC with test signing on.
-
-1. **Firmware (W1).** Setup → ACPI / Device Tree → *SDIO Wi-Fi
-   (experimental)* → Enabled; save, reset. On the serial console look for
-   `TSPI-3M Wi-Fi: ... probe PASS` and write down the `CIS vendor ...
-   device ...` line. That device ID is the one the INF must match.
-2. **Packages.** From this branch's CI run, artifact
-   `wifi-bringup-signed-arm64`: `dwcmshc\`, `bcmwlsdio\`, `signer.cer`,
-   `install-firmware.ps1`. Copy it to the board. Trust the signer:
-   `certutil -addstore -f Root signer.cer` and
-   `certutil -addstore -f TrustedPublisher signer.cer`.
-3. **dwcmshc (W2).** `pnputil /add-driver dwcmshc\dwcmshc.inf`, then a clean
-   restart. Check W2 as docs/WIFI.md says: `ACPI\RKCPFE2D\1` started, and a
-   new `SD\VID_02D0&PID_....` device with code 28. Record its hardware and
-   compatible IDs (`pnputil /enum-devices /connected /ids`). The SD card slot
-   must still work.
-4. **bcmwlsdio, Stage 0.** If the hardware ID is in the INF:
-   `pnputil /add-driver bcmwlsdio\bcmwlsdio.inf /install` (safe here: the
-   device has no driver yet, code 28). Read the values (command in the
-   driver README). Expect `SdOpenStatus` 0, `FunctionNumber`, `BusWidth`.
-   If the ID is different, report it; the INF needs a line, not a guess.
-5. **Stage 1.** `reg add "HKLM\SYSTEM\CurrentControlSet\Enum\<instance>\Device Parameters" /v Stage /t REG_DWORD /d 1 /f`,
-   restart Windows, read the values: `FwState`, `ChipId`, `Cores`,
-   `RamSize`, the error counters.
-6. **Stage 2.** `powershell -ExecutionPolicy Bypass -File install-firmware.ps1`
-   (downloads the Armbian files; the board needs the internet through
-   Ethernet), set `Stage` 2, restart, read the values: `FwState` running,
-   `FwVersion`, `ClmStatus`, `FwConsole`.
-7. Clean up: delete any staged package that did not bind
-   (`pnputil /enum-drivers`, `pnputil /delete-driver oemNN.inf`).
-
-Reading a failure: `FwState` names the step; `Cmd52Errors`/`Cmd53Errors`
-with `LastSdStatus` and `LastSdArg` say which command sdbus refused (an
-`LastSdArg` with function bits 30:28 = 0 or 2 refused points at question 2
-above); `ErrorDetail` is the address or register. Backing out: set `Stage`
-0, or turn the firmware option off (Windows then sees no SDIO controller),
-or `pnputil /delete-driver <oem>.inf /uninstall`.
 
 ## BAD_POOL_CALLER at device removal (0xC2/0x99): sdport, fixed by bwlsdflt
 
@@ -564,103 +465,16 @@ matrix, `wifi`) and makes the test-signed package (`wifi-package`).
 7. WiFiCx documentation and the absence of a public sample (W4).
 8. The per-board MAC address (above).
 
-## Other boards: ROCK 4D, Dragon Q6A, CM5-IO
+## Other boards
 
-Checked on 2026-11-25, from documents only; nothing below has been tried
-on a board.
+The CM5-IO's BCM43752 is the same Broadcom FullMAC family: `bcmwlsdio`
+has its chip entry (`bwl_chip.c`, RAM base 0x170000) and the INF matches
+`SD\VID_02D0&PID_AAE8` and `PID_AAE7`. ArmSoM's vendor device tree says
+`rtl8852bs`: that is the V1.0 module (BL-M8852BS2), replaced by the
+BW3752-50B1 in V1.1.
 
-| Board | Wi-Fi/BT | Bus | Windows driver that exists |
-|---|---|---|---|
-| TaishanPi 3M | Broadcom BCM43456 (AMPAK AP6256) | SDIO | none; this page |
-| Radxa ROCK 4D | AICSEMI AIC8800D80 (module listed by CNX Software as FCU760K; Radxa's own pages say only "Wi-Fi 6, BT 5.4") | USB | Mario Bălănică's `aicwlan` (below) |
-| Radxa Dragon Q6A (QCS6490) | AICSEMI AIC8800D80 | USB | the same `aicwlan` |
-| ArmSoM CM5-IO (CM5 module) | Synaptics/Broadcom BCM43752 (BW3752-50B1 module) | SDIO, BT on UART4 | `bcmwlsdio` (branch `cm5io-wifi-bt`) and `bcm4345bt` |
-
-So the guess was right: the ROCK 4D and the Dragon Q6A carry the same
-chip, the AIC8800D80 on USB. Sources: the mainline patch that powers the
-ROCK 4D's Wi-Fi ("The production version of the ROCK 4D appears to sport
-a AICSEMI AIC8800D80 USB Wi-Fi + BT chipset", linux-rockchip, June 2025;
-the power GPIOs it adds, GPIO2 PC7 for `vcc_3v3_wifi` and GPIO2 PD1 for
-the rfkill, are the ones edk2-rk3576's ROCK 4D platform code already
-drives at boot), and Radxa's forum thread "Wi-Fi/BT support for Windows
-on Q6A" ("AIC8800D80 USB Wi-Fi/BT combo chipset found in the Dragon Q6A").
-
-**The Q6A's Windows driver.** Radxa's Windows page for the Q6A says the
-default driver package has no Wi-Fi or Bluetooth driver and points to
-`aicwlan_arm64_0935761.zip` in worproject/dldserv-mirror, "maintained by
-the community (Mario in worproject/dldserv-mirror)", "a test-signed
-build", covering "most client-mode Wi-Fi functionality"; forum users
-report Bluetooth working too. Looking inside the zip:
-
-- `aicwlan.inf`: "INF file for installing the AIC8800 WiFiCx USB driver",
-  Copyright (c) 2026 Mario Bălănică, Class Net, DriverVer 7.47.8.743
-  (2026-06-24). Binds `USB\VID_A69C&PID_8D80` (the chip before its
-  firmware is loaded) and `USB\VID_A69C&PID_8D81&MI_02` (after).
-- `aicwlan.sys`: a KMDF driver binding the WiFiCx and NetAdapterCx class
-  extensions, so Windows' own Wi-Fi UI works with it. Binary only.
-- `fw/usb/aic8800D80*/...`: AICSEMI firmware, patch tables and RF
-  configuration for several AIC8800 variants.
-- **No licence** for the driver or the firmware anywhere in the package,
-  and no source published. So it can be used by anyone who downloads it
-  from the mirror, but this repository cannot redistribute it, modify it,
-  or ship it in an image without the author's permission.
-
-**Will it work on the ROCK 4D?** Probably not as it is, for one reason that
-has nothing to do with the chip: the INF's models section is
-`NTARM64.10.0...26100`, so it installs only on Windows 11 24H2 or later,
-and 24H2 cannot boot on the RK3576 (Cortex-A72/A53 are ARMv8.0; 24H2
-needs ARMv8.1 atomics). The Q6A's Kryo cores are ARMv8.2, which is why
-it is fine there. Whether the binary itself needs 24H2 (a WiFiCx or
-NetAdapterCx version that 23H2 lacks) or only the INF says so is not
-known. A private test is cheap and says which:
-
-1. ROCK 4D, Windows 11 23H2 (22631) as on the other boards, test signing
-   on. Check that `USB\VID_A69C&PID_8D80` enumerates under the DWC3 host
-   (`pnputil /enum-devices /connected`); the firmware already powers the
-   module.
-2. On the board only, edit a copy of `aicwlan.inf` to
-   `NTARM64.10.0...22621`, make a new catalog and test-sign it with a
-   local certificate, `pnputil /add-driver ... /install`.
-3. Pass: the loader device turns into `PID_8D81`, a Wi-Fi adapter
-   appears, a scan lists networks. Fail: code 39 / 31 or a class
-   extension version error in the event log means the binary needs 24H2.
-
-The modified copy stays on that board; it is not committed or shipped.
-
-**The useful next step is to ask the author.** Mario Bălănică wrote
-`dwcmshc` and the other worproject drivers this repository is built on,
-under MIT. A 22621-floor build, or the source under a licence that allows
-redistribution, would give the ROCK 4D Wi-Fi and Bluetooth on Windows
-without writing a driver. The AICSEMI firmware's terms would also need
-settling for any image that ships it (radxa-pkg/aic8800 carries it for
-Linux).
-
-**Sooner than BCM43456?** For the ROCK 4D, yes, possibly within a day if
-the binary runs on 23H2, and in any case far sooner than any from-scratch
-driver. For the TaishanPi 3M, no: the AIC8800 driver does nothing for a
-Broadcom chip on SDIO, and there is no existing Windows driver for the
-BCM43456 to reuse. For the CM5-IO the SYN43752 is in the same Broadcom
-FullMAC family as the BCM43456 (bwfm and brcmfmac support it, chip 43752,
-RAM base 0x170000), so once `bcmwlsdio` works on the TaishanPi it is the
-shortest way there too: a second chip entry, its firmware, its NVRAM and
-the CM5-IO's SDIO controller node in ACPI, not a second driver.
-
-That is now done, on branch `cm5io-wifi-bt` (2026-11-25, not run on a
-board): the chip table in `bwl_chip.c` has the 43751/43752 (firmware name
-`43752`, RAM base 0x170000, save/restore from the retention control, F2
-blocks of 256 bytes, F2 watermark 0x40 with the watermark enable and
-message-busy control 0xC0, CMD_NODEC instead of CMD14), the INF matches
-`SD\VID_02D0&PID_AAE8` and `PID_AAE7`, and `tools/bwltest` has a simulated
-BCM43752 (chipcommon with a separate PMU core). The firmware side is
-edk2-rk3576 0.5.0: the "SDIO Wi-Fi" option and the `RKCPFE2D` SSDT,
-with the controller and GPIOs the TaishanPi 3M uses (the ArmSoM-CM5-1V1
-schematic, page 17: SDMMC1 M0, WL_REG_ON GPIO1_C6, host wake GPIO0_B0, LPO
-from the LK8563S). ArmSoM's vendor device tree still says `rtl8852bs`:
-that is the V1.0 module (BL-M8852BS2), replaced by the BW3752-50B1 in V1.1.
-Check which one a board has: Linux on the user's CM5-IO found a BCM43752.
-
-Sources: [ROCK 4D Wi-Fi patch](https://lists.infradead.org/pipermail/linux-rockchip/2025-June/059994.html),
-[Radxa: Windows on the Dragon Q6A](https://docs.radxa.com/en/dragon/q6a/other-system/windows),
-[Radxa forum: Wi-Fi/BT support for Windows on Q6A](https://forum.radxa.com/t/wi-fi-bt-support-for-windows-on-q6a/31091),
-[the driver package](https://github.com/worproject/dldserv-mirror/releases/download/13%2F02%2F2024/aicwlan_arm64_0935761.zip),
-[CNX Software on the ROCK 4D](https://www.cnx-software.com/2025/05/28/radxa-rock-4d-sbc-raspberry-pi-lookalike-powered-by-rockchip-rk3576-edge-ai-soc/).
+The ROCK 4D (and the Radxa Dragon Q6A) carry an AICSEMI AIC8800D80 on USB.
+Mario Bălănică's `aicwlan` (worproject/dldserv-mirror) is binary only, has
+no licence and installs only on 24H2 or later, which the RK3576 cannot
+boot. Our own driver for it (WiFiCx on 11, WDI on 10) is on branch
+`win10-aic8800-rebased`, not merged.

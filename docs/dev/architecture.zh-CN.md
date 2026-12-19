@@ -51,8 +51,7 @@ RK3576 改动都是单独的提交，所以 `git log -- drivers/<class>/<name>` 
   patchram，patchram 由 `install-firmware.ps1` 下载。
 - es8323 中针对 ES8388 codec 的 RK3576 初始化序列。
 
-worproject 的 RK3588 README（导入时的原样）在
-[history](../history/upstream-README-rk3588.md)。各驱动的许可证见
+上游：[worproject/Rockchip-Windows-Drivers](https://github.com/worproject/Rockchip-Windows-Drivers)。各驱动的许可证见
 [THIRD_PARTY.md](../../THIRD_PARTY.zh-CN.md)。
 
 ## 目录结构

@@ -91,7 +91,7 @@ that is only on `main`. Maskrom Studio's CI tier uses it.
 [debugging](docs/dev/debugging.md), [crash dumps](docs/dev/crashdump.md),
 [audio](docs/dev/audio.md), [display](docs/dev/display.md),
 [wireless](docs/dev/wireless.md), [video decode](docs/dev/video-decode.md),
-[EC20 4G](docs/dev/ec20.md), [history](docs/history/README.md).
+[EC20 4G](docs/dev/ec20.md).
 
 ## Acknowledgements
 

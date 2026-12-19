@@ -15,9 +15,6 @@ the monitor's own timing, and HDMI audio. It binds the firmware's ACPI
 devices `RKCP7402` (GPU) and `RKCP7403` (display). Board-tested on the
 TaishanPi 3M. Nothing in this repository is involved.
 
-The notes from before that driver existed are in
-[history](../history/2026-10-01-display-notes.md).
-
 ## Display blocks
 
 | Block | Base | Compatible |

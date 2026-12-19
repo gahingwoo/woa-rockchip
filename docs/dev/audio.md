@@ -21,8 +21,6 @@ The CM5-IO and the ROCK 4D have no jack-detect line, and their ES8388 is
 wired differently from the TaishanPi 3M's; see
 [Other boards](#other-boards-no-jack-detect-and-the-routing-properties).
 
-The original plan is in [history](../history/2026-11-21-audio-plan.md).
-
 ## The hardware
 
 RK3576 audio is the Rockchip SAI (Serial Audio Interface), not the older

@@ -19,8 +19,6 @@ USB Audio Class 驱动就能用。
 CM5-IO 和 ROCK 4D 没有耳机检测线，ES8388 的接法也和 TaishanPi 3M 不同，见
 [其他板子](#其他板子没有插拔检测以及路由属性)。
 
-最初的计划见 [history](../history/2026-11-21-audio-plan.md)。
-
 ## 硬件
 
 RK3576 的音频是 Rockchip SAI（Serial Audio Interface），不是 RK3588 驱动和固件 `I2s.asl` 所对应的旧
