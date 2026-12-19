@@ -109,4 +109,12 @@ Windows 会完成初始设置（不联网也能完成），进入桌面，右下
 
   之后 WinPE 能在这个口上看到 U 盘，部署脚本也会先询问再把驱动加进 Windows。没有它时请用 USB 3 口。
 
+### JLCLab (LCKFB) TaishanPi 4M (RK3588)
+
+用部署脚本装的是 23H2（22631），之后升级到 26H2（26300），驱动在 26H2 上板测。固件、驱动和状态：[boards/tspi4m-windows.zh-CN.md](boards/tspi4m-windows.zh-CN.md)。
+
+- 部署脚本认得 4M 的 eMMC 布局（固件在第一个 64 MiB 分区里），在 RK3588 上也允许 Windows 11 24H2 及更新版本（还没试过）。
+- WinPE 里只有一个 Type-A 口能用。没有键盘时：在 U 盘的 `woa-deploy\AUTODEPLOY.txt` 第一行写上 `install.wim` 的索引号，WinPE 会自己安装。
+- 第一次启动后：用驱动包运行 `install.cmd /online tspi4m`。
+
 启动不了时：见[故障排查](troubleshooting.zh-CN.md)。

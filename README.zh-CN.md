@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-Rockchip RK3576 开发板（ArmSoM CM5-IO、JLCLab (LCKFB) TaishanPi 3M、Radxa ROCK 4D）的 Windows on Arm 驱动，以及把 Windows 11 23H2 装到 eMMC（ROCK 4D 上是 NVMe）上的 WinPE 映像和脚本。先装固件：[edk2-rk3576](https://github.com/gahingwoo/edk2-rk3576/blob/main/README.zh-CN.md)。
+Rockchip RK3576 开发板（ArmSoM CM5-IO、JLCLab (LCKFB) TaishanPi 3M、Radxa ROCK 4D）以及 JLCLab (LCKFB) TaishanPi 1M（RK3566）和 TaishanPi 4M（RK3588）的 Windows on Arm 驱动，以及把 Windows 11 23H2 装到 eMMC（ROCK 4D 上是 NVMe）上的 WinPE 映像和脚本。先装固件：[edk2-rk3576](https://github.com/gahingwoo/edk2-rk3576/blob/main/README.zh-CN.md)。
 
 ![TaishanPi 3M 的 DSI 屏上横屏显示的 Windows 11，报告 10 点触摸](docs/imgs/tspi3m-win11-touch-landscape.png)
 
@@ -48,6 +48,7 @@ Windows 11 23H2（22631）。板测：在该板上实际跑通。仅 CI：CI 能
 | EEPROM | [rkeeprom](drivers/misc/rkeeprom) | 无此硬件 | 无此硬件 | 板测 | |
 
 每项结果都来自同一块板子。细节见[硬件功能](docs/features.zh-CN.md)。
+TaishanPi 1M 和 4M 有各自的页面：[TaishanPi 1M](docs/boards/tspi1m-windows.zh-CN.md)、[TaishanPi 4M](docs/boards/tspi4m-windows.zh-CN.md)。
 
 ## 正式版
 

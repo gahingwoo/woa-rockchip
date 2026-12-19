@@ -6,7 +6,8 @@ English | [简体中文](README.zh-CN.md)
 [![License: GPL-2.0](https://img.shields.io/badge/license-GPL--2.0-blue.svg)](LICENSE)
 
 Windows on Arm drivers for Rockchip RK3576 boards (ArmSoM CM5-IO, JLCLab (LCKFB)
-TaishanPi 3M, Radxa ROCK 4D) and the JLCLab (LCKFB) TaishanPi 1M (RK3566), and the WinPE image and scripts that install
+TaishanPi 3M, Radxa ROCK 4D), the JLCLab (LCKFB) TaishanPi 1M (RK3566) and
+TaishanPi 4M (RK3588), and the WinPE image and scripts that install
 Windows 11 23H2 on the eMMC (NVMe on the ROCK 4D). The firmware comes first:
 [edk2-rk3576](https://github.com/gahingwoo/edk2-rk3576#from-a-new-board-to-windows-or-linux).
 
@@ -65,6 +66,9 @@ The ROCK 4D runs Windows from its NVMe drive.
 | EEPROM | [rkeeprom](drivers/misc/rkeeprom) | n/a | n/a | board-tested | |
 
 Each result is from one board. Details: [features](docs/features.md).
+The TaishanPi 1M and 4M have their own pages:
+[TaishanPi 1M](docs/boards/tspi1m-windows.md),
+[TaishanPi 4M](docs/boards/tspi4m-windows.md).
 
 ## Releases
 

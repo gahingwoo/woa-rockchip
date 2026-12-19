@@ -172,4 +172,18 @@ firmware and which image to use: [boards/tspi1m-windows.md](boards/tspi1m-window
   WinPE then sees the stick in that port, and the deploy script asks before
   it adds the driver to Windows. Without it, use the USB 3 port.
 
+### JLCLab (LCKFB) TaishanPi 4M (RK3588)
+
+Installed with 23H2 (22631) by the deploy script, then upgraded to 26H2
+(26300), where the drivers are board-tested. Firmware, drivers and status:
+[boards/tspi4m-windows.md](boards/tspi4m-windows.md).
+
+- The deploy script takes the 4M's eMMC layout (firmware in the first 64 MiB
+  partition). It also allows Windows 11 24H2 and later on RK3588 (not
+  tried).
+- Only one Type-A port works in WinPE. Without a keyboard: put the
+  `install.wim` index on the first line of `woa-deploy\AUTODEPLOY.txt` on the
+  stick, and WinPE installs by itself.
+- After the first boot: `install.cmd /online tspi4m` from the driver package.
+
 If it does not boot: [troubleshooting](troubleshooting.md).
