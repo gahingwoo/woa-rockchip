@@ -10,7 +10,8 @@ this is the board-test path. Tested on Windows 11 IoT Enterprise 26H2
 
 - The 4M UEFI firmware from
   [gahingwoo/edk2-rk3588](https://github.com/gahingwoo/edk2-rk3588) on the
-  eMMC. There is no release yet.
+  eMMC. There is no release yet. HDMI IN needs firmware built from master on
+  2026-12-19 or later.
 - Windows 11 23H2 (22631) or later. The NPU driver follows the build:
   rknpu (KMDF) on 23H2, rknpumcdm (MCDM, in Task Manager) on 24H2 and later.
 - Test signing on (`bcdedit /set testsigning on`).
@@ -48,6 +49,7 @@ run here.
 | HDMI audio, headphone jack | worproject rk3xi2sbus, csaudiork3x, es8323 | board-tested | |
 | Recovery key | rk3xsaradc | board-tested | power button (System Power Down) |
 | Status LED | rkled | board-tested | heartbeat |
+| HDMI IN | [rk3xhdmirx](../../drivers/video/rk3xhdmirx) | board-tested | a camera in OBS, ffmpeg and Edge: 1080p60 and 2160p30; not the Camera app yet (needs D3D11 video in the GPU driver); no 4K60, no interlaced sources, no audio |
 | Bluetooth, video decoder | none | | |
 
 ## Maintainer notes

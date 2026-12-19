@@ -7,7 +7,7 @@ TaishanPi 4M（RK3588）上的 Windows 11，装在 eMMC 上。还不是正式版
 
 ## 需要
 
-- eMMC 上装好 [gahingwoo/edk2-rk3588](https://github.com/gahingwoo/edk2-rk3588) 的 4M UEFI 固件。目前还没有正式版。
+- eMMC 上装好 [gahingwoo/edk2-rk3588](https://github.com/gahingwoo/edk2-rk3588) 的 4M UEFI 固件。目前还没有正式版。HDMI IN 需要 2026-12-19 及以后的 master 构建的固件。
 - Windows 11 23H2（22631）或更新版本。NPU 驱动按版本选择：23H2 上是 rknpu（KMDF），24H2 及更新版本上是 rknpumcdm（MCDM，任务管理器里能看到）。
 - 打开测试签名（`bcdedit /set testsigning on`）。
 
@@ -40,6 +40,7 @@ TaishanPi 4M（RK3588）上的 Windows 11，装在 eMMC 上。还不是正式版
 | HDMI 音频、耳机口 | worproject rk3xi2sbus、csaudiork3x、es8323 | 板测 | |
 | Recovery 键 | rk3xsaradc | 板测 | 电源键（System Power Down） |
 | 状态 LED | rkled | 板测 | 心跳闪烁 |
+| HDMI IN | [rk3xhdmirx](../../drivers/video/rk3xhdmirx) | 板测 | 在 OBS、ffmpeg、Edge 中作为摄像头：1080p60 和 2160p30；相机应用暂不可用（需要 GPU 驱动支持 D3D11 视频）；不支持 4K60、隔行信号和音频 |
 | 蓝牙、视频解码 | 无 | | |
 
 ## 维护说明
