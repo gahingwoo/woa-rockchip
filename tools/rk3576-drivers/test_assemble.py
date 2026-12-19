@@ -39,7 +39,7 @@ TSPI1M = ('dwcsdhc', 'dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', '
 # The TaishanPi 4M (RK3588): what it runs Windows with, worproject's SD and
 # audio drivers in place of ours that share their IDs with the RK3576.
 TSPI4M = ('dwcsdhc', 'wp-dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', 'gt9271',
-          'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323', 'rkohci', 'rtw8852bewifi', 'maliwddm', 'rknpumcdm')
+          'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323', 'rkohci', 'rtw8852bewifi', 'maliwddm', 'rknpumcdm', 'rknpu-kmdf')
 WP = ('dwcmshc', 'rk3xi2sbus', 'csaudiork3x', 'es8323')
 
 
@@ -152,7 +152,11 @@ class Assemble(unittest.TestCase):
             by = [l.split('\t') for l in lines(os.path.join(root, 'boards', 'tspi4m-builds.txt'))]
             self.assertIn(['rknpumcdm', '26100', '99999'], by)
             self.assertIn(['rtw8852bewifi', '22000', '99999'], by)
+            self.assertIn(['rknpu-kmdf', '0', '26099'], by)
+            # one NPU driver per build: rknpu (KMDF) below 26100, rknpumcdm from it
             self.assertNotIn('rknpumcdm', lines(os.path.join(root, 'boards', 'tspi4m.txt')))
+            self.assertIn('rknpu-kmdf', lines(os.path.join(root, 'boards', 'tspi4m.txt')))
+            self.assertEqual(sorted(os.listdir(os.path.join(root, 'drivers', 'rknpu-kmdf'))), ['rknpu.cat', 'rknpu.inf', 'rknpu.sys'])
             self.assertEqual(sorted(d['dir'] for d in m['drivers'] if 'tspi1m' in d['default']), sorted(TSPI1M))
             self.assertFalse([d['dir'] for d in m['drivers'] if 'tspi1m' in d['optional']])
             by = [l.split('\t') for l in lines(os.path.join(root, 'boards', 'tspi1m-builds.txt'))]
@@ -232,16 +236,14 @@ class Assemble(unittest.TestCase):
                     self.assertIn(['bcmwlwifi', '22000', '99999'], by)
             # Only the TaishanPi 1M's USB 2.0 port goes without, before 24H2
             # (worproject's patched usbehci, which this package does not ship).
-            # The TaishanPi 4M's Wi-Fi has no Windows 10 build and its MCDM
-            # NPU none before 24H2.
+            # The TaishanPi 4M's Wi-Fi has no Windows 10 build; its NPU is
+            # rknpu (KMDF) before 24H2, so nothing is skipped there.
             self.assertEqual(lines(os.path.join(bd, 'win10-skipped.txt')),
                              ['rkcp0d20-ehci\ttspi1m\tUSB 2.0 Type-A port of the TaishanPi 1M (EHCI, inbox usbehci, INF only)',
-                              'rtw8852bewifi\ttspi4m\tWi-Fi of the TaishanPi 4M (RTL8852BE PCIe, WiFiCx)',
-                              'rknpumcdm\ttspi4m\tNPU of the TaishanPi 4M (rknpumcdm, MCDM: Task Manager lists it)'])
+                              'rtw8852bewifi\ttspi4m\tWi-Fi of the TaishanPi 4M (RTL8852BE PCIe, WiFiCx)'])
             self.assertEqual([l.split('\t')[:4] for l in lines(os.path.join(bd, 'skipped.txt'))],
                              [['rkcp0d20-ehci', '19041', '26099', 'tspi1m'],
-                              ['rtw8852bewifi', '19041', '21999', 'tspi4m'],
-                              ['rknpumcdm', '19041', '26099', 'tspi4m']])
+                              ['rtw8852bewifi', '19041', '21999', 'tspi4m']])
 
     def test_os_column(self):
         # A Windows 11 only driver leaves the Windows 10 lists and is named in

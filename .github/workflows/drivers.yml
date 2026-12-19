@@ -266,13 +266,13 @@ jobs:
                                'rk3576-null', 'rkcp0d20-ehci', 'maliwddm']), t1
           # TaishanPi 4M (RK3588), Windows 11 24H2 and later: eMMC, GPIO,
           # I2C, DMA, Ethernet, the GT9271 touch, rkohci, the RTL8852BE
-          # Wi-Fi, the G610 (maliwddm), the MCDM NPU and worproject's SD
+          # Wi-Fi, the G610 (maliwddm), the NPU (rknpu or rknpumcdm by build) and worproject's SD
           # and audio drivers; none of ours that clash with those (dwcmshc,
           # rk3xspi, rk3xi2sbus, csaudiork3x, es8323) and no RK3576-only one.
           t4 = sorted(d['dir'] for d in m['drivers'] if 'tspi4m' in d['default'])
           assert t4 == sorted(['dwcsdhc', 'wp-dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', 'gt9271',
                                'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323', 'rkohci', 'rtw8852bewifi',
-                               'maliwddm', 'rknpumcdm']), t4
+                               'maliwddm', 'rknpumcdm', 'rknpu-kmdf']), t4
           assert sorted(d['dir'] for d in m['drivers'] if 'tspi4m' in d['optional']) == ['rk3xsaradc', 'rkled']
           for d in ('wp-dwcmshc', 'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323'):
               n = d[3:]
@@ -282,6 +282,11 @@ jobs:
           assert 'worproject.cer' in os.listdir('certs') and os.path.isfile('install-gpu-firmware.ps1')
           m_mc = [d for d in m['drivers'] if d['dir'] == 'rknpumcdm'][0]
           assert m_mc['builds'] == [26100, 99999], m_mc
+          # rknpu (KMDF) on the 4M below 26100: one NPU driver per build,
+          # the same files as the rknpu folder (rknpu.man included)
+          m_kd = [d for d in m['drivers'] if d['dir'] == 'rknpu-kmdf'][0]
+          assert m_kd['builds'] == [0, 26099] and m_kd['of'] == 'rknpumcdm', m_kd
+          assert sorted(os.listdir('drivers/rknpu-kmdf')) == sorted(os.listdir('drivers/rknpu')), os.listdir('drivers/rknpu-kmdf')
           # the brightness tool, beside the backlight driver
           assert 'brightness.ps1' in os.listdir('drivers/gp7101'), os.listdir('drivers/gp7101')
           got = sorted(os.listdir('drivers/rkcp0d20-ehci'))
@@ -441,7 +446,7 @@ jobs:
           }
           # TaishanPi 4M (RK3588): worproject's SD and audio drivers for the
           # IDs ours share with the RK3576 (RKCPFE2C, RKCP3003), the G610,
-          # the MCDM NPU from 24H2, rkohci, the RTL8852BE and their firmware
+          # the NPU (rknpu below 24H2, rknpumcdm from it), rkohci, the RTL8852BE and their firmware
           # steps; none of ours that clash and none of the RK3576 ones.
           foreach ($case in @(@(26300, $true), @(22631, $false))) {
             $o = & powershell -NoProfile -ExecutionPolicy Bypass -File pkg\rk3576-drivers\install-online.ps1 -Board tspi4m -Plan -Build $case[0]
@@ -454,9 +459,12 @@ jobs:
             foreach ($d in 'dwcmshc', 'rk3xspi', 'rk3xi2sbus', 'csaudiork3x', 'es8323', 'rknpu', 'vdpu383', 'malivop', 'rk3576-null', 'rk3xsaradc', 'rkled') {
               if ($o | Where-Object { $_ -like "${d}: would stage *" }) { $o | Out-Host; throw "tspi4m $($case[0]): $d planned" }
             }
-            $npu = [bool]($o | Where-Object { $_ -like 'rknpumcdm: would stage *ACPI\RKCP3588*' })
-            $skip = [bool]($o | Where-Object { $_ -like 'Skipped rknpumcdm*' })
-            if ($npu -ne $case[1] -or $skip -eq $case[1]) { $o | Out-Host; throw "tspi4m $($case[0]): rknpumcdm staged $npu, skipped $skip" }
+            # NPU: rknpumcdm (MCDM) from 26100, rknpu (KMDF, rknpu-kmdf)
+            # below it; both bind RKCP3588, so exactly one, and nothing skipped
+            $mcdm = [bool]($o | Where-Object { $_ -like 'rknpumcdm: would stage *ACPI\RKCP3588*' })
+            $kmdf = [bool]($o | Where-Object { $_ -like 'rknpu-kmdf: would stage *ACPI\RKCP3588*' })
+            $skip = [bool]($o | Where-Object { $_ -like 'Skipped rknpu*' })
+            if ($mcdm -ne $case[1] -or $kmdf -eq $case[1] -or $skip) { $o | Out-Host; throw "tspi4m $($case[0]): rknpumcdm staged $mcdm, rknpu-kmdf staged $kmdf, skipped $skip" }
             foreach ($d in @(@('maliwddm', 'install-gpu-firmware.ps1'), @('rtw8852bewifi', 'drivers\rtw8852bewifi\install-firmware.ps1'))) {
               if (-not ($o | Where-Object { $_ -like "$($d[0]): would run $($d[1]) *" })) { $o | Out-Host; throw "tspi4m $($case[0]): no firmware step for $($d[0])" }
             }

@@ -24,7 +24,7 @@ Maskrom Studio 按所选的板子安装它。从 [0.7.0 正式版](https://githu
 - TaishanPi 3M 和 CM5-IO：蓝牙（`bcm4345bt`）。
 - JLCLab (LCKFB) TaishanPi 4M（RK3588，`tspi4m`），Windows 11：eMMC、GPIO、I2C、DMA、以太网、GT9271 触摸屏、
   USB 2.0 口上的 USB 1.1 设备（`rkohci`）、RTL8852BE Wi-Fi（`rtw8852bewifi`）、GPU（maliwddm，Mali-G610），
-  24H2 起还有 NPU（`rknpumcdm`，MCDM）。SD 卡和音频用 worproject v0.2 正式版里的 RK3588 版本，未经改动
+  以及 NPU：24H2 之前是 `rknpu-kmdf`（rknpu，KMDF），24H2 起是 `rknpumcdm`（MCDM）；两者都绑定 RKCP3588，所以按版本只装一个。SD 卡和音频用 worproject v0.2 正式版里的 RK3588 版本，未经改动
   （`wp-dwcmshc`、`wp-rk3xi2sbus`、`wp-csaudiork3x`、`wp-es8323`）：我们的同名驱动面向 RK3576。
   ADC 按键和 LED 只在 `/optional` 时安装（还没在这块板上试过）。
 

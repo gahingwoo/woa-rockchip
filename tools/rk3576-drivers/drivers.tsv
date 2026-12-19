@@ -71,3 +71,6 @@ maliwddm     all,tspi1m,tspi4m -      gpu    GPU (Mali-G52, maliwddm, with the D
 malivop      all            -         gpu    Display controller name (VOP2, null driver)
 rknpu        all            -         npu    NPU (rknpu)
 rknpumcdm    tspi4m         -         npumcdm 26100- NPU of the TaishanPi 4M (rknpumcdm, MCDM: Task Manager lists it)
+# The 4M before 24H2: rknpu (KMDF), the same package as the rknpu row.
+# Both bind ACPI\RKCP3588, so the build picks one, never both.
+rknpu-kmdf   tspi4m         -         npu    0-26099:rknpumcdm  NPU of the TaishanPi 4M before 24H2 (rknpu, KMDF)

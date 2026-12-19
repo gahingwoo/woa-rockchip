@@ -11,7 +11,8 @@ this is the board-test path. Tested on Windows 11 IoT Enterprise 26H2
 - The 4M UEFI firmware from
   [gahingwoo/edk2-rk3588](https://github.com/gahingwoo/edk2-rk3588) on the
   eMMC. There is no release yet.
-- Windows 11 24H2 or later for the NPU. 23H2 (22631) runs too, without it.
+- Windows 11 23H2 (22631) or later. The NPU driver follows the build:
+  rknpu (KMDF) on 23H2, rknpumcdm (MCDM, in Task Manager) on 24H2 and later.
 - Test signing on (`bcdedit /set testsigning on`).
 
 ## Install the drivers
@@ -43,7 +44,8 @@ on the WinPE stick, not run here.
 | Touch (10.1in DSI screen) | gt9271 | board-tested | |
 | GPIO, I2C, DMA | rk3xgpio, rk3xi2c, pl330dma | board-tested | the touch and audio run on them |
 | GPU | [wddm-mali](https://github.com/gahingwoo/wddm-mali) (Mali-G610) | board-tested | |
-| NPU | [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu) rknpumcdm | board-tested | 24H2 and later; Task Manager lists it |
+| NPU, 24H2 and later | [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu) rknpumcdm | board-tested | Task Manager lists it |
+| NPU, 23H2 | woa-rockchip-npu rknpu (KMDF) | not tried | the same driver ran on this board on 26H2 |
 | HDMI audio, headphone jack | worproject rk3xi2sbus, csaudiork3x, es8323 | board-tested | |
 | ADC keys, LEDs | rk3xsaradc, rkled | not tried | `/optional` |
 | Bluetooth, video decoder | none | | |

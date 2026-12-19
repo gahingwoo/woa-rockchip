@@ -32,7 +32,9 @@ has the untested build of `main`).
 - JLCLab (LCKFB) TaishanPi 4M (RK3588, `tspi4m`), Windows 11: eMMC, GPIO,
   I2C, DMA, Ethernet, the GT9271 touch screen, USB 1.1 devices on the USB
   2.0 ports (`rkohci`), the RTL8852BE Wi-Fi (`rtw8852bewifi`), the GPU
-  (maliwddm, Mali-G610) and from 24H2 the NPU (`rknpumcdm`, MCDM). SD card
+  (maliwddm, Mali-G610) and the NPU: `rknpu-kmdf` (rknpu, KMDF) below
+  24H2, `rknpumcdm` (MCDM) from 24H2; both bind RKCP3588, so the build
+  picks one. SD card
   and audio are worproject's RK3588 builds from their v0.2 release,
   unchanged (`wp-dwcmshc`, `wp-rk3xi2sbus`, `wp-csaudiork3x`, `wp-es8323`):
   ours of the same name drive the RK3576 blocks. ADC keys and LEDs only

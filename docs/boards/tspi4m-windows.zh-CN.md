@@ -8,7 +8,7 @@ TaishanPi 4M（RK3588）上的 Windows 11，装在 eMMC 上。还不是正式版
 ## 需要
 
 - eMMC 上装好 [gahingwoo/edk2-rk3588](https://github.com/gahingwoo/edk2-rk3588) 的 4M UEFI 固件。目前还没有正式版。
-- NPU 需要 Windows 11 24H2 或更新版本。23H2（22631）也能运行，但没有 NPU。
+- Windows 11 23H2（22631）或更新版本。NPU 驱动按版本选择：23H2 上是 rknpu（KMDF），24H2 及更新版本上是 rknpumcdm（MCDM，任务管理器里能看到）。
 - 打开测试签名（`bcdedit /set testsigning on`）。
 
 ## 安装驱动
@@ -36,7 +36,8 @@ TaishanPi 4M（RK3588）上的 Windows 11，装在 eMMC 上。还不是正式版
 | 触摸（10.1 寸 DSI 屏） | gt9271 | 板测 | |
 | GPIO、I2C、DMA | rk3xgpio、rk3xi2c、pl330dma | 板测 | 触摸和音频依赖它们 |
 | GPU | [wddm-mali](https://github.com/gahingwoo/wddm-mali)（Mali-G610） | 板测 | |
-| NPU | [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu) rknpumcdm | 板测 | 24H2 及更新版本；任务管理器里能看到 |
+| NPU，24H2 及更新版本 | [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu) rknpumcdm | 板测 | 任务管理器里能看到 |
+| NPU，23H2 | woa-rockchip-npu rknpu（KMDF） | 未试 | 同一个驱动在这块板的 26H2 上跑过 |
 | HDMI 音频、耳机口 | worproject rk3xi2sbus、csaudiork3x、es8323 | 板测 | |
 | ADC 按键、LED | rk3xsaradc、rkled | 未试 | `/optional` |
 | 蓝牙、视频解码 | 无 | | |
