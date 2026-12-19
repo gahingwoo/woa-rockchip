@@ -34,7 +34,9 @@ rem
 rem TaishanPi 4M (RK3588): maliwddm needs the G610's firmware
 rem (install-gpu-firmware.ps1: mali_csffw.bin into System32\drivers) and
 rem rtw8852bewifi the RTL8852B files (drivers\rtw8852bewifi\install-firmware.ps1:
-rem System32\drivers\rtw89), downloaded the same way.
+rem System32\drivers\rtw89), rtkbtusb the Bluetooth patch
+rem (drivers\rtkbtusb\install-firmware.ps1: System32\drivers\rtl_bt),
+rem downloaded the same way.
 rem
 rem <board> is tspi3m, cm5io, rock4d, tspi1m (TaishanPi 1M, RK3566) or
 rem tspi4m (TaishanPi 4M, RK3588).
@@ -113,8 +115,10 @@ for %%L in (%LISTS%) do findstr /x /i "bcmwlwdi bcmwlwifi bcm4345bt" %%L >nul 2>
 rem TaishanPi 4M: the G610 and RTL8852B firmware (see the top).
 set FWG610=
 set FWRTW=
+set FWRTKBT=
 if /i "%B%"=="tspi4m" for %%L in (%LISTS%) do findstr /x /i "maliwddm" %%L >nul 2>&1 && set FWG610=1
 if /i "%B%"=="tspi4m" for %%L in (%LISTS%) do findstr /x /i "rtw8852bewifi" %%L >nul 2>&1 && set FWRTW=1
+if /i "%B%"=="tspi4m" for %%L in (%LISTS%) do findstr /x /i "rtkbtusb" %%L >nul 2>&1 && set FWRTKBT=1
 if exist "%SEL%" del "%SEL%" >nul 2>&1
 if not "%E%"=="0" exit /b 1
 if defined NV (
@@ -123,6 +127,7 @@ if defined NV (
 if defined WIFI call :wifi_firmware
 if defined FWG610 call :script_firmware "install-gpu-firmware.ps1" "Mali-G610 firmware mali_csffw.bin"
 if defined FWRTW call :script_firmware "drivers\rtw8852bewifi\install-firmware.ps1" "RTL8852B Wi-Fi firmware"
+if defined FWRTKBT call :script_firmware "drivers\rtkbtusb\install-firmware.ps1" "RTL8852B Bluetooth patch"
 echo RK3576 drivers %VER% added to %T%\.
 echo If %T%\ already had RK3576 drivers: after its first boot, run install.cmd /online %B% once, which moves the SD/eMMC host services to the new image if DISM did not and removes the audio devices an older package left behind.
 exit /b 0

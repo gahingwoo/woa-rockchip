@@ -121,8 +121,9 @@ Otherwise run it after the first boot, as administrator, then restart:
 TaishanPi 4M: `install.cmd` also runs `install-gpu-firmware.ps1`
 (`mali_csffw.bin`, the Mali-G610's firmware, into `System32\drivers`) and
 `drivers\rtw8852bewifi\install-firmware.ps1` (the RTL8852B files into
-`System32\drivers\rtw89`), both from a pinned linux-firmware commit, the same
-way.
+`System32\drivers\rtw89`) and `drivers\rtkbtusb\install-firmware.ps1` (the
+Bluetooth patch into `System32\drivers\rtl_bt`), all from a pinned
+linux-firmware commit, the same way.
 
 Windows PowerShell is x86 on Windows 10 on Arm; the script then writes
 through `Sysnative`, so the files reach the real `System32`.

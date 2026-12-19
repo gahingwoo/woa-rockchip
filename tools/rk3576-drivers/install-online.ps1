@@ -51,7 +51,8 @@
 #    the drivers are staged anyway.
 #    TaishanPi 4M (RK3588): maliwddm runs install-gpu-firmware.ps1
 #    (mali_csffw.bin, the G610's firmware) and rtw8852bewifi runs
-#    drivers\rtw8852bewifi\install-firmware.ps1 (the RTL8852B files), the
+#    drivers\rtw8852bewifi\install-firmware.ps1 (the RTL8852B files) and
+#    rtkbtusb drivers\rtkbtusb\install-firmware.ps1 (the Bluetooth patch), the
 #    same way: downloaded from a pinned linux-firmware commit, SHA-256
 #    checked.
 # 4. Sets up the follow-up check: %ProgramData%\RK3576\drivers gets
@@ -149,6 +150,7 @@ $BoardFirmware = @{
     'tspi4m' = @(
         @{ Dir = 'maliwddm'; Script = 'install-gpu-firmware.ps1'; What = 'Mali-G610 firmware, mali_csffw.bin' }
         @{ Dir = 'rtw8852bewifi'; Script = 'drivers\rtw8852bewifi\install-firmware.ps1'; What = 'RTL8852B Wi-Fi firmware' }
+        @{ Dir = 'rtkbtusb'; Script = 'drivers\rtkbtusb\install-firmware.ps1'; What = 'RTL8852B Bluetooth patch' }
     )
 }
 $MarkOnlyIfNoDriver = @{

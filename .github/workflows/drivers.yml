@@ -200,6 +200,7 @@ jobs:
             --driver-file bcmwlwifi=drivers/net/bcmwlsdio/install-firmware.ps1 \
             --driver-file gp7101=tools/gp7101/brightness.ps1 \
             --driver-file rtw8852bewifi=drivers/net/rtw8852be/install-firmware.ps1 \
+            --driver-file rtkbtusb=drivers/bluetooth/rtkbtusb/install-firmware.ps1 \
             --readme tools/rk3576-drivers/README.md \
             --readme tools/rk3576-drivers/README.zh-CN.md \
             --woa in/woa --gpu "$gpuin" --npu in/npu/rknpu-windows-arm64.zip \
@@ -271,13 +272,15 @@ jobs:
           # rk3xspi, rk3xi2sbus, csaudiork3x, es8323) and no RK3576-only one.
           t4 = sorted(d['dir'] for d in m['drivers'] if 'tspi4m' in d['default'])
           assert t4 == sorted(['dwcsdhc', 'wp-dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', 'gt9271',
-                               'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323', 'rkohci', 'rtw8852bewifi',
+                               'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323', 'rkohci', 'rtw8852bewifi', 'rtkbtusb',
                                'maliwddm', 'rknpumcdm', 'rknpu-kmdf', 'rk3xsaradc', 'rkled', 'rk3xhdmirx']), t4
           assert not [d['dir'] for d in m['drivers'] if 'tspi4m' in d['optional']]
           for d in ('wp-dwcmshc', 'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323'):
               n = d[3:]
               assert sorted(os.listdir(f'drivers/{d}')) == [n + '.cat', n + '.inf', n + '.sys'], d
           assert sorted(os.listdir('drivers/rtw8852bewifi')) == ['install-firmware.ps1', 'rtw8852bewifi.cat', 'rtw8852bewifi.inf', 'rtw8852bewifi.sys']
+          # the Bluetooth patch loader: its own files and the patch fetcher, never Microsoft's BTHUSB.sys
+          assert sorted(os.listdir('drivers/rtkbtusb')) == ['install-firmware.ps1', 'rtkbtusb.cat', 'rtkbtusb.inf', 'rtkbtusb.sys']
           assert sorted(os.listdir('drivers/rknpumcdm')) == ['rknpumcdm.cat', 'rknpumcdm.inf', 'rknpumcdm.sys']
           assert 'worproject.cer' in os.listdir('certs') and os.path.isfile('install-gpu-firmware.ps1')
           m_mc = [d for d in m['drivers'] if d['dir'] == 'rknpumcdm'][0]
@@ -345,7 +348,7 @@ jobs:
         shell: powershell
         run: |
           Expand-Archive pkg\rk3576-drivers-arm64.zip -DestinationPath pkg
-          foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'install-firmware.ps1', 'install-gpu-firmware.ps1', 'drivers\rtw8852bewifi\install-firmware.ps1') {
+          foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'install-firmware.ps1', 'install-gpu-firmware.ps1', 'drivers\rtw8852bewifi\install-firmware.ps1', 'drivers\rtkbtusb\install-firmware.ps1') {
             $tok = $null; $err = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "pkg\rk3576-drivers\$f"), [ref]$tok, [ref]$err)
             if ($err) { $err | Out-Host; throw "$f does not parse" }
@@ -454,7 +457,8 @@ jobs:
             foreach ($d in @(@('wp-dwcmshc', 'ACPI\RKCPFE2C'), @('wp-rk3xi2sbus', 'ACPI\RKCP3003'), @('wp-csaudiork3x', 'CSAUDIO\RK&CLTR'),
                              @('wp-es8323', 'ACPI\ESSX8388'), @('maliwddm', 'ACPI\RKCP7410'), @('rkohci', 'ACPI\RKCP0D21'),
                              @('rtw8852bewifi', 'PCI\VEN_10EC&DEV_B852'), @('dwcsdhc', 'ACPI\RKCP0D40'), @('dwc_eqos', 'ACPI\RKCP6543'),
-                             @('rk3xsaradc', 'ACPI\RKCP0ADC'), @('rkled', 'ACPI\RKCP1ED0'), @('rk3xhdmirx', 'ACPI\RKCPDEE0'))) {
+                             @('rk3xsaradc', 'ACPI\RKCP0ADC'), @('rkled', 'ACPI\RKCP1ED0'), @('rk3xhdmirx', 'ACPI\RKCPDEE0'),
+                             @('rtkbtusb', 'USB\VID_0BDA&PID_B85B'))) {
               if (-not ($o | Where-Object { $_ -like "$($d[0]): would stage *$($d[1])*" })) { $o | Out-Host; throw "tspi4m $($case[0]): $($d[0]) not planned for $($d[1])" }
             }
             foreach ($d in 'dwcmshc', 'rk3xspi', 'rk3xi2sbus', 'csaudiork3x', 'es8323', 'rknpu', 'vdpu383', 'malivop', 'rk3576-null') {
@@ -466,7 +470,8 @@ jobs:
             $kmdf = [bool]($o | Where-Object { $_ -like 'rknpu-kmdf: would stage *ACPI\RKCP3588*' })
             $skip = [bool]($o | Where-Object { $_ -like 'Skipped rknpu*' })
             if ($mcdm -ne $case[1] -or $kmdf -eq $case[1] -or $skip) { $o | Out-Host; throw "tspi4m $($case[0]): rknpumcdm staged $mcdm, rknpu-kmdf staged $kmdf, skipped $skip" }
-            foreach ($d in @(@('maliwddm', 'install-gpu-firmware.ps1'), @('rtw8852bewifi', 'drivers\rtw8852bewifi\install-firmware.ps1'))) {
+            foreach ($d in @(@('maliwddm', 'install-gpu-firmware.ps1'), @('rtw8852bewifi', 'drivers\rtw8852bewifi\install-firmware.ps1'),
+                             @('rtkbtusb', 'drivers\rtkbtusb\install-firmware.ps1'))) {
               if (-not ($o | Where-Object { $_ -like "$($d[0]): would run $($d[1]) *" })) { $o | Out-Host; throw "tspi4m $($case[0]): no firmware step for $($d[0])" }
             }
           }
