@@ -37,6 +37,7 @@ Not from worproject. The vendor code is dual licensed; the option used is named:
 | `drivers/video/vdpu383/lib/vdpu383_av1.c`, register values, global record and buffer handling | ported from Rockchip MPP, mpp/hal/rkdec/av1d/hal_av1d_vdpu383.c and hal_av1d_com.c, and the derivations of mpp/codec/dec/av1 | Apache-2.0 OR MIT, used as MIT; the file is GPL-2.0-only (file header) |
 | `drivers/video/vdpu383/lib/vdpu383_av1_cdf.c`, the default CDF tables | Rockchip MPP, hal_av1d_com.c g_av1d_default_prob | Apache-2.0 OR MIT, used as MIT; the file is GPL-2.0-only (file header) |
 | `drivers/video/vdpu383/warmup.c`, warm-up data and sequence | Rockchip Electronics, vendor kernel mpp_hack_rk3576.c | GPL-2.0+ OR MIT, used as GPL-2.0; the file is GPL-2.0-only (file header) |
+| `drivers/video/rk3xhdmirx/hdmirx_regs.h`, the HDMI RX register layout | mainline Linux drivers/media/platform/synopsys/hdmirx/snps_hdmirx.h, Rockchip Electronics | GPL-2.0 (file header) |
 
 Two entries have no explicit licence: `dwcsdhc` and `csaudiork3x`.
 

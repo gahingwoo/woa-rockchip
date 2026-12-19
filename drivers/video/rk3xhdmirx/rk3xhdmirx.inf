@@ -1,0 +1,85 @@
+;
+; rk3xhdmirx.inf - RK3588 HDMI receiver as a video capture device (HDMI IN)
+;
+; Target: Windows on ARM64. Binds ACPI\RKCPDEE0, which the TaishanPi 4M
+; firmware (edk2-rk3588, PcdHdmiRxSupported) publishes as \_SB.HDRX with the
+; pins, clocks and resets set up. An AVStream minidriver with KMDF in
+; miniport mode: one filter, one video capture pin, seen by the Camera app
+; (Frame Server, Media Foundation) and by DirectShow applications through
+; ksproxy.
+;
+; Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+; SPDX-License-Identifier: GPL-2.0-only
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Camera
+ClassGuid   = {ca3e7ab9-b4c3-4ae6-8251-579ef933890f}
+Provider    = %ProviderName%
+DriverVer   = ; set by stampinf during build
+CatalogFile = rk3xhdmirx.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+rk3xhdmirx.sys = 1
+
+[Manufacturer]
+%ProviderName% = Standard,NTARM64.10.0...16299
+
+[Standard.NTARM64.10.0...16299]
+%HdmiRx.DeviceDesc% = HdmiRx_Inst,ACPI\RKCPDEE0
+
+[HdmiRx_Inst.NT]
+Include   = ks.inf, kscaptur.inf
+Needs     = KS.Registration, KSCAPTUR.Registration.NT
+CopyFiles = HdmiRx_CopyFiles
+
+[HdmiRx_CopyFiles]
+rk3xhdmirx.sys
+
+[HdmiRx_Inst.NT.Interfaces]
+AddInterface = %KSCATEGORY_CAPTURE%,%KSNAME_Filter%,HdmiRx_Interface
+AddInterface = %KSCATEGORY_VIDEO%,%KSNAME_Filter%,HdmiRx_Interface
+AddInterface = %KSCATEGORY_VIDEO_CAMERA%,%KSNAME_Filter%,HdmiRx_Interface
+
+[HdmiRx_Interface]
+AddReg = HdmiRx_Interface.AddReg
+
+[HdmiRx_Interface.AddReg]
+HKR,,CLSID,,%ProxyVCap.CLSID%
+HKR,,FriendlyName,,%HdmiRx.FriendlyName%
+
+[HdmiRx_Inst.NT.Services]
+AddService = rk3xhdmirx,0x00000002,HdmiRx_Service
+
+[HdmiRx_Service]
+DisplayName   = %HdmiRx.SvcDesc%
+ServiceType   = 1 ; SERVICE_KERNEL_DRIVER
+StartType     = 3 ; SERVICE_DEMAND_START
+ErrorControl  = 1 ; SERVICE_ERROR_NORMAL
+ServiceBinary = %13%\rk3xhdmirx.sys
+
+[HdmiRx_Inst.NT.Wdf]
+KmdfService = rk3xhdmirx, HdmiRx_wdfsect
+
+[HdmiRx_wdfsect]
+KmdfLibraryVersion = 1.31
+
+[Strings]
+ProviderName            = "woa-rockchip"
+DiskName                = "RK3588 HDMI IN Installation Disk"
+HdmiRx.DeviceDesc       = "RK3588 HDMI IN"
+HdmiRx.FriendlyName     = "HDMI IN"
+HdmiRx.SvcDesc          = "RK3588 HDMI receiver capture driver"
+KSCATEGORY_CAPTURE      = "{65E8773D-8F56-11D0-A3B9-00A0C9223196}"
+KSCATEGORY_VIDEO        = "{6994AD05-93EF-11D0-A3CC-00A0C9223196}"
+KSCATEGORY_VIDEO_CAMERA = "{E5323777-F976-4f5b-9B55-B94699C46E44}"
+KSNAME_Filter           = "{9B365890-165F-11D0-A195-0020AFD156E4}"
+ProxyVCap.CLSID         = "{17CCA71B-ECD7-11D0-B908-00A0C9223196}"
