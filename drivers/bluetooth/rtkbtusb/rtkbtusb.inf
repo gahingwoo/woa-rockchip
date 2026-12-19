@@ -1,0 +1,82 @@
+;
+; rtkbtusb.inf - Realtek RTL8852B Bluetooth (USB part of the RTL8852BE
+; combo card, JLCLab TaishanPi 4M): Windows' own BthUsb with rtkbtusb.sys
+; below it, which loads the controller's patch before BthUsb starts.
+;
+; BthUsb and its settings come from the inbox bth.inf (Include/Needs);
+; this package ships only rtkbtusb.sys. The patch files are not part of
+; it: install-firmware.ps1 puts rtl8852bu_fw.bin and rtl8852bu_config.bin
+; into \SystemRoot\System32\drivers\rtl_bt. Without them the radio still
+; works, on its ROM firmware.
+;
+; Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+; SPDX-License-Identifier: GPL-2.0-only
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Bluetooth
+ClassGuid   = {e0cbf06c-cd8b-4647-bb8a-263b43f0f974}
+Provider    = %ProviderName%
+DriverVer   = ; set by stampinf during build
+CatalogFile = rtkbtusb.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+rtkbtusb.sys = 1
+
+[Manufacturer]
+%ProviderName% = Standard,NTARM64.10.0...19041
+
+[Standard.NTARM64.10.0...19041]
+%RTKBT.DeviceDesc% = RTKBT_Inst,USB\VID_0BDA&PID_B85B
+
+[RTKBT_Inst.NT]
+Include   = bth.inf
+Needs     = BthUsb.NT
+CopyFiles = RTKBT_CopyFiles
+
+[RTKBT_CopyFiles]
+rtkbtusb.sys
+
+[RTKBT_Inst.NT.HW]
+Include = bth.inf
+Needs   = BthUsb.NT.HW
+AddReg  = RTKBT_Inst.NT.HW.AddReg
+
+[RTKBT_Inst.NT.HW.AddReg]
+HKR,,"LowerFilters",0x00010000,"rtkbtusb"
+; Device Parameters. FLG_ADDREG_NOCLOBBER (0x2) keeps a value set on the
+; board. Enable 0 starts BthUsb on the ROM without touching the radio.
+HKR,,"Enable",0x00010003,1
+HKR,,"FirmwareDir",0x00000002,"\SystemRoot\System32\drivers\rtl_bt"
+
+[RTKBT_Inst.NT.Services]
+Include    = bth.inf
+Needs      = BthUsb.NT.Services
+AddService = rtkbtusb,,RTKBT_Service
+
+[RTKBT_Service]
+DisplayName   = %RTKBT.SvcDesc%
+ServiceType   = 1 ; SERVICE_KERNEL_DRIVER
+StartType     = 3 ; SERVICE_DEMAND_START
+ErrorControl  = 1 ; SERVICE_ERROR_NORMAL
+ServiceBinary = %13%\rtkbtusb.sys
+
+[RTKBT_Inst.NT.Wdf]
+KmdfService = rtkbtusb, RTKBT_wdfsect
+
+[RTKBT_wdfsect]
+KmdfLibraryVersion = 1.31
+
+[Strings]
+ProviderName     = "woa-rk3576"
+DiskName         = "Realtek RTL8852B Bluetooth Installation Disk"
+RTKBT.DeviceDesc = "Realtek RTL8852B Bluetooth Adapter"
+RTKBT.SvcDesc    = "Realtek RTL8852B Bluetooth patch loader (lower filter of BthUsb)"
