@@ -165,7 +165,7 @@ foreach ($pv in $providers) {
 # gets UserAccess too (rk3576-setup.ps1 -Action NpuAccess, which leaves a
 # value that is there alone).
 $setup = Join-Path $PSScriptRoot 'rk3576-setup.ps1'
-$npuNew = @(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP3576' -ErrorAction SilentlyContinue | Where-Object {
+$npuNew = @(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP3576', 'HKLM:\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP3588' -ErrorAction SilentlyContinue | Where-Object {
     $null -eq (Get-ItemProperty -Path (Join-Path $_.PSPath 'Device Parameters') -Name UserAccess -ErrorAction SilentlyContinue) })
 if (-not $Remove -and $npuNew.Count -and [Security.Principal.WindowsIdentity]::GetCurrent().IsSystem -and (Test-Path $setup)) {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $setup -Action NpuAccess 2>&1 | ForEach-Object { Say "  $_" }

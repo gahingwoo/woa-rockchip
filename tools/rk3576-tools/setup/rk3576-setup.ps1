@@ -18,9 +18,9 @@
 #   HKLM\SOFTWARE\RK3576\Monitor  Widget = 1        the desktop widget on by default
 #                                  AutostartTask = 1 the logon task exists (rk-monitor's menu)
 #   HKLM\...\Uninstall\RK3576Tools                  the entry in Settings, Apps
-#   Start menu\Programs\RK3576\                     four shortcuts (all users)
+#   Start menu\Programs\Rockchip\                   four shortcuts (all users)
 #   machine Path  %ProgramFiles%\RK3576\npu\bin    the `charsiu` command (bin\charsiu.cmd)
-#   Enum\ACPI\RKCP3576\*\Device Parameters        UserAccess = 1, only where it was not set,
+#   Enum\ACPI\RKCP3576 and RKCP3588\*\Device Parameters  UserAccess = 1, only where not set,
 #     and HKLM\SOFTWARE\RK3576 NpuUserAccess = 1    recording that this script set it
 #   Task Scheduler \RK3576\Performance counters     SYSTEM, at start: rk3576-counters.ps1
 #   the GPU and NPU counter registrations (lodctr), and %ProgramData%\RK3576 (logs)
@@ -59,14 +59,19 @@ $RunKey   = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
 $RunName  = 'RK3576 Monitor'
 $Base     = 'SOFTWARE\RK3576'
 $Arp      = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RK3576Tools'
-$Menu     = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\RK3576'
+$Menu     = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Rockchip'
+# the Start menu folder of a bundle from before RK3588 support
+$OldMenu  = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\RK3576'
 $TaskPath = '\RK3576\'
 $TaskName = 'Performance counters'
 $LogonTask = 'RK3576 Monitor'
 $LogDir   = Join-Path $env:ProgramData 'RK3576'
 $EnvKey   = 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
 $NpuBin   = '%ProgramFiles%\RK3576\npu\bin'
-$NpuEnum  = 'HKLM:\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP3576'
+# the NPU as the firmware publishes it: RKCP3576 (RK3576), RKCP3588 (RK3588;
+# rknpu.sys on 23H2 reads UserAccess, rknpumcdm on 24H2 and later ignores it)
+$NpuEnums = @('HKLM:\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP3576', 'HKLM:\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP3588')
+$NpuEnum  = $NpuEnums[0]
 $Log = Join-Path $LogDir 'setup.log'
 function Say([string]$m) { "$(Get-Date -Format s) $m" | Tee-Object -FilePath $Log -Append }
 
@@ -228,8 +233,8 @@ function Invoke-SelfAsSystem([string]$What) {
 
 function Set-NpuAccess {
     if (-not (Test-System)) { Invoke-SelfAsSystem 'NpuAccess'; return }
-    $r = @(Set-NpuUserAccessIn $NpuEnum)
-    if (-not $r.Count) { Say "NPU: no ACPI\RKCP3576 device (the firmware's NPU option is off); the counter task sets UserAccess once it is there"; return }
+    $r = @(foreach ($e in $NpuEnums) { Set-NpuUserAccessIn $e })
+    if (-not $r.Count) { Say "NPU: no ACPI\RKCP3576 or RKCP3588 device (the firmware's NPU option is off); the counter task sets UserAccess once it is there"; return }
     if ($r -contains 'set') {
         Set-HklmValue $Base NpuUserAccess 1 DWord
         Say 'NPU: UserAccess = 1, ordinary users may use it from the next restart'
@@ -239,7 +244,8 @@ function Set-NpuAccess {
 function Remove-NpuAccess {
     if ((Get-HklmValue $Base NpuUserAccess) -ne 1) { return }
     if (-not (Test-System)) { Invoke-SelfAsSystem 'NpuAccessRemove'; return }
-    $n = Remove-NpuUserAccessIn $NpuEnum
+    $n = 0
+    foreach ($e in $NpuEnums) { $n += Remove-NpuUserAccessIn $e }
     Remove-HklmValue $Base NpuUserAccess
     Say "NPU: UserAccess taken out again ($n)"
 }
@@ -264,7 +270,7 @@ function Set-MachineRegistry {
 
     $kb = [int]((Get-ChildItem $Dir -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum / 1024)
     $vals = @{
-        DisplayName     = 'RK3576 tools'
+        DisplayName     = 'Rockchip tools'
         DisplayVersion  = $ver
         Publisher       = 'woa-rk3576'
         InstallLocation = $Dir
@@ -290,7 +296,7 @@ function Set-LogonTask {
     $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
            -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances Parallel -Priority 6
     Register-ScheduledTask -TaskPath $TaskPath -TaskName $LogonTask -Action $a -Trigger $t -Principal $p `
-        -Settings $s -Description 'Starts the RK3576 Monitor tray app and desktop widget at logon.' `
+        -Settings $s -Description 'Starts the Rockchip Monitor tray app and desktop widget at logon.' `
         -Force | Out-Null
     Set-HklmValue "$Base\Monitor" AutostartTask 1 DWord
     Remove-HklmValue $RunKey $RunName
@@ -308,11 +314,12 @@ function New-Shortcut([string]$lnk, [string]$target, [string]$arguments, [string
 }
 
 function Set-Shortcuts {
+    Remove-Item $OldMenu -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force -Path $Menu | Out-Null
-    New-Shortcut (Join-Path $Menu 'RK3576 Monitor.lnk') (Join-Path $Dir 'rk-monitor.exe') '' 'CPU, GPU and NPU use and the temperatures, in the tray and on the desktop'
-    New-Shortcut (Join-Path $Menu 'RK3576 tools folder.lnk') (Join-Path $env:SystemRoot 'explorer.exe') "`"$Dir`"" 'rknputest, charsiu and the scripts'
+    New-Shortcut (Join-Path $Menu 'Rockchip Monitor.lnk') (Join-Path $Dir 'rk-monitor.exe') '' 'CPU, GPU and NPU use and the temperatures, in the tray and on the desktop'
+    New-Shortcut (Join-Path $Menu 'Rockchip tools folder.lnk') (Join-Path $env:SystemRoot 'explorer.exe') "`"$Dir`"" 'rknputest, charsiu and the scripts'
     New-Shortcut (Join-Path $Menu 'Charsiu chat.lnk') $env:ComSpec "/k `"$(Join-Path $Dir 'npu\bin\charsiu.cmd')`"" 'A conversation with a language model on the NPU (charsiu)'
-    New-Shortcut (Join-Path $Menu 'Uninstall RK3576 tools.lnk') (Join-Path $Dir 'setup\uninstall.cmd') '' 'Remove the RK3576 tools'
+    New-Shortcut (Join-Path $Menu 'Uninstall Rockchip tools.lnk') (Join-Path $Dir 'setup\uninstall.cmd') '' 'Remove the Rockchip tools'
     Say "Start menu: $Menu"
 }
 
@@ -326,7 +333,7 @@ function Set-CounterTask {
     $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
            -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
     Register-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -Action $a -Trigger $t -Principal $p `
-        -Settings $s -Description 'Registers the RK3576 GPU and NPU performance counters again when a driver update moved them.' `
+        -Settings $s -Description 'Registers the GPU and NPU performance counters again when a driver update moved them.' `
         -Force | Out-Null
     Say "task: $TaskPath$TaskName"
 }
@@ -442,7 +449,7 @@ switch ($Action) {
             $svc.Connect()
             $svc.GetFolder('\').DeleteFolder('RK3576', 0)
         } catch { }
-        Remove-Item $Menu -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item $Menu, $OldMenu -Recurse -Force -ErrorAction SilentlyContinue
         Remove-HklmValue $RunKey $RunName
         Remove-HklmKey $Base
         Remove-HklmKey $Arp

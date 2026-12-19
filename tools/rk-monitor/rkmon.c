@@ -1,24 +1,36 @@
 /*
- * rk-monitor - a tray monitor for RK3576 boards under Windows on Arm
+ * rk-monitor - a tray monitor for Rockchip boards (RK3576, RK3588) under
+ * Windows on Arm
  *
  * A tray icon (the hottest ACPI thermal zone, in degrees) with a tooltip,
  * and a small popup with CPU, GPU and NPU state, refreshed every second.
  * Everything comes from performance counters through PDH:
  *
- *   CPU  \Processor(*)\% Processor Time, per cluster (A53 cores 0-3, A72
- *        cores 4-7, or the efficiency classes Windows reports);
+ *   CPU  \Processor(*)\% Processor Time, per cluster (the efficiency
+ *        classes Windows reports, else cores 0-3 and 4-7 of an 8-core SoC),
+ *        named after the core (MIDR part number in the registry's
+ *        CentralProcessor\N\Identifier: A53/A72 on the RK3576, A55/A76 on
+ *        the RK3588);
  *        \Processor Information(*)\Processor Frequency;
  *        \Thermal Zone Information(*)\High Precision Temperature (tenths of
  *        a kelvin; WMI's MSAcpi_ThermalZoneTemperature is a stale cache on
- *        these boards, the counter is not)
+ *        these boards, the counter is not), each zone named after the TSADC
+ *        channel the firmware gives it (SocZones: the SoC comes from the
+ *        processor name the firmware puts in SMBIOS, "Rockchip RK3588")
  *   GPU  \GPU Engine(*)\Utilization Percentage, summed per engine and shown
  *        per engine type, as Task Manager does; \GPU Adapter Memory(*);
  *        both only for the Mali adapter (found by name through DXGI, matched
  *        by its LUID in the instance names): without maliwddm the only
  *        adapter is Microsoft's Basic Render Driver, which renders on the
  *        CPU, and its numbers are not the GPU's;
- *        \RK3576 GPU\Temperature (C) and Clock (MHz) from maliwddm
- *   NPU  \RK3576 NPU(*)\% Busy Time and Jobs/sec from rknpu.sys
+ *        \RK3576 GPU\Temperature (C) and Clock (MHz) from maliwddm (the
+ *        set keeps that name on every SoC); a clock of 0 is "not known",
+ *        and without the set the GPU's thermal zone stands in
+ *   NPU  \RK3576 NPU(*)\% Busy Time and Jobs/sec from rknpu.sys (the KMDF
+ *        driver, RK3576 and RK3588); else, for rknpumcdm (the RK3588's MCDM
+ *        driver, 24H2 and later), the GPU Engine instances whose engine type
+ *        names an NPU ("rk3588 npu core 0"), summed per engine as Task
+ *        Manager does, and that adapter's GPU Adapter Memory
  *
  * A counter set that is not there is shown as such ("not reported", "driver
  * has no counters") and looked for again every 30 seconds.
@@ -78,7 +90,7 @@
 
 #include "audioswitch.h"
 
-#define APP_NAME        L"RK3576 Monitor"
+#define APP_NAME        L"Rockchip Monitor"
 #define APP_CLASS       L"Rk3576MonitorPopup"
 #define APP_MUTEX       L"Local\\Rk3576MonitorSingleInstance"
 #define RUN_KEY         L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
@@ -108,6 +120,7 @@
 #define MAX_TZ          8
 #define MAX_ENG         64
 #define MAX_ROWS        48
+#define MAX_NPU         4
 #define POPUP_W         360         /* DIP */
 
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
@@ -246,12 +259,17 @@ static void SeriesPush(Series *s, double v)
 }
 
 typedef struct {
-    wchar_t name[32];
+    wchar_t name[32];               /* "TZ05" */
+    const wchar_t *what;            /* "GPU", from SocZones; NULL if unknown */
+    int group;                      /* ZG_* */
     double celsius;
 } Zone;
 
+enum { ZG_NONE, ZG_CPU, ZG_GPU, ZG_NPU, ZG_SOC };
+
 typedef struct {
     wchar_t label[40];
+    wchar_t core[8];                /* "A55", for the widget */
     ULONG64 mask;                   /* logical processors 0..63 of group 0 */
     double usage;
     double mhz;
@@ -280,11 +298,16 @@ static struct {
     BOOL memOk;
     double gpuDed, gpuShared;
     BOOL gpuTempOk, gpuClkOk, gpuSetOk, gpuBusyOk, gpuThrOk;
+    BOOL gpuTempZone;               /* gpuTemp is the GPU's thermal zone */
     double gpuTemp, gpuClk, gpuBusy, gpuThr;
 
-    BOOL npuSet;                    /* the counter set exists */
-    NpuCore npu[2];
+    BOOL npuSet;                    /* rknpu's counter set exists */
+    BOOL npuMcdm;                   /* the cores are rknpumcdm's engines */
+    NpuCore npu[MAX_NPU];
     int nnpu;
+    BOOL npuMemOk;
+    double npuMem;                  /* MCDM: the adapter's shared usage */
+    double npuTemp;
 
     Series cpuAll, npuAll;          /* the widget's graphs */
 } M;
@@ -305,8 +328,105 @@ static wchar_t g_tip[128];
 static double g_hottest;
 static BOOL g_hottestOk;
 
+/* ------------------------------------------------------------ the SoC */
+
+/* "RK3588" from the processor name the firmware puts in SMBIOS ("Rockchip
+ * RK3588"), else "Rockchip". */
+static wchar_t g_soc[16] = L"Rockchip";
+
+static BOOL RegCpuString(int cpu, const wchar_t *value, wchar_t *out, DWORD cch)
+{
+    wchar_t key[96];
+    DWORD bytes = cch * sizeof(wchar_t);
+
+    swprintf(key, 96, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\%d", cpu);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, key, value, RRF_RT_REG_SZ, NULL, out, &bytes) != ERROR_SUCCESS)
+        return FALSE;
+    out[cch - 1] = 0;
+    return TRUE;
+}
+
+static void SocInit(void)
+{
+    wchar_t name[128];
+    const wchar_t *p;
+    int n = 0;
+
+    if (!RegCpuString(0, L"ProcessorNameString", name, 128))
+        return;
+    for (p = name; *p; p++)
+        if ((p[0] == L'R' || p[0] == L'r') && (p[1] == L'K' || p[1] == L'k') && iswdigit(p[2]))
+            break;
+    if (!*p)
+        return;
+    g_soc[n++] = L'R';
+    g_soc[n++] = L'K';
+    for (p += 2; iswalnum(*p) && n < 15; p++)
+        g_soc[n++] = towupper(*p);
+    g_soc[n] = 0;
+}
+
+/* The thermal zones the firmware publishes, one per TSADC channel, in
+ * channel order (edk2-rk3576 Silicon/Rockchip/RK3576/AcpiTables/Thermal.asl,
+ * edk2-rk3588 tspi4m Thermal.asl). */
+typedef struct {
+    const wchar_t *soc, *zone, *what;
+    int group;
+} ZoneName;
+
+static const ZoneName SocZones[] = {
+    { L"RK3576", L"TZ00", L"SoC centre", ZG_SOC },
+    { L"RK3576", L"TZ01", L"Big cores", ZG_CPU },
+    { L"RK3576", L"TZ02", L"Little cores", ZG_CPU },
+    { L"RK3588", L"TZ00", L"SoC top", ZG_SOC },
+    { L"RK3588", L"TZ01", L"Big cores 0-1", ZG_CPU },
+    { L"RK3588", L"TZ02", L"Big cores 2-3", ZG_CPU },
+    { L"RK3588", L"TZ03", L"Little cores", ZG_CPU },
+    { L"RK3588", L"TZ04", L"SoC centre", ZG_SOC },
+    { L"RK3588", L"TZ05", L"GPU", ZG_GPU },
+    { L"RK3588", L"TZ06", L"NPU", ZG_NPU },
+};
+
+static void ZoneNameOf(Zone *z)
+{
+    size_t i;
+
+    z->what = NULL;
+    z->group = ZG_NONE;
+    for (i = 0; i < sizeof(SocZones) / sizeof(SocZones[0]); i++)
+        if (!_wcsicmp(SocZones[i].soc, g_soc) && !_wcsicmp(SocZones[i].zone, z->name)) {
+            z->what = SocZones[i].what;
+            z->group = SocZones[i].group;
+            return;
+        }
+}
+
+/* The core's name from the MIDR part number Windows shows in
+ * CentralProcessor\N\Identifier ("ARMv8 (64-bit) Family 8 Model D05 ..."). */
+static const wchar_t *CoreName(int cpu)
+{
+    static const struct { unsigned part; const wchar_t *name; } parts[] = {
+        { 0xD03, L"A53" }, { 0xD04, L"A35" }, { 0xD05, L"A55" }, { 0xD07, L"A57" },
+        { 0xD08, L"A72" }, { 0xD09, L"A73" }, { 0xD0A, L"A75" }, { 0xD0B, L"A76" },
+        { 0xD0D, L"A77" }, { 0xD41, L"A78" },
+    };
+    wchar_t id[128];
+    const wchar_t *m;
+    unsigned part;
+    size_t i;
+
+    if (!RegCpuString(cpu, L"Identifier", id, 128) || !(m = wcsstr(id, L"Model ")))
+        return NULL;
+    part = (unsigned)wcstoul(m + 6, NULL, 16);
+    for (i = 0; i < sizeof(parts) / sizeof(parts[0]); i++)
+        if (parts[i].part == part)
+            return parts[i].name;
+    return NULL;
+}
+
 /* Clusters: by efficiency class when Windows reports more than one, else
- * the RK3576 layout (cores 0-3 A53, 4-7 A72) when there are 8, else one. */
+ * cores 0-3 and 4-7 when there are 8 (the RK3576 and the RK3588 both put
+ * the little cores first), else one. */
 static void ClustersInit(void)
 {
     BYTE buf[16384];
@@ -355,8 +475,13 @@ static void ClustersInit(void)
             }
         if (M.ncl == 1)
             swprintf(M.cl[i].label, 40, L"Cores %d-%d", first, last);
-        else
-            swprintf(M.cl[i].label, 40, L"%ls, cores %d-%d", i == 0 ? L"A53" : L"A72", first, last);
+        else {
+            const wchar_t *core = CoreName(first);
+            if (!core)
+                core = i == 0 ? L"Little" : L"Big";
+            wcscpy_s(M.cl[i].core, 8, core);
+            swprintf(M.cl[i].label, 40, L"%ls, cores %d-%d", core, first, last);
+        }
     }
 }
 
@@ -441,12 +566,28 @@ static void SampleThermal(void)
         double tk = it[i].FmtValue.doubleValue;
         if (!ItemValid(&it[i]) || tk <= 0)
             continue;
-        dot = wcsrchr(nm, L'.');    /* "\_TZ.TZ00" -> "TZ00" */
+        dot = wcsrchr(nm, L'.');    /* "\_sb.tz00" -> "TZ00" */
         wcsncpy_s(M.tz[M.ntz].name, 32, dot ? dot + 1 : nm, _TRUNCATE);
+        _wcsupr_s(M.tz[M.ntz].name, 32);
+        ZoneNameOf(&M.tz[M.ntz]);
         M.tz[M.ntz].celsius = tk / 10.0 - 273.15;
         M.ntz++;
     }
     free(it);
+}
+
+/* The hottest zone of a group (ZG_*), from the zones SocZones names. */
+static BOOL ZoneGroup(int group, double *c)
+{
+    BOOL got = FALSE;
+    int i;
+
+    for (i = 0; i < M.ntz; i++)
+        if (M.tz[i].group == group && (!got || M.tz[i].celsius > *c)) {
+            *c = M.tz[i].celsius;
+            got = TRUE;
+        }
+    return got;
 }
 
 /* The Mali adapter's LUID as PDH writes it in instance names:
@@ -583,10 +724,108 @@ static void SampleGpu(void)
     }
 
     M.gpuSetOk = g_ctr[C_GPU_TEMP].ok || g_ctr[C_GPU_CLK].ok;
-    M.gpuTempOk = CtrOne(&g_ctr[C_GPU_TEMP], &M.gpuTemp);
-    M.gpuClkOk = CtrOne(&g_ctr[C_GPU_CLK], &M.gpuClk);
+    M.gpuTempOk = CtrOne(&g_ctr[C_GPU_TEMP], &M.gpuTemp) && M.gpuTemp > 0;
+    M.gpuTempZone = FALSE;
+    if (!M.gpuTempOk && ZoneGroup(ZG_GPU, &M.gpuTemp))
+        M.gpuTempOk = M.gpuTempZone = TRUE;
+    /* 0: the driver does not know this SoC's GPU clock (maliwddm reads it
+     * on the RK3576 only) */
+    M.gpuClkOk = CtrOne(&g_ctr[C_GPU_CLK], &M.gpuClk) && M.gpuClk > 0;
     M.gpuBusyOk = CtrOne(&g_ctr[C_GPU_BUSY], &M.gpuBusy);
     M.gpuThrOk = CtrOne(&g_ctr[C_GPU_THR], &M.gpuThr);
+}
+
+/* One NPU core's row, by name; a new one while there is room. */
+static NpuCore *NpuSlot(const wchar_t *name)
+{
+    int k;
+
+    for (k = 0; k < M.nnpu; k++)
+        if (!wcscmp(M.npu[k].name, name))
+            return &M.npu[k];
+    if (M.nnpu == MAX_NPU)
+        return NULL;
+    memset(&M.npu[M.nnpu], 0, sizeof(M.npu[M.nnpu]));
+    wcsncpy_s(M.npu[M.nnpu].name, 16, name, _TRUNCATE);
+    return &M.npu[M.nnpu++];
+}
+
+/* rknpumcdm: the GPU Engine instances whose engine type names an NPU,
+ * "pid_1234_luid_0x00000000_0x0000CC98_phys_0_eng_0_engtype_rk3588 npu core 0",
+ * summed over processes per engine; "core0" from "... npu core 0". Remembers
+ * the adapter's LUID for its memory. Not the Mali adapter. */
+static wchar_t g_npuLuid[40];
+
+static BOOL SampleNpuMcdm(void)
+{
+    PDH_FMT_COUNTERVALUE_ITEM_W *it;
+    DWORD n, i;
+    BOOL any = FALSE;
+    int k;
+
+    g_npuLuid[0] = 0;
+    it = CtrArray(&g_ctr[C_GPU_ENG], &n, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100);
+    for (i = 0; i < n; i++) {
+        const wchar_t *luid = wcsstr(it[i].szName, L"luid_");
+        const wchar_t *et = wcsstr(it[i].szName, L"_engtype_");
+        const wchar_t *core;
+        wchar_t lt[64], name[16];
+        NpuCore *c;
+        size_t j;
+
+        if (!ItemValid(&it[i]) || !luid || !et || IsMali(it[i].szName))
+            continue;
+        wcsncpy_s(lt, 64, et + 9, _TRUNCATE);
+        _wcslwr_s(lt, 64);
+        if (!wcsstr(lt, L"npu"))
+            continue;
+        core = wcsstr(lt, L"core");
+        if (core) {
+            /* "core 0" -> "core0" */
+            size_t m = 0;
+            for (j = 0; core[j] && m < 15; j++)
+                if (core[j] != L' ')
+                    name[m++] = core[j];
+            name[m] = 0;
+        } else {
+            wcsncpy_s(name, 16, lt, _TRUNCATE);
+        }
+        c = NpuSlot(name);
+        if (!c)
+            continue;
+        if (!c->busyOk) {
+            c->busy = 0;
+            c->busyOk = TRUE;
+        }
+        c->busy += it[i].FmtValue.doubleValue;
+        if (!g_npuLuid[0]) {
+            /* "luid_0x00000000_0x0000CC98_" */
+            const wchar_t *ph = wcsstr(luid, L"_phys_");
+            size_t len = ph ? (size_t)(ph - luid) + 1 : 0;
+            if (len && len < 40)
+                wcsncpy_s(g_npuLuid, 40, luid, len);
+        }
+        any = TRUE;
+    }
+    free(it);
+    for (k = 0; k < M.nnpu; k++)
+        if (M.npu[k].busyOk && M.npu[k].busy > 100)
+            M.npu[k].busy = 100;
+
+    M.npuMemOk = FALSE;
+    M.npuMem = 0;
+    if (any && g_npuLuid[0]) {
+        it = CtrArray(&g_ctr[C_GPU_SH], &n, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100);
+        for (i = 0; i < n; i++) {
+            const wchar_t *l = wcsstr(it[i].szName, L"luid_");
+            if (ItemValid(&it[i]) && l && !_wcsnicmp(l, g_npuLuid, wcslen(g_npuLuid))) {
+                M.npuMem += it[i].FmtValue.doubleValue;
+                M.npuMemOk = TRUE;
+            }
+        }
+        free(it);
+    }
+    return any;
 }
 
 static void SampleNpu(void)
@@ -594,33 +833,50 @@ static void SampleNpu(void)
     PDH_FMT_COUNTERVALUE_ITEM_W *it;
     DWORD n, i;
     int k, which;
+    BOOL any = FALSE;
 
     M.npuSet = g_ctr[C_NPU_BUSY].ok;
     for (k = 0; k < M.nnpu; k++)
         M.npu[k].busyOk = M.npu[k].jobsOk = FALSE;
-    for (which = 0; which < 2; which++) {
+    for (which = 0; which < 2 && M.npuSet; which++) {
         it = CtrArray(&g_ctr[which ? C_NPU_JOBS : C_NPU_BUSY], &n, PDH_FMT_DOUBLE);
         for (i = 0; i < n; i++) {
+            NpuCore *c;
             if (!ItemValid(&it[i]))
                 continue;
-            for (k = 0; k < M.nnpu; k++)
-                if (!wcscmp(M.npu[k].name, it[i].szName))
-                    break;
-            if (k == M.nnpu) {
-                if (M.nnpu == 2)
-                    continue;
-                wcsncpy_s(M.npu[k].name, 16, it[i].szName, _TRUNCATE);
-                M.nnpu++;
+            if (M.npuMcdm) {
+                /* rknpu came back (a driver switch): start the rows again */
+                M.npuMcdm = FALSE;
+                M.nnpu = 0;
             }
+            c = NpuSlot(it[i].szName);
+            if (!c)
+                continue;
+            any = TRUE;
             if (which) {
-                M.npu[k].jobs = it[i].FmtValue.doubleValue;
-                M.npu[k].jobsOk = TRUE;
+                c->jobs = it[i].FmtValue.doubleValue;
+                c->jobsOk = TRUE;
             } else {
-                M.npu[k].busy = it[i].FmtValue.doubleValue;
-                M.npu[k].busyOk = TRUE;
+                c->busy = it[i].FmtValue.doubleValue;
+                c->busyOk = TRUE;
             }
         }
         free(it);
+    }
+    if (!any) {
+        /* rknpu's set has no instance (absent, or that driver not running):
+         * rknpumcdm, if it is the one bound */
+        if (!M.npuMcdm) {
+            M.nnpu = 0;
+            M.npuMcdm = TRUE;
+        }
+        if (!SampleNpuMcdm()) {
+            M.npuMcdm = FALSE;
+            M.nnpu = 0;
+            M.npuMemOk = FALSE;
+        }
+    } else {
+        M.npuMemOk = FALSE;
     }
     {
         double mx = 0;
@@ -673,7 +929,7 @@ static void BuildWidgetRows(void)
     r->spark = &M.cpuAll;
     for (i = 0; i < M.ncl; i++) {
         if (M.ncl == 2)
-            swprintf(part, 32, L"%ls%ls %.0f%%", i ? L"   " : L"", i ? L"A72" : L"A53", M.cl[i].usage);
+            swprintf(part, 32, L"%ls%ls %.0f%%", i ? L"   " : L"", M.cl[i].core, M.cl[i].usage);
         else
             swprintf(part, 32, L"%.0f%%", M.cl[i].usage);
         wcscat_s(r->value, 112, part);
@@ -702,7 +958,7 @@ static void BuildWidgetRows(void)
 
     r = &g_wrows[2];
     wcscpy_s(r->label, 48, L"NPU");
-    if (!M.npuSet || M.nnpu == 0) {
+    if (M.nnpu == 0) {
         wcscpy_s(r->value, 112, M.npuSet ? L"driver not running" : L"no counters");
     } else {
         r->spark = &M.npuAll;
@@ -716,11 +972,31 @@ static void BuildWidgetRows(void)
     wcscpy_s(r->label, 48, L"Temp");
     if (M.ntz == 0)
         wcscpy_s(r->value, 112, L"not reported");
-    for (i = 0; i < M.ntz; i++) {
-        swprintf(part, 32, L"%ls%.0f", i ? L" / " : L"", M.tz[i].celsius);
-        wcscat_s(r->value, 112, part);
+    for (i = 0; i < M.ntz; i++)
         if (M.tz[i].celsius >= 85.0)
             r->warn = TRUE;
+    if (M.ntz > 0 && M.tz[0].what) {
+        /* named zones: the hottest of each kind, CPU first; the SoC's own
+         * zones only where there is nothing else (the RK3576 has 3 zones) */
+        static const struct { int g; const wchar_t *n; } kinds[] = {
+            { ZG_CPU, L"CPU" }, { ZG_GPU, L"GPU" }, { ZG_NPU, L"NPU" }, { ZG_SOC, L"SoC" },
+        };
+        int shown = 0, k;
+        double c;
+        for (k = 0; k < 4; k++) {
+            if (kinds[k].g == ZG_SOC && shown > 1)
+                continue;
+            if (!ZoneGroup(kinds[k].g, &c))
+                continue;
+            swprintf(part, 32, L"%ls%ls %.0f", shown ? L"   " : L"", kinds[k].n, c);
+            wcscat_s(r->value, 112, part);
+            shown++;
+        }
+    } else {
+        for (i = 0; i < M.ntz; i++) {
+            swprintf(part, 32, L"%ls%.0f", i ? L" / " : L"", M.tz[i].celsius);
+            wcscat_s(r->value, 112, part);
+        }
     }
     if (M.ntz)
         wcscat_s(r->value, 112, L" \x00B0" L"C");
@@ -759,7 +1035,10 @@ static void BuildRows(void)
         wcscpy_s(r->value, 112, L"no thermal zones reported");
     }
     for (i = 0; i < M.ntz; i++) {
-        swprintf(a, 48, L"Zone %ls", M.tz[i].name);
+        if (M.tz[i].what)
+            swprintf(a, 48, L"%ls (%ls)", M.tz[i].what, M.tz[i].name);
+        else
+            swprintf(a, 48, L"Zone %ls", M.tz[i].name);
         r = AddRow(R_ROW, a, NULL);
         swprintf(r->value, 112, L"%.1f \x00B0" L"C", M.tz[i].celsius);
         r->warn = M.tz[i].celsius >= 85.0;
@@ -789,7 +1068,7 @@ static void BuildRows(void)
     }
     r = AddRow(R_ROW, L"Temperature", NULL);
     if (M.gpuTempOk) {
-        swprintf(r->value, 112, L"%.0f \x00B0" L"C", M.gpuTemp);
+        swprintf(r->value, 112, L"%.0f \x00B0" L"C%ls", M.gpuTemp, M.gpuTempZone ? L" (thermal zone)" : L"");
         r->warn = M.gpuTemp >= 85.0;
     } else {
         wcscpy_s(r->value, 112, M.gpuSetOk ? L"not reported (driver not running)" : L"not reported");
@@ -799,19 +1078,19 @@ static void BuildRows(void)
         swprintf(r->value, 112, L"%.0f MHz%ls", M.gpuClk,
                  M.gpuThrOk && M.gpuThr >= 0.5 ? L", throttled (thermal)" : L"");
     else
-        wcscpy_s(r->value, 112, L"not reported");
+        wcscpy_s(r->value, 112, M.gpuSetOk ? L"not reported by the driver" : L"not reported");
     r->warn = M.gpuThrOk && M.gpuThr >= 0.5;
-    if (!M.gpuSetOk) {
+    if (!M.gpuSetOk && g_maliFound) {
         r = AddRow(R_NOTE, L"", NULL);
-        wcscpy_s(r->value, 112, L"RK3576 GPU counters not registered: run maliwddm-counters.cmd install");
+        wcscpy_s(r->value, 112, L"maliwddm's counters are not registered: install the tools again, or maliwddm-counters.cmd install");
     }
 
-    AddRow(R_HEAD, L"NPU", NULL);
-    if (!M.npuSet) {
+    AddRow(R_HEAD, M.npuMcdm ? L"NPU (MCDM)" : L"NPU", NULL);
+    if (M.nnpu == 0 && !M.npuSet) {
         r = AddRow(R_ROW, L"Status", NULL);
-        wcscpy_s(r->value, 112, L"driver has no counters");
+        wcscpy_s(r->value, 112, L"no NPU counters");
         r = AddRow(R_NOTE, L"", NULL);
-        wcscpy_s(r->value, 112, L"Not registered, or an older rknpu: run rknpu-perfcounters.ps1");
+        wcscpy_s(r->value, 112, L"No NPU driver running, or rknpu's counters not registered: run rknpu-perfcounters.ps1");
     } else if (M.nnpu == 0) {
         r = AddRow(R_ROW, L"Status", NULL);
         wcscpy_s(r->value, 112, L"driver not running");
@@ -827,6 +1106,16 @@ static void BuildRows(void)
         else
             swprintf(r->value, 112, L"%.0f%% busy", c->busy);
     }
+    if (M.npuMcdm && M.npuMemOk) {
+        r = AddRow(R_ROW, L"Memory", NULL);
+        FmtMB(a, 48, M.npuMem);
+        swprintf(r->value, 112, L"%ls shared", a);
+    }
+    if (M.nnpu > 0 && ZoneGroup(ZG_NPU, &M.npuTemp)) {
+        r = AddRow(R_ROW, L"Temperature", NULL);
+        swprintf(r->value, 112, L"%.0f \x00B0" L"C (thermal zone)", M.npuTemp);
+        r->warn = M.npuTemp >= 85.0;
+    }
 
     /* the tooltip: 127 characters at most */
     if (g_hottestOk)
@@ -837,12 +1126,16 @@ static void BuildRows(void)
         swprintf(a, 48, L"CPU %.0f%% / %.0f%%", M.cl[0].usage, M.cl[1].usage);
     else
         swprintf(a, 48, L"CPU %.0f%%", M.cl[0].usage);
-    if (M.npuSet && M.nnpu == 2)
-        swprintf(b, 48, L"NPU %.0f%% / %.0f%%", M.npu[0].busy, M.npu[1].busy);
-    else if (M.npuSet && M.nnpu == 1)
-        swprintf(b, 48, L"NPU %.0f%%", M.npu[0].busy);
-    else
+    if (M.nnpu > 0) {
+        wcscpy_s(b, 48, L"NPU ");
+        for (i = 0; i < M.nnpu; i++) {
+            wchar_t part[16];
+            swprintf(part, 16, L"%ls%.0f%%", i ? L" / " : L"", M.npu[i].busy);
+            wcscat_s(b, 48, part);
+        }
+    } else {
         wcscpy_s(b, 48, L"NPU no counters");
+    }
     swprintf(g_tip, 128, L"%ls\n%ls%ls\nGPU %.0f%%\n%ls", APP_NAME, a, tz, M.gpu, b);
     BuildWidgetRows();
 }
@@ -1168,7 +1461,7 @@ static int Layout(HDC dc, int width)
         SelectObject(dc, g_fTitle);
         SetTextColor(dc, g_pal.text);
         SetRect(&rc, S(PAD), y, width - S(PAD), y + S(TITLE_H));
-        DrawTextW(dc, L"RK3576", -1, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        DrawTextW(dc, g_soc, -1, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     }
     y += S(TITLE_H);
 
@@ -1973,6 +2266,8 @@ static int RunOnce(void)
     Sample();
     Sleep(SAMPLE_MS);
     Sample();
+    swprintf(line, 256, L"%ls on %ls\r\n\r\n", APP_NAME, g_soc);
+    Out(line);
     for (i = 0; i < g_nrows; i++) {
         const Row *r = &g_rows[i];
         if (r->kind == R_HEAD)
@@ -2011,6 +2306,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     (void)show;
 
     g_startTick = GetTickCount64();
+    SocInit();
     ClustersInit();
     ThemeRead();
 

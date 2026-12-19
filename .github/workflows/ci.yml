@@ -14,12 +14,13 @@ env:
   # version; the km class extensions (sdport, SpbCx, GpioClx, NetAdapterCx)
   # come from the WDK half.
   WDK_VERSION: '10.0.26100.0'
-  # The RK3576 tools bundle takes rknputest and charsiu (charsiu_run,
+  # The Rockchip tools bundle takes rknputest and charsiu (charsiu_run,
   # charsiu_serve, charsiu_check and the charsiu.ps1 front door, as
   # win/mkpkg.sh packages them) from woa-rockchip-npu at this commit (its
-  # main), built with the same llvm-mingw pin as that repository's CI.
+  # main; charsiu 0.3 with the RK3588 and its MCDM transport), built with
+  # the same llvm-mingw pin as that repository's CI.
   NPU_REPO: 'gahingwoo/woa-rockchip-npu'
-  NPU_REF: '3b07d220c55666a50e64c135b9c72b69e0389da8'
+  NPU_REF: '816c731e7bbed8fe6c81757cb493d4cff58baca4'
   LLVM_MINGW_TAG: '20261020'
   LLVM_MINGW_SHA256: '55064b60b991a1e1e8090b8c2f84e82b22cfe5903d12c159d65064cf5e8ae335'
 
@@ -794,7 +795,11 @@ jobs:
         shell: pwsh
         run: |
           $dir = Join-Path $env:ProgramFiles 'RK3576'
-          $menu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\RK3576'
+          $menu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Rockchip'
+          # the Start menu folder an older bundle made, which the install replaces
+          $oldMenu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\RK3576'
+          New-Item -ItemType Directory -Force -Path $oldMenu | Out-Null
+          New-Item -ItemType File -Force -Path (Join-Path $oldMenu 'RK3576 Monitor.lnk') | Out-Null
           & test\rk3576-tools\install.cmd /quiet /nostart
           if ($LASTEXITCODE -ne 0) { Get-Content "$env:ProgramData\RK3576\setup.log"; throw "install.cmd exited $LASTEXITCODE" }
           Get-Content "$env:ProgramData\RK3576\setup.log"
@@ -817,7 +822,9 @@ jobs:
           if ((Get-ItemProperty 'HKLM:\SOFTWARE\RK3576\Monitor').AutostartTask -ne 1) { throw 'AutostartTask' }
           if ((Get-ItemProperty 'HKLM:\SOFTWARE\RK3576\Monitor').Widget -ne 1) { throw 'Widget default' }
           if (-not (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RK3576Tools').UninstallString) { throw 'ARP' }
-          foreach ($l in 'RK3576 Monitor.lnk', 'RK3576 tools folder.lnk', 'Charsiu chat.lnk', 'Uninstall RK3576 tools.lnk') {
+          if (Test-Path $oldMenu) { throw 'the old RK3576 Start menu folder is still there' }
+          if ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RK3576Tools').DisplayName -ne 'Rockchip tools') { throw 'ARP DisplayName' }
+          foreach ($l in 'Rockchip Monitor.lnk', 'Rockchip tools folder.lnk', 'Charsiu chat.lnk', 'Uninstall Rockchip tools.lnk') {
             if (-not (Test-Path (Join-Path $menu $l))) { throw "missing shortcut $l" }
           }
           # an offline install's Run entry, which the install must replace with the task

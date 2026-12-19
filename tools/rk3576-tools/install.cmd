@@ -1,5 +1,5 @@
 @echo off
-rem install.cmd - put the RK3576 tools into %ProgramFiles%\RK3576
+rem install.cmd - put the Rockchip tools into %ProgramFiles%\RK3576
 rem
 rem   install.cmd            install (asks for administrator rights), start
 rem                          rk-monitor for you, show the result
@@ -37,6 +37,6 @@ if not exist "%~dp0RK3576\rk-monitor.exe" (
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0RK3576\setup\rk3576-setup.ps1" -Action Install -Source "%~dp0RK3576" %NOSTART%
 set RC=%ERRORLEVEL%
 echo.
-if "%RC%"=="0" (echo RK3576 tools installed in "%ProgramFiles%\RK3576".) else (echo The install failed, exit %RC%. Log: "%ProgramData%\RK3576\setup.log")
+if "%RC%"=="0" (echo Rockchip tools installed in "%ProgramFiles%\RK3576".) else (echo The install failed, exit %RC%. Log: "%ProgramData%\RK3576\setup.log")
 if not defined QUIET pause
 exit /b %RC%

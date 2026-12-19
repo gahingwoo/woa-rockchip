@@ -1,5 +1,5 @@
 @echo off
-rem offline-install.cmd - install the RK3576 tools into a Windows that is not
+rem offline-install.cmd - install the Rockchip tools into a Windows that is not
 rem running: an image applied to a disk (from WinPE, as Maskrom Studio and
 rem woa-deploy do), or a mounted install.wim. cmd and reg.exe only: WinPE
 rem has no PowerShell.
@@ -42,7 +42,7 @@ if not exist "%~dp0RK3576\rk-monitor.exe" (
 set VER=unknown
 if exist "%~dp0RK3576\VERSION.txt" set /p VER=<"%~dp0RK3576\VERSION.txt"
 
-echo Copying the RK3576 tools to %T%\Program Files\RK3576.
+echo Copying the Rockchip tools to %T%\Program Files\RK3576.
 if exist "%T%\Program Files\RK3576" rmdir /s /q "%T%\Program Files\RK3576"
 xcopy "%~dp0RK3576" "%T%\Program Files\RK3576\" /e /i /q /y >nul || goto :fail
 
@@ -56,7 +56,7 @@ reg add "%K%\RK3576\Monitor" /v Widget /t REG_DWORD /d 1 /f >nul || set E=1
 reg add "%K%\RK3576" /v InstallDir /t REG_EXPAND_SZ /d "%%ProgramFiles%%\RK3576" /f >nul || set E=1
 reg add "%K%\RK3576" /v Version /t REG_SZ /d "%VER%" /f >nul || set E=1
 reg add "%K%\RK3576" /v FirstBootPending /t REG_DWORD /d 1 /f >nul || set E=1
-reg add "%U%" /v DisplayName /t REG_SZ /d "RK3576 tools" /f >nul || set E=1
+reg add "%U%" /v DisplayName /t REG_SZ /d "Rockchip tools" /f >nul || set E=1
 reg add "%U%" /v DisplayVersion /t REG_SZ /d "%VER%" /f >nul || set E=1
 reg add "%U%" /v Publisher /t REG_SZ /d "woa-rk3576" /f >nul || set E=1
 reg add "%U%" /v InstallLocation /t REG_EXPAND_SZ /d "%%ProgramFiles%%\RK3576" /f >nul || set E=1
@@ -76,7 +76,7 @@ if /i "%~2"=="/hook" (
 ) else (
   echo First boot: run as SYSTEM  call "%%ProgramFiles%%\RK3576\setup\firstboot.cmd"
 )
-echo RK3576 tools %VER% put into %T%\.
+echo Rockchip tools %VER% put into %T%\.
 exit /b 0
 
 :usage
