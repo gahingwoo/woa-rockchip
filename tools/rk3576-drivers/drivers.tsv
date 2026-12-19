@@ -1,18 +1,23 @@
 # The RK3576 Windows driver package: which driver goes onto which board.
-# It also carries the JLCLab (LCKFB) TaishanPi 1M (RK3566), board id tspi1m.
+# It also carries the JLCLab (LCKFB) TaishanPi 1M (RK3566), board id tspi1m,
+# and the JLCLab (LCKFB) TaishanPi 4M (RK3588), board id tspi4m.
 #
 # One line per driver folder of the package (drivers\<dir>). Columns, separated
 # by tabs or spaces:
 #   dir       the folder in the package, and the name the boards\ lists use
 #   default   boards it is installed on by default: "all", a comma list of
-#             board ids (tspi3m, cm5io, rock4d, tspi1m), or "-". "all" is
-#             the three RK3576 boards; the TaishanPi 1M (RK3566) is named
-#             where a driver is for it too ("all,tspi1m").
+#             board ids (tspi3m, cm5io, rock4d, tspi1m, tspi4m), or "-".
+#             "all" is the three RK3576 boards; the TaishanPi 1M (RK3566)
+#             and 4M (RK3588) are named where a driver is for them too
+#             ("all,tspi1m").
 #   optional  boards it is installed on only on request (install.cmd /optional,
 #             Maskrom Studio: never), or "-"
 #   from      where it comes from: woa (built from this repository by
 #             build-woa.ps1 in the same drivers.yml run), gpu (wddm-mali-g52),
-#             npu (woa-rockchip-npu)
+#             npu (woa-rockchip-npu, rknpu), npumcdm (woa-rockchip-npu,
+#             rknpumcdm), wp (worproject's Rockchip-Windows-Drivers v0.2
+#             release, unchanged: the RK3588 builds of drivers this
+#             repository changed for the RK3576; <dir> is wp-<their folder>)
 #   os        optional: which Windows builds it is for. "win10" (below
 #             22000; Windows 10 is 19041 to 19045 here), "win11" (22000 and
 #             later), "N-" (build N and later, e.g. 26100- for a driver that
@@ -29,33 +34,40 @@
 # a board gets only what can be on it.
 #
 # dir        default        optional  from   [os]   what
-dwcsdhc      all,tspi1m     -         woa    eMMC (dwcsdhc)
+dwcsdhc      all,tspi1m,tspi4m -      woa    eMMC (dwcsdhc)
 dwcmshc      all,tspi1m     -         woa    SD card and SDIO (dwcmshc)
+wp-dwcmshc   tspi4m         -         wp     SD card of the TaishanPi 4M (worproject dwcmshc, RK3588 build)
 rk3xnvme     cm5io,rock4d   -         woa    19041-21999  NVMe for Windows 10 (rk3xnvme; Windows 11 keeps stornvme)
-rk3xgpio     all,tspi1m     -         woa    GPIO
-rk3xi2c      all,tspi1m     -         woa    I2C
-pl330dma     all,tspi1m     -         woa    DMA (PL330)
-dwc_eqos     all,tspi1m     -         woa    win11  Ethernet (GMAC)
+rk3xgpio     all,tspi1m,tspi4m -      woa    GPIO
+rk3xi2c      all,tspi1m,tspi4m -      woa    I2C
+pl330dma     all,tspi1m,tspi4m -      woa    DMA (PL330)
+dwc_eqos     all,tspi1m,tspi4m -      woa    win11  Ethernet (GMAC)
 dwc_eqos10   all,tspi1m     -         woa    win10:dwc_eqos  Ethernet (GMAC), NetAdapterCx 2.0 build for Windows 10
 rk3xspi      all            -         woa    SPI
 vdpu383      all            -         woa    Video decoder (VDPU383)
-rk3xsaradc   all,tspi1m     -         woa    ADC keys and headphone detect (SARADC)
+rk3xsaradc   all,tspi1m     tspi4m    woa    ADC keys and headphone detect (SARADC)
 rk3xuart     all            -         woa    40-pin UART
 rk806pwrkey  cm5io,rock4d,tspi1m -    woa    Power button (RK806; RK809 on the TaishanPi 1M)
-rkled        all,tspi1m     -         woa    Board LEDs
+rkled        all,tspi1m     tspi4m    woa    Board LEDs
 rkeeprom     rock4d         -         woa    HAT EEPROM (ROCK 4D)
-gt9271       tspi3m         -         woa    Touch screen (GT9271)
+gt9271       tspi3m,tspi4m  -         woa    Touch screen (GT9271)
 ft5x06       tspi1m         -         woa    Touch screen of the TaishanPi 1M 3.1in screen (FT5x06)
 gp7101       tspi1m         -         woa    Backlight of the TaishanPi 1M 3.1in screen (GP7101, brightness.ps1)
 bcm4345bt    tspi3m,cm5io,tspi1m -    woa    Bluetooth (TaishanPi 3M BCM4345C5, CM5-IO BCM4362A2, TaishanPi 1M BCM43430A1)
 bcmwlwdi     tspi3m,cm5io,tspi1m -    woa    19041-21999:bcmwlwifi  Wi-Fi for Windows 10 (BCM43456/BCM43752/BCM43430 SDIO, WDI)
 bcmwlwifi    tspi3m,cm5io,tspi1m -    woa    22000-  Wi-Fi for Windows 11 (BCM43456/BCM43752/BCM43430 SDIO, WiFiCx)
 rk3xi2sbus   all,tspi1m     -         woa    Audio: SAI bus (I2S/TDM on the TaishanPi 1M)
+wp-rk3xi2sbus tspi4m        -         wp     Audio: I2S/TDM bus of the TaishanPi 4M (worproject rk3xi2sbus, RK3588 build)
+wp-csaudiork3x tspi4m       -         wp     Audio: HDMI and codec endpoints of the TaishanPi 4M (worproject csaudiork3x)
+wp-es8323    tspi4m         -         wp     Audio: ES8388 codec of the TaishanPi 4M (worproject es8323)
 csaudiork3x  all,tspi1m     -         woa    Audio: HDMI and codec endpoints
 es8323       all            -         woa    Audio: ES8388 codec
 rk809codec   tspi1m         -         woa    Audio: RK809 codec, speaker (TaishanPi 1M)
 rk3576-null  all,tspi1m     -         woa    No-driver devices (RK806, pin controller, RTC, UART2, PCIe DBI), named
 rkcp0d20-ehci tspi1m       -         woa    26100-  USB 2.0 Type-A port of the TaishanPi 1M (EHCI, inbox usbehci, INF only)
-maliwddm     all,tspi1m     -         gpu    GPU (Mali-G52, maliwddm, with the D3D and OpenGL user-mode drivers; RK3566 Mali-G52 2EE on the TaishanPi 1M)
+rkohci       tspi4m         -         woa    USB 1.1 devices on the TaishanPi 4M USB 2.0 ports (OHCI)
+rtw8852bewifi tspi4m        -         woa    22000-  Wi-Fi of the TaishanPi 4M (RTL8852BE PCIe, WiFiCx)
+maliwddm     all,tspi1m,tspi4m -      gpu    GPU (Mali-G52, maliwddm, with the D3D and OpenGL user-mode drivers; RK3566 Mali-G52 2EE on the TaishanPi 1M, RK3588 Mali-G610 on the TaishanPi 4M)
 malivop      all            -         gpu    Display controller name (VOP2, null driver)
 rknpu        all            -         npu    NPU (rknpu)
+rknpumcdm    tspi4m         -         npumcdm 26100- NPU of the TaishanPi 4M (rknpumcdm, MCDM: Task Manager lists it)

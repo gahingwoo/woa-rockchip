@@ -2,12 +2,16 @@
 # assemble.py - put the RK3576 Windows driver package together.
 #
 #   assemble.py --table drivers.tsv --install install.cmd --script F ...
-#               --woa DIR --gpu DIR --npu ZIP
+#               --woa DIR --gpu DIR --npu ZIP --npumcdm DIR --wp DIR
 #               --version V --source KEY=TEXT ... --out DIR
 #
 # --woa  build-woa.ps1's output: woa-drivers\<dir>\ and woa-drivers\signer.cer
 # --gpu  wddm-mali-g52's wddm-mali-g52-driver-arm64 artifact (driver\, *.cer)
 # --npu  woa-rockchip-npu's rknpu-windows-arm64.zip
+# --npumcdm  woa-rockchip-npu's rknpumcdm-arm64 artifact of the same run
+#        (rknpumcdm\, signer.cer)
+# --wp   worproject's release, unpacked: <folder>\ per driver and signer.cer
+#        (the certificate of their catalogs); row wp-<folder> takes <folder>
 #
 # Writes DIR/rk3576-drivers/ and DIR/rk3576-drivers-arm64.zip (one folder,
 # rk3576-drivers\, entries sorted, fixed timestamps), and prints the list.
@@ -25,11 +29,11 @@ import shutil
 import sys
 import zipfile
 
-BOARDS = ('tspi3m', 'cm5io', 'rock4d', 'tspi1m')
-# "all" in drivers.tsv: the RK3576 boards. The TaishanPi 1M (RK3566) takes
-# only the rows that name it.
+BOARDS = ('tspi3m', 'cm5io', 'rock4d', 'tspi1m', 'tspi4m')
+# "all" in drivers.tsv: the RK3576 boards. The TaishanPi 1M (RK3566) and
+# 4M (RK3588) take only the rows that name them.
 ALL_BOARDS = ('tspi3m', 'cm5io', 'rock4d')
-FROM = ('woa', 'gpu', 'npu')
+FROM = ('woa', 'gpu', 'npu', 'npumcdm', 'wp')
 # Files a driver folder may carry; symbols and documentation stay out.
 DRIVER_FILES = ('.inf', '.cat', '.sys', '.dll', '.man')
 NULL_DRIVERS = ('malivop', 'rk3576-null')
@@ -220,6 +224,8 @@ def main():
     ap.add_argument('--woa', required=True)
     ap.add_argument('--gpu', required=True)
     ap.add_argument('--npu', required=True)
+    ap.add_argument('--npumcdm', required=True)
+    ap.add_argument('--wp', required=True)
     ap.add_argument('--version', required=True)
     ap.add_argument('--source', action='append', default=[], help='key=text, into manifest.json')
     ap.add_argument('--out', required=True)
@@ -254,6 +260,13 @@ def main():
             src = os.path.join(woa, d)
         elif r['from'] == 'npu':
             src = npu
+        elif r['from'] == 'npumcdm':
+            src = os.path.join(a.npumcdm, d)
+        elif r['from'] == 'wp':
+            if not d.startswith('wp-'):
+                problems.append(f'{d}: a wp row is named wp-<folder>')
+                continue
+            src = os.path.join(a.wp, d[3:])
         else:
             src = gpu
         if not os.path.isdir(src):
@@ -304,9 +317,17 @@ def main():
         sys.exit(1)
 
     # The signers, for trusting the packages on a running Windows (install.cmd /online).
-    for name, src in (('woa-rk3576.cer', os.path.join(woa, 'signer.cer')),
-                      ('wddm-mali-g52.cer', os.path.join(a.gpu, 'wddm-mali-g52-test.cer')),
-                      ('woa-rockchip-npu.cer', os.path.join(npu_tmp, 'signer.cer'))):
+    signers = [('woa-rk3576.cer', os.path.join(woa, 'signer.cer')),
+               ('wddm-mali-g52.cer', os.path.join(a.gpu, 'wddm-mali-g52-test.cer')),
+               ('woa-rockchip-npu.cer', os.path.join(npu_tmp, 'signer.cer')),
+               ('worproject.cer', os.path.join(a.wp, 'signer.cer'))]
+    # rknpumcdm comes from the same run as rknpu, signed with the same
+    # certificate; a second file only if it is not.
+    mc = os.path.join(a.npumcdm, 'signer.cer')
+    if not os.path.isfile(mc) or not os.path.isfile(signers[2][1]) or \
+            open(mc, 'rb').read() != open(signers[2][1], 'rb').read():
+        signers.append(('woa-rockchip-npu-mcdm.cer', mc))
+    for name, src in signers:
         if not os.path.isfile(src):
             sys.exit(f'no signer certificate {src}')
         shutil.copy2(src, os.path.join(certs, name))

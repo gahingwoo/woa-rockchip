@@ -31,7 +31,13 @@ rem first boot. Either way the drivers are installed. The same run fetches
 rem the module's Bluetooth patchram for bcm4345bt, so it also runs when only
 rem bcm4345bt is in the selection (Windows 11).
 rem
-rem <board> is tspi3m, cm5io, rock4d or tspi1m (TaishanPi 1M, RK3566).
+rem TaishanPi 4M (RK3588): maliwddm needs the G610's firmware
+rem (install-gpu-firmware.ps1: mali_csffw.bin into System32\drivers) and
+rem rtw8852bewifi the RTL8852B files (drivers\rtw8852bewifi\install-firmware.ps1:
+rem System32\drivers\rtw89), downloaded the same way.
+rem
+rem <board> is tspi3m, cm5io, rock4d, tspi1m (TaishanPi 1M, RK3566) or
+rem tspi4m (TaishanPi 4M, RK3588).
 rem boards\<board>.txt lists the driver
 rem folders installed by default, boards\<board>-optional.txt the ones added
 rem with /optional (untested on that board). manifest.json says what each is.
@@ -104,12 +110,19 @@ rem bcmwlwdi, bcmwlwifi or bcm4345bt in the selection: the module's firmware,
 rem Wi-Fi files and Bluetooth patchram (see the top).
 set WIFI=
 for %%L in (%LISTS%) do findstr /x /i "bcmwlwdi bcmwlwifi bcm4345bt" %%L >nul 2>&1 && set WIFI=1
+rem TaishanPi 4M: the G610 and RTL8852B firmware (see the top).
+set FWG610=
+set FWRTW=
+if /i "%B%"=="tspi4m" for %%L in (%LISTS%) do findstr /x /i "maliwddm" %%L >nul 2>&1 && set FWG610=1
+if /i "%B%"=="tspi4m" for %%L in (%LISTS%) do findstr /x /i "rtw8852bewifi" %%L >nul 2>&1 && set FWRTW=1
 if exist "%SEL%" del "%SEL%" >nul 2>&1
 if not "%E%"=="0" exit /b 1
 if defined NV (
   call "%HERE%win10-nvme.cmd" %T%\ || exit /b 1
 )
 if defined WIFI call :wifi_firmware
+if defined FWG610 call :script_firmware "install-gpu-firmware.ps1" "Mali-G610 firmware mali_csffw.bin"
+if defined FWRTW call :script_firmware "drivers\rtw8852bewifi\install-firmware.ps1" "RTL8852B Wi-Fi firmware"
 echo RK3576 drivers %VER% added to %T%\.
 echo If %T%\ already had RK3576 drivers: after its first boot, run install.cmd /online %B% once, which moves the SD/eMMC host services to the new image if DISM did not and removes the audio devices an older package left behind.
 exit /b 0
@@ -129,6 +142,19 @@ if not defined PS (
 echo Wi-Fi firmware and Bluetooth patchram ^(BCM%CHIP%^) into %T%\Windows\System32\drivers\brcm.
 "%PS%" -NoProfile -ExecutionPolicy Bypass -File "%HERE%install-firmware.ps1" -Chip %CHIP% -WindowsDir "%T%\Windows"
 if errorlevel 1 echo Wi-Fi firmware and Bluetooth patchram not installed. Run it !FWLATER!.
+exit /b 0
+
+:script_firmware
+rem %1 the script, relative to the package; %2 what it installs.
+set FWLATER=after the first boot, from an administrator prompt with a network: powershell -ExecutionPolicy Bypass -File %~1 ^(then restart^)
+call :native_ps
+if not defined PS (
+  echo %~2 not installed: no PowerShell here. Run it !FWLATER!.
+  exit /b 0
+)
+echo %~2 into %T%\Windows\System32\drivers.
+"%PS%" -NoProfile -ExecutionPolicy Bypass -File "%HERE%%~1" -WindowsDir "%T%\Windows"
+if errorlevel 1 echo %~2 not installed. Run it !FWLATER!.
 exit /b 0
 
 :native_ps
@@ -192,5 +218,5 @@ exit /b %errorlevel%
 :usage
 echo Usage: install.cmd W:\ ^<board^> [/optional]
 echo        install.cmd /online ^<board^> [/optional]
-echo ^<board^>: tspi3m, cm5io, rock4d or tspi1m
+echo ^<board^>: tspi3m, cm5io, rock4d, tspi1m or tspi4m
 exit /b 2

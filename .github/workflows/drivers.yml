@@ -12,7 +12,12 @@ name: Driver package
 #   wddm-mali-g52     wddm-mali-g52-driver-arm64 of its latest successful CI
 #                     run of main (maliwddm with its UMD, malivop)
 #   woa-rockchip-npu    rknpu-windows-arm64 of its latest successful CI run of
-#                     main (rknpu)
+#                     main (rknpu), and rknpumcdm-arm64 of the same run
+#                     (rknpumcdm, the TaishanPi 4M's NPU)
+#   worproject        Rockchip-Windows-Drivers release v0.2, pinned by
+#                     SHA-256: their RK3588 builds of dwcmshc, rk3xi2sbus,
+#                     csaudiork3x and es8323 for the TaishanPi 4M, unchanged,
+#                     with the certificate of their catalogs
 # The run ids, commits and the SHA-256 of each input go into manifest.json.
 #
 # Downloading another repository's artifacts needs a token that may read its
@@ -139,6 +144,23 @@ jobs:
           gh run download ${{ steps.runs.outputs.gpu_run }} -R gahingwoo/wddm-mali -n wddm-mali-g52-driver-arm64 -D in/gpu
           gh run download ${{ steps.runs.outputs.npu_run }} -R gahingwoo/woa-rockchip-npu -n rknpu-windows-arm64 -D in/npu
           (cd in/npu && sha256sum -c rknpu-windows-arm64.zip.sha256)
+          gh run download ${{ steps.runs.outputs.npu_run }} -R gahingwoo/woa-rockchip-npu -n rknpumcdm-arm64 -D in/npumcdm
+          # worproject's v0.2 release: the TaishanPi 4M (RK3588) runs these
+          # four as released (SD card, I2S, HDMI and analog audio).
+          curl -fsSL -o in/wp.zip https://github.com/worproject/Rockchip-Windows-Drivers/releases/download/v0.2/RkDrvPkg_ARM64_Release_v0.2_testsigned.zip
+          echo 'd95086a594b430de493727b4a18eb39312f5181e417c7f0e6f119a9baad35fc2  in/wp.zip' | sha256sum -c
+          mkdir -p in/wp
+          for d in dwcmshc rk3xi2sbus csaudiork3x es8323; do
+            unzip -q in/wp.zip "$d/$d.inf" "$d/$d.sys" "$d/$d.cat" -d in/wp
+          done
+          # their catalogs are signed by one test certificate: the package
+          # trusts it like the others (certs/worproject.cer)
+          for d in dwcmshc rk3xi2sbus csaudiork3x es8323; do
+            openssl pkcs7 -inform DER -in "in/wp/$d/$d.cat" -print_certs | openssl x509 -outform DER -out "in/wp/$d.cer"
+            cmp "in/wp/$d.cer" in/wp/dwcmshc.cer || { echo "::error::$d.cat has another signer"; exit 1; }
+          done
+          mv in/wp/dwcmshc.cer in/wp/signer.cer
+          rm -f in/wp/rk3xi2sbus.cer in/wp/csaudiork3x.cer in/wp/es8323.cer in/wp.zip
           find in -maxdepth 3 | sort
 
       - name: Assemble
@@ -173,17 +195,21 @@ jobs:
             --script tools/rk3576-drivers/verify-bound.ps1 \
             --script tools/rk3576-drivers/win10-nvme.cmd \
             --script drivers/net/bcmwlsdio/install-firmware.ps1 \
+            --script tools/rk3576-drivers/install-gpu-firmware.ps1 \
             --driver-file bcmwlwdi=drivers/net/bcmwlsdio/install-firmware.ps1 \
             --driver-file bcmwlwifi=drivers/net/bcmwlsdio/install-firmware.ps1 \
             --driver-file gp7101=tools/gp7101/brightness.ps1 \
+            --driver-file rtw8852bewifi=drivers/net/rtw8852be/install-firmware.ps1 \
             --readme tools/rk3576-drivers/README.md \
             --readme tools/rk3576-drivers/README.zh-CN.md \
             --woa in/woa --gpu "$gpuin" --npu in/npu/rknpu-windows-arm64.zip \
+            --npumcdm in/npumcdm --wp in/wp \
             --version "$version" \
             --source "package=$GITHUB_REPOSITORY@$GITHUB_SHA run $GITHUB_RUN_ID" \
             --source "woa-rk3576=$GITHUB_REPOSITORY@$GITHUB_SHA built in run $GITHUB_RUN_ID" \
             --source "wddm-mali-g52=gahingwoo/wddm-mali@$GPU_SHA CI run $GPU_RUN" \
-            --source "woa-rockchip-npu=gahingwoo/woa-rockchip-npu@$NPU_SHA CI run $NPU_RUN, rknpu-windows-arm64.zip $(cut -d' ' -f1 in/npu/rknpu-windows-arm64.zip.sha256)" \
+            --source "woa-rockchip-npu=gahingwoo/woa-rockchip-npu@$NPU_SHA CI run $NPU_RUN, rknpu-windows-arm64.zip $(cut -d' ' -f1 in/npu/rknpu-windows-arm64.zip.sha256), rknpumcdm-arm64" \
+            --source "worproject=worproject/Rockchip-Windows-Drivers v0.2, RkDrvPkg_ARM64_Release_v0.2_testsigned.zip d95086a594b430de493727b4a18eb39312f5181e417c7f0e6f119a9baad35fc2" \
             --out out
           unzip -l out/rk3576-drivers-arm64.zip
           sha256sum out/rk3576-drivers-arm64.zip
@@ -210,8 +236,9 @@ jobs:
                   assert want == got, (b, osk, want, got)
                   for d in want:
                       assert os.listdir(f'drivers/{d}'), d
-                  # the TaishanPi 1M (RK3566): its own short list, below
-                  if b == 'tspi1m':
+                  # the TaishanPi 1M (RK3566) and 4M (RK3588): their own
+                  # lists, below
+                  if b in ('tspi1m', 'tspi4m'):
                       continue
                   # every board boots from its storage with these, and has
                   # audio, Ethernet and the no-driver devices, on both
@@ -237,6 +264,24 @@ jobs:
                                'rk3xsaradc', 'rk806pwrkey', 'rkled', 'ft5x06', 'gp7101', 'bcm4345bt',
                                'bcmwlwdi', 'bcmwlwifi', 'rk3xi2sbus', 'csaudiork3x', 'rk809codec',
                                'rk3576-null', 'rkcp0d20-ehci', 'maliwddm']), t1
+          # TaishanPi 4M (RK3588), Windows 11 24H2 and later: eMMC, GPIO,
+          # I2C, DMA, Ethernet, the GT9271 touch, rkohci, the RTL8852BE
+          # Wi-Fi, the G610 (maliwddm), the MCDM NPU and worproject's SD
+          # and audio drivers; none of ours that clash with those (dwcmshc,
+          # rk3xspi, rk3xi2sbus, csaudiork3x, es8323) and no RK3576-only one.
+          t4 = sorted(d['dir'] for d in m['drivers'] if 'tspi4m' in d['default'])
+          assert t4 == sorted(['dwcsdhc', 'wp-dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', 'gt9271',
+                               'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323', 'rkohci', 'rtw8852bewifi',
+                               'maliwddm', 'rknpumcdm']), t4
+          assert sorted(d['dir'] for d in m['drivers'] if 'tspi4m' in d['optional']) == ['rk3xsaradc', 'rkled']
+          for d in ('wp-dwcmshc', 'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323'):
+              n = d[3:]
+              assert sorted(os.listdir(f'drivers/{d}')) == [n + '.cat', n + '.inf', n + '.sys'], d
+          assert sorted(os.listdir('drivers/rtw8852bewifi')) == ['install-firmware.ps1', 'rtw8852bewifi.cat', 'rtw8852bewifi.inf', 'rtw8852bewifi.sys']
+          assert sorted(os.listdir('drivers/rknpumcdm')) == ['rknpumcdm.cat', 'rknpumcdm.inf', 'rknpumcdm.sys']
+          assert 'worproject.cer' in os.listdir('certs') and os.path.isfile('install-gpu-firmware.ps1')
+          m_mc = [d for d in m['drivers'] if d['dir'] == 'rknpumcdm'][0]
+          assert m_mc['builds'] == [26100, 99999], m_mc
           # the brightness tool, beside the backlight driver
           assert 'brightness.ps1' in os.listdir('drivers/gp7101'), os.listdir('drivers/gp7101')
           got = sorted(os.listdir('drivers/rkcp0d20-ehci'))
@@ -295,7 +340,7 @@ jobs:
         shell: powershell
         run: |
           Expand-Archive pkg\rk3576-drivers-arm64.zip -DestinationPath pkg
-          foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'install-firmware.ps1') {
+          foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'install-firmware.ps1', 'install-gpu-firmware.ps1', 'drivers\rtw8852bewifi\install-firmware.ps1') {
             $tok = $null; $err = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "pkg\rk3576-drivers\$f"), [ref]$tok, [ref]$err)
             if ($err) { $err | Out-Host; throw "$f does not parse" }
@@ -393,6 +438,32 @@ jobs:
             foreach ($d in @(@('maliwddm', 'RKCP6402'), @('ft5x06', 'RKCP5406'), @('gp7101', 'RKCP7101'), @('rk809codec', 'RKCP6809'), @('rk806pwrkey', 'RKCP809B'))) {
               if (-not ($o | Where-Object { $_ -like "$($d[0]): would stage *ACPI\$($d[1])*" })) { $o | Out-Host; throw "tspi1m $($case[0]): $($d[0]) not planned for ACPI\$($d[1])" }
             }
+          }
+          # TaishanPi 4M (RK3588): worproject's SD and audio drivers for the
+          # IDs ours share with the RK3576 (RKCPFE2C, RKCP3003), the G610,
+          # the MCDM NPU from 24H2, rkohci, the RTL8852BE and their firmware
+          # steps; none of ours that clash and none of the RK3576 ones.
+          foreach ($case in @(@(26300, $true), @(22631, $false))) {
+            $o = & powershell -NoProfile -ExecutionPolicy Bypass -File pkg\rk3576-drivers\install-online.ps1 -Board tspi4m -Plan -Build $case[0]
+            if ($LASTEXITCODE -ne 0) { $o | Out-Host; throw "tspi4m plan for $($case[0]): exit $LASTEXITCODE" }
+            foreach ($d in @(@('wp-dwcmshc', 'ACPI\RKCPFE2C'), @('wp-rk3xi2sbus', 'ACPI\RKCP3003'), @('wp-csaudiork3x', 'CSAUDIO\RK&CLTR'),
+                             @('wp-es8323', 'ACPI\ESSX8388'), @('maliwddm', 'ACPI\RKCP7410'), @('rkohci', 'ACPI\RKCP0D21'),
+                             @('rtw8852bewifi', 'PCI\VEN_10EC&DEV_B852'), @('dwcsdhc', 'ACPI\RKCP0D40'), @('dwc_eqos', 'ACPI\RKCP6543'))) {
+              if (-not ($o | Where-Object { $_ -like "$($d[0]): would stage *$($d[1])*" })) { $o | Out-Host; throw "tspi4m $($case[0]): $($d[0]) not planned for $($d[1])" }
+            }
+            foreach ($d in 'dwcmshc', 'rk3xspi', 'rk3xi2sbus', 'csaudiork3x', 'es8323', 'rknpu', 'vdpu383', 'malivop', 'rk3576-null', 'rk3xsaradc', 'rkled') {
+              if ($o | Where-Object { $_ -like "${d}: would stage *" }) { $o | Out-Host; throw "tspi4m $($case[0]): $d planned" }
+            }
+            $npu = [bool]($o | Where-Object { $_ -like 'rknpumcdm: would stage *ACPI\RKCP3588*' })
+            $skip = [bool]($o | Where-Object { $_ -like 'Skipped rknpumcdm*' })
+            if ($npu -ne $case[1] -or $skip -eq $case[1]) { $o | Out-Host; throw "tspi4m $($case[0]): rknpumcdm staged $npu, skipped $skip" }
+            foreach ($d in @(@('maliwddm', 'install-gpu-firmware.ps1'), @('rtw8852bewifi', 'drivers\rtw8852bewifi\install-firmware.ps1'))) {
+              if (-not ($o | Where-Object { $_ -like "$($d[0]): would run $($d[1]) *" })) { $o | Out-Host; throw "tspi4m $($case[0]): no firmware step for $($d[0])" }
+            }
+          }
+          $o = & powershell -NoProfile -ExecutionPolicy Bypass -File pkg\rk3576-drivers\install-online.ps1 -Board tspi4m -Plan -Optional -Build 26300
+          foreach ($d in 'rk3xsaradc', 'rkled') {
+            if (-not ($o | Where-Object { $_ -like "${d}: would stage *" })) { $o | Out-Host; throw "tspi4m /optional: $d not planned" }
           }
           $o = & powershell -NoProfile -ExecutionPolicy Bypass -File pkg\rk3576-drivers\install-online.ps1 -Board nosuch -Plan
           if ($LASTEXITCODE -ne 2) { throw "an unknown board should exit 2, got $LASTEXITCODE" }

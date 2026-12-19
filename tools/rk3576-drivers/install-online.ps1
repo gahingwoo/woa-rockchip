@@ -1,7 +1,7 @@
 # install-online.ps1 - install.cmd /online: put the driver package for one
 # board into this running Windows without starting any of it.
 #
-#   install-online.ps1 -Board tspi3m|cm5io|rock4d|tspi1m [-Optional] [-Plan]
+#   install-online.ps1 -Board tspi3m|cm5io|rock4d|tspi1m|tspi4m [-Optional] [-Plan]
 #
 # 1. Trusts certs\*.cer (Root and TrustedPublisher).
 # 2. Stages every driver of boards\<board>.txt (and <board>-optional.txt with
@@ -49,6 +49,11 @@
 #    script downloads it from pinned commits, checks its SHA-256 and keeps
 #    files already in place. Without a network it says how to run it later;
 #    the drivers are staged anyway.
+#    TaishanPi 4M (RK3588): maliwddm runs install-gpu-firmware.ps1
+#    (mali_csffw.bin, the G610's firmware) and rtw8852bewifi runs
+#    drivers\rtw8852bewifi\install-firmware.ps1 (the RTL8852B files), the
+#    same way: downloaded from a pinned linux-firmware commit, SHA-256
+#    checked.
 # 4. Sets up the follow-up check: %ProgramData%\RK3576\drivers gets
 #    expected.json (each marked device and the package DriverVer it should
 #    be on after the restart, and each staged INF with its IDs and
@@ -138,7 +143,16 @@ $WifiFirmware = @{
     'bcm4345bt' = @{ 'tspi3m' = '43456'; 'cm5io' = '43752'; 'tspi1m' = '43430' }
     'bcmwlwifi' = @{ 'tspi3m' = '43456'; 'cm5io' = '43752'; 'tspi1m' = '43430' }
 }
+# Firmware per board and driver that is not the Broadcom set above: the
+# script (relative to the package root) and what it puts in place.
+$BoardFirmware = @{
+    'tspi4m' = @(
+        @{ Dir = 'maliwddm'; Script = 'install-gpu-firmware.ps1'; What = 'Mali-G610 firmware, mali_csffw.bin' }
+        @{ Dir = 'rtw8852bewifi'; Script = 'drivers\rtw8852bewifi\install-firmware.ps1'; What = 'RTL8852B Wi-Fi firmware' }
+    )
+}
 $MarkOnlyIfNoDriver = @{
+    'wp-dwcmshc' = 'SD host with a driver: Windows may be running from it; staged only'
     'dwc_eqos' = 'network adapter with a driver: staged only, so a remote session keeps its connection'
     'dwc_eqos10' = 'network adapter with a driver: staged only, so a remote session keeps its connection'
 }
@@ -550,6 +564,27 @@ foreach ($fw in $firmware) {
     $o | ForEach-Object { Say "    $_" }
     if ($rc -ne 0) {
         Say "${d}: the firmware is not installed (exit $rc). The drivers are staged; Wi-Fi starts and Bluetooth loads its patchram once the files are in place: with a network, run $later and restart."
+    }
+}
+
+if ($BoardFirmware.ContainsKey($Board)) {
+    foreach ($f in $BoardFirmware[$Board]) {
+        $d = $f.Dir
+        if ($dirs -notcontains $d) { continue }
+        $fwScript = Join-Path $here $f.Script
+        $later = "powershell -ExecutionPolicy Bypass -File `"$fwScript`""
+        if ($Plan) { Say "${d}: would run $($f.Script) ($($f.What), downloaded: not in the package)."; continue }
+        if (-not (Test-Path -LiteralPath $fwScript)) { Say "${d}: no $($f.Script) in the package; $d does not start without the $($f.What)."; $failed++; continue }
+        $ps = Native 'WindowsPowerShell\v1.0\powershell.exe'
+        Say "${d}: $($f.Script) ($($f.What))..."
+        $ErrorActionPreference = 'Continue'
+        $o = & $ps -NoProfile -ExecutionPolicy Bypass -File $fwScript 2>&1
+        $rc = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
+        $o | ForEach-Object { Say "    $_" }
+        if ($rc -ne 0) {
+            Say "${d}: the $($f.What) is not installed (exit $rc). The driver is staged; with a network, run $later and restart."
+        }
     }
 }
 

@@ -78,8 +78,12 @@ function Copy-Package([string]$from, [string]$to, [string[]]$only = $null) {
 # builds into ARM64\Release\wdi; its package folder there also has
 # bwlsdflt.sys, the lower filter bcmwlwdi.inf installs (as ci.yml's
 # wifi-win10-package job).
+# rtw8852bewifi (the WiFiCx build) shares drivers\net\rtw8852be with
+# rtw8852be (the bring-up, not in the package) and builds into
+# ARM64\Release\wifi, as ci.yml's rtw8852be-package job takes it.
 $ProjectOut = @{
     'bcmwlwdi' = 'ARM64\Release\wdi'
+    'rtw8852bewifi' = 'ARM64\Release\wifi'
 }
 # Package folders built by a project of another name, and the only files
 # they take from its output: bcmwlwifi is bcmwlsdio.vcxproj's WiFiCx INF
@@ -91,6 +95,7 @@ $ProjectOf = @{
 }
 $PackageOnly = @{
     'bcmwlwifi' = @('bcmwlwifi.inf', 'bcmwlsdio.sys', 'bwlsdflt.sys')
+    'rtw8852bewifi' = @('rtw8852bewifi.inf', 'rtw8852bewifi.sys')
 }
 
 # The symbols of each driver go to DIR\pdb\<dir>, outside the package, so a

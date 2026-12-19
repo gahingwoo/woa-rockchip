@@ -29,6 +29,14 @@ has the untested build of `main`).
   `bcmwlwdi` (WDI) on Windows 10, `bcmwlwifi` (WiFiCx) on Windows 11 up to
   23H2.
 - TaishanPi 3M and CM5-IO: Bluetooth (`bcm4345bt`).
+- JLCLab (LCKFB) TaishanPi 4M (RK3588, `tspi4m`), Windows 11: eMMC, GPIO,
+  I2C, DMA, Ethernet, the GT9271 touch screen, USB 1.1 devices on the USB
+  2.0 ports (`rkohci`), the RTL8852BE Wi-Fi (`rtw8852bewifi`), the GPU
+  (maliwddm, Mali-G610) and from 24H2 the NPU (`rknpumcdm`, MCDM). SD card
+  and audio are worproject's RK3588 builds from their v0.2 release,
+  unchanged (`wp-dwcmshc`, `wp-rk3xi2sbus`, `wp-csaudiork3x`, `wp-es8323`):
+  ours of the same name drive the RK3576 blocks. ADC keys and LEDs only
+  with `/optional` (not tried on that board).
 
 Windows 10 (19041 to 19045) and Windows 11 get the drivers for their
 build: on Windows 10, Ethernet is `dwc_eqos10` (NetAdapterCx 2.0) instead of
@@ -91,7 +99,7 @@ board: after the first boot, `install.cmd /online <board>` points it there
 if it is not (and does nothing if it is), and removes the old audio
 devices (see above).
 
-The board is `tspi3m`, `cm5io` or `rock4d`.
+The board is `tspi3m`, `cm5io`, `rock4d`, `tspi1m` or `tspi4m`.
 
 ## Wi-Fi firmware and Bluetooth patchram
 
@@ -106,6 +114,12 @@ Otherwise run it after the first boot, as administrator, then restart:
 
     powershell -ExecutionPolicy Bypass -File install-firmware.ps1 -Chip 43456   (TaishanPi 3M)
     powershell -ExecutionPolicy Bypass -File install-firmware.ps1 -Chip 43752   (CM5-IO)
+
+TaishanPi 4M: `install.cmd` also runs `install-gpu-firmware.ps1`
+(`mali_csffw.bin`, the Mali-G610's firmware, into `System32\drivers`) and
+`drivers\rtw8852bewifi\install-firmware.ps1` (the RTL8852B files into
+`System32\drivers\rtw89`), both from a pinned linux-firmware commit, the same
+way.
 
 Windows PowerShell is x86 on Windows 10 on Arm; the script then writes
 through `Sysnative`, so the files reach the real `System32`.
@@ -139,7 +153,8 @@ stays readable.
 
 `.github/workflows/drivers.yml` builds and signs this repository's drivers
 from the same commit (`build-woa.ps1`), takes maliwddm and rknpu from the
-latest successful builds of wddm-mali and woa-rockchip-npu, and runs
+latest successful builds of wddm-mali and woa-rockchip-npu (rknpumcdm from
+the same run), worproject's v0.2 release by SHA-256, and runs
 `assemble.py`, which fails if a driver Windows 10 gets asks for more than
 KMDF 1.31 (a warning for the GPU and NPU). `test_assemble.py` tests it; the workflow also plans an
 online install of each board on a Windows runner, and `test_online.ps1`

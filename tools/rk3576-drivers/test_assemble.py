@@ -36,6 +36,11 @@ RK3576_BOARDS = ('tspi3m', 'cm5io', 'rock4d')
 TSPI1M = ('dwcsdhc', 'dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', 'dwc_eqos10',
           'rk3xsaradc', 'rk806pwrkey', 'rkled', 'ft5x06', 'gp7101', 'bcm4345bt', 'bcmwlwdi',
           'bcmwlwifi', 'rk3xi2sbus', 'csaudiork3x', 'rk809codec', 'rk3576-null', 'rkcp0d20-ehci', 'maliwddm')
+# The TaishanPi 4M (RK3588): what it runs Windows with, worproject's SD and
+# audio drivers in place of ours that share their IDs with the RK3576.
+TSPI4M = ('dwcsdhc', 'wp-dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', 'gt9271',
+          'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323', 'rkohci', 'rtw8852bewifi', 'maliwddm', 'rknpumcdm')
+WP = ('dwcmshc', 'rk3xi2sbus', 'csaudiork3x', 'es8323')
 
 
 def table_rows():
@@ -88,6 +93,12 @@ def make_inputs(top, skip_sys=None, skip_gpu_file=None, skip_filter=False):
     touch(os.path.join(gpu, 'driver', 'maliwddm.inf'),
           b'[SourceDisksFiles]\r\nmaliwddm.sys = 1\r\nmaliumd.dll = 1 ; UMD\r\nmalivk.json = 1\r\n')
     touch(os.path.join(gpu, 'wddm-mali-g52-test.cer'))
+    for n in ('rknpumcdm/rknpumcdm.inf', 'rknpumcdm/rknpumcdm.cat', 'rknpumcdm/rknpumcdm.sys', 'signer.cer'):
+        touch(os.path.join(top, 'npumcdm', n))
+    for d in WP:
+        for ext in ('.inf', '.cat', '.sys'):
+            touch(os.path.join(top, 'wp', d, d + ext))
+    touch(os.path.join(top, 'wp', 'signer.cer'), b'wp')
     npu = os.path.join(top, 'npu.zip')
     with zipfile.ZipFile(npu, 'w') as z:
         for n in ('rknpu/rknpu.inf', 'rknpu/rknpu.cat', 'rknpu/rknpu.sys', 'signer.cer'):
@@ -106,6 +117,7 @@ def run(top, woa, gpu, npu, table=TABLE, driver_files=('bcmwlwdi=' + FIRMWARE, '
            '--script', FIRMWARE,
            '--readme', os.path.join(HERE, 'README.md'),
            '--woa', woa, '--gpu', gpu, '--npu', npu,
+           '--npumcdm', os.path.join(top, 'npumcdm'), '--wp', os.path.join(top, 'wp'),
            '--version', 'ci-test', '--source', 'package=test', '--out', out]
     for f in driver_files:
         cmd += ['--driver-file', f]
@@ -126,11 +138,21 @@ class Assemble(unittest.TestCase):
                             and d['builds'][0] <= build <= d['builds'][1]]
                     got = lines(os.path.join(root, 'boards', b + osk + '.txt'))
                     self.assertEqual(want, got, b + osk)
-                    if b == 'tspi1m':
+                    if b in ('tspi1m', 'tspi4m'):
                         continue
                     for d in EVERY_BOARD:
                         self.assertIn(eth if d == 'dwc_eqos' else d, got, f'{b}{osk} has no {d}')
-            self.assertEqual(m['boards'], ['tspi3m', 'cm5io', 'rock4d', 'tspi1m'])
+            self.assertEqual(m['boards'], ['tspi3m', 'cm5io', 'rock4d', 'tspi1m', 'tspi4m'])
+            self.assertEqual(sorted(d['dir'] for d in m['drivers'] if 'tspi4m' in d['default']), sorted(TSPI4M))
+            self.assertEqual(sorted(d['dir'] for d in m['drivers'] if 'tspi4m' in d['optional']), ['rk3xsaradc', 'rkled'])
+            for d in WP:
+                self.assertEqual(sorted(os.listdir(os.path.join(root, 'drivers', 'wp-' + d))), [d + '.cat', d + '.inf', d + '.sys'])
+            self.assertEqual(sorted(os.listdir(os.path.join(root, 'certs'))),
+                             ['wddm-mali-g52.cer', 'woa-rk3576.cer', 'woa-rockchip-npu.cer', 'worproject.cer'])
+            by = [l.split('\t') for l in lines(os.path.join(root, 'boards', 'tspi4m-builds.txt'))]
+            self.assertIn(['rknpumcdm', '26100', '99999'], by)
+            self.assertIn(['rtw8852bewifi', '22000', '99999'], by)
+            self.assertNotIn('rknpumcdm', lines(os.path.join(root, 'boards', 'tspi4m.txt')))
             self.assertEqual(sorted(d['dir'] for d in m['drivers'] if 'tspi1m' in d['default']), sorted(TSPI1M))
             self.assertFalse([d['dir'] for d in m['drivers'] if 'tspi1m' in d['optional']])
             by = [l.split('\t') for l in lines(os.path.join(root, 'boards', 'tspi1m-builds.txt'))]
@@ -210,10 +232,16 @@ class Assemble(unittest.TestCase):
                     self.assertIn(['bcmwlwifi', '22000', '99999'], by)
             # Only the TaishanPi 1M's USB 2.0 port goes without, before 24H2
             # (worproject's patched usbehci, which this package does not ship).
+            # The TaishanPi 4M's Wi-Fi has no Windows 10 build and its MCDM
+            # NPU none before 24H2.
             self.assertEqual(lines(os.path.join(bd, 'win10-skipped.txt')),
-                             ['rkcp0d20-ehci\ttspi1m\tUSB 2.0 Type-A port of the TaishanPi 1M (EHCI, inbox usbehci, INF only)'])
+                             ['rkcp0d20-ehci\ttspi1m\tUSB 2.0 Type-A port of the TaishanPi 1M (EHCI, inbox usbehci, INF only)',
+                              'rtw8852bewifi\ttspi4m\tWi-Fi of the TaishanPi 4M (RTL8852BE PCIe, WiFiCx)',
+                              'rknpumcdm\ttspi4m\tNPU of the TaishanPi 4M (rknpumcdm, MCDM: Task Manager lists it)'])
             self.assertEqual([l.split('\t')[:4] for l in lines(os.path.join(bd, 'skipped.txt'))],
-                             [['rkcp0d20-ehci', '19041', '26099', 'tspi1m']])
+                             [['rkcp0d20-ehci', '19041', '26099', 'tspi1m'],
+                              ['rtw8852bewifi', '19041', '21999', 'tspi4m'],
+                              ['rknpumcdm', '19041', '26099', 'tspi4m']])
 
     def test_os_column(self):
         # A Windows 11 only driver leaves the Windows 10 lists and is named in
@@ -225,8 +253,8 @@ class Assemble(unittest.TestCase):
                 t = f.read()
             t = t.replace('rk3xspi      all            -         woa    SPI',
                           'rk3xspi      all            -         woa    win11 SPI')
-            t = t.replace('rkled        all,tspi1m     -         woa    Board LEDs',
-                          'rkled        all,tspi1m     -         woa    26100- Board LEDs')
+            t = t.replace('rkled        all,tspi1m     tspi4m    woa    Board LEDs',
+                          'rkled        all,tspi1m     tspi4m    woa    26100- Board LEDs')
             t += 'rk3xspi10    cm5io          -         woa    win10 SPI, Windows 10 build\n'
             t += 'rkled2      all            -         woa    22000-26099:rkled Board LEDs, 23H2 build\n'
             self.assertIn('woa    win11 SPI', t)
@@ -252,7 +280,7 @@ class Assemble(unittest.TestCase):
             sk = [l.split('\t') for l in lines(os.path.join(bd, 'skipped.txt'))]
             self.assertIn(['rk3xspi', '19041', '21999', 'tspi3m,cm5io,rock4d', 'SPI'], sk)
             # rkled: 26100-, rkled2 covers 22000-26099, Windows 10 has neither
-            self.assertIn(['rkled', '19041', '21999', 'tspi3m,cm5io,rock4d,tspi1m', 'Board LEDs'], sk)
+            self.assertIn(['rkled', '19041', '21999', 'tspi3m,cm5io,rock4d,tspi1m,tspi4m', 'Board LEDs'], sk)
             self.assertFalse([x for x in sk if x[0] == 'rkled' and x[1] != '19041'])
             self.assertFalse([x for x in sk if x[0] in ('rkled2', 'rk3xspi10', 'dwc_eqos', 'dwc_eqos10')])
             by = [l.split('\t') for l in lines(os.path.join(bd, 'rock4d-builds.txt'))]

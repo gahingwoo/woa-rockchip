@@ -22,6 +22,11 @@ Maskrom Studio 按所选的板子安装它。从 [0.7.0 正式版](https://githu
 - TaishanPi 3M 和 CM5-IO：Wi-Fi，带下层过滤驱动 `bwlsdflt.sys`：Windows 10 上是 `bcmwlwdi`（WDI），
   Windows 11（到 23H2）上是 `bcmwlwifi`（WiFiCx）。
 - TaishanPi 3M 和 CM5-IO：蓝牙（`bcm4345bt`）。
+- JLCLab (LCKFB) TaishanPi 4M（RK3588，`tspi4m`），Windows 11：eMMC、GPIO、I2C、DMA、以太网、GT9271 触摸屏、
+  USB 2.0 口上的 USB 1.1 设备（`rkohci`）、RTL8852BE Wi-Fi（`rtw8852bewifi`）、GPU（maliwddm，Mali-G610），
+  24H2 起还有 NPU（`rknpumcdm`，MCDM）。SD 卡和音频用 worproject v0.2 正式版里的 RK3588 版本，未经改动
+  （`wp-dwcmshc`、`wp-rk3xi2sbus`、`wp-csaudiork3x`、`wp-es8323`）：我们的同名驱动面向 RK3576。
+  ADC 按键和 LED 只在 `/optional` 时安装（还没在这块板上试过）。
 
 Windows 10（19041 到 19045）和 Windows 11 各装适合自己版本号的驱动：Windows 10 上以太网用
 `dwc_eqos10`（NetAdapterCx 2.0），不用 `dwc_eqos`。目标 Windows 版本还没有构建的驱动，`install.cmd` 会逐个说明。
@@ -60,7 +65,7 @@ Windows 10（19041 到 19045）和 Windows 11 各装适合自己版本号的驱�
 DISM 把驱动包放进镜像的 DriverStore。它是否会把已有的 SD/eMMC 主控服务切到新映像，还没在板子上确认过：
 首次启动后运行一次 `install.cmd /online <board>`，没切过去它就切，已经切过去则什么也不做。它还会删除旧的音频设备（见上）。
 
-板子写 `tspi3m`、`cm5io` 或 `rock4d`。
+板子写 `tspi3m`、`cm5io`、`rock4d`、`tspi1m` 或 `tspi4m`。
 
 ## Wi-Fi 固件和蓝牙 patchram
 
@@ -71,6 +76,10 @@ Broadcom 固件不允许再分发，所以不在驱动包里。`install-firmware
 
     powershell -ExecutionPolicy Bypass -File install-firmware.ps1 -Chip 43456   （TaishanPi 3M）
     powershell -ExecutionPolicy Bypass -File install-firmware.ps1 -Chip 43752   （CM5-IO）
+
+TaishanPi 4M：`install.cmd` 还会运行 `install-gpu-firmware.ps1`（把 Mali-G610 的固件 `mali_csffw.bin` 放进
+`System32\drivers`）和 `drivers\rtw8852bewifi\install-firmware.ps1`（把 RTL8852B 的文件放进
+`System32\drivers\rtw89`），同样从固定的 linux-firmware 提交下载。
 
 Windows 10 on Arm 的 Windows PowerShell 是 x86 程序；这时脚本经 `Sysnative` 写入，文件会到真正的 `System32`。
 
@@ -93,6 +102,6 @@ Windows 10 on Arm 的 Windows PowerShell 是 x86 程序；这时脚本经 `Sysna
 ## 构建
 
 `.github/workflows/drivers.yml` 用同一个提交构建并签名本仓库的驱动（`build-woa.ps1`），
-从 wddm-mali 和 woa-rockchip-npu 最近一次成功的构建取 maliwddm 和 rknpu，再运行 `assemble.py`；Windows 10 会装到的驱动若要求高于 KMDF 1.31，它会报错（GPU 和 NPU 只警告）。
+从 wddm-mali 和 woa-rockchip-npu 最近一次成功的构建取 maliwddm 和 rknpu（rknpumcdm 取自同一次构建），按 SHA-256 取 worproject 的 v0.2 正式版，再运行 `assemble.py`；Windows 10 会装到的驱动若要求高于 KMDF 1.31，它会报错（GPU 和 NPU 只警告）。
 `test_assemble.py` 测试它；工作流还会在 Windows runner 上为每块板子规划一次在线安装，
 并用 `test_online.ps1` 拿虚构的设备跑一遍重启后的检查。
