@@ -7,6 +7,11 @@
 ; decoder; this driver gives tools\vdpu383test access to it (\\.\VDPU383,
 ; administrators only). It does not decode video for applications.
 ;
+; Also binds ACPI\RKCP0381, the RK3588's two VDPU381 cores (rkvdec0/1), which
+; edk2-rk3588 publishes when "Video decoder (experimental)" is enabled; the
+; driver then runs core 0 with the VDPU381 register file (driver.c,
+; V38xSetVariant).
+;
 ; Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
 ; SPDX-License-Identifier: GPL-2.0-only
 ;
@@ -34,6 +39,7 @@ vdpu383.sys = 1
 
 [Standard.NTARM64.10.0...16299]
 %VDPU383.DeviceDesc% = VDPU383_Inst,ACPI\RKCP0383
+%VDPU381.DeviceDesc% = VDPU383_Inst,ACPI\RKCP0381
 
 [VDPU383_Inst.NT]
 CopyFiles = VDPU383_CopyFiles
@@ -61,4 +67,5 @@ KmdfLibraryVersion = 1.31
 ProviderName       = "woa-rk3576"
 DiskName           = "RK3576 Video Decoder Installation Disk"
 VDPU383.DeviceDesc = "Rockchip RK3576 Video Decoder (VDPU383, bring-up)"
+VDPU381.DeviceDesc = "Rockchip RK3588 Video Decoder (VDPU381, bring-up)"
 VDPU383.SvcDesc    = "Rockchip RK3576 Video Decoder bring-up driver"

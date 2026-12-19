@@ -13,6 +13,7 @@
 #include <intrin.h>
 
 #include "vdpu383_ioctl.h"
+#include "lib/vdpu381_h264.h"   /* the RK3588 VDPU381 variant */
 #include "vdpu383_import.h"
 #include "vdpu383_check.h"
 #include "../../include/rk_devmem.h"   /* uncached DMA memory: aligned accesses */
@@ -114,8 +115,19 @@ typedef struct _V383_ALLOC {
 /* Contiguous memory one open handle may hold (V383Alloc). */
 #define V383_MAX_PER_FILE   (384u * 1024 * 1024)
 
+/* The decoders this driver runs (DEVICE_CONTEXT.Ip, VDPU383_INFO.ip). */
+#define V38X_IP_VDPU383     383     /* RK3576 RKVDEC, ACPI\RKCP0383 */
+#define V38X_IP_VDPU381     381     /* RK3588 rkvdec0 (core 0 of ACPI\RKCP0381) */
+
 typedef struct _DEVICE_CONTEXT {
     WDFDEVICE       Device;
+
+    /* Which decoder, from the hardware ID (V383EvtDeviceAdd), and what
+     * differs: the IOMMU instances (+0x800/+0x900 on the VDPU383,
+     * +0x700/+0x740 on the VDPU381) and the size of the function block. */
+    ULONG           Ip;
+    ULONG           MmuBase[2];
+    ULONG           NumRegs;
     PUCHAR          Regs;
     SIZE_T          RegsLen;
     PHYSICAL_ADDRESS RegsPa;

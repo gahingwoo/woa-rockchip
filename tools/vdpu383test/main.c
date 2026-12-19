@@ -94,6 +94,7 @@ static double now_ms(void)
 
 #include "dev.h"
 #include "../../drivers/video/vdpu383/vdpu383_check.h"
+#include "../../drivers/video/vdpu383/lib/vdpu381_h264.h"
 
 /* --session: decode as a session of the driver (dev_null_sessions) */
 static int g_session_mode;
@@ -157,14 +158,24 @@ static const char *run_result_name(unsigned r)
     }
 }
 
+/* the decoder whose status bits are printed (cmd_decode) */
+static unsigned g_status_ip = 383;
+
 static void print_status_bits(unsigned s)
 {
-    static const char *names[16] = {
+    /* VDPU381 register 224 (vendor mpp_rkvdec2.h) */
+    static const char *names381[16] = {
+        "irq", "irq_raw", "frame_rdy", "bus_error", "error", "timeout", "buffer_empty",
+        "colmv_ref_error", "cabac_end", "softreset_rdy", "bit10", "bit11", "bit12", "bit13",
+        "bit14", "bit15"
+    };
+    static const char *names383[16] = {
         "frame_rdy", "strm_error", "core_timeout", "ip_timeout", "bus_error",
         "buffer_empty", "colmv_ref_error", "error_spread", "create_core_timeout",
         "wlast_miss_match", "core_rst_rdy", "ip_rst_rdy", "force_busidle_rdy",
         "ltb_pause_rdy", "ltb_end", "unsupport_decmode"
     };
+    const char *const *names = g_status_ip == 381 ? names381 : names383;
     unsigned i, any = 0;
     for (i = 0; i < 16; i++)
         if (s & (1u << i)) {
@@ -381,6 +392,7 @@ typedef struct Dec {
     const char *out_path, *ref_path, *dump_dir;
     unsigned max_pictures;
     int frame_md5, readback, print_regs, dxva_only, stride_mpp, link_vendor;
+    unsigned ip;                /* 383 RK3576 VDPU383, 381 RK3588 VDPU381 (H.264 only so far) */
 
     /* surfaces */
     DevBuf   surf[H264_MAX_SLOTS];
@@ -457,7 +469,8 @@ static int setup_surfaces(Dec *d, const H264Picture *pic)
     d->height = pic->height;
     d->hor = d->stride_mpp ? mpp_stride(pic->width) : align_up(pic->width, 64);
     d->ver = align_up(pic->height, 16);
-    colmv = v383_h264_colmv_size(pic->width, pic->height, V383_PP_GET(&pic->pp, V383_PP_FRAME_MBS_ONLY, 1));
+    colmv = d->ip == 381 ? v381_h264_colmv_size(pic->width, pic->height) :
+            v383_h264_colmv_size(pic->width, pic->height, V383_PP_GET(&pic->pp, V383_PP_FRAME_MBS_ONLY, 1));
     /* MPP sizes a frame buffer for 4:2:2 (SLOTS_LEN_ALIGN) whatever the format */
     d->colmv_off = align_up(d->hor * d->ver * 2, 4096);
     d->surf_size = d->colmv_off + align_up(colmv, 4096);
@@ -470,7 +483,8 @@ static int setup_surfaces(Dec *d, const H264Picture *pic)
         d->vs[i].dma = d->surf[i].dma;
         d->vs[i].colmv_dma = d->surf[i].dma + d->colmv_off;
     }
-    if (dev_alloc(v383_h264_rcb_size(pic->width, pic->height, 1) + 4096, &d->rcb)) {
+    if (dev_alloc((d->ip == 381 ? v381_h264_rcb_size(pic->width, pic->height) :
+                   v383_h264_rcb_size(pic->width, pic->height, 1)) + 4096, &d->rcb)) {
         fprintf(stderr, "rcb alloc: %s\n", dev_error());
         return -1;
     }
@@ -608,7 +622,7 @@ static int decode_cb(void *ctx, const H264Picture *pic)
     bi.hor_stride = d->hor;
     bi.ver_stride = d->ver;
 
-    rc = v383_h264_build(&bi, &rf);
+    rc = d->ip == 381 ? v381_h264_build(&bi, &rf) : v383_h264_build(&bi, &rf);
     if (rc) {
         fprintf(stderr, "picture %u: register builder failed (%d)\n", pic->decode_index, rc);
         return -1;
@@ -1484,6 +1498,7 @@ static int cmd_decode(int argc, char **argv)
         else if (!strcmp(argv[i], "--dxva-only")) d.dxva_only = 1;
         else if (!strcmp(argv[i], "--stride") && i + 1 < argc) d.stride_mpp = !strcmp(argv[++i], "mpp");
         else if (!strcmp(argv[i], "--link-vendor")) d.link_vendor = 1;
+        else if (!strcmp(argv[i], "--ip") && i + 1 < argc) d.ip = (unsigned)atoi(argv[++i]);
         else if (!strcmp(argv[i], "--null") || !strcmp(argv[i], "--session")) ;
         else if (!strcmp(argv[i], "--hevc")) codec = 2;
         else if (!strcmp(argv[i], "--h264")) codec = 1;
@@ -1530,6 +1545,32 @@ static int cmd_decode(int argc, char **argv)
     md5_init(&d.total);
     if (!codec)
         codec = av1_probe(data, len) ? 4 : vp9_probe(data, len) ? 3 : hevc_probe(data, len) ? 2 : 1;
+    /* which decoder: --ip, else what the driver says (an older driver, or
+     * the null device, says nothing: 383) */
+    if (!d.ip) {
+        VDPU383_INFO info;
+        memset(&info, 0, sizeof(info));
+        if (!dev_is_null() && !dev_info(&info) && info.interface_version >= 5 && info.ip)
+            d.ip = info.ip;
+        else
+            d.ip = 383;
+    }
+    if (d.ip != 383 && d.ip != 381) {
+        fprintf(stderr, "--ip: 383 or 381\n");
+        return 1;
+    }
+    dev_null_set_ip(d.ip);
+    g_status_ip = d.ip;
+    if (d.ip == 381) {
+        if (codec != 1) {
+            fprintf(stderr, "VDPU381 (RK3588): only H.264 so far\n");
+            return 1;
+        }
+        if (d.dump_dir)
+            fprintf(stderr, "--dump: VDPU383 only, ignored\n");
+        d.dump_dir = NULL;
+        printf("# decoder: VDPU381 (RK3588)\n");
+    }
     if (codec == 4) {
         if (d.dump_dir)
             fprintf(stderr, "--dump: H.264 only, ignored\n");
@@ -1839,6 +1880,13 @@ static unsigned ceil_div(unsigned a, unsigned b)
     return (a + b - 1) / b;
 }
 
+/* selftest's buffers for the VDPU381 check: 0x10000000..0x4FFFFFFF */
+static unsigned st381_lookup(void *ctx, unsigned addr)
+{
+    (void)ctx;
+    return addr >= 0x10000000u && addr < 0x50000000u ? V383_ADDR_OK : V383_ADDR_BAD;
+}
+
 static int cmd_selftest(void)
 {
     static const uint8_t sl[] = { 0, 0, 0, 1, 0x65, 0x88, 0x84, 0x00 };  /* first_mb 0, I, pps 0 */
@@ -2013,6 +2061,67 @@ static int cmd_selftest(void)
         CHECK(n == 13 && obu[0] == 0x22 && obu[1] == 11 && obu[2] == 0 && obu[3] == 3 && obu[7] == 1 && obu[12] == 6);
         printf("av1: global record as MPP writes it, row buffers, OBU wrapper checked\n");
     }
+    /* VDPU381: a picture builds; its address registers are the expected
+     * buffers; register 10 and registers past the function block are
+     * refused by the driver's check */
+    {
+        static V383_DXVA_PicParams_H264 pp381;
+        static unsigned char aux381[V383_H264_AUX_SIZE];
+        static const unsigned char sl381[] = { 0, 0, 1, 0x65, 0x88, 0x84 };
+        V383_Surface vs381[2] = { { 0x10000000u, 0x10800000u }, { 0x11000000u, 0x11800000u } };
+        V383_H264Input bi;
+        V383_RegFile rf;
+        unsigned r, bad = 0, i;
+
+        memset(&pp381, 0, sizeof(pp381));
+        pp381.wFrameWidthInMbsMinus1 = 119;
+        pp381.wFrameHeightInMbsMinus1 = 67;
+        V383_PP_SET(&pp381, V383_PP_CHROMA_FORMAT_IDC, 2, 1);
+        V383_PP_SET(&pp381, V383_PP_FRAME_MBS_ONLY, 1, 1);
+        pp381.CurrPic.bPicEntry = 0;
+        for (i = 0; i < 16; i++)
+            pp381.RefFrameList[i].bPicEntry = 0xFF;
+        pp381.RefFrameList[0].bPicEntry = 1;
+        pp381.UsedForReferenceFlags = 3;
+        memset(&bi, 0, sizeof(bi));
+        bi.pp = &pp381;
+        bi.pps_id = V383_PPS_ID_FROM_STREAM;
+        bi.stream_cpu = sl381;
+        bi.stream_len = sizeof(sl381);
+        bi.stream_dma = 0x20000000u;
+        bi.aux_cpu = aux381;
+        bi.aux_dma = 0x30000000u;
+        bi.rcb_dma = 0x40000000u;
+        bi.surfaces = vs381;
+        bi.num_surfaces = 2;
+        bi.hor_stride = 1920;
+        bi.ver_stride = 1088;
+        CHECK(v381_h264_build(&bi, &rf) == V383_OK);
+        CHECK(rf.regs[9] == 1 && rf.regs[10] == 0 && (rf.regs[13] >> 24) == 1);
+        CHECK(rf.regs[128] == 0x20000000u && rf.regs[130] == 0x10000000u && rf.regs[131] == 0x10800000u);
+        CHECK(rf.regs[164] == 0x11000000u && rf.regs[165] == 0x10000000u && rf.regs[181] == 0x11800000u);
+        CHECK(rf.regs[161] == 0x30000000u + V381_H264_AUX_PPS_OFF && rf.regs[197] == 0x30000000u);
+        CHECK(rf.regs[99] == 0xE);                      /* entry 0: top, bottom, colmv */
+        CHECK(rf.regs[142] + 4096 <= 0x40000000u + v381_h264_rcb_size(1920, 1088));
+        for (r = 0; r < V383_NUM_REGS; r++)
+            if ((rf.write_mask[r / 32] >> (r % 32)) & 1)
+                CHECK(r < V381_NUM_REGS);
+        CHECK(memcmp(aux381, v383_h264_cabac_table, sizeof(v383_h264_cabac_table)) == 0);
+        CHECK(v38x_check_addrs(381, rf.regs, rf.write_mask, st381_lookup, NULL, &bad) == VDPU383_RUN_OK);
+        rf.regs[10] = 1;
+        CHECK(v38x_check_addrs(381, rf.regs, rf.write_mask, st381_lookup, NULL, &bad) == VDPU383_RUN_BAD_ADDRESS &&
+              bad == 10);
+        rf.regs[10] = 0;
+        rf.write_mask[320 / 32] |= 1u;
+        CHECK(v38x_check_addrs(381, rf.regs, rf.write_mask, st381_lookup, NULL, &bad) == VDPU383_RUN_BAD_ADDRESS &&
+              bad == 320);
+        rf.write_mask[320 / 32] &= ~1u;
+        rf.regs[150] = 0x50000000u;
+        rf.write_mask[150 / 32] |= 1u << (150 % 32);
+        CHECK(v38x_check_addrs(381, rf.regs, rf.write_mask, st381_lookup, NULL, &bad) == VDPU383_RUN_BAD_ADDRESS &&
+              bad == 150);
+    }
+
     printf("selftest: %s\n", fails ? "FAILED" : "passed");
     return fails ? 1 : 0;
 }
