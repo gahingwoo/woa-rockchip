@@ -2071,7 +2071,7 @@ static int cmd_selftest(void)
         V383_Surface vs381[2] = { { 0x10000000u, 0x10800000u }, { 0x11000000u, 0x11800000u } };
         V383_H264Input bi;
         V383_RegFile rf;
-        unsigned r, bad = 0, i;
+        unsigned r, bad = 0, k;
 
         memset(&pp381, 0, sizeof(pp381));
         pp381.wFrameWidthInMbsMinus1 = 119;
@@ -2079,8 +2079,8 @@ static int cmd_selftest(void)
         V383_PP_SET(&pp381, V383_PP_CHROMA_FORMAT_IDC, 2, 1);
         V383_PP_SET(&pp381, V383_PP_FRAME_MBS_ONLY, 1, 1);
         pp381.CurrPic.bPicEntry = 0;
-        for (i = 0; i < 16; i++)
-            pp381.RefFrameList[i].bPicEntry = 0xFF;
+        for (k = 0; k < 16; k++)
+            pp381.RefFrameList[k].bPicEntry = 0xFF;
         pp381.RefFrameList[0].bPicEntry = 1;
         pp381.UsedForReferenceFlags = 3;
         memset(&bi, 0, sizeof(bi));
