@@ -17,8 +17,8 @@ env:
   # The Rockchip tools bundle takes rknputest and charsiu (charsiu_run,
   # charsiu_serve, charsiu_check and the charsiu.ps1 front door, as
   # win/mkpkg.sh packages them) from woa-rockchip-npu at this commit (its
-  # branch charsiu-serve-rk3588 until it is merged: charsiu 0.3 with the RK3588,
-  # its MCDM transport and the Windows serve fix), built with
+  # main: charsiu 0.3 with the RK3588, its MCDM transport and the Windows
+  # serve fix), built with
   # the same llvm-mingw pin as that repository's CI.
   NPU_REPO: 'gahingwoo/woa-rockchip-npu'
   NPU_REF: 'd097ea6a5a7a8dc54482f1b825014f7dfb043b03'
