@@ -422,6 +422,44 @@ jobs:
               -o coretest tools/rtwfwtest/coretest.c $CORE
           ./coretest rtw8852b_fw-2.bin
 
+  rtkfwtest:
+    name: rtkbtusb Bluetooth patch parser (Linux, gcc)
+    # drivers/bluetooth/rtkbtusb/rtkfw.c builds the RTL8852B download image
+    # the way btrtl.c does. Freestanding with -Wconversion, then run under
+    # ASan/UBSan over the files install-firmware.ps1 fetches (same pinned
+    # commit and hashes; only downloaded into the runner): the v2 epatch
+    # must give one subsection for ROM versions 0, 1 and 3 and none for 2,
+    # ROM 0 must be exactly that subsection plus the 6-byte config, and a
+    # key id must leave the config out. Truncated files fail cleanly.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and check
+        run: |
+          set -eux
+          D=drivers/bluetooth/rtkbtusb
+          gcc -std=c99 -ffreestanding -nostdinc -Wall -Wextra -Wconversion -Wno-sign-conversion -Werror -c $D/rtkfw.c -o /dev/null
+          gcc -std=c99 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror \
+              -o rtkfwtest tools/rtkfwtest/main.c $D/rtkfw.c
+          base=https://gitlab.com/kernel-firmware/linux-firmware/-/raw/e19d3541fba68f468f3de861fe10ab191c730e88
+          fetch() {
+            curl -fsSL -o "$1" "$base/$2"
+            echo "$3  $1" | sha256sum -c -
+            grep -qi "$3" $D/install-firmware.ps1
+          }
+          fetch fw.bin rtl_bt/rtl8852bu_fw.bin cab2be475f16080a8ac79f054f39b4bac1f95495b04a60a65d2986b9708f50fd
+          fetch cfg.bin rtl_bt/rtl8761bu_config.bin 6c28a3f07c6a30ed208c4b64862a23f02b7d93543ea980edd24df16bab45095f
+          ./rtkfwtest fw.bin cfg.bin 0 0 67071 --dump img0.bin
+          ./rtkfwtest fw.bin cfg.bin 1 0 62539
+          ./rtkfwtest fw.bin cfg.bin 3 0 66190
+          ./rtkfwtest fw.bin cfg.bin 0 1 67065
+          if ./rtkfwtest fw.bin cfg.bin 2 0; then echo "ROM 2 has no patch in this file"; exit 1; fi
+          # ROM 0: header 20, section header 8, subsection list 4, subsection header 8
+          cmp img0.bin <(cat <(tail -c +41 fw.bin | head -c 67065) cfg.bin)
+          for n in 30 100 1000 67000 195850 195856; do
+            head -c $n fw.bin > short.bin
+            if ./rtkfwtest short.bin 0 0; then echo "a $n-byte file should fail"; exit 1; fi
+          done
   pageverify:
     name: pageverify (Linux, gcc)
     # The page-integrity tool is portable C. The Linux build is the one used
@@ -1705,6 +1743,87 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+  rtkbtusb-package:
+    name: RTL8852B Bluetooth package, test-signed (rtkbtusb, rtkbtprobe)
+    # For a TaishanPi 4M board session: rtkbtusb (the patch loader below the
+    # inbox BthUsb) in its own folder with its catalog, test-signed with a
+    # certificate made for this run, with signer.cer, install-firmware.ps1,
+    # the README and rtkbtprobe.exe. Not in the driver package yet.
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: x64
+      - name: Build, catalog and sign
+        shell: pwsh
+        run: |
+          msbuild drivers\bluetooth\rtkbtusb\rtkbtusb.vcxproj /p:Configuration=Release /p:Platform=ARM64 `
+                  /p:WindowsTargetPlatformVersion=$env:WDK_VERSION /p:SignMode=Off /m /nologo /v:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'msbuild failed for rtkbtusb' }
+          msbuild tools\rtkbtprobe\rtkbtprobe.vcxproj /p:Configuration=Release /p:Platform=ARM64 /m /nologo /v:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'msbuild failed for rtkbtprobe' }
+          $pkg = 'C:\rtkbt-pkg'
+          $d = "$pkg\rtkbtusb"
+          New-Item -ItemType Directory -Force -Path $d | Out-Null
+          Get-ChildItem drivers\bluetooth\rtkbtusb\ARM64\Release -Recurse -Include *.sys,*.inf |
+            Where-Object { $_.FullName -notmatch '\\obj\\' } |
+            Copy-Item -Destination $d -Force
+          $kits = 'C:\Program Files (x86)\Windows Kits\10'
+          $st   = Join-Path $kits "bin\$env:WDK_VERSION\x86\signtool.exe"
+          $i2c  = Join-Path $kits "bin\$env:WDK_VERSION\x86\inf2cat.exe"
+          $pw = 'rtkbt-test'
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=woa-rk3576 test signing' `
+                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)
+          $pfx = 'C:\rtkbt-test.pfx'
+          Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString $pw -Force -AsPlainText) | Out-Null
+          Export-Certificate -Cert $cert -FilePath "$pkg\signer.cer" | Out-Null
+          & $i2c /driver:"$d" /os:10_VB_ARM64,10_CO_ARM64,10_NI_ARM64 /verbose
+          if ($LASTEXITCODE) { throw "inf2cat failed: $LASTEXITCODE" }
+          Copy-Item tools\rtkbtprobe\ARM64\Release\rtkbtprobe.exe $pkg -Force
+          $files = @(Get-ChildItem $d -Include *.cat,*.sys -Recurse | Select-Object -ExpandProperty FullName) + "$pkg\rtkbtprobe.exe"
+          & $st sign /fd sha256 /f $pfx /p $pw $files
+          if ($LASTEXITCODE) { throw "signtool failed: $LASTEXITCODE" }
+          foreach ($sig in Get-AuthenticodeSignature $files) {
+            Write-Host ("   {0,-14} {1}" -f $sig.Status, (Split-Path $sig.Path -Leaf))
+            if ($sig.Status -eq 'NotSigned') { throw "$($sig.Path) came out unsigned" }
+          }
+          foreach ($f in 'rtkbtusb.inf', 'rtkbtusb.sys', 'rtkbtusb.cat') {
+            if (-not (Test-Path (Join-Path $d $f))) { throw "package: rtkbtusb\$f missing" }
+          }
+          if ((Get-ChildItem $d -File).Count -ne 3) { throw 'package: rtkbtusb holds more than its inf, sys and cat' }
+          $inf = Get-Content "$d\rtkbtusb.inf" -Raw
+          if ($inf -notmatch 'USB\\VID_0BDA&PID_B85B') { throw 'rtkbtusb.inf does not bind USB\VID_0BDA&PID_B85B' }
+          # Microsoft's BthUsb is referenced, never shipped
+          if (Get-ChildItem $pkg -Recurse -Filter 'bthusb.sys') { throw 'BTHUSB.sys must not be in the package' }
+          if ($inf -notmatch '(?m)^Needs\s*=\s*BthUsb\.NT\.HW') { throw 'rtkbtusb.inf does not take BthUsb.NT.HW from bth.inf' }
+          Write-Host ('rtkbtusb ' + (Select-String -Path "$d\rtkbtusb.inf" -Pattern '^DriverVer').Line)
+          Copy-Item drivers\bluetooth\rtkbtusb\install-firmware.ps1, drivers\bluetooth\rtkbtusb\README.md $pkg -Force
+          $tok = $null; $err = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "$pkg\install-firmware.ps1"), [ref]$tok, [ref]$err)
+          if ($err) { $err | Out-Host; throw 'install-firmware.ps1 does not parse' }
+          "woa-rk3576 $env:GITHUB_SHA, run ${{ github.run_number }}" | Set-Content "$pkg\VERSION.txt" -Encoding ascii
+          Get-ChildItem $pkg -Recurse -File | Select-Object FullName, Length | Format-Table -AutoSize | Out-String | Write-Host
+      - name: Fetch the patch into a scratch Windows dir (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force -Path C:\fakewin\System32\drivers | Out-Null
+          & powershell -NoProfile -ExecutionPolicy Bypass -File drivers\bluetooth\rtkbtusb\install-firmware.ps1 -WindowsDir C:\fakewin
+          if ($LASTEXITCODE -ne 0) { throw "install-firmware.ps1 exited $LASTEXITCODE" }
+          $got = (Get-ChildItem C:\fakewin\System32\drivers\rtl_bt | Select-Object -ExpandProperty Name | Sort-Object) -join ','
+          if ($got -ne 'LICENCE.rtlwifi-firmware.txt,rtl8852bu_config.bin,rtl8852bu_fw.bin') { throw "rtl_bt holds $got" }
+          # a second run finds everything in place and still exits 0
+          & powershell -NoProfile -ExecutionPolicy Bypass -File drivers\bluetooth\rtkbtusb\install-firmware.ps1 -WindowsDir C:\fakewin
+          if ($LASTEXITCODE -ne 0) { throw "second run exited $LASTEXITCODE" }
+          exit 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rtkbtusb-signed-arm64
+          path: C:\rtkbt-pkg\
+          retention-days: 30
+          if-no-files-found: error
+
   wifi-win10-package:
     name: Wi-Fi package for Windows 10, test-signed (dwcmshc + bcmwlwdi)
     # For a Windows 10 22H2 board session: dwcmshc with the SDIO controller
@@ -1823,6 +1942,8 @@ jobs:
           - { name: nvme, proj: drivers/storage/rk3xnvme/rk3xnvme.vcxproj }
           - { name: ohci, proj: drivers/usb/rkohci/rkohci.vcxproj }
           - { name: hdmirx, proj: drivers/video/rk3xhdmirx/rk3xhdmirx.vcxproj }
+          - { name: bt-rtkbtusb, proj: drivers/bluetooth/rtkbtusb/rtkbtusb.vcxproj }
+          - { name: rtkbtprobe, proj: tools/rtkbtprobe/rtkbtprobe.vcxproj }
     steps:
       - uses: actions/checkout@v4
 
