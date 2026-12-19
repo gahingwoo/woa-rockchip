@@ -41,27 +41,40 @@ counters up once the driver or the registration arrives:
 
 (Kernel-mode counter providers need lodctr, which an INF cannot run.)
 
-## Desktop widget
+## Compact view
 
-Tray menu, **Desktop widget**: a small panel on the desktop with four
-lines, CPU (per cluster, with a graph), GPU (use, temperature, clock), NPU
-(per core, with a graph) and the thermal zones. It is a child of the window
-that holds the desktop icons, so it stays under every application and is
-still there after Win+D or "show desktop". Its background is translucent
-and follows light or dark mode. Drag it anywhere; the place is remembered
-per user (and it goes back to the default, the top right of the main
-screen, when that monitor is gone). **Widget click-through** lets clicks
-pass to the desktop; it can then be moved again after turning that off.
-Right-click on the widget opens the tray menu.
+A small panel with the key numbers: a line per CPU cluster (use and clock,
+or "parked"), GPU (use, temperature, clock), NPU (per core) and the hottest
+CPU, GPU and NPU zone. Its chevron opens the full popup; the popup's chevron
+goes back. A tray click or **Ctrl+Alt+R** opens the view used last (tray
+menu, **Open the compact view**).
+
+Where it lives (tray menu):
+
+- **Compact view on the desktop**: a child of the window that holds the
+  desktop icons, under every application, still there after Win+D;
+- **Compact view always on top**;
+- **Compact view only when opened**: hidden until a tray click or
+  Ctrl+Alt+R, which also closes it.
+
+Its background is translucent and follows light or dark mode. Drag it
+anywhere; the place is remembered per user (and goes back to the top right
+of the main screen when that monitor is gone). **Compact view
+click-through** lets clicks pass through it. Right-click opens the tray
+menu.
+
+A core Windows has parked counts as idle: use is 100 minus `% Idle Time`,
+because `% Processor Time` reads 100 for a parked core.
 
 It comes back with the tray icon if Explorer restarts. If the desktop
 window cannot take a child, it falls back to a bottom-most ordinary window,
 which Win+D hides.
 
-Installed with the RK3576 tools ([../rk3576-tools](../rk3576-tools/README.md)),
-the widget is on by default (`HKLM\Software\RK3576\Monitor`, `Widget` = 1);
-each user's own choice is kept in `HKCU\Software\RK3576\Monitor`
-(`Widget`, `WidgetClickThrough`, `WidgetX`, `WidgetY`).
+Installed with the tools ([../rk3576-tools](../rk3576-tools/README.md)),
+the compact view is on the desktop by default (`HKLM\Software\RK3576\Monitor`,
+`Widget` = 1); each user's choices are kept in `HKCU\Software\RK3576\Monitor`
+(`WidgetPlace` 0 desktop, 1 on top, 2 when opened; `CompactView`,
+`WidgetClickThrough`, `WidgetX`, `WidgetY`, `PopupX`, `PopupY`).
 
 ## Use
 

@@ -107,9 +107,13 @@
 #define IDM_SHOW        100
 #define IDM_AUTOSTART   101
 #define IDM_EXIT        102
-#define IDM_WIDGET      103
 #define IDM_CLICKTHRU   104
 #define IDM_AUDIOSWITCH 105
+#define IDM_PLACE_DESKTOP 106
+#define IDM_PLACE_TOP   107
+#define IDM_PLACE_DEMAND 108
+#define IDM_VIEWCOMPACT 109
+#define HOTKEY_ID       1
 
 #define SET_KEY         L"Software\\RK3576\\Monitor"
 #define WIDGET_CLASS    L"Rk3576MonitorWidget"
@@ -141,12 +145,16 @@ typedef struct {
 } Ctr;
 
 enum {
-    C_CPU, C_FREQ, C_TZ, C_GPU_ENG, C_GPU_DED, C_GPU_SH,
+    C_CPU, C_FREQ, C_PARK, C_TZ, C_GPU_ENG, C_GPU_DED, C_GPU_SH,
     C_GPU_TEMP, C_GPU_CLK, C_GPU_BUSY, C_GPU_THR, C_NPU_BUSY, C_NPU_JOBS, C_COUNT
 };
 
 static Ctr g_ctr[C_COUNT] = {
-    [C_CPU]      = { { L"\\Processor(*)\\% Processor Time" }, NULL, FALSE, FALSE },
+    /* use = 100 - % Idle Time, not % Processor Time: for a core Windows has
+     * parked (CPPC firmware, an idle A76 cluster) % Processor Time reads
+     * 100 while % Idle Time, % C1 Time and % Processor Utility say idle */
+    [C_CPU]      = { { L"\\Processor(*)\\% Idle Time" }, NULL, FALSE, FALSE },
+    [C_PARK]     = { { L"\\Processor Information(*)\\Parking Status" }, NULL, FALSE, FALSE },
     [C_FREQ]     = { { L"\\Processor Information(*)\\Processor Frequency" }, NULL, FALSE, FALSE },
     [C_TZ]       = { { L"\\Thermal Zone Information(*)\\High Precision Temperature" }, NULL, FALSE, FALSE },
     [C_GPU_ENG]  = { { L"\\GPU Engine(*)\\Utilization Percentage" }, NULL, FALSE, FALSE },
@@ -273,7 +281,7 @@ typedef struct {
     ULONG64 mask;                   /* logical processors 0..63 of group 0 */
     double usage;
     double mhz;
-    BOOL usageOk, mhzOk;
+    BOOL usageOk, mhzOk, parked;
     Series hist;
 } Cluster;
 
@@ -502,20 +510,36 @@ static void SampleCpu(void)
     PDH_FMT_COUNTERVALUE_ITEM_W *it;
     DWORD n, i;
     double sum[2] = { 0, 0 }, fmax[2] = { 0, 0 };
-    int cnt[2] = { 0, 0 }, fcnt[2] = { 0, 0 }, k;
+    int cnt[2] = { 0, 0 }, fcnt[2] = { 0, 0 }, pcnt[2] = { 0, 0 }, k;
 
-    it = CtrArray(&g_ctr[C_CPU], &n, PDH_FMT_DOUBLE);
+    it = CtrArray(&g_ctr[C_CPU], &n, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100);
     for (i = 0; i < n; i++) {
         wchar_t *end;
         long cpu;
+        double use;
         if (!ItemValid(&it[i]) || !iswdigit(it[i].szName[0]))
             continue;               /* "_Total" */
         cpu = wcstol(it[i].szName, &end, 10);
         k = ClusterOf((int)cpu);
+        use = 100.0 - it[i].FmtValue.doubleValue;
+        if (use < 0) use = 0;
+        if (use > 100) use = 100;
         if (k >= 0) {
-            sum[k] += it[i].FmtValue.doubleValue;
+            sum[k] += use;
             cnt[k]++;
         }
+    }
+    free(it);
+
+    /* parked cores, "\Processor Information(0,N)" = 1 */
+    it = CtrArray(&g_ctr[C_PARK], &n, PDH_FMT_LONG);
+    for (i = 0; i < n; i++) {
+        const wchar_t *comma = wcschr(it[i].szName, L',');
+        if (!ItemValid(&it[i]) || !comma || it[i].szName[0] != L'0' || !iswdigit(comma[1]))
+            continue;
+        k = ClusterOf((int)wcstol(comma + 1, NULL, 10));
+        if (k >= 0 && it[i].FmtValue.longValue)
+            pcnt[k]++;
     }
     free(it);
 
@@ -540,6 +564,11 @@ static void SampleCpu(void)
         c->usage = cnt[k] ? sum[k] / cnt[k] : 0;
         c->mhzOk = fcnt[k] > 0 && fmax[k] > 0;
         c->mhz = fmax[k];
+        /* every core of it parked, and idle over the second: its
+         * "frequency" is the one Windows last asked for, not a clock
+         * anything runs at. Parking is read at one instant, use over the
+         * second: a cluster that woke up in it is not called parked. */
+        c->parked = cnt[k] > 0 && pcnt[k] >= cnt[k] && c->usage < 1.0;
         SeriesPush(&c->hist, c->usage);
     }
     {
@@ -911,8 +940,10 @@ static void FmtMB(wchar_t *out, size_t cap, double bytes)
         swprintf(out, cap, L"%.0f MB", bytes / (1024.0 * 1024));
 }
 
-/* The widget: four lines, label, value and (for the use lines) a graph. */
-static Row g_wrows[4];
+/* The widget, the compact view: a line a CPU cluster (use and clock), then
+ * GPU, NPU and the temperatures; label, value and (for the use lines) a
+ * graph. */
+static Row g_wrows[6];
 static int g_nwrows;
 
 static void BuildWidgetRows(void)
@@ -922,20 +953,20 @@ static void BuildWidgetRows(void)
     int i;
 
     memset(g_wrows, 0, sizeof(g_wrows));
-    g_nwrows = 4;
-
-    r = &g_wrows[0];
-    wcscpy_s(r->label, 48, L"CPU");
-    r->spark = &M.cpuAll;
     for (i = 0; i < M.ncl; i++) {
-        if (M.ncl == 2)
-            swprintf(part, 32, L"%ls%ls %.0f%%", i ? L"   " : L"", M.cl[i].core, M.cl[i].usage);
+        r = &g_wrows[i];
+        wcscpy_s(r->label, 48, M.ncl == 2 ? M.cl[i].core : L"CPU");
+        r->spark = &M.cl[i].hist;
+        if (M.cl[i].parked)
+            swprintf(r->value, 112, L"%.0f%%   parked", M.cl[i].usage);
+        else if (M.cl[i].mhzOk)
+            swprintf(r->value, 112, L"%.0f%%   %.0f MHz", M.cl[i].usage, M.cl[i].mhz);
         else
-            swprintf(part, 32, L"%.0f%%", M.cl[i].usage);
-        wcscat_s(r->value, 112, part);
+            swprintf(r->value, 112, L"%.0f%%", M.cl[i].usage);
     }
+    g_nwrows = M.ncl + 3;
 
-    r = &g_wrows[1];
+    r = &g_wrows[M.ncl];
     wcscpy_s(r->label, 48, L"GPU");
     r->spark = M.gpuOk ? &M.gpuHist : NULL;
     if (M.gpuOk)
@@ -956,7 +987,7 @@ static void BuildWidgetRows(void)
         r->warn = TRUE;
     }
 
-    r = &g_wrows[2];
+    r = &g_wrows[M.ncl + 1];
     wcscpy_s(r->label, 48, L"NPU");
     if (M.nnpu == 0) {
         wcscpy_s(r->value, 112, M.npuSet ? L"driver not running" : L"no counters");
@@ -968,7 +999,7 @@ static void BuildWidgetRows(void)
         }
     }
 
-    r = &g_wrows[3];
+    r = &g_wrows[M.ncl + 2];
     wcscpy_s(r->label, 48, L"Temp");
     if (M.ntz == 0)
         wcscpy_s(r->value, 112, L"not reported");
@@ -1022,6 +1053,8 @@ static void BuildRows(void)
         r = AddRow(R_ROW, c->label, &c->hist);
         if (!c->usageOk)
             wcscpy_s(r->value, 112, L"not reported");
+        else if (c->parked)
+            swprintf(r->value, 112, L"%.0f%%   parked", c->usage);
         else if (c->mhzOk)
             swprintf(r->value, 112, L"%.0f%%   %.0f MHz", c->usage, c->mhz);
         else
@@ -1148,7 +1181,7 @@ static BOOL g_warm = TRUE;          /* no sample yet: every value shows as "..."
 static void BuildWarmRows(void)
 {
     static const wchar_t *const sec[3] = { L"CPU", L"GPU", L"NPU" };
-    static const wchar_t *const wl[4] = { L"CPU", L"GPU", L"NPU", L"Temp" };
+    static const wchar_t *const wl[3] = { L"GPU", L"NPU", L"Temp" };
     Row *r;
     int i;
 
@@ -1159,9 +1192,9 @@ static void BuildWarmRows(void)
         wcscpy_s(r->value, 112, L"\x2026");
     }
     memset(g_wrows, 0, sizeof(g_wrows));
-    g_nwrows = 4;
-    for (i = 0; i < 4; i++) {
-        wcscpy_s(g_wrows[i].label, 48, wl[i]);
+    g_nwrows = M.ncl + 3;
+    for (i = 0; i < g_nwrows; i++) {
+        wcscpy_s(g_wrows[i].label, 48, i < M.ncl ? (M.ncl == 2 ? M.cl[i].core : L"CPU") : wl[i - M.ncl]);
         wcscpy_s(g_wrows[i].value, 112, L"\x2026");
     }
     swprintf(g_tip, 128, L"%ls\nstarting\x2026", APP_NAME);
@@ -1421,7 +1454,29 @@ static void AutostartSet(BOOL on)
 /* ------------------------------------------------------------ popup */
 
 static UINT g_dpi = 96;
-static HFONT g_fBody, g_fHead, g_fTitle;
+static HFONT g_fBody, g_fHead, g_fTitle, g_fIcon;
+
+/* The Windows 11 icon font, or Windows 10's (same code points), for the
+ * expand and collapse chevrons. */
+#define GLYPH_EXPAND    L"\xE70D"  /* ChevronDown */
+#define GLYPH_COLLAPSE  L"\xE70E"  /* ChevronUp */
+static const wchar_t *IconFace(void)
+{
+    static const wchar_t *face;
+    if (!face) {
+        HDC dc = GetDC(NULL);
+        HFONT f = CreateFontW(-12, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                              CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH, L"Segoe Fluent Icons");
+        HFONT o = (HFONT)SelectObject(dc, f);
+        wchar_t got[LF_FACESIZE] = L"";
+        GetTextFaceW(dc, LF_FACESIZE, got);
+        face = !_wcsicmp(got, L"Segoe Fluent Icons") ? L"Segoe Fluent Icons" : L"Segoe MDL2 Assets";
+        SelectObject(dc, o);
+        DeleteObject(f);
+        ReleaseDC(NULL, dc);
+    }
+    return face;
+}
 static ULONGLONG g_hiddenAt;
 
 static int S(int v)
@@ -1434,6 +1489,9 @@ static void FontsMake(void)
     if (g_fBody) DeleteObject(g_fBody);
     if (g_fHead) DeleteObject(g_fHead);
     if (g_fTitle) DeleteObject(g_fTitle);
+    if (g_fIcon) DeleteObject(g_fIcon);
+    g_fIcon = CreateFontW(-S(12), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                          CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, IconFace());
     g_fBody = CreateFontW(-S(14), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                           CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
     g_fHead = CreateFontW(-S(14), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
@@ -1450,18 +1508,25 @@ static void FontsMake(void)
 #define LABEL_W     112
 #define SPARK_W     64
 
+/* The popup's collapse button (client coordinates), set by Layout. */
+static RECT g_pbtn;
+
 /* Height of the content; paints it too when dc is not NULL. */
 static int Layout(HDC dc, int width)
 {
     int y = S(PAD), i;
     RECT rc;
 
+    SetRect(&g_pbtn, width - S(PAD) - S(TITLE_H), y, width - S(PAD) + S(6), y + S(TITLE_H));
     if (dc) {
         SetBkMode(dc, TRANSPARENT);
         SelectObject(dc, g_fTitle);
         SetTextColor(dc, g_pal.text);
         SetRect(&rc, S(PAD), y, width - S(PAD), y + S(TITLE_H));
         DrawTextW(dc, g_soc, -1, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        SelectObject(dc, g_fIcon);
+        SetTextColor(dc, g_pal.dim);
+        DrawTextW(dc, GLYPH_COLLAPSE, -1, &g_pbtn, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     }
     y += S(TITLE_H);
 
@@ -1640,13 +1705,30 @@ static void PopupHide(void)
 /* ------------------------------------------------------------ widget */
 
 static HWND g_widget, g_widgetHost;
-static BOOL g_widgetOn, g_clickThrough, g_widgetDrag;
+static BOOL g_clickThrough, g_widgetDrag;
+
+/*
+ * THE COMPACT VIEW (this widget) AND THE EXPANDED VIEW (the popup) are one
+ * panel in two sizes; the chevron in each switches, and a tray click or
+ * Ctrl+Alt+R opens the one used last (CompactView). Where the compact view
+ * lives (WidgetPlace): on the desktop (a child of the icon window, under
+ * every application), always on top, or only when opened. Opened from the
+ * tray or by collapsing the popup it is raised on top until it is closed
+ * the same way (g_widgetRaised).
+ */
+enum { WP_DESKTOP, WP_TOP, WP_DEMAND };
+static int g_wplace;
+static BOOL g_widgetRaised, g_viewCompact, g_hotkey, g_wbtnDown;
+static RECT g_wbtn;                 /* the widget's expand button, client coordinates */
+
+static BOOL WidgetWanted(void) { return g_wplace != WP_DEMAND || g_widgetRaised; }
+static BOOL WidgetOnTop(void) { return g_wplace == WP_TOP || g_widgetRaised; }
 static BOOL g_childFailed;          /* the desktop refused a child: stay top-level */
 static ULONGLONG g_startTick;       /* GetTickCount64 at start */
 static BOOL g_autostart;            /* started at logon (--autostart) */
 static POINT g_dragOff;
 static UINT g_wdpi;
-static HFONT g_wfBody, g_wfHead;
+static HFONT g_wfBody, g_wfHead, g_wfIcon;
 static ULONGLONG g_wsig;            /* what was last drawn */
 static int g_wlastw, g_wlasth;
 
@@ -1687,6 +1769,9 @@ static void WidgetFonts(void)
 {
     if (g_wfBody) DeleteObject(g_wfBody);
     if (g_wfHead) DeleteObject(g_wfHead);
+    if (g_wfIcon) DeleteObject(g_wfIcon);
+    g_wfIcon = CreateFontW(-WS(11), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                           CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, IconFace());
     /* grey-scale antialiasing: ClearType's coloured fringes do not survive
      * being composited at a partial alpha */
     g_wfBody = CreateFontW(-WS(13), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
@@ -1696,6 +1781,7 @@ static void WidgetFonts(void)
 }
 
 #define WPAD        10
+#define WHEAD_H     20              /* the title line: the SoC and the expand button */
 #define WROW_H      20
 #define WLABEL_W    42
 #define WSPARK_W    48
@@ -1752,7 +1838,8 @@ static void WidgetMoveTo(POINT scr, int w, int h, UINT flags)
 
     if (g_widgetHost)
         ScreenToClient(g_widgetHost, &c);
-    SetWindowPos(g_widget, g_widgetHost ? HWND_TOP : HWND_BOTTOM, c.x, c.y, w, h, flags | SWP_NOACTIVATE);
+    SetWindowPos(g_widget, g_widgetHost ? HWND_TOP : (WidgetOnTop() ? HWND_TOPMOST : HWND_BOTTOM),
+                 c.x, c.y, w, h, flags | SWP_NOACTIVATE);
 }
 
 static ULONGLONG Fnv(ULONGLONG h, const void *data, size_t n)
@@ -1819,7 +1906,7 @@ static void WidgetPaint(BOOL force)
         force = TRUE;
     }
     w = WS(WIDGET_W);
-    h = WS(WPAD) * 2 + WS(WROW_H) * g_nwrows;
+    h = WS(WPAD) * 2 + WS(WHEAD_H) + WS(WROW_H) * g_nwrows;
     sig = WidgetSignature(WS(WROW_H) - WS(6));
     if (!force && sig == g_wsig && w == g_wlastw && h == g_wlasth)
         return;                     /* nothing changed: no drawing at all */
@@ -1861,6 +1948,15 @@ static void WidgetPaint(BOOL force)
     }
     SetBkMode(dc, TRANSPARENT);
     y = WS(WPAD);
+    SelectObject(dc, g_wfHead);
+    SetTextColor(dc, txt);
+    SetRect(&rc, WS(WPAD), y, w - WS(WPAD), y + WS(WHEAD_H));
+    DrawTextW(dc, g_soc, -1, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    SetRect(&g_wbtn, w - WS(WPAD) - WS(WHEAD_H), y - WS(4), w - WS(WPAD) + WS(4), y + WS(WHEAD_H));
+    SelectObject(dc, g_wfIcon);
+    SetTextColor(dc, dim);
+    DrawTextW(dc, GLYPH_EXPAND, -1, &g_wbtn, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    y += WS(WHEAD_H);
     for (i = 0; i < g_nwrows; i++) {
         const Row *r = &g_wrows[i];
         int right = w - WS(WPAD);
@@ -1963,14 +2059,18 @@ static void WidgetCreate(void)
         return;
     creating = TRUE;
     pos = WidgetSavedPos();
-    host = DesktopHost();
+    host = WidgetOnTop() ? NULL : DesktopHost();
     /* at logon Explorer may not have made the desktop yet: wait for it
      * (WidgetTick tries every second) rather than show the fallback */
-    if (!host && GetTickCount64() - g_startTick < 60000) {
+    if (!WidgetOnTop() && !host && GetTickCount64() - g_startTick < 60000) {
         creating = FALSE;
         return;
     }
-    if (host && !g_childFailed) {
+    if (WidgetOnTop())  /* always on top, or opened: a topmost top-level window */
+        g_widget = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+                                   WIDGET_CLASS, APP_NAME, WS_POPUP, pos.x, pos.y, 1, 1, NULL, NULL,
+                                   GetModuleHandleW(NULL), NULL);
+    else if (host && !g_childFailed) {
         /* a child of the desktop's icon window (see DesktopHost); a layered
          * child needs the Windows 8+ entry in the manifest, which it has */
         POINT c = pos;
@@ -2002,11 +2102,11 @@ static void WidgetCreate(void)
  * another window) and that nothing of the desktop's own covers the widget. */
 static void WidgetTick(void)
 {
-    if (!g_widgetOn)
+    if (!WidgetWanted())
         return;
     if (!g_widget || (g_tick % 5 == 0 && !g_widgetDrag &&
                       (g_widgetHost ? (!IsWindow(g_widgetHost) || DesktopHost() != g_widgetHost)
-                                    : (!g_childFailed && DesktopHost() != NULL)))) {
+                                    : (!WidgetOnTop() && !g_childFailed && DesktopHost() != NULL)))) {
         WidgetDestroy();
         WidgetCreate();
         return;
@@ -2016,14 +2116,65 @@ static void WidgetTick(void)
     WidgetPaint(FALSE);
 }
 
-static void WidgetEnable(BOOL on)
+/* Make the widget what WidgetPlace and g_widgetRaised say now. */
+static void WidgetApply(void)
 {
-    g_widgetOn = on;
-    SettingSet(L"Widget", on ? 1 : 0);
-    if (on)
+    WidgetDestroy();
+    if (WidgetWanted())
         WidgetCreate();
-    else
-        WidgetDestroy();
+}
+
+static void WidgetPlaceSet(int place)
+{
+    g_wplace = place;
+    g_widgetRaised = FALSE;
+    SettingSet(L"WidgetPlace", (DWORD)place);
+    SettingSet(L"Widget", place != WP_DEMAND);     /* what older versions read */
+    WidgetApply();
+}
+
+static void PopupShow(void);
+static void PopupHide(void);
+
+/* The expand button of the compact view. */
+static void ViewExpand(void)
+{
+    g_viewCompact = FALSE;
+    SettingSet(L"CompactView", 0);
+    if (g_widgetRaised) {
+        g_widgetRaised = FALSE;
+        WidgetApply();
+    }
+    PopupShow();
+}
+
+/* The collapse button of the expanded view: the compact view, on top. */
+static void ViewCollapse(void)
+{
+    g_viewCompact = TRUE;
+    SettingSet(L"CompactView", 1);
+    PopupHide();
+    if (g_wplace != WP_TOP && !g_widgetRaised) {
+        g_widgetRaised = TRUE;
+        WidgetApply();
+    }
+}
+
+/* A tray click or Ctrl+Alt+R: open or close the view used last. A compact
+ * view that is always on top is in sight already: the expanded one then. */
+static void ViewToggle(void)
+{
+    if (!g_viewCompact || g_wplace == WP_TOP) {
+        /* a click on the icon while the popup was open first hid it
+         * (deactivation); do not open it again at once */
+        if (IsWindowVisible(g_hwnd))
+            PopupHide();
+        else if (GetTickCount64() - g_hiddenAt > 300)
+            PopupShow();
+        return;
+    }
+    g_widgetRaised = !g_widgetRaised;
+    WidgetApply();
 }
 
 static LRESULT CALLBACK WidgetProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -2034,6 +2185,13 @@ static LRESULT CALLBACK WidgetProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_MOUSEACTIVATE:
         return MA_NOACTIVATE;
     case WM_LBUTTONDOWN:
+        p.x = GET_X_LPARAM(lp);
+        p.y = GET_Y_LPARAM(lp);
+        if (PtInRect(&g_wbtn, p)) {     /* the expand button */
+            g_wbtnDown = TRUE;
+            SetCapture(hwnd);
+            return 0;
+        }
         GetCursorPos(&p);
         WidgetScreenPos(&g_dragOff);
         g_dragOff.x = p.x - g_dragOff.x;
@@ -2051,6 +2209,17 @@ static LRESULT CALLBACK WidgetProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_LBUTTONUP:
     case WM_CAPTURECHANGED:
+        if (g_wbtnDown) {
+            g_wbtnDown = FALSE;
+            if (msg == WM_LBUTTONUP) {
+                ReleaseCapture();
+                p.x = GET_X_LPARAM(lp);
+                p.y = GET_Y_LPARAM(lp);
+                if (PtInRect(&g_wbtn, p))
+                    ViewExpand();
+            }
+            return 0;
+        }
         if (g_widgetDrag) {
             g_widgetDrag = FALSE;
             if (msg == WM_LBUTTONUP)
@@ -2086,10 +2255,16 @@ static void MenuShow(int x, int y)
     HMENU m = CreatePopupMenu();
     UINT cmd;
 
-    AppendMenuW(m, MF_STRING, IDM_SHOW, L"Show");
-    AppendMenuW(m, MF_STRING | (g_widgetOn ? MF_CHECKED : 0), IDM_WIDGET, L"Desktop widget");
-    AppendMenuW(m, MF_STRING | (g_clickThrough ? MF_CHECKED : 0) | (g_widgetOn ? 0 : MF_GRAYED), IDM_CLICKTHRU,
-                L"Widget click-through");
+    AppendMenuW(m, MF_STRING, IDM_SHOW, g_hotkey ? L"Show\tCtrl+Alt+R" : L"Show");
+    AppendMenuW(m, MF_STRING | (g_viewCompact ? MF_CHECKED : 0), IDM_VIEWCOMPACT, L"Open the compact view");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, IDM_PLACE_DESKTOP, L"Compact view on the desktop");
+    AppendMenuW(m, MF_STRING, IDM_PLACE_TOP, L"Compact view always on top");
+    AppendMenuW(m, MF_STRING, IDM_PLACE_DEMAND, L"Compact view only when opened");
+    CheckMenuRadioItem(m, IDM_PLACE_DESKTOP, IDM_PLACE_DEMAND, IDM_PLACE_DESKTOP + (UINT)g_wplace, MF_BYCOMMAND);
+    AppendMenuW(m, MF_STRING | (g_clickThrough ? MF_CHECKED : 0) | (WidgetWanted() ? 0 : MF_GRAYED), IDM_CLICKTHRU,
+                L"Compact view click-through");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     /* greyed where setting the default device cannot work (audioswitch.cpp) */
     AppendMenuW(m, MF_STRING | (g_audioSwitch ? MF_CHECKED : 0) | (AudioSwitchAvailable() ? 0 : MF_GRAYED),
                 IDM_AUDIOSWITCH, L"\u81ea\u52a8\u5207\u6362\u8033\u673a");
@@ -2107,13 +2282,22 @@ static void MenuShow(int x, int y)
     PostMessageW(g_hwnd, WM_NULL, 0, 0);
     switch (cmd) {
     case IDM_SHOW:
-        PopupShow();
+        if (!g_viewCompact || g_wplace == WP_TOP)
+            PopupShow();
+        else if (!g_widgetRaised)
+            ViewToggle();
+        break;
+    case IDM_VIEWCOMPACT:
+        g_viewCompact = !g_viewCompact;
+        SettingSet(L"CompactView", g_viewCompact ? 1 : 0);
+        break;
+    case IDM_PLACE_DESKTOP:
+    case IDM_PLACE_TOP:
+    case IDM_PLACE_DEMAND:
+        WidgetPlaceSet((int)(cmd - IDM_PLACE_DESKTOP));
         break;
     case IDM_AUTOSTART:
         AutostartSet(!AutostartGet());
-        break;
-    case IDM_WIDGET:
-        WidgetEnable(!g_widgetOn);
         break;
     case IDM_CLICKTHRU:
         g_clickThrough = !g_clickThrough;
@@ -2138,7 +2322,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     if (msg == g_msgTaskbarCreated && msg != 0) {
         g_trayAdded = FALSE;        /* explorer restarted */
         TrayUpdate(TRUE);
-        if (g_widgetOn) {           /* its desktop went with it */
+        if (WidgetWanted()) {       /* its desktop went with it */
             WidgetDestroy();
             WidgetCreate();
         }
@@ -2180,12 +2364,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         switch (LOWORD(lp)) {
         case NIN_SELECT:            /* NOTIFYICON_VERSION_4: the click, once */
         case NIN_KEYSELECT:
-            /* a click on the icon while the popup was open first hid it
-             * (deactivation); do not open it again at once */
-            if (IsWindowVisible(hwnd))
-                PopupHide();
-            else if (GetTickCount64() - g_hiddenAt > 300)
-                PopupShow();
+            ViewToggle();
             break;
         case WM_CONTEXTMENU:
             MenuShow(GET_X_LPARAM(wp), GET_Y_LPARAM(wp));
@@ -2197,6 +2376,16 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_SHOWPOPUP:
         PopupShow();
         return 0;
+    case WM_HOTKEY:
+        if (wp == HOTKEY_ID)
+            ViewToggle();
+        return 0;
+    case WM_LBUTTONUP: {
+        POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+        if (PtInRect(&g_pbtn, pt))      /* the collapse button */
+            ViewCollapse();
+        return 0;
+    }
     case WM_AUDIOSWITCH:
         AudioSwitchPoll();
         return 0;
@@ -2205,8 +2394,13 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             PopupHide();
         return 0;
     case WM_NCHITTEST: {
-        /* the whole popup is its title bar: drag it anywhere */
+        /* the whole popup is its title bar: drag it anywhere, but the
+         * collapse button is a button */
         LRESULT r = DefWindowProcW(hwnd, msg, wp, lp);
+        POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+        ScreenToClient(hwnd, &pt);
+        if (r == HTCLIENT && PtInRect(&g_pbtn, pt))
+            return HTCLIENT;
         return r == HTCLIENT ? HTCAPTION : r;
     }
     case WM_EXITSIZEMOVE: {
@@ -2395,10 +2589,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     }
     TrayUpdate(TRUE);
     g_clickThrough = SettingGet(L"WidgetClickThrough", 0) != 0;
-    if (SettingGet(L"Widget", 0)) {
-        g_widgetOn = TRUE;
+    /* WidgetPlace, else the older Widget on/off (the installer sets
+     * Widget = 1 in HKLM): on the desktop, or only when opened */
+    g_wplace = SettingHas(L"WidgetPlace") ? (int)SettingGet(L"WidgetPlace", 0)
+                                          : (SettingGet(L"Widget", 0) ? WP_DESKTOP : WP_DEMAND);
+    if (g_wplace < WP_DESKTOP || g_wplace > WP_DEMAND)
+        g_wplace = WP_DESKTOP;
+    g_viewCompact = SettingGet(L"CompactView", 0) != 0;
+    if (WidgetWanted())
         WidgetCreate();
-    }
+    g_hotkey = RegisterHotKey(g_hwnd, HOTKEY_ID, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'R');
     SetTimer(g_hwnd, TIMER_SAMPLE, SAMPLE_MS, NULL);
     g_audioSwitch = SettingGet(L"AutoSwitchHeadphones", 1) != 0;
     AudioSwitchStart(g_hwnd, WM_AUDIOSWITCH, g_audioSwitch);

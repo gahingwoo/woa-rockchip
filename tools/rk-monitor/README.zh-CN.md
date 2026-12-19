@@ -32,20 +32,29 @@ rk-monitor 每 30 秒重新查找一次，所以驱动装上或注册完成后�
 
 （内核模式的计数器提供程序要用 lodctr 注册，而 INF 不能运行 lodctr。）
 
-## 桌面小部件
+## 紧凑视图
 
-托盘菜单里的 **Desktop widget**（桌面小部件）：桌面上的一个小面板，有四行：CPU（按簇，带图表）、GPU（占用、温度、频率）、NPU
-（按核心，带图表）和各个热区。它是承载桌面图标的那个窗口的子窗口，所以总在所有应用程序下面，按 Win+D 或
-"show desktop"（显示桌面）之后也还在。它的背景半透明，跟随浅色或深色模式。可以拖到任何地方；位置按用户记住
-（如果那台显示器不在了，就回到默认位置，即主屏幕右上角）。**Widget click-through**（小部件点击穿透）让点击落到桌面上；
-关掉它之后才能再次移动小部件。在小部件上右键会打开托盘菜单。
+一个显示关键数字的小面板：每个 CPU 簇一行（占用和频率，或 "parked"，即核心已被停放）、GPU（占用、温度、频率）、NPU（每个核心）
+以及 CPU、GPU、NPU 最热的热区。点它的箭头打开完整弹窗；弹窗里的箭头再切回来。单击托盘图标或按 **Ctrl+Alt+R** 打开上次用的视图
+（托盘菜单 **Open the compact view**）。
+
+放在哪里（托盘菜单）：
+
+- **Compact view on the desktop**：桌面图标窗口的子窗口，在所有应用程序下面，按 Win+D 后也还在；
+- **Compact view always on top**：总在最前；
+- **Compact view only when opened**：平时隐藏，单击托盘图标或按 Ctrl+Alt+R 时出现，再按一次关闭。
+
+背景半透明，跟随浅色或深色模式。可以拖到任何地方，位置按用户记住（那台显示器不在了就回到主屏幕右上角）。
+**Compact view click-through** 让点击穿过它。右键打开托盘菜单。
+
+Windows 停放（park）的核心算作空闲：占用 = 100 减 `% Idle Time`，因为停放的核心的 `% Processor Time` 会显示 100。
 
 Explorer 重启后，小部件会和托盘图标一起回来。如果桌面窗口不能接受子窗口，小部件就退回为一个置底的普通窗口，
 这时 Win+D 会把它隐藏。
 
-和 RK3576 工具（[../rk3576-tools](../rk3576-tools/README.zh-CN.md)）一起安装时，小部件默认打开
+和工具包（[../rk3576-tools](../rk3576-tools/README.zh-CN.md)）一起安装时，紧凑视图默认放在桌面上
 （`HKLM\Software\RK3576\Monitor`，`Widget` = 1）；每个用户自己的选择保存在 `HKCU\Software\RK3576\Monitor`
-（`Widget`、`WidgetClickThrough`、`WidgetX`、`WidgetY`）。
+（`WidgetPlace`：0 桌面、1 总在最前、2 打开时才显示；`CompactView`、`WidgetClickThrough`、`WidgetX`、`WidgetY`、`PopupX`、`PopupY`）。
 
 ## 使用
 
