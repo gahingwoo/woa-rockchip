@@ -40,7 +40,7 @@ TSPI1M = ('dwcsdhc', 'dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', '
 # audio drivers in place of ours that share their IDs with the RK3576.
 TSPI4M = ('dwcsdhc', 'wp-dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', 'gt9271',
           'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323', 'rkohci', 'rtw8852bewifi', 'maliwddm', 'rknpumcdm', 'rknpu-kmdf',
-          'rk3xsaradc', 'rkled')
+          'rk3xsaradc', 'rkled', 'rk3xhdmirx')
 WP = ('dwcmshc', 'rk3xi2sbus', 'csaudiork3x', 'es8323')
 
 

@@ -31,7 +31,8 @@ has the untested build of `main`).
 - TaishanPi 3M and CM5-IO: Bluetooth (`bcm4345bt`).
 - JLCLab (LCKFB) TaishanPi 4M (RK3588, `tspi4m`), Windows 11: eMMC, GPIO,
   I2C, DMA, Ethernet, the GT9271 touch screen, USB 1.1 devices on the USB
-  2.0 ports (`rkohci`), the RTL8852BE Wi-Fi (`rtw8852bewifi`), the GPU
+  2.0 ports (`rkohci`), HDMI IN as a camera (`rk3xhdmirx`), the RTL8852BE
+  Wi-Fi (`rtw8852bewifi`), the GPU
   (maliwddm, Mali-G610) and the NPU: `rknpu-kmdf` (rknpu, KMDF) below
   24H2, `rknpumcdm` (MCDM) from 24H2; both bind RKCP3588, so the build
   picks one. SD card
