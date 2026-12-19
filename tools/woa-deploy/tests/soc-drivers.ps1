@@ -1,18 +1,18 @@
 # The RK3588 rule of tools/woa-deploy/soc-drivers.cmd, run by cmd.exe in its
-# /plan mode on a made-up woa-drivers folder: on RK3588 dwcmshc and rk3xspi
-# are left out (worproject's dwcmshc and rk3xi2sbus serve RKCPFE2C and
-# RKCP3003 there), on RK3576 nothing is. CI runs this on a Windows runner
+# /plan mode on a made-up woa-drivers folder: on RK3588 dwcmshc, rk3xspi and
+# csaudiork3x are left out (worproject's dwcmshc, rk3xi2sbus and csaudiork3x
+# serve RKCPFE2C, RKCP3003 and CSAUDIO\RK&CLTR there), on RK3576 nothing is. CI runs this on a Windows runner
 # (.github/workflows/ci.yml, deploy-size). Windows PowerShell 5.1 or 7.
 $ErrorActionPreference = 'Stop'
 $script = Join-Path $PSScriptRoot '..\soc-drivers.cmd'
 $drv = Join-Path ([IO.Path]::GetTempPath()) ("socdrv-" + [guid]::NewGuid())
-$names = 'dwcsdhc', 'dwcmshc', 'rk3xgpio', 'rk3xi2c', 'rk3xspi', 'pl330dma', 'dwc_eqos', 'rk3576-null'
+$names = 'dwcsdhc', 'dwcmshc', 'rk3xgpio', 'rk3xi2c', 'rk3xspi', 'pl330dma', 'dwc_eqos', 'csaudiork3x', 'rk3576-null'
 foreach ($n in $names) { New-Item -ItemType Directory -Force -Path (Join-Path $drv $n) | Out-Null }
 $cases = @(
     # processor name,                   soc,      skipped
-    @('Rockchip RK3588',                'RK3588', @('dwcmshc', 'rk3xspi')),
-    @('Rockchip RK3588S',               'RK3588', @('dwcmshc', 'rk3xspi')),
-    @('rockchip rk3588 variant',        'RK3588', @('dwcmshc', 'rk3xspi')),
+    @('Rockchip RK3588',                'RK3588', @('csaudiork3x', 'dwcmshc', 'rk3xspi')),
+    @('Rockchip RK3588S',               'RK3588', @('csaudiork3x', 'dwcmshc', 'rk3xspi')),
+    @('rockchip rk3588 variant',        'RK3588', @('csaudiork3x', 'dwcmshc', 'rk3xspi')),
     @('Rockchip RK3576',                'other',  @()),
     @('Rockchip RK3566 (Cortex-A55)',   'other',  @()),
     @('',                               'other',  @())

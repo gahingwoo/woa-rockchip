@@ -28,12 +28,15 @@ anything.
 
 ## RK3588 boards with worproject's drivers
 
-On an RK3588 board (TaishanPi 4M) do not install our `dwcmshc` or `rk3xspi`
-next to worproject's [Rockchip-Windows-Drivers](https://github.com/worproject/Rockchip-Windows-Drivers).
-They match the same IDs as worproject's SD driver (`ACPI\RKCPFE2C`) and I2S
-driver (`ACPI\RKCP3003`), Windows takes the newer package, and ours refuse
-those devices, so the SD slot or the audio stops working. `add-drivers.cmd`
-and `deploy-windows.cmd` leave the two out when the processor is an RK3588.
+On an RK3588 board (TaishanPi 4M) do not install our `dwcmshc`, `rk3xspi` or
+`csaudiork3x` next to worproject's [Rockchip-Windows-Drivers](https://github.com/worproject/Rockchip-Windows-Drivers).
+They match the same IDs as worproject's SD driver (`ACPI\RKCPFE2C`), I2S
+driver (`ACPI\RKCP3003`) and audio endpoints (`CSAUDIO\RK&CLTR`), Windows
+takes the newer package, and ours refuse those devices, so the SD slot or the
+audio stops working. `add-drivers.cmd` and `deploy-windows.cmd` leave the
+three out when the processor is an RK3588. The driver package's `tspi4m` list
+installs worproject's builds instead (`wp-dwcmshc`, `wp-rk3xi2sbus`,
+`wp-csaudiork3x`, `wp-es8323`).
 If ours is already bound: Device Manager, the device, Update driver, Let me
 pick, choose worproject's, restart, then remove ours
 (`pnputil /enum-drivers`, `pnputil /delete-driver oemNN.inf`).
