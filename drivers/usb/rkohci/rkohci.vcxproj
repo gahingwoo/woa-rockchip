@@ -6,7 +6,7 @@
 
   Build (EWDK prompt, after LaunchBuildEnv.cmd):
       msbuild rkohci.vcxproj /p:Configuration=Release /p:Platform=ARM64
-  See ..\..\..\docs\BUILDING.md.
+  See ..\..\..\docs\dev\building.md.
 -->
 <Project DefaultTargets="Build" ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">

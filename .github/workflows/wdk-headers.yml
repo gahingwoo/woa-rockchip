@@ -4,7 +4,7 @@ name: WDK headers
 # extension headers cannot be consulted locally. Run this workflow once and
 # download the artifact to get the exact headers CI compiles against; that is
 # how the sdport / SpbCx / GpioClx / NetAdapterCx ABI is settled without
-# round-tripping a build for every identifier. See docs/BUILDING.md.
+# round-tripping a build for every identifier. See docs/dev/building.md.
 
 on:
   # workflow_dispatch alone is only registered for the default branch, so this
