@@ -20,7 +20,7 @@ rem   2. find the Windows image: \install.wim or \sources\install.wim (or
 rem      .esd) on any volume, and ask which edition.
 rem   3. ask for a typed confirmation, then delete every partition after the
 rem      first and create ESP + MSR + Windows in the space they leave.
-rem   4. dism /apply-image (compact), dism /add-driver with the drivers on
+rem   4. dism /apply-image (compact, not on RK3588), dism /add-driver with the drivers on
 rem      this stick, bcdboot, testsigning on in the new BCD, and BypassNRO
 rem      so OOBE does not insist on a network.
 rem
@@ -312,7 +312,12 @@ if not "%P0OFF%"=="%P0WANT%" (
 rem --- 4. apply, drivers, boot ------------------------------------------------
 echo.
 echo Applying the image. This takes a while on eMMC.
-dism /English /Apply-Image /ImageFile:"%WIM%" /Index:%IDX% /ApplyDir:W:\ /Compact >> "%LOG%" 2>&1 || goto :faillog
+rem RK3588 (TaishanPi 4M): no /Compact. Code Integrity re-reads every catalog
+rem in CatRoot at boot for the test-signed drivers, and decompressing them adds
+rem seconds to the boot.
+set COMPACT=/Compact
+if "%SOC%"=="RK3588" set COMPACT=
+dism /English /Apply-Image /ImageFile:"%WIM%" /Index:%IDX% /ApplyDir:W:\ %COMPACT% >> "%LOG%" 2>&1 || goto :faillog
 
 if "%SOC%"=="RK3566" goto :drv3566
 echo Adding the drivers.

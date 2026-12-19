@@ -91,10 +91,10 @@ The script's log is `woa-deploy\deploy.log` on the stick.
    builds newer than 25999.
 3. Asks you to type `ERASE`, deletes every partition after the first, and
    creates an ESP, an MSR and an NTFS partition.
-4. Applies the image with `/Compact`, adds the drivers, runs `bcdboot`, turns
-   on test signing, makes `dwcsdhc` and `sdstor` boot-start, disables `sdbus`,
-   turns off hibernation and Fast Startup, and sets `BypassNRO` so OOBE
-   finishes offline.
+4. Applies the image with `/Compact` (not on the TaishanPi 4M), adds the
+   drivers, runs `bcdboot`, turns on test signing, makes `dwcsdhc` and
+   `sdstor` boot-start, disables `sdbus`, turns off hibernation and Fast
+   Startup, and sets `BypassNRO` so OOBE finishes offline.
 
 ## First boot
 
