@@ -46,6 +46,10 @@
  *                   length (default: MPP's); an intra-only frame starts
  *                   from context 0 with default skip, tx and coefficient
  *                   probabilities (lib/vdpu381_vp9.h)
+ *   --vp9-surface-colmv, --vp9-colmv-raw, --vp9-clear-counts, --vp9-allow-tiny
+ *                   VDPU381 VP9 A/B (lib/vdpu381_vp9.h V381_VP9_OPT_*)
+ *   --vp9-dump-aux DIR  VP9: the auxiliary buffer (probability tables,
+ *                   counts) after every frame, DIR/auxNNNN.bin
  *   --ip 381|383    the decoder (default: what the driver reports, else 383):
  *                   the RK3588's VDPU381 decodes H.264, HEVC Main and VP9
  *                   profile 0
@@ -434,6 +438,7 @@ typedef struct Dec {
     /* VP9 */
     V383_Vp9State vp9;
     V381_Vp9State *vp9_381;
+    const char *vp9_dump;           /* --vp9-dump-aux DIR */
     unsigned vp9_options, bit_depth, addr_bad;
     DevBuf   vp9aux, colmv[2];
     size_t   ref_off;
@@ -973,6 +978,9 @@ static int setup_surfaces_vp9(Dec *d, unsigned width, unsigned height, unsigned 
     d->hor = !d->stride_mpp ? align_up(bytes, 64) : d->ip == 381 ? (align_up(bytes, 256) | 256) : mpp_stride(bytes);
     d->ver = align_up(height, 64);
     d->surf_size = align_up(d->hor * d->ver * 3 / 2, 4096);
+    d->colmv_off = d->surf_size;
+    if (d->ip == 381)               /* V381_VP9_OPT_SURFACE_COLMV: a colmv buffer behind each picture */
+        d->surf_size += colmv;
     for (i = 0; i < VP9_MAX_SLOTS; i++) {
         if (dev_alloc(d->surf_size, &d->surf[i])) {
             fprintf(stderr, "surface alloc (%u bytes): %s\n", d->surf_size, dev_error());
@@ -980,7 +988,7 @@ static int setup_surfaces_vp9(Dec *d, unsigned width, unsigned height, unsigned 
         }
         memset(d->surf[i].cpu, 0, d->surf_size);
         d->vs[i].dma = d->surf[i].dma;
-        d->vs[i].colmv_dma = 0;
+        d->vs[i].colmv_dma = d->ip == 381 ? d->surf[i].dma + d->colmv_off : 0;
     }
     if (dev_alloc((d->ip == 381 ? v381_rcb_size(width, height) : v383_vp9_rcb_size(width, height)) + 4096,
                   &d->rcb) ||
@@ -1130,6 +1138,10 @@ static int decode_cb_vp9(void *ctx, const Vp9Picture *pic)
         rc = v383_vp9_build(&bi, &rf);
     }
     if (rc) {
+        if (rc == V383_E_UNSUPPORTED && d->ip == 381)
+            fprintf(stderr, "frame %u: not supported on the VDPU381 (%ux%u, %u bit; under %u px is refused, "
+                    "--vp9-allow-tiny decodes it anyway)\n", pic->decode_index, pp->width, pp->height,
+                    pp->BitDepthMinus8Luma + 8u, V381_VP9_MIN_SIZE);
         fprintf(stderr, "frame %u: register builder failed (%d)\n", pic->decode_index, rc);
         return -1;
     }
@@ -1163,6 +1175,13 @@ static int decode_cb_vp9(void *ctx, const Vp9Picture *pic)
     }
     d->hw_ms += now_ms() - t0;
     d->pictures++;
+    if (d->vp9_dump) {
+        char path[600];
+
+        mkdir_p(d->vp9_dump);
+        snprintf(path, sizeof(path), "%s/aux%04u.bin", d->vp9_dump, pic->decode_index);
+        write_file(path, d->vp9aux.cpu, d->ip == 381 ? V381_VP9_AUX_SEGID_OFF(0) : V383_VP9_AUX_SEGID_OFF(0));
+    }
 
     md5_hex(d->surf[cur].cpu, (size_t)d->hor * d->ver * 3 / 2, hex);
     printf("pic %4u slot %2u %ux%u %s%s%s q %3d ctx %u%s refresh 0x%02x %u bytes (headers %u + %u)  %s irq 0x%08x status 0x%08x (",
@@ -1592,6 +1611,11 @@ static int cmd_decode(int argc, char **argv)
         else if (!strcmp(argv[i], "--vp9-mpp")) d.vp9_options |= V383_VP9_OPT_MPP_INTRA_RESET | V383_VP9_OPT_MPP_UPDATE_BUF;
         else if (!strcmp(argv[i], "--vp9-exact-lasttile")) d.vp9_options |= V381_VP9_OPT_EXACT_LASTTILE;
         else if (!strcmp(argv[i], "--vp9-intra-default-coef")) d.vp9_options |= V381_VP9_OPT_INTRA_DEFAULT_COEF;
+        else if (!strcmp(argv[i], "--vp9-surface-colmv")) d.vp9_options |= V381_VP9_OPT_SURFACE_COLMV;
+        else if (!strcmp(argv[i], "--vp9-colmv-raw")) d.vp9_options |= V381_VP9_OPT_COLMV_RAW;
+        else if (!strcmp(argv[i], "--vp9-clear-counts")) d.vp9_options |= V381_VP9_OPT_CLEAR_COUNTS;
+        else if (!strcmp(argv[i], "--vp9-allow-tiny")) d.vp9_options |= V381_VP9_OPT_ALLOW_TINY;
+        else if (!strcmp(argv[i], "--vp9-dump-aux") && i + 1 < argc) d.vp9_dump = argv[++i];
         else if (argv[i][0] != '-' && !in_path) in_path = argv[i];
         else {
             fprintf(stderr, "unknown option %s\n", argv[i]);

@@ -191,7 +191,7 @@ jobs:
               *) curl -sfL --retry 3 -o "$name.webm" "https://fate-suite.ffmpeg.org/vp9-test-vectors/$name.webm"
                  ffmpeg -nostdin -v error -i "$name.webm" -c copy -copyinkf -f ivf "$name.ivf" ;;
             esac
-            modes='"" --dxva-only "--ip 381" "--ip 381 --dxva-only"'
+            modes='"" --dxva-only "--ip 381 --vp9-allow-tiny" "--ip 381 --vp9-allow-tiny --dxva-only"'
             case $name in vp92*) modes='"" --dxva-only';; esac    # the VDPU381 builder: profile 0
             eval "set -- $modes"
             for mode in "$@"; do
