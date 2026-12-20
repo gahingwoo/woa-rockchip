@@ -1292,6 +1292,18 @@ jobs:
           printf '#include "%s/rk3xsaradc_ioctl.h"\nint main(void){return sizeof(RK3X_SARADC_INFO)==4*54?0:1;}\n' "$PWD/$D" > hdr.c
           gcc -std=c11 -Wall -Wextra -Werror -o hdr hdr.c && ./hdr
 
+  usbcpd-logic:
+    name: rkusbcpd PD, alt mode and PHY remap (Linux, gcc)
+    # drivers/usb/rkusbcpd: the port state machine, PD 2.0 source, DP Alt
+    # Mode (VDM headers, adoption of the firmware's session) against a
+    # simulated FUSB302 and partner, and the USBDP PHY remap against fake
+    # registers. Also built freestanding, as the kernel build sees it.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test
+        run: make -C drivers/usb/rkusbcpd/test run
+
   pin40-scripts:
     name: 40-pin PowerShell samples (Windows PowerShell 5.1)
     # The scripts in tools/pin40 load WinRT types (Windows.Devices.Gpio, .I2c,
@@ -1596,6 +1608,59 @@ jobs:
         with:
           name: rk3xhdmirx-signed-arm64
           path: C:\rk3xhdmirx-pkg
+
+  rkusbcpd-package:
+    name: rkusbcpd package, test-signed (TaishanPi 4M USB-C PD and DP hot-plug)
+    # For a board session on the TaishanPi 4M: rkusbcpd test-signed with a
+    # certificate made for this run, plus signer.cer.
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: x64
+      - name: Build, catalog and sign
+        shell: pwsh
+        run: |
+          msbuild drivers\usb\rkusbcpd\rkusbcpd.vcxproj /p:Configuration=Release /p:Platform=ARM64 `
+                  /p:WindowsTargetPlatformVersion=$env:WDK_VERSION /p:SignMode=Off /m /nologo /v:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'msbuild failed for rkusbcpd' }
+
+          $pkg = 'C:\rkusbcpd-pkg'
+          New-Item -ItemType Directory -Force -Path $pkg | Out-Null
+          Get-ChildItem drivers\usb\rkusbcpd\ARM64\Release\rkusbcpd -Include *.sys,*.inf -Recurse |
+            Copy-Item -Destination $pkg -Force
+          $inf = Get-Content "$pkg\rkusbcpd.inf" -Raw
+          if ($inf -notmatch 'ACPI\\RKCP0302') { throw 'rkusbcpd.inf does not bind ACPI\RKCP0302' }
+
+          $kits = 'C:\Program Files (x86)\Windows Kits\10'
+          $st   = Join-Path $kits "bin\$env:WDK_VERSION\x86\signtool.exe"
+          $i2c  = Join-Path $kits "bin\$env:WDK_VERSION\x86\inf2cat.exe"
+          $pw = [guid]::NewGuid().ToString()
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=woa-rockchip rkusbcpd test signing' `
+                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)
+          $pfx = Join-Path $env:RUNNER_TEMP 'rkusbcpd.pfx'
+          Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString $pw -Force -AsPlainText) | Out-Null
+          Export-Certificate -Cert $cert -FilePath "$pkg\signer.cer" | Out-Null
+          & $i2c /driver:"$pkg" /os:10_VB_ARM64,10_CO_ARM64,10_NI_ARM64,10_GE_ARM64 /verbose
+          if ($LASTEXITCODE) { throw "inf2cat failed: $LASTEXITCODE" }
+          $files = Get-ChildItem $pkg -Include *.cat,*.sys -Recurse | Select-Object -ExpandProperty FullName
+          & $st sign /fd sha256 /f $pfx /p $pw $files
+          if ($LASTEXITCODE) { throw "signtool failed: $LASTEXITCODE" }
+          Remove-Item $pfx
+          foreach ($sig in Get-AuthenticodeSignature $files) {
+            Write-Host ("   {0,-14} {1}" -f $sig.Status, (Split-Path $sig.Path -Leaf))
+            if ($sig.Status -eq 'NotSigned') { throw "$($sig.Path) came out unsigned" }
+          }
+          foreach ($f in 'rkusbcpd.inf', 'rkusbcpd.sys', 'rkusbcpd.cat', 'signer.cer') {
+            if (-not (Test-Path (Join-Path $pkg $f))) { throw "rkusbcpd package: $f missing" }
+          }
+          $global:LASTEXITCODE = 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rkusbcpd-signed-arm64
+          path: C:\rkusbcpd-pkg
 
   rkohci-package:
     name: rkohci package, test-signed (OHCI on UCX, RK3588)
@@ -1961,6 +2026,7 @@ jobs:
           - { name: pageverify, proj: tools/pageverify/pageverify.vcxproj }
           - { name: nvme, proj: drivers/storage/rk3xnvme/rk3xnvme.vcxproj }
           - { name: ohci, proj: drivers/usb/rkohci/rkohci.vcxproj }
+          - { name: usbc-pd, proj: drivers/usb/rkusbcpd/rkusbcpd.vcxproj }
           - { name: hdmirx, proj: drivers/video/rk3xhdmirx/rk3xhdmirx.vcxproj }
           - { name: bt-rtkbtusb, proj: drivers/bluetooth/rtkbtusb/rtkbtusb.vcxproj }
           - { name: rtkbtprobe, proj: tools/rtkbtprobe/rtkbtprobe.vcxproj }

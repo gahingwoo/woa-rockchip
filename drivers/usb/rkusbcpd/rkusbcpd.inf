@@ -1,0 +1,63 @@
+;
+; rkusbcpd.inf - the TaishanPi 4M USB-C port: PD, DisplayPort Alt Mode and
+; hot-plug under Windows
+;
+; Target: Windows on ARM64. Binds ACPI\RKCP0302, the FUSB302 the firmware
+; declares on I2C1 (\_SB.I2C1.PDC0) when the setup option "USB-C
+; DisplayPort" is on. Needs rk3xi2c and rk3xgpio. See docs\dev\usbc-pd.md.
+;
+; Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+; SPDX-License-Identifier: GPL-2.0-only
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider    = %ProviderName%
+DriverVer   = ; set by stampinf during build
+CatalogFile = rkusbcpd.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+rkusbcpd.sys = 1
+
+[Manufacturer]
+%ProviderName% = Standard,NTARM64.10.0...16299
+
+[Standard.NTARM64.10.0...16299]
+%RKPD.DeviceDesc% = RKPD_Inst,ACPI\RKCP0302
+
+[RKPD_Inst.NT]
+CopyFiles = RKPD_CopyFiles
+
+[RKPD_CopyFiles]
+rkusbcpd.sys
+
+[RKPD_Inst.NT.Services]
+AddService = rkusbcpd,0x00000002,RKPD_Service
+
+[RKPD_Service]
+DisplayName   = %RKPD.SvcDesc%
+ServiceType   = 1 ; SERVICE_KERNEL_DRIVER
+StartType     = 3 ; SERVICE_DEMAND_START
+ErrorControl  = 1 ; SERVICE_ERROR_NORMAL
+ServiceBinary = %13%\rkusbcpd.sys
+
+[RKPD_Inst.NT.Wdf]
+KmdfService = rkusbcpd, RKPD_wdfsect
+
+[RKPD_wdfsect]
+KmdfLibraryVersion = 1.31
+
+[Strings]
+ProviderName     = "woa-rockchip"
+DiskName         = "Rockchip USB-C Port Installation Disk"
+RKPD.DeviceDesc  = "USB-C port controller (FUSB302, DisplayPort Alt Mode)"
+RKPD.SvcDesc     = "Rockchip USB-C Port Driver (FUSB302)"

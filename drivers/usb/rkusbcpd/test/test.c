@@ -1,0 +1,713 @@
+/*
+ * test.c - rkusbcpd's port, PD and alt mode code against a simulated
+ * FUSB302 and partner, and the PHY remap against fake registers.
+ *
+ *   make -C drivers/usb/rkusbcpd/test run
+ *
+ * The chip model: SWITCHES0/1, MEASURE, the comparator and BC_LVL from the
+ * partner's termination (Rd, Rp, Ra, open), the TX FIFO tokens decoded
+ * into messages, the partner's GoodCRC (TX_SUCCESS) and answers queued in
+ * the RX FIFO with GoodCRCs between them, INTERRUPTA clear-on-read, Hard
+ * Reset. The partner: a PD 2.0 sink that requests 5 V, answers Discover
+ * Identity/SVIDs/Modes, Enter Mode, DP Status and Configure, Soft_Reset,
+ * and sends Attentions when told to.
+ *
+ * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+ * SPDX-License-Identifier: GPL-2.0-only
+ */
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../fusb302.h"
+#include "../udphy.h"
+
+static int fails;
+#define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
+
+/* ---- partner ---- */
+
+enum { T_OPEN, T_SINK, T_SOURCE };
+
+typedef struct {
+    int Type;           /* T_* */
+    int Cc1;            /* attached on CC1 */
+    int Ra;             /* Ra on the other line (e-marked cable / VCONN-powered) */
+    int Pd;             /* speaks PD */
+    int IgnoreSoftReset;
+    upd_u32 ModeVdo;    /* DP capabilities; 0: no DP */
+    int HpdHigh;
+    /* PD state */
+    int Contract, Entered;
+    upd_u32 Pin;
+    upd_u8 TxId;
+    int LastRxId;       /* our last MessageID seen, -1 none */
+    int Vbus;
+    /* what we sent */
+    upd_u32 Vdm[64];
+    int NVdm;
+    int SoftResets, HardResets, Caps, Requests;
+} PARTNER;
+
+/* ---- chip ---- */
+
+typedef struct {
+    upd_u8 Reg[0x44];
+    upd_u8 Rx[512];
+    int RxHead, RxTail;
+    upd_u8 IrqA;
+    upd_u64 Now;
+    int Vbus;
+    int VbusCycles;
+    PARTNER *P;
+    int Verbose;
+} SIM;
+
+static SIM S;
+static PARTNER Pt;
+
+static void RxPush(upd_u8 b) { S.Rx[S.RxTail++ % sizeof(S.Rx)] = b; }
+
+static void RxMsg(upd_u16 Hdr, const upd_u32 *Obj, upd_u32 N)
+{
+    RxPush(0xE0);
+    RxPush((upd_u8)Hdr);
+    RxPush((upd_u8)(Hdr >> 8));
+    for (upd_u32 i = 0; i < N; i++) {
+        RxPush((upd_u8)Obj[i]); RxPush((upd_u8)(Obj[i] >> 8));
+        RxPush((upd_u8)(Obj[i] >> 16)); RxPush((upd_u8)(Obj[i] >> 24));
+    }
+    for (int i = 0; i < 4; i++)
+        RxPush(0xCC);   /* CRC */
+}
+
+/* The sink's header: UFP, sink, PD 2.0. */
+static upd_u16 PHdr(upd_u32 Type, upd_u32 N)
+{
+    upd_u16 h = (upd_u16)((Type & 0x1F) | (1u << 6) | ((Pt.TxId & 7u) << 9) | ((N & 7u) << 12));
+    Pt.TxId = (upd_u8)((Pt.TxId + 1) & 7);
+    return h;
+}
+
+static void PSend(upd_u32 Type, const upd_u32 *Obj, upd_u32 N) { RxMsg(PHdr(Type, N), Obj, N); }
+static void PCtrl(upd_u32 Type) { PSend(Type, NULL, 0); }
+
+static void PVdmAns(upd_u32 Req, upd_u32 CmdType, const upd_u32 *Vdo, upd_u32 N)
+{
+    upd_u32 o[7];
+    o[0] = (Req & ~(3u << 6)) | (CmdType << 6);
+    for (upd_u32 i = 0; i < N; i++)
+        o[1 + i] = Vdo[i];
+    PSend(PD_DATA_VENDOR_DEF, o, 1 + N);
+}
+
+static upd_u32 PStatus(void)
+{
+    return UPD_DP_CON_UFP_D | (Pt.HpdHigh ? UPD_DP_STATUS_HPD : 0);
+}
+
+/* The partner received one of our messages (after its GoodCRC). */
+static void PartnerRx(upd_u16 Hdr, const upd_u32 *Obj, upd_u32 N)
+{
+    upd_u32 type = UpdHdrType(Hdr), id = UpdHdrMsgId(Hdr);
+
+    if (UpdIsCtrl(Hdr, PD_CTRL_SOFT_RESET)) {
+        Pt.SoftResets++;
+        if (Pt.IgnoreSoftReset)
+            return;
+        Pt.TxId = 0;
+        Pt.LastRxId = -1;
+        Pt.Contract = 0;
+        PCtrl(PD_CTRL_ACCEPT);
+        return;
+    }
+    if ((int)id == Pt.LastRxId)
+        return;     /* a retransmission */
+    Pt.LastRxId = (int)id;
+    if (N == 0) {
+        if (type == PD_CTRL_PS_RDY)
+            Pt.Contract = 1;
+        return;
+    }
+    if (type == PD_DATA_SOURCE_CAP) {
+        Pt.Caps++;
+        /* object 1, 500 mA operating and max */
+        upd_u32 rdo = (1u << 28) | (50u << 10) | 50u;
+        Pt.Requests++;
+        PSend(PD_DATA_REQUEST, &rdo, 1);
+        return;
+    }
+    if (type == PD_DATA_VENDOR_DEF) {
+        upd_u32 v = Obj[0], cmd = UpdVdmCmd(v), svid = UpdVdmSvid(v), vdo[4];
+        if (Pt.NVdm < 64)
+            Pt.Vdm[Pt.NVdm++] = v;
+        if (!Pt.ModeVdo) {
+            PVdmAns(v, UPD_VDM_NAK, NULL, 0);
+            return;
+        }
+        if (svid == UPD_SVID_PD && cmd == UPD_VDM_DISC_IDENT) {
+            vdo[0] = (1u << 26) | 0x1234; vdo[1] = 0; vdo[2] = 0x56780001;
+            PVdmAns(v, UPD_VDM_ACK, vdo, 3);
+        } else if (svid == UPD_SVID_PD && cmd == UPD_VDM_DISC_SVID) {
+            vdo[0] = (UPD_SVID_DP << 16) | 0x0000;
+            PVdmAns(v, UPD_VDM_ACK, vdo, 1);
+        } else if (svid == UPD_SVID_DP && cmd == UPD_VDM_DISC_MODES) {
+            PVdmAns(v, UPD_VDM_ACK, &Pt.ModeVdo, 1);
+        } else if (svid == UPD_SVID_DP && cmd == UPD_VDM_ENTER_MODE) {
+            Pt.Entered = 1;
+            PVdmAns(v, UPD_VDM_ACK, NULL, 0);
+        } else if (svid == UPD_SVID_DP && cmd == UPD_VDM_DP_STATUS) {
+            if (!Pt.Entered) {
+                PVdmAns(v, UPD_VDM_NAK, NULL, 0);
+            } else {
+                vdo[0] = PStatus();
+                PVdmAns(v, UPD_VDM_ACK, vdo, 1);
+            }
+        } else if (svid == UPD_SVID_DP && cmd == UPD_VDM_DP_CONFIG) {
+            if (!Pt.Entered) {
+                PVdmAns(v, UPD_VDM_NAK, NULL, 0);
+            } else {
+                Pt.Pin = (Obj[1] >> 8) & 0xFF;
+                PVdmAns(v, UPD_VDM_ACK, NULL, 0);
+            }
+        } else {
+            PVdmAns(v, UPD_VDM_NAK, NULL, 0);
+        }
+    }
+}
+
+static void PartnerAttention(int Hpd, int IrqHpd)
+{
+    upd_u32 o[2];
+    Pt.HpdHigh = Hpd;
+    o[0] = UpdVdmHeader(UPD_SVID_DP, UPD_VDM_ATTENTION, 1, UPD_VDM_REQ);
+    o[1] = PStatus() | (IrqHpd ? UPD_DP_STATUS_IRQ_HPD : 0);
+    PSend(PD_DATA_VENDOR_DEF, o, 2);
+}
+
+/* Reset of the partner's PD (VBUS gone, Hard Reset). */
+static void PartnerPdReset(void)
+{
+    Pt.Contract = 0;
+    Pt.Entered = 0;
+    Pt.Pin = 0;
+    Pt.TxId = 0;
+    Pt.LastRxId = -1;
+}
+
+/* ---- chip registers ---- */
+
+static int PartnerOnCc(int Cc1Line)
+{
+    return Pt.Type != T_OPEN && (Pt.Cc1 == Cc1Line);
+}
+
+/* The comparator and BC_LVL for the measured line. */
+static upd_u8 Status0(void)
+{
+    upd_u8 sw0 = S.Reg[0x02], mdac = S.Reg[0x04] & 0x3F, st = 0;
+    int cc1 = (sw0 & 0x04) != 0, cc2 = (sw0 & 0x08) != 0;
+    int line1;
+    int pu;
+    int mv;
+
+    if (!cc1 && !cc2)
+        return 0;
+    line1 = cc1;
+    pu = line1 ? (sw0 & 0x40) : (sw0 & 0x80);
+    if (pu) {
+        /* our Rp (80 uA) into what is on the line */
+        if (PartnerOnCc(line1) && Pt.Type == T_SINK)
+            mv = 410;               /* Rd 5.1k */
+        else if (Pt.Type != T_OPEN && !PartnerOnCc(line1) && Pt.Ra)
+            mv = 80;                /* Ra 1k */
+        else
+            mv = 3000;              /* open */
+        if (mv > (mdac + 1) * 42)
+            st |= 0x20;
+    } else {
+        /* our Rd: BC_LVL from a source's Rp */
+        if (PartnerOnCc(line1) && Pt.Type == T_SOURCE)
+            st |= 2;
+    }
+    return st;
+}
+
+static int Pending(void) { return S.RxHead != S.RxTail; }
+
+/* A message we transmitted, from the FIFO tokens. */
+static void TxFifo(const upd_u8 *b, upd_u32 len)
+{
+    upd_u32 i = 0;
+    upd_u8 sw0 = S.Reg[0x02], sw1 = S.Reg[0x03];
+    int txcc1 = (sw1 & 1) != 0, txcc2 = (sw1 & 2) != 0;
+    int heard;
+
+    while (i < len && (b[i] & 0xE0) != 0x80)    /* PACKSYM */
+        i++;
+    if (i >= len)
+        return;
+    upd_u32 bytes = b[i] & 0x1F;
+    upd_u16 hdr = (upd_u16)(b[i + 1] | (b[i + 2] << 8));
+    upd_u32 n = (bytes - 2) / 4, obj[7];
+    for (upd_u32 k = 0; k < n; k++)
+        obj[k] = b[i + 3 + 4 * k] | ((upd_u32)b[i + 4 + 4 * k] << 8) |
+                 ((upd_u32)b[i + 5 + 4 * k] << 16) | ((upd_u32)b[i + 6 + 4 * k] << 24);
+    (void)sw0;
+    heard = Pt.Type == T_SINK && Pt.Pd && Pt.Vbus &&
+            ((Pt.Cc1 && txcc1) || (!Pt.Cc1 && txcc2));
+    if (!heard) {
+        S.IrqA |= 0x10;     /* RETRYFAIL */
+        return;
+    }
+    /* the partner's GoodCRC, then its answer */
+    RxMsg((upd_u16)(PD_CTRL_GOODCRC | (1u << 6) | ((UpdHdrMsgId(hdr)) << 9)), NULL, 0);
+    S.IrqA |= 0x04;         /* TX_SUCCESS */
+    if (S.Verbose)
+        printf("  tx hdr 0x%04x n %u obj0 0x%08x\n", hdr, n, n ? obj[0] : 0);
+    PartnerRx(hdr, obj, n);
+}
+
+static int SimRead(void *c, upd_u8 r, upd_u8 *v)
+{
+    (void)c;
+    S.Now += 50;
+    if (Pt.Type == -1)
+        return 0;
+    switch (r) {
+    case 0x01: *v = 0x91; break;
+    case 0x40: *v = Status0(); break;
+    case 0x41: *v = Pending() ? 0 : 0x20; break;
+    case 0x3E: *v = S.IrqA; S.IrqA = 0; break;
+    case 0x3F: case 0x42: *v = 0; break;
+    case 0x43: *v = Pending() ? S.Rx[S.RxHead++ % sizeof(S.Rx)] : 0; break;
+    default: *v = r < sizeof(S.Reg) ? S.Reg[r] : 0; break;
+    }
+    return 1;
+}
+
+static int SimWrite(void *c, upd_u8 r, upd_u8 v)
+{
+    (void)c;
+    S.Now += 50;
+    if (Pt.Type == -1)
+        return 0;
+    if (r == 0x0C && (v & 1)) {             /* software reset */
+        memset(S.Reg, 0, sizeof(S.Reg));
+        S.Reg[0x02] = 0x03;
+        S.Reg[0x06] = 0x24;
+        S.RxHead = S.RxTail = 0;
+        S.IrqA = 0;
+        return 1;
+    }
+    if (r == 0x09 && (v & 0x40)) {          /* SEND_HARD_RESET */
+        Pt.HardResets++;
+        PartnerPdReset();
+        S.IrqA |= 0x08;
+        S.Reg[r] = (upd_u8)(v & ~0x40);
+        return 1;
+    }
+    if (r == 0x07 && (v & 0x04)) {          /* RX flush */
+        S.RxHead = S.RxTail = 0;
+        v &= (upd_u8)~0x04;
+    }
+    if (r == 0x06)
+        v &= (upd_u8)~0x40;                 /* TX flush self-clears */
+    if (r < sizeof(S.Reg))
+        S.Reg[r] = v;
+    return 1;
+}
+
+static int SimReadBurst(void *c, upd_u8 r, upd_u8 *b, upd_u32 n)
+{
+    for (upd_u32 i = 0; i < n; i++)
+        if (!SimRead(c, r, &b[i]))
+            return 0;
+    return 1;
+}
+
+static int SimWriteBurst(void *c, upd_u8 r, const upd_u8 *b, upd_u32 n)
+{
+    (void)c;
+    S.Now += 50 * n;
+    if (Pt.Type == -1)
+        return 0;
+    if (r == 0x43)
+        TxFifo(b, n);
+    return 1;
+}
+
+static void SimDelay(void *c, upd_u32 us) { (void)c; S.Now += us; }
+static upd_u64 SimNow(void *c) { (void)c; return S.Now; }
+
+static void SimVbus(void *c, int on)
+{
+    (void)c;
+    if (S.Vbus && !on) {
+        S.VbusCycles++;
+        PartnerPdReset();
+    }
+    S.Vbus = on;
+    Pt.Vbus = on;
+}
+
+static void SimLog(void *c, const char *f, ...)
+{
+    va_list a;
+    (void)c;
+    if (!S.Verbose)
+        return;
+    va_start(a, f);
+    printf("  log: ");
+    vprintf(f, a);
+    printf("\n");
+    va_end(a);
+}
+
+static const FUSB_OPS Ops = { NULL, SimRead, SimWrite, SimReadBurst, SimWriteBurst, SimDelay, SimNow, SimVbus, SimLog };
+
+static void Fresh(int Type, int Cc1, upd_u32 ModeVdo)
+{
+    memset(&S, 0, sizeof(S));
+    memset(&Pt, 0, sizeof(Pt));
+    S.Reg[0x02] = 0x03;
+    S.Reg[0x06] = 0x24;
+    S.Verbose = getenv("V") != NULL;
+    Pt.Type = Type;
+    Pt.Cc1 = Cc1;
+    Pt.Pd = 1;
+    Pt.ModeVdo = ModeVdo;
+    Pt.HpdHigh = 1;
+    Pt.LastRxId = -1;
+}
+
+static int SentVdm(upd_u32 Hdr)
+{
+    for (int i = 0; i < Pt.NVdm; i++)
+        if (Pt.Vdm[i] == Hdr)
+            return 1;
+    return 0;
+}
+
+/* A USB-C to DP adapter cable: captive plug, pins C and E (bits 15:8). */
+#define MODE_ADAPTER   (UPD_DP_CAP_UFP_D | ((UPD_DP_PIN_C | UPD_DP_PIN_E) << 8))
+/* A dock: receptacle, pins C and D (bits 23:16). */
+#define MODE_DOCK      (UPD_DP_CAP_UFP_D | UPD_DP_CAP_RECEPTACLE | ((UPD_DP_PIN_C | UPD_DP_PIN_D) << 16))
+
+static void TestHeaders(void)
+{
+    CHECK(UpdVdmHeader(UPD_SVID_DP, UPD_VDM_DP_STATUS, 1, UPD_VDM_REQ) == 0xFF018110u);
+    CHECK(UpdVdmHeader(UPD_SVID_DP, UPD_VDM_DP_CONFIG, 1, UPD_VDM_REQ) == 0xFF018111u);
+    CHECK(UpdVdmHeader(UPD_SVID_DP, UPD_VDM_ENTER_MODE, 1, UPD_VDM_REQ) == 0xFF018104u);
+    CHECK(UpdVdmHeader(UPD_SVID_PD, UPD_VDM_DISC_IDENT, 0, UPD_VDM_REQ) == 0xFF008001u);
+    CHECK(UpdVdmHeader(UPD_SVID_DP, UPD_VDM_DISC_MODES, 0, UPD_VDM_REQ) == 0xFF018003u);
+    CHECK(UpdHeader(PD_DATA_SOURCE_CAP, 1, 0) == 0x1161);
+    CHECK(UpdHeader(PD_CTRL_SOFT_RESET, 0, 0) == 0x016D);
+    CHECK(UpdSourcePdo(1500) == 0x04019096u);
+    CHECK(UpdDpPickPin(MODE_ADAPTER) == UPD_DP_PIN_C);
+    CHECK(UpdDpPickPin(MODE_DOCK) == UPD_DP_PIN_D);
+    CHECK(UpdDpConfigVdo(MODE_ADAPTER, UPD_DP_PIN_C) == 0x0402u);
+}
+
+static RK_PORT Port;
+
+static void StartIdle(void)
+{
+    UDP_TYPEC_MAP boot;
+    int t = Pt.Type;
+
+    Pt.Type = T_OPEN;
+    (void)UdpTypecMap(0, 2, &boot);
+    RkPortInit(&Port, &Ops, 1500, 1, 0);
+    RkPortSetPhyMap(&Port, &boot, 1);
+    RkPortStart(&Port);
+    CHECK(Port.State == RkPortIdle);
+    CHECK(S.Vbus == 0);
+    Pt.Type = t;
+}
+
+static upd_u32 PollUntilAttached(void)
+{
+    upd_u32 ev = 0;
+    for (int i = 0; i < 5 && (Port.State == RkPortIdle); i++)
+        ev |= RkPortPoll(&Port);
+    return ev;
+}
+
+static void TestHotplugAdapter(int Cc1)
+{
+    upd_u32 ev;
+
+    Fresh(T_SINK, Cc1, MODE_ADAPTER);
+    StartIdle();
+    ev = PollUntilAttached();
+    CHECK(Port.State == RkPortSinkDp);
+    CHECK(Port.Dp.DpLanes == 4 && Port.Dp.Pin == UPD_DP_PIN_C);
+    CHECK(ev & RK_PORT_EV_MAP);
+    CHECK(Port.Map.DpLanes == 4 && !Port.Map.Usb);
+    CHECK(Port.Map.AuxInvert == (Cc1 ? 0u : 1u));
+    CHECK(S.Vbus == 1 && Pt.Contract && Pt.Entered && Pt.Pin == UPD_DP_PIN_C);
+    CHECK(SentVdm(0xFF018110u) && SentVdm(0xFF018111u) && SentVdm(0xFF018104u));
+    CHECK(Port.Dp.Hpd == 1);
+    RkPortPhyApplied(&Port);
+
+    /* a monitor behind the adapter goes away and comes back */
+    PartnerAttention(0, 0);
+    ev = RkPortPoll(&Port);
+    CHECK((ev & RK_PORT_EV_HPD) && Port.Dp.Hpd == 0);
+    PartnerAttention(1, 1);
+    ev = RkPortPoll(&Port);
+    CHECK((ev & RK_PORT_EV_HPD) && (ev & RK_PORT_EV_IRQ_HPD) && Port.Dp.Hpd == 1);
+
+    /* pulled */
+    Pt.Type = T_OPEN;
+    ev = RkPortPoll(&Port);
+    CHECK(Port.State == RkPortSinkDp);      /* one open reading is not a detach */
+    ev = RkPortPoll(&Port);
+    CHECK(Port.State == RkPortIdle && (ev & RK_PORT_EV_DETACHED) && S.Vbus == 0);
+
+    /* and back, the other way round */
+    Pt.Type = T_SINK;
+    Pt.Cc1 = !Cc1;
+    PartnerPdReset();
+    ev = PollUntilAttached();
+    CHECK(Port.State == RkPortSinkDp && (ev & RK_PORT_EV_MAP));
+    CHECK(Port.Map.AuxInvert == (Cc1 ? 1u : 0u));
+}
+
+static void TestDock(void)
+{
+    Fresh(T_SINK, 1, MODE_DOCK);
+    Pt.Ra = 1;
+    StartIdle();
+    (void)PollUntilAttached();
+    CHECK(Port.State == RkPortSinkDp);
+    CHECK(Port.Dp.Pin == UPD_DP_PIN_D && Port.Dp.DpLanes == 2 && Port.Map.Usb);
+    CHECK(Port.Dp.Vconn == 1);
+    CHECK((S.Reg[0x02] & 0x20) != 0);       /* VCONN on CC2 */
+    /* pin D normal is the boot mapping: no PHY work */
+    CHECK(Port.PhyMapValid && Port.Map.DpLanes == Port.PhyMap.DpLanes);
+}
+
+static void TestUsbDisk(void)
+{
+    Fresh(T_SINK, 0, 0);
+    Pt.Pd = 0;
+    StartIdle();
+    (void)PollUntilAttached();
+    CHECK(Port.State == RkPortSinkUsb);
+    CHECK(S.Vbus == 1 && S.VbusCycles == 0);
+    CHECK(Port.Dp.CapsAcked == 0 && Port.Dp.CapsSent <= 6);
+    CHECK(Port.Map.UsbRxPad == 2);          /* flipped USB3 */
+    Pt.Type = T_OPEN;
+    RkPortPoll(&Port);
+    RkPortPoll(&Port);
+    CHECK(Port.State == RkPortIdle && S.Vbus == 0);
+}
+
+static void TestCharger(void)
+{
+    Fresh(T_SOURCE, 1, 0);
+    StartIdle();
+    /* a source pulls no line low in watch mode: found at the start only */
+    RkPortInit(&Port, &Ops, 1500, 1, 0);
+    RkPortStart(&Port);
+    CHECK(Port.State == RkPortSource && S.Vbus == 0);
+    Pt.Type = T_OPEN;
+    RkPortPoll(&Port);
+    RkPortPoll(&Port);
+    CHECK(Port.State == RkPortIdle);
+}
+
+/* The firmware entered the mode at boot and left the session running. */
+static void FirmwareLeftDp(int IgnoreSoftReset)
+{
+    UDP_TYPEC_MAP m;
+
+    Fresh(T_SINK, 1, MODE_ADAPTER);
+    Pt.IgnoreSoftReset = IgnoreSoftReset;
+    S.Vbus = Pt.Vbus = 1;
+    Pt.Contract = Pt.Entered = 1;
+    Pt.Pin = UPD_DP_PIN_C;
+    Pt.LastRxId = 0;                        /* our next MessageID 0 would be a "retry" */
+    Pt.TxId = 5;
+    S.Reg[0x02] = 0x40 | 0x04;              /* PU_EN1, MEAS_CC1 */
+    S.Reg[0x03] = 0x80 | 0x20 | 0x10 | 0x04 | 0x01;
+    S.Reg[0x04] = 0x26;
+    (void)UdpTypecMap(0, 4, &m);
+    RkPortInit(&Port, &Ops, 1500, 1, 0);
+    RkPortSetPhyMap(&Port, &m, 1);
+}
+
+static void TestAdopt(void)
+{
+    upd_u32 ev;
+
+    FirmwareLeftDp(0);
+    ev = RkPortStart(&Port);
+    CHECK(Port.State == RkPortSinkDp && Port.Dp.Adopted);
+    CHECK(Pt.SoftResets == 1 && Pt.HardResets == 0 && S.VbusCycles == 0);
+    CHECK(Pt.Contract);
+    CHECK(!SentVdm(0xFF018104u));           /* no Enter Mode */
+    CHECK(!SentVdm(0xFF018111u));           /* no Configure: the PHY has 4 lanes */
+    CHECK(SentVdm(0xFF018110u));
+    CHECK(!(ev & RK_PORT_EV_MAP));
+    CHECK(Port.Adoptions == 1);
+}
+
+static void TestAdoptNoSoftReset(void)
+{
+    FirmwareLeftDp(1);
+    (void)RkPortStart(&Port);
+    CHECK(Pt.HardResets == 1 && S.VbusCycles == 1);
+    CHECK(Port.State == RkPortSinkDp && !Port.Dp.Adopted);
+    CHECK(SentVdm(0xFF018104u) && SentVdm(0xFF018111u));
+}
+
+static void TestPartnerSoftAndHardReset(void)
+{
+    upd_u32 o = 0;
+
+    Fresh(T_SINK, 1, MODE_ADAPTER);
+    StartIdle();
+    (void)PollUntilAttached();
+    CHECK(Port.State == RkPortSinkDp);
+    RkPortPhyApplied(&Port);
+
+    /* the sink's Soft_Reset: Accept, then our caps and a new contract */
+    Pt.Contract = 0;
+    Pt.TxId = 0;
+    RxMsg((upd_u16)(PD_CTRL_SOFT_RESET | (1u << 6)), NULL, 0);
+    Pt.TxId = 1;
+    int caps = Pt.Caps;
+    (void)RkPortPoll(&Port);
+    CHECK(Pt.Caps == caps + 1 && Pt.Contract && Port.State == RkPortSinkDp);
+
+    /* a Hard Reset from the sink: VBUS cycled, everything again */
+    S.IrqA |= 0x01;
+    PartnerPdReset();
+    (void)RkPortPoll(&Port);
+    CHECK(Port.HardResets == 1 && S.VbusCycles >= 1);
+    CHECK(Port.State == RkPortSinkDp && Pt.Entered);
+    (void)o;
+}
+
+static void TestNoChip(void)
+{
+    Fresh(-1, 1, 0);
+    RkPortInit(&Port, &Ops, 1500, 1, 0);
+    RkPortStart(&Port);
+    CHECK(Port.State == RkPortOff);
+}
+
+/* ---- the PHY against fake registers ---- */
+
+typedef struct {
+    unsigned int R[UDPHY_BLOCKS][0x2000];
+    int PmaInResetAccess;
+} FAKEPHY;
+
+static FAKEPHY F;
+
+static unsigned int FRd(void *c, int b, unsigned int off)
+{
+    (void)c;
+    if (b == UDPHY_PMA && (F.R[UDPHY_CRU][0xB20 / 4] & 4))
+        F.PmaInResetAccess++;
+    if (b == UDPHY_PMA && off == 0x350)
+        return 0xC0;    /* LCPLL locked */
+    return F.R[b][off / 4];
+}
+
+static void FWr(void *c, int b, unsigned int off, unsigned int v)
+{
+    (void)c;
+    if (b == UDPHY_PMA) {
+        if (F.R[UDPHY_CRU][0xB20 / 4] & 4)
+            F.PmaInResetAccess++;
+        F.R[b][off / 4] = v;
+    } else {
+        /* hiword mask */
+        unsigned int m = v >> 16;
+        F.R[b][off / 4] = (F.R[b][off / 4] & ~m) | (v & m);
+    }
+}
+
+static void FDelay(void *c, unsigned int us) { (void)c; (void)us; }
+
+static const UDPHY_OPS POps = { NULL, FRd, FWr, FDelay };
+
+static void TestPhy(void)
+{
+    UDP_TYPEC_MAP m, r;
+    int dp;
+
+    memset(&F, 0, sizeof(F));
+    F.R[UDPHY_CRU][0xB20 / 4] = 4;          /* PMA in reset */
+    CHECK(!UdphyPmaAccessible(&POps));
+    CHECK(!UdphyReadMap(&POps, &r, &dp));
+    CHECK(F.PmaInResetAccess == 0);
+
+    /* pin C, normal: all four pads DP, USB3 off */
+    (void)UdpTypecMap(0, 4, &m);
+    CHECK(UdphyApply(&POps, &m, 1, 1) == 0);
+    CHECK(F.PmaInResetAccess == 0);
+    CHECK((F.R[UDPHY_PMA][0x288 / 4] & 0xFF) == 0xFF);
+    CHECK((F.R[UDPHY_VOGRF][0] & 0x3FF) == 0x04B);
+    CHECK((F.R[UDPHY_USBGRF][0x1c / 4] & 0xFFFF) == 0x1100);
+    CHECK(F.R[UDPHY_PMA][0x38C / 4] & 8);
+    CHECK(UdphyReadMap(&POps, &r, &dp) && dp && r.DpLanes == 4 && !r.AuxInvert);
+
+    /* pin D, flipped: DP on pads 0/1, USB3 on 2/3 and enabled */
+    (void)UdpTypecMap(1, 2, &m);
+    CHECK(UdphyApply(&POps, &m, 1, 1) == 0);
+    CHECK((F.R[UDPHY_PMA][0x288 / 4] & 0xFF) == 0x33);
+    CHECK((F.R[UDPHY_VOGRF][0] & 0x3FF) == 0x304);
+    CHECK((F.R[UDPHY_USBGRF][0x1c / 4] & 0xFFFF) == 0x0188);
+    CHECK(UdphyReadMap(&POps, &r, &dp) && dp && r.DpLanes == 2 && r.AuxInvert && r.Usb);
+    CHECK(UdphyUsb3Enabled(&POps));
+
+    /* USB3 not allowed (setup option off): u3 port stays disabled */
+    CHECK(UdphyApply(&POps, &m, 0, 0) == 0);
+    CHECK((F.R[UDPHY_USBGRF][0x1c / 4] & 0xFFFF) == 0x1100);
+    CHECK((F.R[UDPHY_PMA][0x288 / 4] & 0x0F) == 0);
+
+    /* DP on a PHY that has the mapping already: lanes only, no reset */
+    F.R[UDPHY_CRU][0xA08 / 4] = 0;
+    CHECK(UdphyDpPower(&POps, &m) == 0);
+    CHECK((F.R[UDPHY_PMA][0x288 / 4] & 0xFF) == 0x33);
+    CHECK((F.R[UDPHY_CRU][0xA08 / 4] & 0xF00) == 0);
+    F.R[UDPHY_CRU][0xB20 / 4] = 4;
+    CHECK(UdphyDpPower(&POps, &m) == -1);
+    F.R[UDPHY_CRU][0xB20 / 4] = 0;
+
+    UdphySetHpd(&POps, UDPHY_HPD_HIGH);
+    CHECK((F.R[UDPHY_VOGRF][0] & 0xC00) == 0xC00);
+    UdphySetHpd(&POps, UDPHY_HPD_LOW);
+    CHECK((F.R[UDPHY_VOGRF][0] & 0xC00) == 0x400);
+    UdphySetHpd(&POps, UDPHY_HPD_RELEASED);
+    CHECK((F.R[UDPHY_VOGRF][0] & 0xC00) == 0);
+}
+
+int main(void)
+{
+    TestHeaders();
+    TestHotplugAdapter(1);
+    TestHotplugAdapter(0);
+    TestDock();
+    TestUsbDisk();
+    TestCharger();
+    TestAdopt();
+    TestAdoptNoSoftReset();
+    TestPartnerSoftAndHardReset();
+    TestNoChip();
+    TestPhy();
+    if (fails) {
+        printf("%d check(s) failed\n", fails);
+        return 1;
+    }
+    printf("rkusbcpd host test: all checks passed\n");
+    return 0;
+}
