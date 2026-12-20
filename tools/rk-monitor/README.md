@@ -57,9 +57,13 @@ Where it lives (tray menu):
 - **Compact view only when opened**: hidden until a tray click or
   Ctrl+Alt+R, which also closes it.
 
+Opened from the tray, Ctrl+Alt+R or the popup's chevron, the compact view
+is on top until you switch to another window; then it goes back to the
+desktop (or closes). The popup closes the same way.
+
 Its background is translucent and follows light or dark mode. Drag it
-anywhere; the place is remembered per user (and goes back to the top right
-of the main screen when that monitor is gone). **Compact view
+anywhere; the place is remembered per user (kept on screen if the monitor
+changed, the top right of the main screen when it is gone). **Compact view
 click-through** lets clicks pass through it. Right-click opens the tray
 menu.
 
