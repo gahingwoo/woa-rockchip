@@ -17,7 +17,7 @@ TaishanPi 4M（RK3588）上的 Windows 11，装在 eMMC 上，从 0.8.0 正式�
 
     install.cmd /online tspi4m
 
-它还会从 linux-firmware 下载 GPU 固件（`mali_csffw.bin`）和 Wi-Fi 固件（RTL8852B）。
+它还会从 linux-firmware 下载 GPU 固件（`mali_csffw.bin`）以及 Wi-Fi 和蓝牙固件（RTL8852B）。
 
 ## 状态
 
@@ -40,7 +40,8 @@ TaishanPi 4M（RK3588）上的 Windows 11，装在 eMMC 上，从 0.8.0 正式�
 | Recovery 键 | rk3xsaradc | 板测 | 电源键（System Power Down） |
 | 状态 LED | rkled | 板测 | 心跳闪烁 |
 | HDMI IN | [rk3xhdmirx](../../drivers/video/rk3xhdmirx) | 板测 | 在 OBS、ffmpeg、Edge 中作为摄像头：1080p60 和 2160p30；相机应用暂不可用（需要 GPU 驱动支持 D3D11 视频）；不支持 4K60、隔行信号和音频 |
-| 蓝牙、视频解码 | 无 | | |
+| 蓝牙 | rtkbtusb（挂在自带 BthUsb 下的过滤驱动） | 板测 | RTL8852BE 网卡；耳机音频、BLE 鼠标和键盘；0.8.0 之后的驱动包才有 |
+| 视频解码 | 无 | | |
 
 ## 维护说明
 

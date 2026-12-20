@@ -23,8 +23,8 @@ network, then restart:
 
     install.cmd /online tspi4m
 
-It also downloads the GPU firmware (`mali_csffw.bin`) and the Wi-Fi
-firmware (RTL8852B) from linux-firmware.
+It also downloads the GPU firmware (`mali_csffw.bin`) and the Wi-Fi and
+Bluetooth firmware (RTL8852B) from linux-firmware.
 
 ## Status
 
@@ -48,7 +48,8 @@ run here.
 | Recovery key | rk3xsaradc | board-tested | power button (System Power Down) |
 | Status LED | rkled | board-tested | heartbeat |
 | HDMI IN | [rk3xhdmirx](../../drivers/video/rk3xhdmirx) | board-tested | a camera in OBS, ffmpeg and Edge: 1080p60 and 2160p30; not the Camera app yet (needs D3D11 video in the GPU driver); no 4K60, no interlaced sources, no audio |
-| Bluetooth, video decoder | none | | |
+| Bluetooth | rtkbtusb (filter under the inbox BthUsb) | board-tested | RTL8852BE card; headset audio, BLE mouse and keyboard; after the 0.8.0 package |
+| Video decoder | none | | |
 
 ## Maintainer notes
 
