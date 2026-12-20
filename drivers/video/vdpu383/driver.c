@@ -863,6 +863,73 @@ V383EvtMmuDpc(
 /* ---------------------------------------------------------- hardware */
 
 /*
+ * The RK3588 decoder's clocks as the firmware left them, read from the CRU
+ * (reads only; clk-rk3588.c): CPLL (PLL_CON 104, 0x1A0) and GPLL (PLL_CON
+ * 112, 0x1C0), rate = 24 MHz * (m + k / 65536) / p >> s; CLKSEL_CON 89..94
+ * (0x300 + 4n) with the rkvdec0/1 muxes and dividers. Published in Device
+ * Parameters (Clk*, MHz) so a board session can check what the decoder
+ * runs at without a debugger.
+ */
+#define R88_CRU_BASE        0xFD7C0000ULL
+
+static ULONG
+R88PllMhz(_In_ volatile ULONG *Cru, _In_ ULONG Con0)
+{
+    ULONG c0 = Cru[Con0 / 4], c1 = Cru[Con0 / 4 + 1], c2 = Cru[Con0 / 4 + 2];
+    ULONG m = c0 & 0x3FF, p = c1 & 0x3F, sh = (c1 >> 6) & 7;
+    LONG k = (SHORT)(c2 & 0xFFFF);
+    LONGLONG khz;
+
+    if (!p)
+        return 0;
+    khz = (24000LL * m + (24000LL * k) / 65536) / p;
+    return (ULONG)((khz >> sh) / 1000);
+}
+
+static VOID
+R88ReportDecoderClocks(
+    _In_ PDEVICE_CONTEXT Ctx
+    )
+{
+    PHYSICAL_ADDRESS pa;
+    volatile ULONG *cru;
+    ULONG cpll, gpll, sel89, sel90, sel91, sel93, sel94;
+
+    pa.QuadPart = R88_CRU_BASE;
+    cru = (volatile ULONG *)MmMapIoSpaceEx(pa, PAGE_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
+    if (!cru)
+        return;
+    cpll = R88PllMhz(cru, 0x1A0);
+    gpll = R88PllMhz(cru, 0x1C0);
+    sel89 = cru[(0x300 + 89 * 4) / 4];
+    sel90 = cru[(0x300 + 90 * 4) / 4];
+    sel91 = cru[(0x300 + 91 * 4) / 4];
+    sel93 = cru[(0x300 + 93 * 4) / 4];
+    sel94 = cru[(0x300 + 94 * 4) / 4];
+    MmUnmapIoSpace((PVOID)cru, PAGE_SIZE);
+
+    V383Fact(Ctx, L"ClkCpllMhz", cpll);
+    V383Fact(Ctx, L"ClkGpllMhz", gpll);
+    V383Fact(Ctx, L"ClkSel89", sel89);
+    V383Fact(Ctx, L"ClkSel90", sel90);
+    V383Fact(Ctx, L"ClkSel91", sel91);
+    V383Fact(Ctx, L"ClkSel93", sel93);
+    V383Fact(Ctx, L"ClkSel94", sel94);
+    /* rkvdec0: aclk root [8:7] gpll cpll aupll spll, div [6:2]; cabac [5]
+     * gpll cpll, div [4:0]; core (sel91) [5], [4:0]. 0 when the parent is
+     * not GPLL or CPLL. */
+    {
+        ULONG am = (sel89 >> 7) & 3, ad = (sel89 >> 2) & 0x1F;
+        ULONG cm = (sel90 >> 5) & 1, cd = sel90 & 0x1F;
+        ULONG km = (sel91 >> 5) & 1, kd = sel91 & 0x1F;
+
+        V383Fact(Ctx, L"ClkAclk0Mhz", am == 0 ? gpll / (ad + 1) : am == 1 ? cpll / (ad + 1) : 0);
+        V383Fact(Ctx, L"ClkCabac0Mhz", (cm ? cpll : gpll) / (cd + 1));
+        V383Fact(Ctx, L"ClkCore0Mhz", (km ? cpll : gpll) / (kd + 1));
+    }
+}
+
+/*
  * Which decoder this device is: the RK3588's VDPU381 when the hardware ID
  * is ACPI\RKCP0381 (edk2-rk3588 Vdec.asl), the RK3576's VDPU383 otherwise.
  * Only core 0 of the RKCP0381 device is run: its first memory resource
@@ -924,6 +991,8 @@ V383EvtPrepareHardware(
     /* the warm-up is the RK3576's (rk3576_workaround_run()) */
     ctx->WarmupAtD0 = V383Setting(ctx, L"WarmupAtD0", ctx->Ip == V38X_IP_VDPU383 ? 1 : 0);
     V383Fact(ctx, L"Ip", ctx->Ip);
+    if (ctx->Ip == V38X_IP_VDPU381)
+        R88ReportDecoderClocks(ctx);
     ctx->IommuSetting = V383Setting(ctx, L"Iommu", 1);
     ctx->WakeBoost = V383Setting(ctx, L"WakeBoost", 1);
 
