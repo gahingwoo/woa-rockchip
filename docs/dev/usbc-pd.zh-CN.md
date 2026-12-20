@@ -10,7 +10,7 @@ FUSB302 不是 TCPCI 芯片，`UcmTcpciCx` 驱动不了它。写 `UcmCx` 客户�
 
 ## 交接
 
-ACPI `\_SB.I2C1.PDC0`（`RKCP0302`）只在设置里 "USB-C DisplayPort" 打开时出现（AcpiPlatformDxe 在 ExitBootServices 时把 `UCPE` 置 1）。固件没有运行时部分，交接就是它留下的状态：
+ACPI `\_SB.I2C1.PDC0`（`RKCP0302`）只在设置里 "USB-C DisplayPort" 打开时出现（否则 AcpiPlatformDxe 把它的 `_STA` 置 0）。固件没有运行时部分，交接就是它留下的状态：
 
 - 口空闲：FUSB302 复位、VBUS 关、HPD 位 00。驱动开始监视。
 - 已进 alt mode：PD 会话保持（Rp、自动 GoodCRC），DP 已上电，HPD 强制为高。驱动接管：`Soft_Reset`（重置 MessageID，不退出模式）、重新签约、发现、`DP Status`。ACK 说明模式仍在；PHY 的通道数与引脚分配一致时不再发 `Configure`。`Soft_Reset` 没有应答：发 Hard Reset，从头再来。
@@ -18,7 +18,7 @@ ACPI `\_SB.I2C1.PDC0`（`RKCP0302`）只在设置里 "USB-C DisplayPort" 打开�
 
 ## 与 maliwddm 的接口
 
-命名回调对象 `\Callback\RkUsbcPort0`（`drivers/include/rk_usbc_port.h`），工作线程在 PASSIVE_LEVEL 调 `ExNotifyCallback`：`StateChanged`（插拔、HPD、IRQ_HPD）、`PhyPrepare`（PHY 复位前，maliwddm 拿 HwLock、停止访问 PMA）、`PhyDone`（新映射就绪、DP 已上电，maliwddm 重新 `MwDpStart`）、`Query`（maliwddm 后启动时查询）。`UsbcDp` = 2 时，开机没插也保留 DP 子设备。
+命名回调对象 `\Callback\RkUsbcPort0`（`drivers/include/rk_usbc_port.h`），工作线程在 PASSIVE_LEVEL 调 `ExNotifyCallback`：`StateChanged`（插拔、HPD、IRQ_HPD）、`PhyPrepare`（PHY 复位前，maliwddm 停止访问 PMA、等 HwLock 后确认；不确认就推迟）、`PhyDone`（新映射就绪、DP 已上电，maliwddm 重新 `MwDpStart`）、`Query`（maliwddm 后启动时查询）。`UsbcDp` = 2 时，开机没插也保留 DP 子设备。
 
 Pin D 是 2 条 DP + USB3，pin C/E 是 4 条 DP、无 USB3。改映射会复位 PHY，正在用的 USB3 链路会断开重连。
 

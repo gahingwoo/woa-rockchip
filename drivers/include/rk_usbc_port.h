@@ -13,10 +13,12 @@
  *                  partner's HPD or an IRQ_HPD. Copy it; act later, in
  *                  your own thread.
  *   PHY_PREPARE    Arg2: RK_USBC_PHY_PREPARE *. The PHY is about to be
- *                  reset and set up again: once nothing of yours touches
- *                  the PMA (wait for an access in progress to end),
- *                  InterlockedIncrement Acks and return. No PMA access
- *                  until PHY_DONE.
+ *                  reset and set up again: InterlockedIncrement Listeners,
+ *                  and once nothing of yours touches the PMA (an access in
+ *                  progress has ended) Acks too, and return. No PMA access
+ *                  until PHY_DONE. Fewer Acks than Listeners: rkusbcpd
+ *                  sends PHY_DONE without touching the PHY and asks again
+ *                  later.
  *   PHY_DONE       Arg2: const RK_USBC_PORT_STATE *. The PHY carries the
  *                  new mapping, DP lanes enabled when DpConfigured, the VO0
  *                  GRF lane select and AUX polarity written. Restart DP
@@ -63,5 +65,6 @@ typedef struct _RK_USBC_PORT_STATE {
 
 typedef struct _RK_USBC_PHY_PREPARE {
     RK_USBC_PORT_STATE State;   /* the state the new mapping is for */
-    volatile LONG Acks;         /* display drivers that stopped PMA access */
+    volatile LONG Listeners;    /* display drivers that heard it */
+    volatile LONG Acks;         /* ... and stopped PMA access */
 } RK_USBC_PHY_PREPARE;

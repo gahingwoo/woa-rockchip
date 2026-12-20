@@ -31,7 +31,7 @@ entered the alt mode on this board (2026-12-16).
 ## Handover with the firmware
 
 ACPI `\_SB.I2C1.PDC0` (`RKCP0302`) is present only when the setup option
-"USB-C DisplayPort" is on (AcpiPlatformDxe sets `UCPE` at ExitBootServices).
+"USB-C DisplayPort" is on (AcpiPlatformDxe sets its `_STA` to 0 otherwise).
 The firmware has no runtime part, so the handover is the state it leaves:
 
 - Idle port: FUSB302 reset, VBUS off, HPD bits 00. The driver starts watching.
@@ -50,7 +50,7 @@ Named callback object `\Callback\RkUsbcPort0` (`drivers/include/rk_usbc_port.h`)
 | Code | When | maliwddm |
 |---|---|---|
 | `StateChanged` | attach, detach, HPD, IRQ_HPD | note it, act in its poll thread |
-| `PhyPrepare` | before the PHY is reset | take HwLock, stop PMA access, ack |
+| `PhyPrepare` | before the PHY is reset | stop PMA access, wait for HwLock, ack (no ack: put off) |
 | `PhyDone` | PHY remapped, DP powered | PMA usable again; restart DP if configured |
 | `Query` | maliwddm starts after rkusbcpd | rkusbcpd fills the state |
 

@@ -73,6 +73,8 @@ typedef struct _PD_CONTEXT {
     BOOLEAN         Usb3Allowed;
     BOOLEAN         PhyDpOn;
     BOOLEAN         SbuOn;
+    BOOLEAN         PhyWaiting;     /* a PHY set-up put off (a mode set) */
+    ULONG           PhyPostponed;
     int             Hpd;            /* UDPHY_HPD_* last written, -1 none */
     ULONG           PhyGeneration;
     ULONG           PhyApplies, PhyFails, PhyAcks;
@@ -282,6 +284,7 @@ static void TraceAll(PPD_CONTEXT Ctx)
     Trace(Ctx, L"Pd_PhyApplies", Ctx->PhyApplies);
     Trace(Ctx, L"Pd_PhyFails", Ctx->PhyFails);
     Trace(Ctx, L"Pd_PhyAcks", Ctx->PhyAcks);
+    Trace(Ctx, L"Pd_PhyPostponed", Ctx->PhyPostponed);
     Trace(Ctx, L"Pd_I2cErrors", Ctx->I2cErrors);
     Trace(Ctx, L"Pd_Irqs", Ctx->Irqs);
 }
@@ -340,7 +343,7 @@ VOID PdCallback(PVOID CallbackContext, PVOID Argument1, PVOID Argument2)
  * or only DP powered in it when the mapping is right but DP is not on.
  * The display driver is asked to keep off the PMA meanwhile.
  */
-static void PhyWork(PPD_CONTEXT Ctx, BOOLEAN Remap)
+static BOOLEAN PhyWork(PPD_CONTEXT Ctx, BOOLEAN Remap)
 {
     RK_PORT *p = &Ctx->Port;
     RK_USBC_PHY_PREPARE prep;
@@ -352,6 +355,15 @@ static void PhyWork(PPD_CONTEXT Ctx, BOOLEAN Remap)
     if (Ctx->Callback != NULL)
         ExNotifyCallback(Ctx->Callback, RK_USBC_PORT_PHY_PREPARE, &prep);
     Ctx->PhyAcks = (ULONG)prep.Acks;
+    /* A display driver in the middle of a mode set: not now, the PHY stays
+     * as it is (PHY_DONE with the old generation), asked again next poll;
+     * after 20 tries (about 4 s) it is done anyway. */
+    if (prep.Acks < prep.Listeners && ++Ctx->PhyPostponed % 20 != 0) {
+        Ctx->PhyWaiting = TRUE;
+        Publish(Ctx, RK_USBC_PORT_PHY_DONE);
+        return FALSE;
+    }
+    Ctx->PhyWaiting = FALSE;
     if (Remap) {
         r = UdphyApply(&Ctx->PhyOps, &p->Map, Ctx->Usb3Allowed, dp);
         Ctx->PhyApplies++;
@@ -370,6 +382,7 @@ static void PhyWork(PPD_CONTEXT Ctx, BOOLEAN Remap)
            p->Map.DpLanes, dp ? " on" : "", (p->Map.Usb && Ctx->Usb3Allowed) ? "on" : "off",
            p->Map.AuxInvert ? "flipped" : "normal");
     Publish(Ctx, RK_USBC_PORT_PHY_DONE);
+    return TRUE;
 }
 
 static void SetHpd(PPD_CONTEXT Ctx, int Hpd)
@@ -401,10 +414,12 @@ static void Handle(PPD_CONTEXT Ctx, upd_u32 Ev)
         SetHpd(Ctx, UDPHY_HPD_LOW);
         SetSbu(Ctx, FALSE);
     }
-    if (sink && (Ev & RK_PORT_EV_MAP))
-        PhyWork(Ctx, TRUE);
+    if (!sink)
+        Ctx->PhyWaiting = FALSE;
+    if (sink && ((Ev & RK_PORT_EV_MAP) || Ctx->PhyWaiting))
+        (void)PhyWork(Ctx, TRUE);
     else if (p->State == RkPortSinkDp && !Ctx->PhyDpOn)
-        PhyWork(Ctx, FALSE);
+        (void)PhyWork(Ctx, FALSE);
     if (sink)
         SetSbu(Ctx, TRUE);
     /* The firmware's contract (USBC-DP.md): HPD forced high while the mode
@@ -444,7 +459,10 @@ VOID PdWorker(PVOID Context)
         (void)KeWaitForSingleObject(&ctx->Wake, Executive, KernelMode, FALSE, &t);
         if (ctx->Stop)
             break;
-        Handle(ctx, RkPortPoll(&ctx->Port));
+        ev = RkPortPoll(&ctx->Port);
+        if (ctx->PhyWaiting)
+            ev |= RK_PORT_EV_MAP;   /* a PHY set-up put off: again */
+        Handle(ctx, ev);
     }
     PsTerminateSystemThread(STATUS_SUCCESS);
 }

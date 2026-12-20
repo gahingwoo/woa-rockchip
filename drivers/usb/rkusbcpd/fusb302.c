@@ -83,6 +83,9 @@
 #define CAPS_TRIES_NO_GOODCRC   6
 #define GONE_POLLS              2
 
+/* An 8-bit mask with Bits clear (no truncating cast for MSVC C4310). */
+#define NOT8(Bits) ((upd_u8)(0xFFu & ~(unsigned)(Bits)))
+
 #define LOG(o, ...) do { if ((o)->Log) (o)->Log((o)->Ctx, __VA_ARGS__); } while (0)
 
 static int Rd(const FUSB_OPS *o, upd_u8 r, upd_u8 *v) { return o->Read(o->Ctx, r, v); }
@@ -298,9 +301,9 @@ static int PdInit(PD_CTX *c, int Cc1, int Vconn)
 
     ok = Wr(o, REG_SWITCHES0, sw0) &&
          Wr(o, REG_CONTROL3, CTL3_RETRIES_3_AUTO) &&
-         Wr(o, REG_MASK, (upd_u8)~M_COLLISION) &&
-         Wr(o, REG_MASKA, (upd_u8)~(IRQA_RETRYFAIL | IRQA_HARDSENT | IRQA_TX_SUCCESS | IRQA_HARDRESET)) &&
-         Wr(o, REG_MASKB, (upd_u8)~1u) &&
+         Wr(o, REG_MASK, NOT8(M_COLLISION)) &&
+         Wr(o, REG_MASKA, NOT8(IRQA_RETRYFAIL | IRQA_HARDSENT | IRQA_TX_SUCCESS | IRQA_HARDRESET)) &&
+         Wr(o, REG_MASKB, NOT8(1u)) &&
          Rmw(o, REG_CONTROL0, CTL0_TX_FLUSH, 0) &&
          Rmw(o, REG_CONTROL1, CTL1_RX_FLUSH, 0) &&
          Wr(o, REG_SWITCHES1, sw1) &&
@@ -323,7 +326,7 @@ static int PdTx(PD_CTX *c, upd_u32 Type, const upd_u32 *Obj, upd_u32 N)
     len = UpdFifoMessage(UpdHeader(Type, N, c->Dp->TxId), Obj, N, buf);
     if (len == 0 || len > 30)
         return 0;
-    c->Dp->IrqA &= (upd_u8)~(IRQA_TX_SUCCESS | IRQA_RETRYFAIL);
+    c->Dp->IrqA &= NOT8(IRQA_TX_SUCCESS | IRQA_RETRYFAIL);
     (void)Rd(c->O, REG_INTERRUPT, &irq);
     if (!c->O->WriteBurst(c->O->Ctx, REG_FIFOS, buf, len))
         return 0;
@@ -332,12 +335,12 @@ static int PdTx(PD_CTX *c, upd_u32 Type, const upd_u32 *Obj, upd_u32 N)
         if (!PollIrqA(c))
             return 0;
         if (c->Dp->IrqA & IRQA_TX_SUCCESS) {
-            c->Dp->IrqA &= (upd_u8)~IRQA_TX_SUCCESS;
+            c->Dp->IrqA &= NOT8(IRQA_TX_SUCCESS);
             c->Dp->TxId = (upd_u8)((c->Dp->TxId + 1) & 7);
             return 1;
         }
         if (c->Dp->IrqA & IRQA_RETRYFAIL) {
-            c->Dp->IrqA &= (upd_u8)~IRQA_RETRYFAIL;
+            c->Dp->IrqA &= NOT8(IRQA_RETRYFAIL);
             return 0;
         }
         Us(c->O, 100);
@@ -364,7 +367,7 @@ static int PdTxHardReset(PD_CTX *c)
 {
     upd_u64 end;
 
-    c->Dp->IrqA &= (upd_u8)~IRQA_HARDSENT;
+    c->Dp->IrqA &= NOT8(IRQA_HARDSENT);
     if (!Rmw(c->O, REG_CONTROL3, CTL3_SEND_HARD_RESET, 0))
         return 0;
     end = Now(c->O) + T_TX_DONE;
@@ -372,7 +375,7 @@ static int PdTxHardReset(PD_CTX *c)
         if (!PollIrqA(c))
             return 0;
         if (c->Dp->IrqA & IRQA_HARDSENT) {
-            c->Dp->IrqA &= (upd_u8)~IRQA_HARDSENT;
+            c->Dp->IrqA &= NOT8(IRQA_HARDSENT);
             return 1;
         }
         Us(c->O, 100);
@@ -390,7 +393,7 @@ static PD_RX PdRxOne(PD_CTX *c, PD_MSG *m)
         if (!PollIrqA(c))
             return PdRxError;
         if (c->Dp->IrqA & IRQA_HARDRESET) {
-            c->Dp->IrqA &= (upd_u8)~IRQA_HARDRESET;
+            c->Dp->IrqA &= NOT8(IRQA_HARDRESET);
             return PdRxHardReset;
         }
         if (!Rd(c->O, REG_STATUS1, &st1))
@@ -833,7 +836,7 @@ int FusbIrqEnable(const FUSB_OPS *o, int On)
 {
     if (!On)
         return Rmw(o, REG_CONTROL0, CTL0_INT_MASK, 0);
-    return Wr(o, REG_MASK, (upd_u8)~(M_COLLISION | M_CRC_CHK)) &&
+    return Wr(o, REG_MASK, NOT8(M_COLLISION | M_CRC_CHK)) &&
            Rmw(o, REG_CONTROL0, 0, CTL0_INT_MASK);
 }
 
