@@ -259,11 +259,12 @@ the VDPU383, the VDPU381 does not read the VP9 compressed header: the
 library reads it and hands over each probability update. Run the HEVC and
 VP9 sets as on the RK3576 (`hevc-conformance.ps1`, `vp9-conformance.ps1`;
 skip the 10-bit stream). VP9 A/B flags if a stream fails: `--vp9-mpp`,
-`--vp9-exact-lasttile`, `--vp9-intra-default-coef`, `--vp9-surface-colmv`, `--stride mpp`. VP9 frames under 32 px are refused on the VDPU381 (board: their inter frames decode wrong; `--vp9-allow-tiny` decodes them anyway; the runners count them as SKIPPED). Board 2026-12-20: HEVC 75/75 (parser and DXVA-only), VP9 168/215 with every remaining failure under 32 px but one: vp90-2-16-intra-only, known issue (its fifth frame times out). AV1 is not this decoder: the RK3588 decodes AV1 in a
+`--vp9-exact-lasttile`, `--vp9-intra-default-coef`, `--vp9-surface-colmv`, `--stride mpp`. VP9 frames under 32 px are refused on the VDPU381 (board: their inter frames decode wrong; `--vp9-allow-tiny` decodes them anyway; the runners count them as SKIPPED). Board 2026-12-20: HEVC 75/75 (parser and DXVA-only), VP9 168/215 with every remaining failure under 32 px but one: vp90-2-16-intra-only, known issue (its fifth frame times out). Rerun 2026-12-21: 161/215, the same output from the older tool, so not a regression; the 54 not matching are the refused tiny sizes, vp90-2-16-intra-only and five sizes from 32 to 34 px wide (32x34, 32x66, 34x34, 34x64, 34x66). AV1 is not this decoder: the RK3588 decodes AV1 in a
 separate block (`av1d`, a Verisilicon design), which needs its own driver.
 
-10 bit (branch `r88-10bit`, not run on a board yet): HEVC Main 10 and VP9
-profile 2 on the VDPU381. The decoder writes NV15 (four samples in five
+10 bit: HEVC Main 10 and VP9 profile 2 on the VDPU381. Board 2026-12-21
+(`r88-10bit-conformance.ps1`): 18/18 streams bit exact, parser and
+DXVA-only. The decoder writes NV15 (four samples in five
 bytes, mainline's only 10-bit format for this decoder), not P010, so a D3D11
 10-bit decoder decodes into its own NV15 surfaces and unpacks each picture
 into the application's P010 texture (`lib/v38x_nv15.h`; CPU first, a GPU
