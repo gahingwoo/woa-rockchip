@@ -879,8 +879,13 @@ V38xSetVariant(
                                                   WDF_NO_OBJECT_ATTRIBUTES, &mem))) {
         id = (PCWSTR)WdfMemoryGetBuffer(mem, &len);
         len /= sizeof(WCHAR);
-        /* the first string of the MULTI_SZ, ACPI\RKCP0381 */
-        for (i = 0; i + 8 <= len && id[i]; i++)
+        /*
+         * Every string of the MULTI_SZ: for an eight-character _HID the
+         * first one is ACPI\VEN_RKCP&DEV_0381 and ACPI\RKCP0381 comes
+         * second, so stopping at the first NUL never matched and the
+         * RK3588 ran the RK3576 path (warm-up and IP reset included).
+         */
+        for (i = 0; i + 8 <= len; i++)
             if (RtlCompareMemory(&id[i], want, 8 * sizeof(WCHAR)) == 8 * sizeof(WCHAR)) {
                 Ctx->Ip = V38X_IP_VDPU381;
                 break;
