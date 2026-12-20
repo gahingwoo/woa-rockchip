@@ -1723,8 +1723,9 @@ static RECT g_wbtn;                 /* the widget's expand button, client coordi
 
 static BOOL WidgetWanted(void) { return g_wplace != WP_DEMAND || g_widgetRaised; }
 static BOOL WidgetOnTop(void) { return g_wplace == WP_TOP || g_widgetRaised; }
-static BOOL g_childFailed;          /* the desktop refused a child: stay top-level */
+static HWND g_childFailed;          /* the desktop window that refused a child: top-level until it changes */
 static ULONGLONG g_startTick;       /* GetTickCount64 at start */
+static ULONGLONG g_hostWait;        /* since when the desktop window is waited for (start, Explorer restart) */
 static BOOL g_autostart;            /* started at logon (--autostart) */
 static POINT g_dragOff;
 static UINT g_wdpi;
@@ -1739,20 +1740,24 @@ static int WS(int v)
     return MulDiv(v, (int)(g_wdpi ? g_wdpi : 96), 96);
 }
 
-/* The window that holds the desktop icons (SHELLDLL_DefView): Progman, or
- * the WorkerW Explorer moves them into for some wallpaper modes. A child of
- * it sits on the desktop: under every application, and still there on
- * Win+D, which hides top-level windows but not the desktop's children. */
+/* The window of the desktop icons, SHELLDLL_DefView, in Progman or in the
+ * WorkerW Explorer moves it into for some wallpaper modes; NULL while
+ * Explorer has not made it. A child of it sits on the desktop: under every
+ * application, and still there on Win+D, which hides top-level windows but
+ * not the desktop's children. Not a child of Progman itself: from 24H2 on
+ * Progman has no redirection surface (WS_EX_NOREDIRECTIONBITMAP) and a
+ * child of it is never drawn, though it is there and takes clicks (26H2 on
+ * the TaishanPi 4M); SHELLDLL_DefView is a layered window that is. */
 static HWND DesktopHost(void)
 {
-    HWND progman = FindWindowW(L"Progman", NULL), w = NULL;
+    HWND progman = FindWindowW(L"Progman", NULL), w = NULL, dv;
 
-    if (progman && FindWindowExW(progman, NULL, L"SHELLDLL_DefView", NULL))
-        return progman;
+    if (progman && (dv = FindWindowExW(progman, NULL, L"SHELLDLL_DefView", NULL)) != NULL)
+        return dv;
     while ((w = FindWindowExW(NULL, w, L"WorkerW", NULL)) != NULL)
-        if (FindWindowExW(w, NULL, L"SHELLDLL_DefView", NULL))
-            return w;
-    return progman;
+        if ((dv = FindWindowExW(w, NULL, L"SHELLDLL_DefView", NULL)) != NULL)
+            return dv;
+    return NULL;
 }
 
 static UINT DpiAt(POINT pt)
@@ -2060,9 +2065,10 @@ static void WidgetCreate(void)
     creating = TRUE;
     pos = WidgetSavedPos();
     host = WidgetOnTop() ? NULL : DesktopHost();
-    /* at logon Explorer may not have made the desktop yet: wait for it
-     * (WidgetTick tries every second) rather than show the fallback */
-    if (!WidgetOnTop() && !host && GetTickCount64() - g_startTick < 60000) {
+    /* at logon, or when Explorer restarts, it may not have made the desktop
+     * yet: wait for it (WidgetTick tries every second) rather than show the
+     * fallback */
+    if (!WidgetOnTop() && !host && GetTickCount64() - g_hostWait < 60000) {
         creating = FALSE;
         return;
     }
@@ -2070,7 +2076,7 @@ static void WidgetCreate(void)
         g_widget = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
                                    WIDGET_CLASS, APP_NAME, WS_POPUP, pos.x, pos.y, 1, 1, NULL, NULL,
                                    GetModuleHandleW(NULL), NULL);
-    else if (host && !g_childFailed) {
+    else if (host && host != g_childFailed) {
         /* a child of the desktop's icon window (see DesktopHost); a layered
          * child needs the Windows 8+ entry in the manifest, which it has */
         POINT c = pos;
@@ -2081,7 +2087,7 @@ static void WidgetCreate(void)
         if (g_widget)
             g_widgetHost = host;
         else
-            g_childFailed = TRUE;
+            g_childFailed = host;
     }
     if (!g_widget)      /* no desktop window: a bottom-most top-level window (Win+D hides it) */
         g_widget = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, WIDGET_CLASS, APP_NAME,
@@ -2106,7 +2112,8 @@ static void WidgetTick(void)
         return;
     if (!g_widget || (g_tick % 5 == 0 && !g_widgetDrag &&
                       (g_widgetHost ? (!IsWindow(g_widgetHost) || DesktopHost() != g_widgetHost)
-                                    : (!WidgetOnTop() && !g_childFailed && DesktopHost() != NULL)))) {
+                                    : (!WidgetOnTop() && DesktopHost() != NULL &&
+                                       DesktopHost() != g_childFailed)))) {
         WidgetDestroy();
         WidgetCreate();
         return;
@@ -2322,6 +2329,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     if (msg == g_msgTaskbarCreated && msg != 0) {
         g_trayAdded = FALSE;        /* explorer restarted */
         TrayUpdate(TRUE);
+        g_hostWait = GetTickCount64();
+        g_childFailed = NULL;
         if (WidgetWanted()) {       /* its desktop went with it */
             WidgetDestroy();
             WidgetCreate();
@@ -2542,6 +2551,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     (void)show;
 
     g_startTick = GetTickCount64();
+    g_hostWait = g_startTick;
     SocInit();
     ClustersInit();
     ThemeRead();
