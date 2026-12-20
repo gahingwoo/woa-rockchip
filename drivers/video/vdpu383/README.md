@@ -248,7 +248,17 @@ with the VDPU381 register file (`lib/vdpu381_h264.c`, from mainline's
 (interface 5); `decode` picks the builder from it, `--ip 381` forces it.
 Board-tested on the TaishanPi 4M (Windows 11 26H2): SVA_BA1_B, CABA1_SVA_B,
 CABA2_SVA_B, MR2_TANDBERG_E, BA_MW_D and BANM_MW_D bit exact, 0 hardware
-errors. HEVC and VP9 on the VDPU381 are not written yet.
+errors.
+
+Stage 2 (branch `r88-codecs`, not run on a board yet): HEVC Main
+(`lib/vdpu381_hevc.c`, from mainline's `rkvdec-vdpu381-hevc.c`) and VP9
+profile 0 (`lib/vdpu381_vp9.c`, registers from MPP's VDPU381 HAL). Unlike
+the VDPU383, the VDPU381 does not read the VP9 compressed header: the
+library reads it and hands over each probability update. Run the HEVC and
+VP9 sets as on the RK3576 (`hevc-conformance.ps1`, `vp9-conformance.ps1`;
+skip the 10-bit stream). VP9 A/B flags if a stream fails: `--vp9-mpp`,
+`--vp9-mpp-lasttile`. AV1 is not this decoder: the RK3588 decodes AV1 in a
+separate block (`av1d`, a Verisilicon design), which needs its own driver.
 
 On the TaishanPi 4M: enable the option, boot Windows, install the package,
 then run the H.264 set as on the RK3576 (`h264-regression.ps1`, or

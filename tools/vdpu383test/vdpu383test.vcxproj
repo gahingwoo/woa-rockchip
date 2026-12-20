@@ -68,6 +68,8 @@
     <ClCompile Include="dxva_check.c" />
     <ClCompile Include="..\..\drivers\video\vdpu383\lib\vdpu383_h264.c" />
     <ClCompile Include="..\..\drivers\video\vdpu383\lib\vdpu381_h264.c" />
+    <ClCompile Include="..\..\drivers\video\vdpu383\lib\vdpu381_hevc.c" />
+    <ClCompile Include="..\..\drivers\video\vdpu383\lib\vdpu381_vp9.c" />
     <ClCompile Include="..\..\drivers\video\vdpu383\lib\vdpu383_cabac.c" />
     <ClCompile Include="..\..\drivers\video\vdpu383\lib\vdpu383_hevc.c" />
     <ClCompile Include="..\..\drivers\video\vdpu383\lib\vdpu383_hevc_cabac.c" />

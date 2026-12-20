@@ -100,7 +100,8 @@ jobs:
           T=tools/vdpu383test
           gcc -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror \
               -o vdpu383test $T/main.c $T/h264parse.c $T/hevcparse.c $T/vp9parse.c $T/av1parse.c $T/dev.c $T/md5.c \
-              $T/dxva_check.c $L/vdpu383_h264.c $L/vdpu381_h264.c $L/vdpu383_cabac.c $L/vdpu383_hevc.c \
+              $T/dxva_check.c $L/vdpu383_h264.c $L/vdpu381_h264.c $L/vdpu381_hevc.c $L/vdpu381_vp9.c \
+              $L/vdpu383_cabac.c $L/vdpu383_hevc.c \
               $L/vdpu383_hevc_cabac.c $L/vdpu383_vp9.c $L/vdpu383_vp9_probs.c $L/vdpu383_av1.c $L/vdpu383_av1_cdf.c
           ./vdpu383test selftest
           # the driver's session rules (vdpu383_check.h) on the null device
@@ -110,6 +111,10 @@ jobs:
               -c $L/vdpu383_h264.c -o /dev/null
           gcc -std=c99 -ffreestanding -nostdinc -fno-builtin -mgeneral-regs-only -Wall -Wextra -Werror \
               -c $L/vdpu381_h264.c -o /dev/null
+          gcc -std=c99 -ffreestanding -nostdinc -fno-builtin -mgeneral-regs-only -Wall -Wextra -Werror \
+              -c $L/vdpu381_hevc.c -o /dev/null
+          gcc -std=c99 -ffreestanding -nostdinc -fno-builtin -mgeneral-regs-only -Wall -Wextra -Werror \
+              -c $L/vdpu381_vp9.c -o /dev/null
           gcc -std=c99 -ffreestanding -nostdinc -Wall -Wextra -Werror -c $L/vdpu383_cabac.c -o /dev/null
           gcc -std=c99 -ffreestanding -nostdinc -fno-builtin -mgeneral-regs-only -Wall -Wextra -Werror \
               -c $L/vdpu383_hevc.c -o /dev/null
@@ -144,12 +149,13 @@ jobs:
           # picture's reference sets are derived from its slice headers with
           # the SPS's sets and with the table rebuilt from DXVA alone, and
           # compared with what DXVA states; the frame count is FFmpeg's.
+          # Each stream goes through the VDPU383 and the VDPU381 builders.
           set -eu
           mkdir -p hevc && cd hevc
           fail=0
           while read -r name frames; do
             curl -sfL --retry 3 -o "$name.bit" "https://fate-suite.ffmpeg.org/hevc-conformance/$name.bit"
-            for mode in "" --dxva-only; do
+            for mode in "" --dxva-only "--ip 381" "--ip 381 --dxva-only"; do
               out=$(../vdpu383test --null --session decode "$name.bit" $mode)
               echo "$out" | grep -E '^(rps check|pictures|RASL)' | sed "s/^/$name ${mode:-sps}: /"
               echo "$out" | grep -q "frames out $frames," || { echo "$name: expected $frames frames"; fail=1; }
@@ -185,7 +191,10 @@ jobs:
               *) curl -sfL --retry 3 -o "$name.webm" "https://fate-suite.ffmpeg.org/vp9-test-vectors/$name.webm"
                  ffmpeg -nostdin -v error -i "$name.webm" -c copy -copyinkf -f ivf "$name.ivf" ;;
             esac
-            for mode in "" --dxva-only; do
+            modes='"" --dxva-only "--ip 381" "--ip 381 --dxva-only"'
+            case $name in vp92*) modes='"" --dxva-only';; esac    # the VDPU381 builder: profile 0
+            eval "set -- $modes"
+            for mode in "$@"; do
               out=$(../vdpu383test --null --session decode "$name.ivf" $mode) || { echo "$name: exit $?"; fail=1; }
               echo "$out" | grep -E '^(vp9|address check)' | sed "s/^/$name ${mode:-parser}: /"
               echo "$out" | grep -q "frames out $frames," || { echo "$name: expected $frames frames"; fail=1; }

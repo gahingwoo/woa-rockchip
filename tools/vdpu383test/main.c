@@ -41,6 +41,10 @@
  *                   lib/vdpu383_vp9.c): every intra frame resets all four
  *                   contexts; the adapted context is written to the frame's
  *                   context even when the frame does not keep it; both
+ *   --vp9-mpp-lasttile  VDPU381 VP9: register 78 as MPP writes it
+ *   --ip 381|383    the decoder (default: what the driver reports, else 383):
+ *                   the RK3588's VDPU381 decodes H.264, HEVC Main and VP9
+ *                   profile 0
  *
  * VP9: output is I420 (yuv420p), or with 16-bit samples (yuv420p10le) for
  * 10 bit, each frame at its own size, as FFmpeg writes them with
@@ -95,6 +99,8 @@ static double now_ms(void)
 #include "dev.h"
 #include "../../drivers/video/vdpu383/vdpu383_check.h"
 #include "../../drivers/video/vdpu383/lib/vdpu381_h264.h"
+#include "../../drivers/video/vdpu383/lib/vdpu381_hevc.h"
+#include "../../drivers/video/vdpu383/lib/vdpu381_vp9.h"
 
 /* --session: decode as a session of the driver (dev_null_sessions) */
 static int g_session_mode;
@@ -392,7 +398,7 @@ typedef struct Dec {
     const char *out_path, *ref_path, *dump_dir;
     unsigned max_pictures;
     int frame_md5, readback, print_regs, dxva_only, stride_mpp, link_vendor;
-    unsigned ip;                /* 383 RK3576 VDPU383, 381 RK3588 VDPU381 (H.264 only so far) */
+    unsigned ip;                /* 383 RK3576 VDPU383, 381 RK3588 VDPU381 (H.264, HEVC, VP9) */
 
     /* surfaces */
     DevBuf   surf[H264_MAX_SLOTS];
@@ -423,6 +429,7 @@ typedef struct Dec {
 
     /* VP9 */
     V383_Vp9State vp9;
+    V381_Vp9State *vp9_381;
     unsigned vp9_options, bit_depth, addr_bad;
     DevBuf   vp9aux, colmv[2];
     size_t   ref_off;
@@ -777,7 +784,8 @@ static int setup_surfaces_hevc(Dec *d, const HevcPicture *pic)
     d->height = pic->height;
     d->hor = d->stride_mpp ? mpp_stride(pic->width) : align_up(pic->width, 64);
     d->ver = align_up(pic->height, 16);
-    colmv = v383_hevc_colmv_size(pic->width, pic->height, cb);
+    colmv = d->ip == 381 ? v381_hevc_colmv_size(pic->width, pic->height) :
+            v383_hevc_colmv_size(pic->width, pic->height, cb);
     d->colmv_off = align_up(d->hor * d->ver * 2, 4096);
     d->surf_size = d->colmv_off + align_up(colmv, 4096);
     for (i = 0; i < HEVC_MAX_SLOTS; i++) {
@@ -789,7 +797,8 @@ static int setup_surfaces_hevc(Dec *d, const HevcPicture *pic)
         d->vs[i].dma = d->surf[i].dma;
         d->vs[i].colmv_dma = d->surf[i].dma + d->colmv_off;
     }
-    if (dev_alloc(v383_hevc_rcb_size(pic->width, pic->height) + 4096, &d->rcb)) {
+    if (dev_alloc((d->ip == 381 ? v381_rcb_size(pic->width, pic->height) :
+                   v383_hevc_rcb_size(pic->width, pic->height)) + 4096, &d->rcb)) {
         fprintf(stderr, "rcb alloc: %s\n", dev_error());
         return -1;
     }
@@ -870,7 +879,7 @@ static int decode_cb_hevc(void *ctx, const HevcPicture *pic)
     bi.ver_stride = d->ver;
     bi.rebuild_scratch = &d->rebuilt;
 
-    rc = v383_hevc_build(&bi, &rf);
+    rc = d->ip == 381 ? v381_hevc_build(&bi, &rf) : v383_hevc_build(&bi, &rf);
     if (rc) {
         fprintf(stderr, "picture %u: register builder failed (%d)\n", pic->decode_index, rc);
         return -1;
@@ -948,7 +957,8 @@ static void free_vp9(Dec *d)
  * a D3D11 decoder's texture array does), 64-aligned in both directions. */
 static int setup_surfaces_vp9(Dec *d, unsigned width, unsigned height, unsigned bit_depth)
 {
-    unsigned i, bytes = (width * bit_depth + 7) / 8, colmv = v383_vp9_colmv_size(width, height);
+    unsigned i, bytes = (width * bit_depth + 7) / 8;
+    unsigned colmv = d->ip == 381 ? v381_vp9_colmv_size(width, height) : v383_vp9_colmv_size(width, height);
 
     free_surfaces(d);
     free_vp9(d);
@@ -967,8 +977,9 @@ static int setup_surfaces_vp9(Dec *d, unsigned width, unsigned height, unsigned 
         d->vs[i].dma = d->surf[i].dma;
         d->vs[i].colmv_dma = 0;
     }
-    if (dev_alloc(v383_vp9_rcb_size(width, height) + 4096, &d->rcb) ||
-        dev_alloc(V383_VP9_AUX_SIZE, &d->vp9aux) ||
+    if (dev_alloc((d->ip == 381 ? v381_rcb_size(width, height) : v383_vp9_rcb_size(width, height)) + 4096,
+                  &d->rcb) ||
+        dev_alloc(d->ip == 381 ? V381_VP9_AUX_SIZE : V383_VP9_AUX_SIZE, &d->vp9aux) ||
         dev_alloc(colmv, &d->colmv[0]) || dev_alloc(colmv, &d->colmv[1])) {
         fprintf(stderr, "buffer alloc: %s\n", dev_error());
         return -1;
@@ -1000,8 +1011,7 @@ static unsigned check_vp9_addrs(Dec *d, const V383_RegFile *rf, char *why, size_
 
         if (!(rf->write_mask[r / 32] & (1u << (r % 32))))
             continue;
-        addr = (r >= 128 && r <= 134) || (r >= 140 && r <= 160 && !(r & 1)) || (r >= 168 && r <= 185) ||
-               r == 192 || (r >= 194 && r <= 210) || (r >= 216 && r <= 232);
+        addr = d->ip == 381 ? v381_is_addr_reg(r) : v383_is_addr_reg(r);
         if (!addr || !a)
             continue;
         ok = vp9_in_buf(&d->strm, a, 1) || vp9_in_buf(&d->rcb, a, 1) || vp9_in_buf(&d->vp9aux, a, 1) ||
@@ -1013,11 +1023,30 @@ static unsigned check_vp9_addrs(Dec *d, const V383_RegFile *rf, char *why, size_
                 snprintf(why, why_len, "register %u = 0x%08x is in no buffer", r, a);
         }
     }
-    if (!vp9_in_buf(&d->strm, rf->regs[128], rf->regs[66])) {
+    if (!vp9_in_buf(&d->strm, rf->regs[128], rf->regs[d->ip == 381 ? 16 : 66])) {
         if (!bad++)
-            snprintf(why, why_len, "stream read 0x%08x + %u past the buffer", rf->regs[128], rf->regs[66]);
+            snprintf(why, why_len, "stream read 0x%08x + %u past the buffer", rf->regs[128],
+                     rf->regs[d->ip == 381 ? 16 : 66]);
     }
-    {
+    if (d->ip == 381) {
+        /* the last row buffer, and what the decoder writes: the counts,
+         * this frame's segment map, the adapted context */
+        static const unsigned wr[3] = { 167, 169, 172 };
+        static const unsigned sz[3] = { V381_VP9_COUNT_BYTES, V381_VP9_SEGID_BYTES, V381_VP9_DELTA_BYTES };
+
+        if (!vp9_in_buf(&d->rcb, rf->regs[142], 1) ||
+            rf->regs[142] - d->rcb.dma + align_up(67 * align_up(d->height, 64), 4096) >
+                v381_rcb_size(d->width, d->height)) {
+            if (!bad++)
+                snprintf(why, why_len, "row buffers end past the buffer");
+        }
+        for (i = 0; i < 3; i++)
+            if (!vp9_in_buf(&d->vp9aux, rf->regs[wr[i]], sz[i])) {
+                if (!bad++)
+                    snprintf(why, why_len, "register %u = 0x%08x: %u bytes past the buffer", wr[i],
+                             rf->regs[wr[i]], sz[i]);
+            }
+    } else {
         unsigned last = 0;
         for (i = 0; i < 11; i++)
             if (rf->regs[141 + 2 * i])
@@ -1044,7 +1073,8 @@ static int decode_cb_vp9(void *ctx, const Vp9Picture *pic)
     double t0;
     char hex[33], why[160];
 
-    need = (pp->uncompressed_header_size_byte_aligned & ~15u) + v383_vp9_stream_read_len((unsigned)pic->len) + 16;
+    need = d->ip == 381 ? v381_vp9_stream_read_len((unsigned)pic->len) :
+           (pp->uncompressed_header_size_byte_aligned & ~15u) + v383_vp9_stream_read_len((unsigned)pic->len) + 16;
     if (need > d->strm.size) {
         dev_free(&d->strm);
         if (dev_alloc(need > (4u << 20) ? need : (4u << 20), &d->strm)) {
@@ -1071,7 +1101,29 @@ static int decode_cb_vp9(void *ctx, const Vp9Picture *pic)
     bi.hor_stride = d->hor;
     bi.ver_stride = d->ver;
 
-    rc = v383_vp9_build(&bi, &rf);
+    if (d->ip == 381) {
+        V381_Vp9Input bi1;
+
+        memset(&bi1, 0, sizeof(bi1));
+        bi1.pp = pp;
+        bi1.state = d->vp9_381;
+        bi1.options = d->vp9_options;
+        bi1.stream_cpu = d->strm.cpu;
+        bi1.stream_dma = d->strm.dma;
+        bi1.stream_len = (unsigned)pic->len;
+        bi1.aux_cpu = d->vp9aux.cpu;
+        bi1.aux_dma = d->vp9aux.dma;
+        bi1.rcb_dma = d->rcb.dma;
+        bi1.colmv_dma[0] = d->colmv[0].dma;
+        bi1.colmv_dma[1] = d->colmv[1].dma;
+        bi1.surfaces = d->vs;
+        bi1.num_surfaces = VP9_MAX_SLOTS;
+        bi1.hor_stride = d->hor;
+        bi1.ver_stride = d->ver;
+        rc = v381_vp9_build(&bi1, &rf);
+    } else {
+        rc = v383_vp9_build(&bi, &rf);
+    }
     if (rc) {
         fprintf(stderr, "frame %u: register builder failed (%d)\n", pic->decode_index, rc);
         return -1;
@@ -1233,6 +1285,15 @@ static int run_vp9(Dec *d, const uint8_t *data, size_t len)
         return -1;
     }
     v383_vp9_reset(&d->vp9);
+    if (d->ip == 381) {
+        if (!d->vp9_381)
+            d->vp9_381 = (V381_Vp9State *)calloc(1, sizeof(*d->vp9_381));
+        if (!d->vp9_381) {
+            free(p);
+            return -1;
+        }
+        v381_vp9_reset(d->vp9_381);
+    }
     vp9_init(p, output_cb_vp9, d);
     p->dxva_only = d->dxva_only;
     rc = vp9_run(p, data, len, d->max_pictures, decode_cb_vp9, d);
@@ -1524,6 +1585,7 @@ static int cmd_decode(int argc, char **argv)
         else if (!strcmp(argv[i], "--vp9-mpp-intra")) d.vp9_options |= V383_VP9_OPT_MPP_INTRA_RESET;
         else if (!strcmp(argv[i], "--vp9-mpp-update")) d.vp9_options |= V383_VP9_OPT_MPP_UPDATE_BUF;
         else if (!strcmp(argv[i], "--vp9-mpp")) d.vp9_options |= V383_VP9_OPT_MPP_INTRA_RESET | V383_VP9_OPT_MPP_UPDATE_BUF;
+        else if (!strcmp(argv[i], "--vp9-mpp-lasttile")) d.vp9_options |= V381_VP9_OPT_MPP_LASTTILE;
         else if (argv[i][0] != '-' && !in_path) in_path = argv[i];
         else {
             fprintf(stderr, "unknown option %s\n", argv[i]);
@@ -1577,8 +1639,8 @@ static int cmd_decode(int argc, char **argv)
     dev_null_set_ip(d.ip);
     g_status_ip = d.ip;
     if (d.ip == 381) {
-        if (codec != 1) {
-            fprintf(stderr, "VDPU381 (RK3588): only H.264 so far\n");
+        if (codec == 4) {
+            fprintf(stderr, "VDPU381 (RK3588): no AV1 (the RK3588 decodes AV1 in a separate block)\n");
             return 1;
         }
         if (d.dump_dir)
@@ -1653,6 +1715,7 @@ static int cmd_decode(int argc, char **argv)
         fclose(d.out);
     free_surfaces(&d);
     free_vp9(&d);
+    free(d.vp9_381);
     dev_free(&d.aux);
     dev_free(&d.strm);
     free(data);
@@ -1908,6 +1971,233 @@ static unsigned st381_lookup(void *ctx, unsigned addr)
     return addr >= 0x10000000u && addr < 0x50000000u ? V383_ADDR_OK : V383_ADDR_BAD;
 }
 
+/* ---- selftest helpers for the VDPU381 VP9 compressed header reader:
+ * a VP9 boolean encoder (the specification's, 9.2 inverted; libvpx's
+ * vpx_dsp/bitwriter.h) that writes a header the reader must read back. */
+typedef struct BoolEnc {
+    uint8_t *buf;
+    unsigned pos, size;
+    uint32_t low, range;
+    int count;
+} BoolEnc;
+
+static void be_init(BoolEnc *e, uint8_t *buf, unsigned size)
+{
+    e->buf = buf;
+    e->size = size;
+    e->pos = 0;
+    e->low = 0;
+    e->range = 255;
+    e->count = -24;
+}
+
+static void be_put(BoolEnc *e, int bit, unsigned prob)
+{
+    unsigned split = 1 + (((e->range - 1) * prob) >> 8);
+    unsigned range = bit ? e->range - split : split;
+    uint32_t low = e->low + (bit ? split : 0);
+    int shift = 0, count = e->count;
+
+    while (((range << shift) & 0x80) == 0)
+        shift++;
+    range <<= shift;
+    count += shift;
+    if (count >= 0) {
+        int offset = shift - count;
+        if ((low << (offset - 1)) & 0x80000000u) {
+            int x = (int)e->pos - 1;
+            while (x >= 0 && e->buf[x] == 0xff) {
+                e->buf[x] = 0;
+                x--;
+            }
+            if (x >= 0)
+                e->buf[x]++;
+        }
+        if (e->pos < e->size)
+            e->buf[e->pos++] = (uint8_t)(low >> (24 - offset));
+        low <<= offset;
+        shift = count;
+        low &= 0xffffff;
+        count -= 8;
+    }
+    low <<= shift;
+    e->count = count;
+    e->low = low;
+    e->range = range;
+}
+
+static void be_bits(BoolEnc *e, unsigned v, unsigned n)
+{
+    while (n--)
+        be_put(e, (v >> n) & 1, 128);
+}
+
+static void be_flush(BoolEnc *e)
+{
+    int i;
+    for (i = 0; i < 32; i++)
+        be_put(e, 0, 128);
+}
+
+static uint32_t st_rand_state = 12345;
+static unsigned st_rand(void)
+{
+    st_rand_state = st_rand_state * 1103515245u + 12345u;
+    return (st_rand_state >> 16) & 0x7FFF;
+}
+
+/* one probability: maybe an update (flag, coded value 0..253) */
+static void be_prob(BoolEnc *e, unsigned char *flag, unsigned char *val)
+{
+    unsigned v;
+
+    if (st_rand() % 3) {
+        be_put(e, 0, 252);
+        return;
+    }
+    be_put(e, 1, 252);
+    v = st_rand() % 254;
+    *flag = 1;
+    *val = (unsigned char)v;
+    if (v < 16) {
+        be_put(e, 0, 128);
+        be_bits(e, v, 4);
+    } else if (v < 32) {
+        be_put(e, 1, 128);
+        be_put(e, 0, 128);
+        be_bits(e, v - 16, 4);
+    } else if (v < 64) {
+        be_put(e, 1, 128);
+        be_put(e, 1, 128);
+        be_put(e, 0, 128);
+        be_bits(e, v - 32, 5);
+    } else {
+        be_put(e, 1, 128);
+        be_put(e, 1, 128);
+        be_put(e, 1, 128);
+        if (v < 129) {
+            be_bits(e, v - 64, 7);
+        } else {
+            unsigned b = (v + 1) & 1, d = (v + 1 - b) / 2;
+            be_bits(e, d, 7);
+            be_put(e, (int)b, 128);
+        }
+    }
+}
+
+static void be_mv(BoolEnc *e, unsigned char *flag, unsigned char *val)
+{
+    unsigned v;
+
+    if (st_rand() % 3) {
+        be_put(e, 0, 252);
+        return;
+    }
+    be_put(e, 1, 252);
+    v = st_rand() % 128;
+    *flag = 1;
+    *val = (unsigned char)((v << 1) | 1);
+    be_bits(e, v, 7);
+}
+
+/* A random compressed header for pp, encoded into buf; what it says in h. */
+static unsigned st_vp9_header(const V383_DXVA_PicParams_VP9 *pp, uint8_t *buf, unsigned size, V381_Vp9CompHdr *h)
+{
+    V383_Vp9Probs *f = &h->flag, *v = &h->delta;
+    unsigned intra = !V383_VP9_FRAME_TYPE(pp) || V383_VP9_INTRA_ONLY(pp), i, j, k, l, m, n, max_tx;
+    BoolEnc e;
+
+    memset(h, 0, sizeof(*h));
+    memset(buf, 0, size);
+    be_init(&e, buf, size);
+    be_put(&e, 0, 128);                         /* marker */
+    h->tx_mode = (unsigned char)(st_rand() % 5);
+    be_bits(&e, h->tx_mode > 3 ? 3 : h->tx_mode, 2);
+    if (h->tx_mode >= 3)
+        be_put(&e, h->tx_mode == 4, 128);
+    if (h->tx_mode == 4) {
+        for (i = 0; i < 2; i++)
+            be_prob(&e, &f->tx8[i][0], &v->tx8[i][0]);
+        for (i = 0; i < 2; i++)
+            for (j = 0; j < 2; j++)
+                be_prob(&e, &f->tx16[i][j], &v->tx16[i][j]);
+        for (i = 0; i < 2; i++)
+            for (j = 0; j < 3; j++)
+                be_prob(&e, &f->tx32[i][j], &v->tx32[i][j]);
+    }
+    max_tx = h->tx_mode == 4 ? 3 : h->tx_mode;
+    for (i = 0; i <= max_tx; i++) {
+        unsigned upd = st_rand() & 1;
+        be_put(&e, (int)upd, 128);
+        if (!upd)
+            continue;
+        for (j = 0; j < 2; j++)
+            for (k = 0; k < 2; k++)
+                for (l = 0; l < 6; l++)
+                    for (m = 0; m < (l ? 6u : 3u); m++)
+                        for (n = 0; n < 3; n++)
+                            be_prob(&e, &f->coef[i][j][k][l][m][n], &v->coef[i][j][k][l][m][n]);
+    }
+    for (i = 0; i < 3; i++)
+        be_prob(&e, &f->skip[i], &v->skip[i]);
+    if (!intra) {
+        for (i = 0; i < 7; i++)
+            for (j = 0; j < 3; j++)
+                be_prob(&e, &f->inter_mode[i][j], &v->inter_mode[i][j]);
+        if (pp->interp_filter == V383_VP9_SWITCHABLE)
+            for (i = 0; i < 4; i++)
+                for (j = 0; j < 2; j++)
+                    be_prob(&e, &f->interp_filter[i][j], &v->interp_filter[i][j]);
+        for (i = 0; i < 4; i++)
+            be_prob(&e, &f->is_inter[i], &v->is_inter[i]);
+        h->reference_mode = (unsigned char)(st_rand() % 3);   /* pp allows compound */
+        be_put(&e, h->reference_mode != 0, 128);
+        if (h->reference_mode)
+            be_put(&e, h->reference_mode == 2, 128);
+        if (h->reference_mode == 2)
+            for (i = 0; i < 5; i++)
+                be_prob(&e, &f->comp_mode[i], &v->comp_mode[i]);
+        if (h->reference_mode != 1)
+            for (i = 0; i < 5; i++) {
+                be_prob(&e, &f->single_ref[i][0], &v->single_ref[i][0]);
+                be_prob(&e, &f->single_ref[i][1], &v->single_ref[i][1]);
+            }
+        if (h->reference_mode != 0)
+            for (i = 0; i < 5; i++)
+                be_prob(&e, &f->comp_ref[i], &v->comp_ref[i]);
+        for (i = 0; i < 4; i++)
+            for (j = 0; j < 9; j++)
+                be_prob(&e, &f->y_mode[i][j], &v->y_mode[i][j]);
+        for (i = 0; i < 16; i++)
+            for (j = 0; j < 3; j++)
+                be_prob(&e, &f->partition[i][j], &v->partition[i][j]);
+        for (i = 0; i < 3; i++)
+            be_mv(&e, &f->mv.joint[i], &v->mv.joint[i]);
+        for (i = 0; i < 2; i++) {
+            be_mv(&e, &f->mv.sign[i], &v->mv.sign[i]);
+            for (j = 0; j < 10; j++)
+                be_mv(&e, &f->mv.classes[i][j], &v->mv.classes[i][j]);
+            be_mv(&e, &f->mv.class0_bit[i], &v->mv.class0_bit[i]);
+            for (j = 0; j < 10; j++)
+                be_mv(&e, &f->mv.bits[i][j], &v->mv.bits[i][j]);
+        }
+        for (i = 0; i < 2; i++) {
+            for (j = 0; j < 2; j++)
+                for (k = 0; k < 3; k++)
+                    be_mv(&e, &f->mv.class0_fr[i][j][k], &v->mv.class0_fr[i][j][k]);
+            for (j = 0; j < 3; j++)
+                be_mv(&e, &f->mv.fr[i][j], &v->mv.fr[i][j]);
+        }
+        if (V383_VP9_ALLOW_HP_MV(pp))
+            for (i = 0; i < 2; i++) {
+                be_mv(&e, &f->mv.class0_hp[i], &v->mv.class0_hp[i]);
+                be_mv(&e, &f->mv.hp[i], &v->mv.hp[i]);
+            }
+    }
+    be_flush(&e);
+    return e.pos;
+}
+
 static int cmd_selftest(void)
 {
     static const uint8_t sl[] = { 0, 0, 0, 1, 0x65, 0x88, 0x84, 0x00 };  /* first_mb 0, I, pps 0 */
@@ -2141,6 +2431,180 @@ static int cmd_selftest(void)
         rf.write_mask[150 / 32] |= 1u << (150 % 32);
         CHECK(v38x_check_addrs(381, rf.regs, rf.write_mask, st381_lookup, NULL, &bad) == VDPU383_RUN_BAD_ADDRESS &&
               bad == 150);
+    }
+
+    /* VDPU381 HEVC: a 1080p picture with one reference builds; registers,
+     * the record at every pps id, the tables; the driver's check passes */
+    {
+        static V383_DXVA_PicParams_HEVC hp;
+        static unsigned char haux[V383_HEVC_AUX_SIZE];
+        static V383_HevcRpsTable hscratch;
+        static V383_HevcExtra hx;
+        /* TRAIL_R: first slice, pps 0, P, poc lsb 8, its own set {-4 used} */
+        static const unsigned char hsl[] = { 0, 0, 1, 0x02, 0x01, 0xD0, 0x41, 0x49, 0x80 };
+        V383_Surface hvs[2] = { { 0x10000000u, 0x10800000u }, { 0x11000000u, 0x11800000u } };
+        unsigned char rec[V381_HEVC_SPSPPS_BYTES];
+        V383_HevcInput hi;
+        V383_RegFile rf;
+        unsigned r, bad = 0, k;
+
+        memset(&hp, 0, sizeof(hp));
+        hp.PicWidthInMinCbsY = 240;
+        hp.PicHeightInMinCbsY = 135;
+        hp.wFormatAndSequenceInfoFlags = 1 | (4u << 9);     /* 4:2:0, log2_max_poc_lsb 8 */
+        hp.log2_diff_max_min_luma_coding_block_size = 3;
+        hp.CurrPicOrderCntVal = 8;
+        for (k = 0; k < 15; k++)
+            hp.RefPicList[k].bPicEntry = 0xFF;
+        hp.RefPicList[0].bPicEntry = 1;
+        hp.PicOrderCntValList[0] = 4;
+        memset(hp.RefPicSetStCurrBefore, 0xFF, 8);
+        memset(hp.RefPicSetStCurrAfter, 0xFF, 8);
+        memset(hp.RefPicSetLtCurr, 0xFF, 8);
+        hp.RefPicSetStCurrBefore[0] = 0;
+        memset(&hx, 0, sizeof(hx));
+        hx.valid = 1;
+        hx.rps.num_st = 1;
+        hx.rps.st[0].num_negative = 1;
+        hx.rps.st[0].delta_poc_s0[0] = -4;
+        hx.rps.st[0].used_s0[0] = 1;
+        memset(&hi, 0, sizeof(hi));
+        hi.pp = &hp;
+        hi.extra = &hx;
+        hi.stream_cpu = hsl;
+        hi.stream_len = sizeof(hsl);
+        hi.stream_dma = 0x20000000u;
+        hi.aux_cpu = haux;
+        hi.aux_dma = 0x30000000u;
+        hi.rcb_dma = 0x40000000u;
+        hi.surfaces = hvs;
+        hi.num_surfaces = 2;
+        hi.hor_stride = 1920;
+        hi.ver_stride = 1088;
+        hi.rebuild_scratch = &hscratch;
+        CHECK(v381_hevc_build(&hi, &rf) == V383_OK);
+        CHECK(rf.regs[9] == 0 && rf.regs[10] == 0 && rf.regs[17] == 1 && rf.regs[16] == 16 + 64);
+        CHECK(rf.regs[65] == 8 && rf.regs[67] == 4 && rf.regs[99] == 1 && rf.regs[103] == 0xFFFF);
+        CHECK(rf.regs[128] == 0x20000000u && rf.regs[130] == 0x10000000u && rf.regs[131] == 0x10800000u);
+        CHECK(rf.regs[164] == 0x11000000u && rf.regs[165] == 0x10000000u && rf.regs[181] == 0x11800000u &&
+              rf.regs[182] == 0x10800000u);
+        CHECK(rf.regs[161] == 0x30000000u + V381_HEVC_AUX_PPS_OFF && rf.regs[163] == 0x30000000u + V381_HEVC_AUX_RPS_OFF &&
+              rf.regs[180] == 0x30000000u + V381_HEVC_AUX_SCALING_OFF && rf.regs[197] == 0x30000000u + V381_HEVC_AUX_CABAC_OFF);
+        CHECK(rf.regs[142] + align_up(67 * 1088, 4096) == 0x40000000u + v381_rcb_size(1920, 1080));
+        v381_hevc_write_spspps(&hp, 0, 0, 0, rec);
+        /* width 1920 at bit 10, height 1080 at bit 26; 0xff at byte 15;
+         * one tile of 30 x 17 CTBs; the trailing padding */
+        CHECK(((rec[1] >> 2) | (rec[2] << 6) | ((rec[3] & 3) << 14)) == 1920);
+        CHECK(((rec[3] >> 2) | (rec[4] << 6) | ((rec[5] & 3) << 14)) == 1080);
+        CHECK(rec[15] == 0xFF && rec[30] == 0xFF && rec[31] == 0xFF && rec[108] == 0xFF && rec[111] == 0xFF);
+        CHECK((rec[32] | ((rec[33] & 15) << 8)) == 29);
+        for (k = 0; k < 64; k++)
+            CHECK(memcmp(haux + V381_HEVC_AUX_PPS_OFF + k * V381_HEVC_SPSPPS_BYTES, rec, sizeof(rec)) == 0);
+        CHECK(memcmp(haux + V381_HEVC_AUX_CABAC_OFF, v383_hevc_cabac_table, V383_HEVC_CABAC_BYTES) == 0);
+        CHECK(haux[V381_HEVC_AUX_RPS_OFF + 128] == 0x01 && haux[V381_HEVC_AUX_RPS_OFF + 129] == 0xFC);  /* 1 neg, -4 */
+        for (r = 0; r < V383_NUM_REGS; r++)
+            if ((rf.write_mask[r / 32] >> (r % 32)) & 1)
+                CHECK(r < V381_NUM_REGS);
+        CHECK(v38x_check_addrs(381, rf.regs, rf.write_mask, st381_lookup, NULL, &bad) == VDPU383_RUN_OK);
+        /* DXVA only: pps id from the slice, the table rebuilt */
+        hi.extra = NULL;
+        CHECK(v381_hevc_build(&hi, &rf) == V383_OK);
+        hp.wFormatAndSequenceInfoFlags = 1 | (1u << 3);   /* 10 bit: Main only */
+        CHECK(v381_hevc_build(&hi, &rf) == V383_E_UNSUPPORTED);
+        printf("vdpu381 hevc: registers, record at every pps id, tables, address check\n");
+    }
+    /* VDPU381 VP9: compressed headers written with a boolean encoder read
+     * back exactly; the delta record of one of them as MPP packs it (MD5
+     * checked against MPP's hal_vp9d_prob_flag_delta() in a local oracle);
+     * a frame builds and passes the driver's check */
+    {
+        static V383_DXVA_PicParams_VP9 vp;
+        static V381_Vp9CompHdr want, got;
+        static uint8_t frame[8192], rec[V381_VP9_DELTA_BYTES];
+        static unsigned char vaux[V381_VP9_AUX_SIZE];
+        static V381_Vp9State vs;
+        V383_Surface vvs[3] = { { 0x10000000u, 0 }, { 0x11000000u, 0 }, { 0x12000000u, 0 } };
+        V381_Vp9Input vi;
+        V383_RegFile rf;
+        unsigned it, n, bad = 0, r, rt = 0;
+        Md5 m5;
+        char hex[33];
+
+        memset(&vp, 0, sizeof(vp));
+        vp.width = 352;
+        vp.height = 288;
+        vp.base_qindex = 60;
+        vp.interp_filter = V383_VP9_SWITCHABLE;
+        vp.ref_frame_sign_bias[3] = 1;                      /* compound allowed */
+        vp.uncompressed_header_size_byte_aligned = 20;
+        vp.CurrPic.bPicEntry = 0;
+        for (n = 0; n < 8; n++)
+            vp.ref_frame_map[n].bPicEntry = 0x7F;
+        vp.ref_frame_map[0].bPicEntry = 1;
+        vp.ref_frame_map[1].bPicEntry = 2;
+        vp.frame_refs[0].bPicEntry = 1;
+        vp.frame_refs[1].bPicEntry = 2;
+        vp.frame_refs[2].bPicEntry = 1;
+        for (it = 0; it < 400; it++) {
+            vp.wFormatAndPictureInfoFlags = (unsigned short)(((it % 4 == 0) ? 0 : (1u << V383_VP9_FLAG_FRAME_TYPE)) |
+                                                             ((it & 2) ? (1u << V383_VP9_FLAG_ALLOW_HP_MV) : 0) |
+                                                             ((it % 4 == 1) ? (1u << V383_VP9_FLAG_INTRA_ONLY) : 0));
+            n = st_vp9_header(&vp, frame + 20, sizeof(frame) - 20, &want);
+            vp.first_partition_size = (unsigned short)n;
+            if (v381_vp9_read_compressed_header(&vp, frame, 20 + n, &got) || memcmp(&want, &got, sizeof(got)))
+                bad++;
+            else
+                rt++;
+        }
+        CHECK(bad == 0);
+        st_rand_state = 777;
+        vp.wFormatAndPictureInfoFlags = (unsigned short)((1u << V383_VP9_FLAG_FRAME_TYPE) | (1u << V383_VP9_FLAG_ALLOW_HP_MV) |
+                                                         (1u << V383_VP9_FLAG_SHOW_FRAME) | (1u << V383_VP9_FLAG_REFRESH_CTX));
+        vp.stVP9Segments.tree_probs[0] = 200;
+        vp.stVP9Segments.pred_probs[2] = 100;
+        n = st_vp9_header(&vp, frame + 20, sizeof(frame) - 20, &want);
+        vp.first_partition_size = (unsigned short)n;
+        CHECK(v381_vp9_read_compressed_header(&vp, frame, 20 + n, &got) == 0);
+        v381_vp9_write_delta(&vp, &got, rec);
+        md5_init(&m5);
+        md5_update(&m5, rec, sizeof(rec));
+        md5_final(&m5, hex);
+        CHECK(!strcmp(hex, "8ac38419f8c0bb3b46eeae2295c43220"));
+        printf("vdpu381 vp9: %u compressed headers read back, inter delta record md5 %s\n", rt, hex);
+
+        v381_vp9_reset(&vs);
+        memset(&vi, 0, sizeof(vi));
+        vi.pp = &vp;
+        vi.state = &vs;
+        vi.stream_cpu = frame;
+        vi.stream_dma = 0x20000000u;
+        vi.stream_len = 20 + n + 100;
+        vi.aux_cpu = vaux;
+        vi.aux_dma = 0x30000000u;
+        vi.rcb_dma = 0x40000000u;
+        vi.colmv_dma[0] = 0x48000000u;
+        vi.colmv_dma[1] = 0x49000000u;
+        vi.surfaces = vvs;
+        vi.num_surfaces = 3;
+        vi.hor_stride = 384;
+        vi.ver_stride = 320;
+        CHECK(v381_vp9_build(&vi, &rf) == V383_OK);
+        CHECK(rf.regs[9] == 2 && rf.regs[10] == 0 && rf.regs[160] == 0x30000000u + V381_VP9_AUX_DELTA_OFF);
+        CHECK(rf.regs[162] == 0x30000000u + V381_VP9_AUX_DEFPROB_OFF && rf.regs[172] == 0x30000000u + V381_VP9_AUX_CTX_OFF(0));
+        CHECK(rf.regs[164] == 0x11000000u && rf.regs[165] == 0x12000000u && rf.regs[166] == 0x11000000u);
+        CHECK(rf.regs[76] == (unsigned)(got.tx_mode | (got.reference_mode << 3)) && rf.regs[78] == 100);
+        CHECK(rf.regs[28] == 1 && rf.regs[65] == 1 && (rf.regs[103] & (1u << 20)) && (rf.regs[103] & (1u << 22)));
+        CHECK(memcmp(vaux + V381_VP9_AUX_DELTA_OFF, rec, sizeof(rec)) == 0);
+        for (r = 0; r < V383_NUM_REGS; r++)
+            if ((rf.write_mask[r / 32] >> (r % 32)) & 1)
+                CHECK(r < V381_NUM_REGS);
+        CHECK(v38x_check_addrs(381, rf.regs, rf.write_mask, st381_lookup, NULL, &bad) == VDPU383_RUN_OK);
+        /* the next frame reads the context this one wrote */
+        CHECK(v381_vp9_build(&vi, &rf) == V383_OK);
+        CHECK(rf.regs[162] == 0x30000000u + V381_VP9_AUX_CTX_OFF(0) && rf.regs[28] == 0x11 && rf.regs[65] == 2);
+        vp.BitDepthMinus8Luma = vp.BitDepthMinus8Chroma = 2;
+        vp.profile = 2;
+        CHECK(v381_vp9_build(&vi, &rf) == V383_E_UNSUPPORTED);
     }
 
     printf("selftest: %s\n", fails ? "FAILED" : "passed");
