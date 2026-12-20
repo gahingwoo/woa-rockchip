@@ -240,11 +240,13 @@ made-up buffer addresses.
 ## RK3588 (VDPU381), stage 1: H.264 on core 0
 
 The same driver binds `ACPI\RKCP0381` (edk2-rk3588, setup option "Video
-decoder (experimental)", branch `tspi4m-vdec`) and runs core 0 (rkvdec0)
+decoder (experimental)", firmware v1.1-tspi4m.1 or later) and runs core 0 (rkvdec0)
 with the VDPU381 register file (`lib/vdpu381_h264.c`, from mainline's
 `rkvdec-vdpu381-h264.c`). `vdpu383test info` shows the decoder kind
 (interface 5); `decode` picks the builder from it, `--ip 381` forces it.
-Not run on hardware yet.
+Board-tested on the TaishanPi 4M (Windows 11 26H2): SVA_BA1_B, CABA1_SVA_B,
+CABA2_SVA_B, MR2_TANDBERG_E, BA_MW_D and BANM_MW_D bit exact, 0 hardware
+errors. HEVC and VP9 on the VDPU381 are not written yet.
 
 On the TaishanPi 4M: enable the option, boot Windows, install the package,
 then run the H.264 set as on the RK3576 (`h264-regression.ps1`, or
