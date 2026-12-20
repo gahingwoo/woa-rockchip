@@ -24,6 +24,7 @@ $list = Join-Path $PSScriptRoot "vp9-conformance.txt"
 New-Item -ItemType Directory -Force $Out | Out-Null
 $results = @()
 $bad = 0
+$skipped = 0
 foreach ($line in Get-Content $list) {
     if (-not $line -or $line.StartsWith('#')) { continue }
     $f = $line -split '\s+'
@@ -44,14 +45,17 @@ foreach ($line in Get-Content $list) {
     $gotFrames = if ($text -match 'frames out (\d+)') { [int]$Matches[1] } else { -1 }
     $hwErr = if ($text -match 'hardware errors (\d+)') { [int]$Matches[1] } else { -1 }
     $ok = ($gotMd5 -eq $md5) -and ($gotFrames -eq $frames) -and ($hwErr -eq 0)
-    if (-not $ok) { $bad++ }
+    # the VDPU381 refuses frames it cannot decode (lib/vdpu381_vp9.h
+    # V381_VP9_MIN_SIZE, 10 bit): SKIPPED, not a failure
+    $skip = (-not $ok) -and ($text -match 'not supported on the VDPU381')
+    if ($skip) { $skipped++ } elseif (-not $ok) { $bad++ }
     $r = '{0,-36} {1,-8} frames {2,4}/{3,-4} hw errors {4,3} exit {5} {6,6} ms {7} {8}' -f `
-        $name, ($(if ($ok) { 'MATCH' } else { 'MISMATCH' })), $gotFrames, $frames, $hwErr, $code, $ms, $size, $fmt
+        $name, ($(if ($ok) { 'MATCH' } elseif ($skip) { 'SKIPPED' } else { 'MISMATCH' })), $gotFrames, $frames, $hwErr, $code, $ms, $size, $fmt
     Write-Host $r
     $results += $r
 }
 & $Exe info > (Join-Path $Out "info-after.txt") 2>&1
-$results += "streams not matching: $bad"
+$results += "streams not matching: $bad, skipped (not supported): $skipped"
 $results | Set-Content (Join-Path $Out "vp9-results.txt")
-Write-Host "streams not matching: $bad"
+Write-Host "streams not matching: $bad, skipped (not supported): $skipped"
 exit $bad

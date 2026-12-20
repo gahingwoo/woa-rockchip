@@ -257,7 +257,7 @@ the VDPU383, the VDPU381 does not read the VP9 compressed header: the
 library reads it and hands over each probability update. Run the HEVC and
 VP9 sets as on the RK3576 (`hevc-conformance.ps1`, `vp9-conformance.ps1`;
 skip the 10-bit stream). VP9 A/B flags if a stream fails: `--vp9-mpp`,
-`--vp9-exact-lasttile`, `--vp9-intra-default-coef`, `--vp9-surface-colmv`, `--stride mpp`. VP9 frames under 32 px are refused on the VDPU381 (board: their inter frames decode wrong; `--vp9-allow-tiny` decodes them anyway). AV1 is not this decoder: the RK3588 decodes AV1 in a
+`--vp9-exact-lasttile`, `--vp9-intra-default-coef`, `--vp9-surface-colmv`, `--stride mpp`. VP9 frames under 32 px are refused on the VDPU381 (board: their inter frames decode wrong; `--vp9-allow-tiny` decodes them anyway; the runners count them as SKIPPED). Board 2026-12-20: HEVC 75/75 (parser and DXVA-only), VP9 168/215 with every remaining failure under 32 px but one: vp90-2-16-intra-only, known issue (its fifth frame times out). AV1 is not this decoder: the RK3588 decodes AV1 in a
 separate block (`av1d`, a Verisilicon design), which needs its own driver.
 
 On the TaishanPi 4M: enable the option, boot Windows, install the package,
