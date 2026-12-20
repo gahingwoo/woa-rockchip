@@ -1616,7 +1616,7 @@ static int decode_cb_av1(void *ctx, const Av1Picture *pic)
 /*
  * Surfaces for the RK3588's AV1 decoder (lib/vpu981_av1.h): each the
  * post-processor's output (NV12, or P010 for 10 bit; rows of the picture
- * width, chroma after pic_h rows: mainline's CAPTURE layout), then the
+ * width rounded to 64 bytes, chroma after pic_h rows), then the
  * decoder's own reference picture and motion vectors. One auxiliary
  * buffer for the tables and the column buffers.
  */
@@ -1632,7 +1632,9 @@ static int setup_surfaces_981(Dec *d, unsigned width, unsigned height, unsigned 
     d->p010 = bit_depth > 8;
     d->pic_w = align_up(width, 16);
     d->pic_h = align_up(height, 16);
-    d->hor = d->pic_w * (d->p010 ? 2 : 1);
+    /* rows 64-byte aligned, as the UMD's decoder textures are (wddm-mali
+     * video/vdec.c); mainline uses the picture width */
+    d->hor = align_up(d->pic_w * (d->p010 ? 2 : 1), 64);
     d->ver = d->pic_h;
     d->out_size = v981_av1_out_size(d->hor, d->pic_h);
     ref = v981_av1_ref_size(d->pic_w, d->pic_h, bit_depth);
