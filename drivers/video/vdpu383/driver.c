@@ -763,6 +763,7 @@ V383EvtDecIsr(
     if (ctx->RunPending) {
         ctx->RunIrq = irq;
         ctx->RunStatus = status;
+        ctx->RunIsrQpc = KeQueryPerformanceCounter(NULL).QuadPart;
     }
     WdfInterruptQueueDpcForIsr(Interrupt);
     return TRUE;
@@ -778,8 +779,11 @@ V383EvtDecDpc(
 
     UNREFERENCED_PARAMETER(AssociatedObject);
 
+    /* WakeBoost (Device Parameters, default 1): the waiting thread gets
+     * the priority boost a completed video I/O gets, so it runs again soon
+     * after the decoder is done; 0, none (as before). */
     if (InterlockedExchange(&ctx->RunPending, 0))
-        KeSetEvent(&ctx->RunDone, IO_NO_INCREMENT, FALSE);
+        KeSetEvent(&ctx->RunDone, ctx->WakeBoost ? IO_VIDEO_INCREMENT : IO_NO_INCREMENT, FALSE);
 }
 
 /*
@@ -921,6 +925,7 @@ V383EvtPrepareHardware(
     ctx->WarmupAtD0 = V383Setting(ctx, L"WarmupAtD0", ctx->Ip == V38X_IP_VDPU383 ? 1 : 0);
     V383Fact(ctx, L"Ip", ctx->Ip);
     ctx->IommuSetting = V383Setting(ctx, L"Iommu", 1);
+    ctx->WakeBoost = V383Setting(ctx, L"WakeBoost", 1);
 
     for (i = 0; i < WdfCmResourceListGetCount(ResourcesTranslated); i++) {
         PCM_PARTIAL_RESOURCE_DESCRIPTOR d = WdfCmResourceListGetDescriptor(ResourcesTranslated, i);
@@ -1603,12 +1608,13 @@ V383RunGated(
     VDPU383_RUN_OUT *out;
     WDFFILEOBJECT fo = WdfRequestGetFileObject(Request);
     PV383_FILE f = GetFileContext(fo);
-    LARGE_INTEGER timeout, t0, t1, freq;
+    LARGE_INTEGER timeout, t0, t1, freq, tIn;
     NTSTATUS status, wait;
     BOOLEAN timedOut, faulted, didReset = FALSE;
     ULONG r;
 
     *Info = 0;
+    tIn = KeQueryPerformanceCounter(&freq);
     status = WdfRequestRetrieveInputBuffer(Request, sizeof(*in), (PVOID *)&in, NULL);
     if (!NT_SUCCESS(status))
         return status;
@@ -1673,6 +1679,7 @@ V383RunGated(
     KeClearEvent(&Ctx->RunDone);
     Ctx->RunIrq = 0;
     Ctx->RunStatus = 0;
+    Ctx->RunIsrQpc = 0;
     InterlockedExchange(&Ctx->RunMmuFaults, 0);
     Ctx->RunFaultAddr = 0;
     Ctx->RunFaultStatus = 0;
@@ -1688,7 +1695,7 @@ V383RunGated(
 
     V383CacheClear(Ctx);
     InterlockedExchange(&Ctx->RunPending, 1);
-    t0 = KeQueryPerformanceCounter(&freq);
+    t0 = KeQueryPerformanceCounter(NULL);
     if (Ctx->Ip == V38X_IP_VDPU381) {
         /* rkvdec-vdpu381-h264.c rkvdec_h264_run(): the timeout is
          * register 32 of the file; start with register 10 */
@@ -1738,9 +1745,20 @@ V383RunGated(
     out->mmu_int_rawstat[0] = V383Rd(Ctx, Ctx->MmuBase[0] + RK_MMU_INT_RAWSTAT);
     out->mmu_int_rawstat[1] = V383Rd(Ctx, Ctx->MmuBase[1] + RK_MMU_INT_RAWSTAT);
 
-    if (in->flags & VDPU383_RUN_READBACK)
+    if (in->flags & VDPU383_RUN_READBACK) {
         for (r = 0; r < Ctx->NumRegs; r++)
             out->regs[r] = V383Rd(Ctx, V383_FUNC_OFFSET + 4 * r);
+    } else {
+        /* interface 6: where the time went (VDPU383_RUN_TIMING), in us */
+        LONGLONG isr = Ctx->RunIsrQpc;
+        LARGE_INTEGER tOut = KeQueryPerformanceCounter(NULL);
+
+        out->regs[VDPU383_TIMING_SETUP_US] = (ULONG)((t0.QuadPart - tIn.QuadPart) * 1000000 / freq.QuadPart);
+        out->regs[VDPU383_TIMING_HW_US] = isr ? (ULONG)((isr - t0.QuadPart) * 1000000 / freq.QuadPart) : 0;
+        out->regs[VDPU383_TIMING_WAKE_US] = isr ? (ULONG)((t1.QuadPart - isr) * 1000000 / freq.QuadPart) : 0;
+        out->regs[VDPU383_TIMING_DRIVER_US] = (ULONG)((tOut.QuadPart - tIn.QuadPart) * 1000000 / freq.QuadPart);
+        out->regs[VDPU383_TIMING_MAGIC] = VDPU383_TIMING_MAGIC_VALUE;
+    }
 
     /*
      * A timed-out core is stopped whatever the caller asked: left running,

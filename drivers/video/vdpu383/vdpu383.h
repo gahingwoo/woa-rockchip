@@ -143,6 +143,8 @@ typedef struct _DEVICE_CONTEXT {
     volatile LONG   RunPending;
     ULONG           RunIrq;
     ULONG           RunStatus;
+    LONGLONG        RunIsrQpc;          /* the run's interrupt, KeQueryPerformanceCounter */
+    ULONG           WakeBoost;          /* Device Parameters WakeBoost: boost the waiting thread */
 
     /* statistics, GET_INFO */
     volatile LONG   IrqCount;

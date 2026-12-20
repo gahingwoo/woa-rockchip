@@ -412,6 +412,10 @@ typedef struct Dec {
 
     unsigned pictures, hw_errors;
     double   hw_ms;
+    /* interface 6 timing of the H.264 runs (VDPU383_TIMING_*), us */
+    unsigned tm_n;
+    unsigned long long tm_setup, tm_hw, tm_wake, tm_drv;
+    unsigned tm_hw_max, tm_wake_max;
 
     /* HEVC */
     V383_HevcRpsTable rebuilt;
@@ -655,6 +659,17 @@ static int decode_cb(void *ctx, const H264Picture *pic)
     }
     d->hw_ms += now_ms() - t0;
     d->pictures++;
+    if (!d->readback && out.regs[VDPU383_TIMING_MAGIC] == VDPU383_TIMING_MAGIC_VALUE) {
+        d->tm_n++;
+        d->tm_setup += out.regs[VDPU383_TIMING_SETUP_US];
+        d->tm_hw += out.regs[VDPU383_TIMING_HW_US];
+        d->tm_wake += out.regs[VDPU383_TIMING_WAKE_US];
+        d->tm_drv += out.regs[VDPU383_TIMING_DRIVER_US];
+        if (out.regs[VDPU383_TIMING_HW_US] > d->tm_hw_max)
+            d->tm_hw_max = out.regs[VDPU383_TIMING_HW_US];
+        if (out.regs[VDPU383_TIMING_WAKE_US] > d->tm_wake_max)
+            d->tm_wake_max = out.regs[VDPU383_TIMING_WAKE_US];
+    }
 
     hex[0] = 0;
     {
@@ -1605,6 +1620,12 @@ static int cmd_decode(int argc, char **argv)
     md5_final(&d.total, hex);
     printf("pictures %u, frames out %u, hardware errors %u, %.1f ms in the decoder calls\n",
            d.pictures, d.out_count, d.hw_errors, d.hw_ms);
+    if (d.tm_n)
+        printf("timing per run (us, mean over %u): driver setup %.0f, decoder %.0f (max %u), "
+               "interrupt to thread %.0f (max %u), in the driver %.0f, call %.0f\n",
+               d.tm_n, (double)d.tm_setup / d.tm_n, (double)d.tm_hw / d.tm_n, d.tm_hw_max,
+               (double)d.tm_wake / d.tm_n, d.tm_wake_max, (double)d.tm_drv / d.tm_n,
+               d.hw_ms * 1000.0 / d.pictures);
     printf("output md5 %s\n", hex);
     if (d.ref && codec >= 3) {
         printf("reference: %s", (d.mismatches || d.ref_off != d.ref_len) ? "MISMATCH" : "MATCH");
