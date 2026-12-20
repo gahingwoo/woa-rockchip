@@ -1811,11 +1811,16 @@ static POINT WidgetDefaultPos(void)
     return z;
 }
 
-/* The saved place, if a monitor still shows it; else the default. */
+/* The saved place, if a monitor still shows it; else the default. Kept
+ * whole inside that monitor's work area: a place saved on a wider or
+ * rotated screen, or at another DPI, would leave most of it off screen. */
 static POINT WidgetSavedPos(void)
 {
     POINT p;
     RECT vs;
+    MONITORINFO mi;
+    UINT dpi;
+    int w, h;
 
     if (!SettingHas(L"WidgetX") || !SettingHas(L"WidgetY"))
         return WidgetDefaultPos();
@@ -1825,8 +1830,16 @@ static POINT WidgetSavedPos(void)
     vs.top = p.y;
     vs.right = p.x + 40;
     vs.bottom = p.y + 20;
-    if (!MonitorFromRect(&vs, MONITOR_DEFAULTTONULL))
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(MonitorFromRect(&vs, MONITOR_DEFAULTTONULL), &mi))
         return WidgetDefaultPos();
+    dpi = DpiAt(p);
+    w = MulDiv(WIDGET_W, (int)dpi, 96);
+    h = MulDiv(WPAD * 2 + WHEAD_H + WROW_H * (g_nwrows ? g_nwrows : 5), (int)dpi, 96);
+    if (p.x + w > mi.rcWork.right) p.x = mi.rcWork.right - w;
+    if (p.y + h > mi.rcWork.bottom) p.y = mi.rcWork.bottom - h;
+    if (p.x < mi.rcWork.left) p.x = mi.rcWork.left;
+    if (p.y < mi.rcWork.top) p.y = mi.rcWork.top;
     return p;
 }
 
