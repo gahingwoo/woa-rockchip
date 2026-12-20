@@ -184,3 +184,10 @@ python3 compare-regs.py capture/CABA3_SVA_B/regs-pic-0003.txt win.txt --picture 
 ```
 
 `vdpu383test --null decode ...` 在任何 PC 上都能得到同样的寄存器文件，只是缓冲区地址是编造的。
+
+## RK3588（VDPU381）：core 0 上的 H.264、HEVC Main、VP9 profile 0
+
+同一个驱动也绑定 `ACPI\RKCP0381`（edk2-rk3588 v1.1-tspi4m.1 或更新，固件设置项 "Video decoder (experimental)"），用 VDPU381 的寄存器布局跑 core 0（rkvdec0）。
+2026-12-20 在 TaishanPi 4M（Windows 11 26H2）上板测：H.264 六个一致性码流逐位一致；HEVC 75/75；VP9 除小于 32 像素的帧和 vp90-2-16-intra-only（已知问题）外通过。
+Edge、Chrome、ffmpeg 通过 wddm-mali 的 D3D11 解码器使用它。AV1（RK3588 上是另一个硬件块）、10 bit 和小于 32x32 像素的 VP9 走软件解码。
+测试方法同 RK3576（`h264-regression.ps1`、`hevc-conformance.ps1`、`vp9-conformance.ps1`），没有 warm-up；解码失败后通过固件（`\_SB.VDEC.CRST`）复位解码核。细节见英文版。

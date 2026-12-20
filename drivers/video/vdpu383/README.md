@@ -239,18 +239,20 @@ python3 compare-regs.py capture/CABA3_SVA_B/regs-pic-0003.txt win.txt --picture 
 `vdpu383test --null decode ...` gives the same register file on any PC, with
 made-up buffer addresses.
 
-## RK3588 (VDPU381), stage 1: H.264 on core 0
+## RK3588 (VDPU381): H.264, HEVC Main, VP9 profile 0 on core 0
 
 The same driver binds `ACPI\RKCP0381` (edk2-rk3588, setup option "Video
 decoder (experimental)", firmware v1.1-tspi4m.1 or later) and runs core 0 (rkvdec0)
 with the VDPU381 register file (`lib/vdpu381_h264.c`, from mainline's
 `rkvdec-vdpu381-h264.c`). `vdpu383test info` shows the decoder kind
 (interface 5); `decode` picks the builder from it, `--ip 381` forces it.
-Board-tested on the TaishanPi 4M (Windows 11 26H2): SVA_BA1_B, CABA1_SVA_B,
-CABA2_SVA_B, MR2_TANDBERG_E, BA_MW_D and BANM_MW_D bit exact, 0 hardware
-errors.
+Board-tested on the TaishanPi 4M (Windows 11 26H2), and in Edge, Chrome
+and ffmpeg through wddm-mali's D3D11 decoder (2026-12-20). H.264:
+SVA_BA1_B, CABA1_SVA_B, CABA2_SVA_B, MR2_TANDBERG_E, BA_MW_D and BANM_MW_D
+bit exact, 0 hardware errors. AV1, 10-bit and VP9 under 32x32 px are left
+to software decode.
 
-Stage 2 (branch `r88-codecs`, not run on a board yet): HEVC Main
+HEVC Main
 (`lib/vdpu381_hevc.c`, from mainline's `rkvdec-vdpu381-hevc.c`) and VP9
 profile 0 (`lib/vdpu381_vp9.c`, registers from MPP's VDPU381 HAL). Unlike
 the VDPU383, the VDPU381 does not read the VP9 compressed header: the
@@ -263,4 +265,5 @@ separate block (`av1d`, a Verisilicon design), which needs its own driver.
 On the TaishanPi 4M: enable the option, boot Windows, install the package,
 then run the H.264 set as on the RK3576 (`h264-regression.ps1`, or
 `vdpu383test decode NAME --ref NAME_ref.yuv` per stream). No warm-up
-(RK3576 only), no IP reset (mainline has none for this core either).
+(RK3576 only); after a failed decode the core is reset through the
+firmware (`\_SB.VDEC.CRST`).
