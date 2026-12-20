@@ -27,7 +27,9 @@
  *   --dxva-only     give the builder only what DXVA carries (no profile_idc,
  *                   sps id; pps id read from the slice header), as a D3D11
  *                   driver would have to
- *   --stride mpp    MPP's stride (128-odd-plus-64) instead of mainline's (64)
+ *   --stride mpp    MPP's stride (128-odd-plus-64; HEVC and VP9 on the VDPU381
+ *                   256-odd) instead of mainline's (64) at 8 bit; 10 bit on the
+ *                   VDPU381 always takes MPP's
  *   --link-vendor   link 0x54 = 0x7FFFFF and 0x58 = 0x01000000 (vendor kernel)
  *                   instead of mainline's (register 13, 0)
  *   --null          no device: parse and build registers only
@@ -825,7 +827,14 @@ static int setup_surfaces_hevc(Dec *d, const HevcPicture *pic)
     d->width = pic->width;
     d->height = pic->height;
     d->bit_depth = depth;
-    d->hor = d->stride_mpp ? mpp_stride(bytes) : align_up(bytes, 64);
+    /* 10 bit on the VDPU381: MPP's NV15 pitch, always (v38x_nv15.h);
+     * --stride mpp: MPP's 8-bit pitch, mpp_align_256_odd on the VDPU381 */
+    if (d->ip == 381 && depth == 10)
+        d->hor = v381_nv15_hor_stride(pic->width, V381_NV15_HEVC);
+    else if (!d->stride_mpp)
+        d->hor = align_up(bytes, 64);
+    else
+        d->hor = d->ip == 381 ? (align_up(align_up(pic->width, 64), 256) | 256) : mpp_stride(bytes);
     d->ver = align_up(pic->height, 16);
     colmv = d->ip == 381 ? v381_hevc_colmv_size(pic->width, pic->height) :
             v383_hevc_colmv_size(pic->width, pic->height, cb);
@@ -1008,8 +1017,12 @@ static int setup_surfaces_vp9(Dec *d, unsigned width, unsigned height, unsigned 
     d->width = width;
     d->height = height;
     d->bit_depth = bit_depth;
-    /* --stride mpp: MPP's VP9 stride on the VDPU381 (mpp_align_256_odd) */
-    d->hor = !d->stride_mpp ? align_up(bytes, 64) : d->ip == 381 ? (align_up(bytes, 256) | 256) : mpp_stride(bytes);
+    /* 10 bit on the VDPU381: MPP's NV15 pitch, always (v38x_nv15.h);
+     * --stride mpp: MPP's VP9 stride on the VDPU381 (mpp_align_256_odd) */
+    if (d->ip == 381 && bit_depth == 10)
+        d->hor = v381_nv15_hor_stride(width, V381_NV15_VP9);
+    else
+        d->hor = !d->stride_mpp ? align_up(bytes, 64) : d->ip == 381 ? (align_up(bytes, 256) | 256) : mpp_stride(bytes);
     d->ver = align_up(height, 64);
     d->surf_size = align_up(d->hor * d->ver * 3 / 2, 4096);
     d->colmv_off = d->surf_size;
@@ -2569,11 +2582,11 @@ static int cmd_selftest(void)
         /* DXVA only: pps id from the slice, the table rebuilt */
         hi.extra = NULL;
         CHECK(v381_hevc_build(&hi, &rf) == V383_OK);
-        /* Main 10: NV15 rows (1920 * 10 / 8 bytes); 9 bit refused */
+        /* Main 10: NV15 rows (MPP's pitch for 1920 * 10 / 8 bytes); 9 bit refused */
         hp.wFormatAndSequenceInfoFlags = 1 | (2u << 3) | (2u << 6) | (4u << 9);
         CHECK(v381_hevc_build(&hi, &rf) == V383_E_INVALID);
-        hi.hor_stride = 2432;
-        CHECK(v381_hevc_build(&hi, &rf) == V383_OK && rf.regs[18] == 2432 / 16);
+        hi.hor_stride = v381_nv15_hor_stride(1920, V381_NV15_HEVC);
+        CHECK(v381_hevc_build(&hi, &rf) == V383_OK && rf.regs[18] == 2816 / 16);
         v381_hevc_write_spspps(&hp, 0, 0, 0, rec);
         CHECK((rec[5] >> 2 & 15) == 10 && ((rec[5] >> 6) | ((rec[6] & 3) << 2)) == 10);  /* bit depths at bits 42, 46 */
         hp.wFormatAndSequenceInfoFlags = 1 | (1u << 3) | (1u << 6);
@@ -2669,18 +2682,45 @@ static int cmd_selftest(void)
         /* the next frame reads the context this one wrote */
         CHECK(v381_vp9_build(&vi, &rf) == V383_OK);
         CHECK(rf.regs[162] == 0x30000000u + V381_VP9_AUX_CTX_OFF(0) && rf.regs[28] == 0x11 && rf.regs[65] == 2);
-        /* profile 2: 10 bit with NV15 rows (stride for 352 * 10 / 8 bytes);
-         * 12 bit and 10 bit in profile 0 refused */
+        /* profile 2: 10 bit with NV15 rows (MPP's pitch for 352 * 10 / 8
+         * bytes); 12 bit and 10 bit in profile 0 refused */
         vp.BitDepthMinus8Luma = vp.BitDepthMinus8Chroma = 2;
         vp.profile = 2;
         CHECK(v381_vp9_build(&vi, &rf) == V383_E_INVALID);          /* stride 384 < 440 */
-        vi.hor_stride = 448;
-        CHECK(v381_vp9_build(&vi, &rf) == V383_OK && rf.regs[18] == 448 / 16);
+        vi.hor_stride = v381_nv15_hor_stride(352, V381_NV15_VP9);
+        CHECK(vi.hor_stride == 768);
+        CHECK(v381_vp9_build(&vi, &rf) == V383_OK && rf.regs[18] == 768 / 16);
         vp.BitDepthMinus8Luma = vp.BitDepthMinus8Chroma = 4;
         CHECK(v381_vp9_build(&vi, &rf) == V383_E_UNSUPPORTED);
         vp.BitDepthMinus8Luma = vp.BitDepthMinus8Chroma = 2;
         vp.profile = 0;
         CHECK(v381_vp9_build(&vi, &rf) == V383_E_UNSUPPORTED);
+    }
+
+    /* The VDPU381's 10-bit (NV15) pitch, MPP's mpp_align_256_odd on the
+     * row bytes (v38x_nv15.h); HEVC aligns the width to 64 first */
+    {
+        static const struct { unsigned w, hevc, vp9; } nv15[] = {
+            {  352,  768,  768 },   /* 440 bytes: 448 mismatched on the board */
+            {  160,  256,  256 },
+            {  640, 1280, 1280 },
+            { 1280, 1792, 1792 },
+            { 1920, 2816, 2816 },
+            { 3840, 4864, 4864 },
+            {  200,  768,  256 },   /* HEVC: 256 samples, 320 bytes; VP9: 250 bytes */
+            {  205,  768,  768 },   /* VP9: 256.25 bytes, the last sample needs a 257th */
+        };
+        for (i = 0; i < sizeof(nv15) / sizeof(nv15[0]); i++) {
+            unsigned h = v381_nv15_hor_stride(nv15[i].w, V381_NV15_HEVC);
+            unsigned v = v381_nv15_hor_stride(nv15[i].w, V381_NV15_VP9);
+            if (h != nv15[i].hevc || v != nv15[i].vp9) {
+                printf("FAIL nv15 stride %u: HEVC %u (want %u), VP9 %u (want %u)\n",
+                       nv15[i].w, h, nv15[i].hevc, v, nv15[i].vp9);
+                fails++;
+            }
+            CHECK((h & 15) == 0 && h % 512 == 256 && v % 512 == 256);
+            CHECK(h * 8 >= nv15[i].w * 10 && v * 8 >= nv15[i].w * 10);
+        }
     }
 
     /* NV15 -> P010 (v38x_nv15.h): random rows packed here, unpacked by

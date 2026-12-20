@@ -81,4 +81,31 @@ V383_INLINE void v38x_nv15_to_p010(const unsigned char *src, unsigned int src_st
                               (unsigned short *)(dst + (unsigned long long)y * dst_stride), width);
 }
 
+/* The codecs v381_nv15_hor_stride() knows. */
+#define V381_NV15_HEVC 0
+#define V381_NV15_VP9  1
+
+/*
+ * Row pitch in bytes of a 10-bit (NV15) picture width samples wide on the
+ * RK3588's VDPU381: MPP's. MPP drives the RK3588's decoder with its vdpu34x
+ * HALs, which set the frame slots' horizontal alignment to
+ * mpp_align_256_odd() (hal_h265d_vdpu34x.c, hal_vp9d_vdpu34x.c; osal
+ * mpp_common.c: MPP_ALIGN(v, 256) | 256, an odd multiple of 256), applied
+ * to the row's bytes (mpp_buf_slot.c prepare_info_set_legacy()). HEVC: the
+ * parser's row is the width aligned to 64 samples, times 10 / 8
+ * (h265d_dpb.c); VP9 leaves it to the slots: width * 10 / 8. The bytes
+ * are rounded up here (MPP truncates), so a row whose last sample is cut
+ * by the truncation still fits.
+ *
+ * Board (TaishanPi 4M): VP9 profile 2 at 352 x 288 with a 448-byte pitch
+ * mismatched from the first frame; with 768 it matched FFmpeg.
+ */
+V383_INLINE unsigned int v381_nv15_hor_stride(unsigned int width, unsigned int codec)
+{
+    unsigned int px = codec == V381_NV15_HEVC ? (width + 63) & ~63u : width;
+    unsigned int bytes = (px * 10 + 7) / 8;
+
+    return ((bytes + 255) & ~255u) | 256;
+}
+
 #endif /* V38X_NV15_H */

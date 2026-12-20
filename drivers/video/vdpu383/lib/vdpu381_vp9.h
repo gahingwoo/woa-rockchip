@@ -143,7 +143,7 @@ typedef struct V381_Vp9Input {
      * V381_VP9_OPT_SURFACE_COLMV. */
     const V383_Surface *surfaces;
     unsigned int   num_surfaces;
-    unsigned int   hor_stride;          /* bytes, multiple of 16 */
+    unsigned int   hor_stride;          /* bytes, multiple of 16; 10 bit: v381_nv15_hor_stride() */
     unsigned int   ver_stride;          /* lines, multiple of 8 */
 } V381_Vp9Input;
 

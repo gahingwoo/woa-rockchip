@@ -268,7 +268,9 @@ bytes, mainline's only 10-bit format for this decoder), not P010, so a D3D11
 10-bit decoder decodes into its own NV15 surfaces and unpacks each picture
 into the application's P010 texture (`lib/v38x_nv15.h`; CPU first, a GPU
 shader later). `vdpu383test` writes 10-bit output as yuv420p10le through
-that unpack.
+that unpack. NV15 surfaces take MPP's row pitch, the row bytes rounded up to
+an odd multiple of 256 (`v381_nv15_hor_stride()`); with a 64-byte-aligned
+pitch, 352-wide VP9 profile 2 decodes wrong.
 
 On the TaishanPi 4M: enable the option, boot Windows, install the package,
 then run the H.264 set as on the RK3576 (`h264-regression.ps1`, or
