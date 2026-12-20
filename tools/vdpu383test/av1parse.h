@@ -74,6 +74,8 @@ typedef struct Av1Picture {
     size_t   obu_len;
     unsigned decode_index, packet, width, height, bit_depth;
     unsigned refresh_frame_flags, frame_header_bits;
+    unsigned error_resilient;       /* error_resilient_mode (not in DXVA) */
+    unsigned skip_mode_frame[2];    /* SkipModeFrame[] (LAST = 1; not in DXVA), 0: not allowed */
 } Av1Picture;
 
 typedef int  (*Av1DecodeFn)(void *ctx, const Av1Picture *pic);

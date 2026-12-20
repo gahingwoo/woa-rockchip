@@ -260,7 +260,7 @@ library reads it and hands over each probability update. Run the HEVC and
 VP9 sets as on the RK3576 (`hevc-conformance.ps1`, `vp9-conformance.ps1`;
 skip the 10-bit stream). VP9 A/B flags if a stream fails: `--vp9-mpp`,
 `--vp9-exact-lasttile`, `--vp9-intra-default-coef`, `--vp9-surface-colmv`, `--stride mpp`. VP9 frames under 32 px are refused on the VDPU381 (board: their inter frames decode wrong; `--vp9-allow-tiny` decodes them anyway; the runners count them as SKIPPED). Board 2026-12-20: HEVC 75/75 (parser and DXVA-only), VP9 168/215 with every remaining failure under 32 px but one: vp90-2-16-intra-only, known issue (its fifth frame times out). Rerun 2026-12-21: 161/215, the same output from the older tool, so not a regression; the 54 not matching are the refused tiny sizes, vp90-2-16-intra-only and five sizes from 32 to 34 px wide (32x34, 32x66, 34x34, 34x64, 34x66). AV1 is not this decoder: the RK3588 decodes AV1 in a
-separate block (`av1d`, a Verisilicon design), which needs its own driver.
+separate block (`av1d`, a Verisilicon design); see the AV1 section below.
 
 10 bit: HEVC Main 10 and VP9 profile 2 on the VDPU381. Board 2026-12-21
 (`r88-10bit-conformance.ps1`): 18/18 streams bit exact, parser and
@@ -278,3 +278,55 @@ then run the H.264 set as on the RK3576 (`h264-regression.ps1`, or
 `vdpu383test decode NAME --ref NAME_ref.yuv` per stream). No warm-up
 (RK3576 only); after a failed decode the core is reset through the
 firmware (`\_SB.VDEC.CRST`).
+
+## RK3588 AV1 decoder (VPU981)
+
+Not run on hardware yet (branch `r88-av1`).
+
+The RK3588's AV1 decoder is a Verisilicon block at 0xFDC70000 with its own
+IOMMU (`verisilicon,iommu-1.2` at 0xFDCA0000), interrupts (GSIV 140
+decoder, 141 IOMMU), power domain PD_AV1, clocks and resets. edk2-rk3588
+describes it as `ACPI\RKCP0981` (`\_SB.AV1D`) behind the same "Video
+decoder (experimental)" option as the VDPU381 cores; this driver binds it as
+a third decoder kind (`VDPU383_INFO.ip` 981, interface 7) and opens it as
+`\\.\VPU981`, next to the VDPU381's `\\.\VDPU383`. Buffers, sessions,
+imports and the IOCTLs are shared. What differs:
+
+- registers: Hantro layout, started by bit 0 of register 1, status in
+  register 1 (`DEC_RDY` bit 12), no link or cache block. `regs[383]` of a
+  run carries register 394 (post-processor), the one register above 383;
+  `v981_reg_writable()` (`vdpu383_check.h`) is the list a run may write.
+- IOMMU: the same two-level tables in vsi-iommu's entry layout (address
+  bits 35:32 and 39:36 swapped against RK v2, no readable bit) behind a
+  "TLB array" page; enable, flush and fault handling from mainline
+  `vsi-iommu.c`. It has no interrupt mask.
+- reset: none in the block; after any failed decode the driver runs
+  `\_SB.AV1D.CRST` (SOFTRST_CON68 A/P_AV1 and BIUs behind a PD_AV1 idle
+  request) and reprograms the IOMMU, as for the VDPU381.
+
+Register builder `lib/vpu981_av1.c`, ported from mainline
+`rockchip_vpu981_hw_av1_dec.c` (GPL-2.0), `rockchip_av1_filmgrain.c` and the
+CDF tables of `rockchip_av1_entropymode.c` (`lib/vpu981_av1_cdf.c`). The
+decoder takes the tile data and a tile table, so DXVA's bitstream buffer
+goes in as it is (no OBU synthesis). It does not keep CDFs: the builder
+keeps the adapted CDFs per surface (mainline per reference slot; the two
+are equivalent) and builds each frame's table from the primary reference.
+It decodes into its own tiled reference buffer per surface; the
+post-processor writes NV12 (P010 for 10 bit) into the surface. DXVA lacks
+`error_resilient_mode` and `TileSizeBytes`: taken as the spec forces them
+(switch frames and shown key frames are error resilient) and from the gaps
+between tiles; `--dxva-only` uses those guesses, otherwise the parser's.
+
+Checked off the board: [oracle-vpu981](../../../tools/vdpu383test/oracle-vpu981)
+runs mainline's own code (built on the host) next to the library on the 24
+AV1 kit streams (457 decoded frames), parser values and DXVA-only: the whole
+register file and the global motion, tile, film grain and input CDF
+buffers are identical on every frame, with made-up decoder CDF output fed
+to both. CI runs the fate streams through `--ip 981` on the null device.
+
+Board test: firmware with the option on, install the package, then
+`vdpu383test --ip 981 info` and `av1-conformance.ps1 -Extra "--ip 981"`
+(then `-DxvaOnly`, then `-Extra "--ip 981 --av1-layout obu"`, which hands
+over the frame's OBUs with the tile size fields as mainline's V4L2 client
+does). `MATCH` = dav1d with film grain, `GRAIN-OFF` = without.
+

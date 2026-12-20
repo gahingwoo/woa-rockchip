@@ -16,8 +16,10 @@
 #include "dev.h"
 #include "../../drivers/video/vdpu383/vdpu383_check.h"
 #include "../../drivers/video/vdpu383/lib/vdpu381_h264.h"
+#include "../../drivers/video/vdpu383/lib/vpu981_av1.h"
 
 static int  g_null;
+static int  g_981;              /* open \\.\VPU981, the RK3588's AV1 decoder */
 static unsigned g_ip = 383;     /* the null device checks addresses as this decoder */
 static char g_err[256];
 static uint32_t g_fake_dma = 0x10000000;
@@ -78,6 +80,7 @@ static unsigned null_lookup(void *ctx, unsigned addr)
 
 void dev_null_sessions(int on) { g_sessions = on; }
 void dev_null_set_ip(unsigned ip) { g_ip = ip; }
+void dev_select_981(int on) { g_981 = on; }
 void dev_null_select(unsigned session) { g_session = session; }
 unsigned dev_null_refused(void) { return g_refused; }
 const VDPU383_RUN_IN *dev_null_last_run(void) { return &g_last_run; }
@@ -154,11 +157,12 @@ int dev_open(int null_device)
     if (null_device)
         return 0;
 #ifdef _WIN32
-    g_dev = CreateFileW(VDPU383_USER_PATH, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    g_dev = CreateFileW(g_981 ? VPU981_USER_PATH : VDPU383_USER_PATH, GENERIC_READ | GENERIC_WRITE, 0, NULL,
+                        OPEN_EXISTING, 0, NULL);
     if (g_dev == INVALID_HANDLE_VALUE) {
         snprintf(g_err, sizeof(g_err),
-                 "cannot open \\\\.\\VDPU383: error %lu (driver not installed or not started, "
-                 "or not run as administrator)", GetLastError());
+                 "cannot open \\\\.\\%s: error %lu (driver not installed or not started, "
+                 "or not run as administrator)", g_981 ? "VPU981" : "VDPU383", GetLastError());
         return -1;
     }
     return 0;
@@ -327,7 +331,8 @@ int dev_run(const VDPU383_RUN_IN *in, VDPU383_RUN_OUT *out)
     memset(out, 0, sizeof(*out));
     if (g_null) {
         out->result = VDPU383_RUN_OK;
-        out->status = g_ip == 381 ? V381_STA_FRAME_RDY : V383_STA_FRAME_RDY;
+        out->status = g_ip == 381 ? V381_STA_FRAME_RDY : g_ip == 981 ? V981_INT_RDY : V383_STA_FRAME_RDY;
+        out->irq = g_ip == 981 ? V981_INT_RDY | V981_INT_DEC_IRQ : 0;
         if (g_sessions) {
             /* driver.c V383RunGated for a session */
             unsigned bad = 0;

@@ -77,6 +77,8 @@
     <ClCompile Include="..\..\drivers\video\vdpu383\lib\vdpu383_vp9_probs.c" />
     <ClCompile Include="..\..\drivers\video\vdpu383\lib\vdpu383_av1.c" />
     <ClCompile Include="..\..\drivers\video\vdpu383\lib\vdpu383_av1_cdf.c" />
+    <ClCompile Include="..\..\drivers\video\vdpu383\lib\vpu981_av1.c" />
+    <ClCompile Include="..\..\drivers\video\vdpu383\lib\vpu981_av1_cdf.c" />
   </ItemGroup>
 
   <ItemGroup>

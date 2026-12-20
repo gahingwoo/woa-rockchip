@@ -112,9 +112,11 @@ static double now_ms(void)
 #include "../../drivers/video/vdpu383/lib/vdpu381_hevc.h"
 #include "../../drivers/video/vdpu383/lib/vdpu381_vp9.h"
 #include "../../drivers/video/vdpu383/lib/v38x_nv15.h"
+#include "../../drivers/video/vdpu383/lib/vpu981_av1.h"
 
 /* --session: decode as a session of the driver (dev_null_sessions) */
 static int g_session_mode;
+static unsigned g_force_ip;     /* --ip before the command: also picks the device */
 #include "h264parse.h"
 #include "hevcparse.h"
 #include "vp9parse.h"
@@ -239,6 +241,27 @@ static int cmd_info(void)
         return 1;
     }
     printf("interface version   %u\n", in.interface_version);
+    if (in.interface_version >= 7 && in.ip == 981) {
+        /* the RK3588's AV1 decoder: its own register file and IOMMU */
+        printf("decoder             RK3588 AV1 decoder (VPU981), \\\\.\\VPU981\n");
+        printf("ID register         0x%08x  (0xFDC70000)\n", in.reg_version);
+        printf("registers 0..23:\n");
+        for (i = 0; i < 24; i++)
+            printf("  %3u 0x%08x%s", i, in.link[i], (i % 4 == 3) ? "\n" : "");
+        printf("IOMMU (0xFDCA0000)  control 0x%08x (%s) status 0x%08x TLB array 0x%08x\n", in.mmu_status[0],
+               (in.mmu_status[0] & 1) ? "translation ON" : "off", in.mmu_status[1], in.mmu_dte[0]);
+        printf("interrupts          decoder %u, IOMMU %u; last 0x%08x\n", in.irq_count, in.mmu_irq_count,
+               in.last_irq);
+        printf("IOMMU last fault    status 0x%08x addr 0x%08x\n", in.mmu_last_status[0], in.mmu_last_fault_addr[0]);
+        printf("runs %u, timeouts %u\n", in.runs, in.timeouts);
+        printf("buffers             %s (Iommu setting %u); directory 0x%08x, %u pages mapped, "
+               "%u IOMMU faults, enabled %u times, %u failed allocations\n",
+               in.iommu ? "IO addresses, IOMMU on" : "physical, contiguous", in.iommu_setting, in.iommu_dt_dma,
+               in.iova_pages, in.mmu_faults, in.mmu_enables, in.alloc_failures);
+        printf("sessions            %u open, %u made, %u decodes through them, %u refused; UserAccess %u\n",
+               in.sessions, in.sessions_made, in.session_runs, in.session_refused, in.user_access);
+        return 0;
+    }
     printf("version register    0x%08x  (0x27B00100)\n", in.reg_version);
     printf("link registers (0x27B00000):\n");
     for (i = 0; i < 24; i++)
@@ -450,6 +473,11 @@ typedef struct Dec {
     V383_Av1State av1;
     V383_Av1Surface as[AV1_MAX_SLOTS];
     unsigned av1_synth, av1_synth_hdr;
+
+    /* AV1 on the RK3588's AV1 decoder (--ip 981) */
+    V981_Av1State *av1_981;
+    V981_Av1Surface as981[AV1_MAX_SLOTS];
+    unsigned pic_w, pic_h, out_size, p010, av1_layout_obu, fake_cdf, tsb_mismatch, er_mismatch;
 } Dec;
 
 static unsigned popcount(unsigned v)
@@ -1266,6 +1294,8 @@ static unsigned vp9_sample(const uint8_t *row, unsigned x, unsigned bit_depth)
 {
     if (bit_depth == 8)
         return row[x];
+    if (bit_depth == 16)            /* P010: 16 bits, the sample in the top 10 */
+        return (unsigned)(row[2 * x] | (row[2 * x + 1] << 8)) >> 6;
     return v38x_nv15_sample(row, x);
 }
 
@@ -1291,7 +1321,7 @@ static void output_cb_vp9(void *ctx, int slot, unsigned w, unsigned h, unsigned 
     p = d->frame;
     for (y = 0; y < h; y++)
         for (x = 0; x < w; x++) {
-            unsigned v = vp9_sample(s + (size_t)y * d->hor, x, d->bit_depth);
+            unsigned v = vp9_sample(s + (size_t)y * d->hor, x, d->p010 ? 16 : d->bit_depth);
             *p++ = (uint8_t)v;
             if (bps == 2)
                 *p++ = (uint8_t)(v >> 8);
@@ -1299,7 +1329,8 @@ static void output_cb_vp9(void *ctx, int slot, unsigned w, unsigned h, unsigned 
     for (pl = 0; pl < 2; pl++)
         for (y = 0; y < ch; y++)
             for (x = 0; x < cw; x++) {
-                unsigned v = vp9_sample(s + (size_t)d->hor * d->ver + (size_t)y * d->hor, 2 * x + pl, d->bit_depth);
+                unsigned v = vp9_sample(s + (size_t)d->hor * d->ver + (size_t)y * d->hor, 2 * x + pl,
+                                        d->p010 ? 16 : d->bit_depth);
                 *p++ = (uint8_t)v;
                 if (bps == 2)
                     *p++ = (uint8_t)(v >> 8);
@@ -1580,6 +1611,239 @@ static int decode_cb_av1(void *ctx, const Av1Picture *pic)
     return 0;
 }
 
+/* ------------------------------------------- AV1 on the AV1 decoder (981) */
+
+/*
+ * Surfaces for the RK3588's AV1 decoder (lib/vpu981_av1.h): each the
+ * post-processor's output (NV12, or P010 for 10 bit; rows of the picture
+ * width, chroma after pic_h rows: mainline's CAPTURE layout), then the
+ * decoder's own reference picture and motion vectors. One auxiliary
+ * buffer for the tables and the column buffers.
+ */
+static int setup_surfaces_981(Dec *d, unsigned width, unsigned height, unsigned bit_depth)
+{
+    unsigned i, ref;
+
+    free_surfaces(d);
+    free_vp9(d);
+    d->width = width;
+    d->height = height;
+    d->bit_depth = bit_depth;
+    d->p010 = bit_depth > 8;
+    d->pic_w = align_up(width, 16);
+    d->pic_h = align_up(height, 16);
+    d->hor = d->pic_w * (d->p010 ? 2 : 1);
+    d->ver = d->pic_h;
+    d->out_size = v981_av1_out_size(d->hor, d->pic_h);
+    ref = v981_av1_ref_size(d->pic_w, d->pic_h, bit_depth);
+    d->surf_size = d->out_size + ref;
+    for (i = 0; i < AV1_MAX_SLOTS; i++) {
+        if (dev_alloc(d->surf_size, &d->surf[i])) {
+            fprintf(stderr, "surface alloc (%u bytes): %s\n", d->surf_size, dev_error());
+            return -1;
+        }
+        memset(d->surf[i].cpu, 0, d->surf_size);
+        d->as981[i].out_luma_dma = d->surf[i].dma;
+        d->as981[i].out_chroma_dma = d->surf[i].dma + d->hor * d->ver;
+        d->as981[i].ref_dma = d->surf[i].dma + d->out_size;
+    }
+    if (dev_alloc(v981_av1_aux_size(width, height, bit_depth), &d->vp9aux)) {
+        fprintf(stderr, "buffer alloc: %s\n", dev_error());
+        return -1;
+    }
+    memset(d->vp9aux.cpu, 0, d->vp9aux.size);
+    printf("# AV1 decoder (981): up to %ux%u, %u bit, picture %ux%u, %s rows of %u bytes, %u surfaces of %u "
+           "bytes (reference picture %u), aux %u bytes\n",
+           width, height, bit_depth, d->pic_w, d->pic_h, d->p010 ? "P010" : "NV12", d->hor, AV1_MAX_SLOTS,
+           d->surf_size, ref, d->vp9aux.size);
+    return 0;
+}
+
+static unsigned tool_lookup_981(void *ctx, unsigned addr)
+{
+    Dec *d = (Dec *)ctx;
+    unsigned i;
+
+    if (vp9_in_buf(&d->strm, addr, 1) || vp9_in_buf(&d->vp9aux, addr, 1))
+        return V383_ADDR_OK;
+    for (i = 0; i < AV1_MAX_SLOTS; i++)
+        if (vp9_in_buf(&d->surf[i], addr, 1))
+            return V383_ADDR_OK;
+    return V383_ADDR_BAD;
+}
+
+/* The tile data at the tiles' offsets: packed as the parser has it (what
+ * a host that copies each tile hands a D3D11 decoder: no tile size fields
+ * in between), or (--av1-layout obu) the frame's OBUs as in the file with
+ * each tile's offset in them (what mainline gets from V4L2). */
+static unsigned stream_981(Dec *d, const Av1Picture *pic, V383_DXVA_Tile_AV1 *tiles)
+{
+    unsigned i, len = 0;
+
+    memcpy(tiles, pic->tiles, sizeof(pic->tiles[0]) * pic->num_tiles);
+    if (d->av1_layout_obu) {
+        size_t from = 0;
+
+        memcpy(d->strm.cpu, pic->obu, pic->obu_len);
+        for (i = 0; i < pic->num_tiles; i++) {
+            const uint8_t *t = pic->tile_data + pic->tiles[i].DataOffset;
+            size_t n = pic->tiles[i].DataSize, k;
+
+            for (k = from; k + n <= pic->obu_len; k++)
+                if (!memcmp(pic->obu + k, t, n))
+                    break;
+            if (k + n > pic->obu_len)
+                return 0;
+            tiles[i].DataOffset = (unsigned)k;
+            from = k + n;
+        }
+        return (unsigned)pic->obu_len;
+    }
+    for (i = 0; i < pic->num_tiles; i++)
+        if (pic->tiles[i].DataOffset + pic->tiles[i].DataSize > len)
+            len = pic->tiles[i].DataOffset + pic->tiles[i].DataSize;
+    memcpy(d->strm.cpu, pic->tile_data, len);
+    return len;
+}
+
+/* --fake-cdf-out on the null device: what the decoder would leave in its
+ * output CDF table, made up the same way for every run of a stream, so a
+ * comparison with another builder exercises the CDF bookkeeping */
+static void fake_cdf_out(Dec *d, unsigned frame)
+{
+    uint8_t *p = d->vp9aux.cpu + V981_AUX_PROB_TBL_OUT;
+    uint32_t x = 0x9E3779B9u ^ (frame * 0x85EBCA6Bu);
+    unsigned i;
+
+    for (i = 0; i < V981_AV1_CDFS_BYTES; i++) {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        p[i] = (uint8_t)x;
+    }
+}
+
+static int decode_cb_981(void *ctx, const Av1Picture *pic)
+{
+    Dec *d = (Dec *)ctx;
+    const V383_DXVA_PicParams_AV1 *pp = &pic->pp;
+    static V383_DXVA_Tile_AV1 tiles[AV1_MAX_TILES];
+    V981_Av1Input bi;
+    V383_RegFile rf;
+    VDPU383_RUN_IN *in;
+    VDPU383_RUN_OUT out;
+    unsigned need, r, len, cur = pp->CurrPicTextureIndex, ft = V383_AV1_FRAME_TYPE(pp), bad = 0;
+    int rc;
+    double t0;
+    static const char *types[4] = { "K", "P", "I", "S" };
+
+    need = (unsigned)pic->obu_len + 4096;
+    if (need > d->strm.size) {
+        dev_free(&d->strm);
+        if (dev_alloc(need > (4u << 20) ? need : (4u << 20), &d->strm)) {
+            fprintf(stderr, "stream alloc: %s\n", dev_error());
+            return -1;
+        }
+    }
+    memset(d->strm.cpu, 0, need);
+    len = stream_981(d, pic, tiles);
+    if (!len) {
+        fprintf(stderr, "frame %u: a tile is not in the frame's OBUs\n", pic->decode_index);
+        return -1;
+    }
+
+    memset(&bi, 0, sizeof(bi));
+    bi.pp = pp;
+    bi.tiles = tiles;
+    bi.num_tiles = pic->num_tiles;
+    bi.state = d->av1_981;
+    bi.stream_dma = d->strm.dma;
+    bi.stream_len = len;
+    bi.stream_buf_len = d->strm.size;
+    /* what DXVA does not carry: from the parser, or (--dxva-only) as the
+     * builder works it out */
+    bi.tile_size_bytes = d->dxva_only ? 0 : pic->extra.tile_size_bytes;
+    bi.error_resilient = d->dxva_only ? -1 : (int)pic->error_resilient;
+    bi.aux_cpu = d->vp9aux.cpu;
+    bi.aux_dma = d->vp9aux.dma;
+    bi.aux_size = d->vp9aux.size;
+    bi.surfaces = d->as981;
+    bi.num_surfaces = AV1_MAX_SLOTS;
+    bi.pic_width = d->pic_w;
+    bi.pic_height = d->pic_h;
+    bi.out_stride = d->hor;
+
+    /* how far the DXVA-only guesses are off (only counted) */
+    if (pic->num_tiles > 1) {
+        unsigned g = v981_av1_tile_size_bytes(tiles, pic->num_tiles);
+        if (g && g != pic->extra.tile_size_bytes)
+            d->tsb_mismatch++;
+    }
+    if ((unsigned)(ft == V383_AV1_SWITCH_FRAME || (ft == V383_AV1_KEY_FRAME && V383_AV1_SHOW_FRAME(pp))) !=
+        pic->error_resilient)
+        d->er_mismatch++;
+
+    rc = v981_av1_build(&bi, &rf);
+    if (rc) {
+        fprintf(stderr, "frame %u: register builder failed (%d)\n", pic->decode_index, rc);
+        return -1;
+    }
+    if (v38x_check_addrs(981, rf.regs, rf.write_mask, tool_lookup_981, d, &bad) != VDPU383_RUN_OK) {
+        d->addr_bad++;
+        printf("    frame %u: register %u = 0x%08x is in no buffer, or may not be written\n", pic->decode_index,
+               bad, rf.regs[bad]);
+    }
+
+    in = (VDPU383_RUN_IN *)calloc(1, sizeof(*in));
+    if (!in)
+        return -1;
+    memcpy(in->regs, rf.regs, sizeof(in->regs));
+    memcpy(in->write_mask, rf.write_mask, sizeof(in->write_mask));
+    in->timeout_ms = 2000;
+    in->flags = (d->readback ? VDPU383_RUN_READBACK : 0) | VDPU383_RUN_RESET_ON_ERROR;
+    if (d->print_regs) {
+        printf("# frame %u registers\n", pic->decode_index);
+        for (r = 0; r < V383_NUM_REGS; r++)
+            if (rf.write_mask[r / 32] & (1u << (r % 32)))
+                printf("reg %3u 0x%08x\n", V981_HW_REG(r), rf.regs[r]);
+    }
+    t0 = now_ms();
+    if (dev_run(in, &out)) {
+        fprintf(stderr, "frame %u: %s\n", pic->decode_index, dev_error());
+        free(in);
+        return -1;
+    }
+    d->hw_ms += now_ms() - t0;
+    d->pictures++;
+    if (dev_is_null() && d->fake_cdf)
+        fake_cdf_out(d, d->pictures);
+
+    printf("pic %4u slot %2u %ux%u %s%s q %3u oh %3u prim %u refresh 0x%02x er %u tiles %u %u bytes  "
+           "%s irq 0x%08x (%s%s) %u us\n",
+           pic->decode_index, cur, pp->width, pp->height, types[ft & 3], V383_AV1_SHOW_FRAME(pp) ? "" : " hidden",
+           pp->quantization.base_qindex, pp->order_hint, pp->primary_ref_frame, pic->refresh_frame_flags,
+           pic->error_resilient, pic->num_tiles, len, run_result_name(out.result), out.irq,
+           (out.irq & V981_INT_RDY) ? "ready" : "not ready", (out.irq & V981_INT_ERROR_MASK) ? ", error bits" : "",
+           out.elapsed_us);
+    if (out.result != VDPU383_RUN_OK) {
+        d->hw_errors++;
+        if (out.result == VDPU383_RUN_BAD_ADDRESS)
+            printf("    rejected: register %u = 0x%08x is not in a buffer of this process\n",
+                   out.bad_reg, out.bad_reg < V383_NUM_REGS ? in->regs[out.bad_reg] : 0);
+        if (out.result == VDPU383_RUN_MMU_FAULT)
+            printf("    IOMMU fault at IO address 0x%08x\n", out.bad_reg);
+        printf("    IOMMU control 0x%08x status 0x%08x, reset 0x%08x\n", out.mmu_status[0], out.mmu_status[1],
+               out.reset_status);
+    }
+    if (d->readback && d->print_regs) {
+        printf("# frame %u readback\n", pic->decode_index);
+        for (r = 0; r < V383_NUM_REGS; r++)
+            printf("rb %3u 0x%08x\n", V981_HW_REG(r), out.regs[r]);
+    }
+    free(in);
+    return 0;
+}
+
 static int run_av1(Dec *d, const uint8_t *data, size_t len)
 {
     Av1Parser *p = (Av1Parser *)calloc(1, sizeof(*p));
@@ -1595,14 +1859,23 @@ static int run_av1(Dec *d, const uint8_t *data, size_t len)
         free(p);
         return -1;
     }
-    if (setup_surfaces_av1(d, p->max_width, p->max_height, p->max_bit_depth)) {
+    if (d->ip == 981) {
+        if (!d->av1_981)
+            d->av1_981 = (V981_Av1State *)calloc(1, sizeof(*d->av1_981));
+        if (!d->av1_981 || setup_surfaces_981(d, p->max_width, p->max_height, p->max_bit_depth)) {
+            av1_free(p);
+            free(p);
+            return -1;
+        }
+        v981_av1_reset(d->av1_981);
+    } else if (setup_surfaces_av1(d, p->max_width, p->max_height, p->max_bit_depth)) {
         av1_free(p);
         free(p);
         return -1;
     }
     v383_av1_reset(&d->av1);
     av1_init(p, output_cb_vp9, d);
-    rc = av1_run(p, data, len, d->max_pictures, decode_cb_av1, d);
+    rc = av1_run(p, data, len, d->max_pictures, d->ip == 981 ? decode_cb_981 : decode_cb_av1, d);
     if (rc)
         fprintf(stderr, "error: %s\n", p->err);
     printf("av1: %u temporal units, %u frames decoded (%u key, %u intra-only, %u switch, %u hidden), "
@@ -1611,6 +1884,10 @@ static int run_av1(Dec *d, const uint8_t *data, size_t len)
            p->packets, p->decode_index, p->keyframes, p->intra_only, p->switch_frames, p->frames_hidden,
            p->existing, p->dropped_layers, p->superres, p->grain_frames, p->lr_frames, p->scaled_refs,
            p->short_signaling, p->tiles_max);
+    if (d->ip == 981)
+        printf("av1 981: TileSizeBytes from the tile gaps differs from the header in %u frames; "
+               "error_resilient_mode as the spec forces it differs from the header in %u frames%s\n",
+               d->tsb_mismatch, d->er_mismatch, d->dxva_only ? " (both guessed: --dxva-only)" : " (header values used)");
     printf("address check: %u frames with an address outside the buffers\n", d->addr_bad);
     av1_free(p);
     free(p);
@@ -1649,6 +1926,8 @@ static int cmd_decode(int argc, char **argv)
             d.av1_synth = (unsigned)atoi(argv[++i]);
             d.av1_synth_hdr = d.av1_synth ? 16 : 0;
         }
+        else if (!strcmp(argv[i], "--av1-layout") && i + 1 < argc) d.av1_layout_obu = !strcmp(argv[++i], "obu");
+        else if (!strcmp(argv[i], "--fake-cdf-out")) d.fake_cdf = 1;
         else if (!strcmp(argv[i], "--vp9-mpp-intra")) d.vp9_options |= V383_VP9_OPT_MPP_INTRA_RESET;
         else if (!strcmp(argv[i], "--vp9-mpp-update")) d.vp9_options |= V383_VP9_OPT_MPP_UPDATE_BUF;
         else if (!strcmp(argv[i], "--vp9-mpp")) d.vp9_options |= V383_VP9_OPT_MPP_INTRA_RESET | V383_VP9_OPT_MPP_UPDATE_BUF;
@@ -1697,6 +1976,8 @@ static int cmd_decode(int argc, char **argv)
         codec = av1_probe(data, len) ? 4 : vp9_probe(data, len) ? 3 : hevc_probe(data, len) ? 2 : 1;
     /* which decoder: --ip, else what the driver says (an older driver, or
      * the null device, says nothing: 383) */
+    if (!d.ip)
+        d.ip = g_force_ip;
     if (!d.ip) {
         VDPU383_INFO info;
         memset(&info, 0, sizeof(info));
@@ -1705,8 +1986,12 @@ static int cmd_decode(int argc, char **argv)
         else
             d.ip = 383;
     }
-    if (d.ip != 383 && d.ip != 381) {
-        fprintf(stderr, "--ip: 383 or 381\n");
+    if (d.ip != 383 && d.ip != 381 && d.ip != 981) {
+        fprintf(stderr, "--ip: 383, 381 or 981\n");
+        return 1;
+    }
+    if (d.ip == 981 && codec != 4) {
+        fprintf(stderr, "--ip 981: the RK3588's AV1 decoder decodes AV1 only\n");
         return 1;
     }
     dev_null_set_ip(d.ip);
@@ -1789,6 +2074,7 @@ static int cmd_decode(int argc, char **argv)
     free_surfaces(&d);
     free_vp9(&d);
     free(d.vp9_381);
+    free(d.av1_981);
     dev_free(&d.aux);
     dev_free(&d.strm);
     free(data);
@@ -2035,6 +2321,14 @@ static void av1_kat_pp(V383_DXVA_PicParams_AV1 *pp, V383_Av1State *s)
 static unsigned ceil_div(unsigned a, unsigned b)
 {
     return (a + b - 1) / b;
+}
+
+/* the AV1 decoder selftest's buffers: 0x10000000..0x5FFFFFFF */
+#define V981_SELFTEST_MD5 "b8b2703fc5e875f815059854ee0d4b79"
+static unsigned st981_lookup(void *ctx, unsigned addr)
+{
+    (void)ctx;
+    return (addr >= 0x10000000u && addr < 0x60000000u) ? V383_ADDR_OK : V383_ADDR_BAD;
 }
 
 /* selftest's buffers for the VDPU381 check: 0x10000000..0x4FFFFFFF */
@@ -2444,6 +2738,82 @@ static int cmd_selftest(void)
         n = v383_av1_synth_stream(&ap, t, 2, tile_data, 0, 0, obu, sizeof(obu));
         CHECK(n == 13 && obu[0] == 0x22 && obu[1] == 11 && obu[2] == 0 && obu[3] == 3 && obu[7] == 1 && obu[12] == 6);
         printf("av1: global record as MPP writes it, row buffers, OBU wrapper checked\n");
+    }
+    /* The RK3588's AV1 decoder (981): a frame of the AV1 picture above
+     * builds; the address registers name the expected buffers, the driver's
+     * check passes it and refuses register 0, a register outside the
+     * known set and an address outside the buffers; TileSizeBytes from the
+     * tile gaps; the register file's MD5 pinned (lib/vpu981_av1.c matches
+     * mainline on the AV1 test streams: oracle-vpu981/) */
+    {
+        static V383_DXVA_PicParams_AV1 ap;
+        static V383_Av1State as;
+        static V383_DXVA_Tile_AV1 t[8];
+        static unsigned char aux[0x200000];
+        V981_Av1State *st = (V981_Av1State *)calloc(1, sizeof(*st));
+        V981_Av1Surface sf[10];
+        V981_Av1Input bi;
+        V383_RegFile rf;
+        unsigned k, bad = 0;
+        char hex[33];
+
+        av1_kat_pp(&ap, &as);
+        v981_av1_reset(st);
+        memcpy(&st->v383, &as, sizeof(as));
+        for (k = 0; k < 10; k++) {
+            sf[k].out_luma_dma = 0x10000000u + k * 0x01000000u;
+            sf[k].out_chroma_dma = sf[k].out_luma_dma + 1280 * 720;
+            sf[k].ref_dma = 0x30000000u + k * 0x01000000u;
+        }
+        for (k = 0; k < 8; k++) {
+            t[k].DataOffset = 7 + k * 104;
+            t[k].DataSize = 100;
+            t[k].row = (unsigned short)(k / 4);
+            t[k].column = (unsigned short)(k % 4);
+        }
+        memset(&bi, 0, sizeof(bi));
+        bi.pp = &ap;
+        bi.tiles = t;
+        bi.num_tiles = 8;
+        bi.state = st;
+        bi.stream_dma = 0x20000000u;
+        bi.stream_len = 7 + 8 * 104;
+        bi.stream_buf_len = 0x10000;
+        bi.error_resilient = -1;
+        bi.aux_cpu = aux;
+        bi.aux_dma = 0x50000000u;
+        bi.aux_size = v981_av1_aux_size(1280, 720, 8);
+        bi.surfaces = sf;
+        bi.num_surfaces = 10;
+        bi.pic_width = 1280;
+        bi.pic_height = 720;
+        bi.out_stride = 1280;
+        CHECK(bi.aux_size <= sizeof(aux));
+        CHECK(v981_av1_tile_size_bytes(t, 8) == 4);
+        CHECK(v981_av1_build(&bi, &rf) == V383_OK);
+        CHECK((rf.regs[V981_REG_INTERRUPT] & V981_INT_DEC_E) && rf.regs[326] == sf[8].out_luma_dma &&
+              rf.regs[328] == sf[8].out_chroma_dma && rf.regs[65] == sf[8].ref_dma);
+        CHECK(rf.regs[169] == 0x20000000u && ((rf.regs[5] >> 25) & 0x7F) == 7 * 8);    /* stream, start bit */
+        CHECK((rf.write_mask[V981_REG_SLOT_394 / 32] & (1u << (V981_REG_SLOT_394 % 32))) &&
+              rf.regs[V981_REG_SLOT_394] == 0x01010000u);
+        CHECK(((rf.regs[11] >> 30) & 3) == 3);          /* dec_tile_size_mag: 4 bytes */
+        CHECK(v38x_check_addrs(981, rf.regs, rf.write_mask, st981_lookup, NULL, &bad) == VDPU383_RUN_OK);
+        rf.write_mask[0] |= 1;
+        CHECK(v38x_check_addrs(981, rf.regs, rf.write_mask, st981_lookup, NULL, &bad) == VDPU383_RUN_BAD_ADDRESS &&
+              bad == 0);
+        rf.write_mask[0] &= ~1u;
+        rf.write_mask[333 / 32] |= 1u << (333 % 32);
+        CHECK(v38x_check_addrs(981, rf.regs, rf.write_mask, st981_lookup, NULL, &bad) == VDPU383_RUN_BAD_ADDRESS &&
+              bad == 333);
+        rf.write_mask[333 / 32] &= ~(1u << (333 % 32));
+        rf.regs[65] = 0x09000000u;
+        CHECK(v38x_check_addrs(981, rf.regs, rf.write_mask, st981_lookup, NULL, &bad) == VDPU383_RUN_BAD_ADDRESS &&
+              bad == 65);
+        rf.regs[65] = sf[8].ref_dma;
+        md5_hex(rf.regs, sizeof(rf.regs), hex);
+        printf("av1 981: register file md5 %s\n", hex);
+        CHECK(!strcmp(hex, V981_SELFTEST_MD5));
+        free(st);
     }
     /* VDPU381: a picture builds; its address registers are the expected
      * buffers; register 10 and registers past the function block are
@@ -2907,10 +3277,11 @@ static int cmd_sessiontest(void)
 
 static void usage(void)
 {
-    printf("usage: vdpu383test [--null] info | warmup | warmup-direct | regs [off] [count] | reset |\n"
+    printf("usage: vdpu383test [--null] [--ip 383|381|981] info | warmup | warmup-direct | regs [off] [count] | reset |\n"
            "                   decode IN.264 [-o out.yuv] [--ref ref.yuv] [-n N] [--frame-md5]\n"
            "                          [--dump DIR] [--readback] [--regs] [--dxva-only]\n"
-           "                          [--stride mpp] [--link-vendor] [--vp9-mpp[-intra|-update]] [--av1-synth 0|1] |\n"
+           "                          [--stride mpp] [--link-vendor] [--vp9-mpp[-intra|-update]] [--av1-synth 0|1]\n"
+           "                          [--ip 981] [--av1-layout packed|obu] [--fake-cdf-out] |\n"
            "                   replay DIR/replay.txt | selftest | --null sessiontest\n"
            "       --session (with --null): decode as a session of the driver\n");
 }
@@ -2926,7 +3297,14 @@ int main(int argc, char **argv)
             null_dev = 1;
         else if (!strcmp(argv[i], "--session"))
             g_session_mode = 1;
-        else if (!cmd) {
+        else if (!strcmp(argv[i], "--ip") && i + 1 < argc) {
+            /* --ip 981 anywhere: the AV1 decoder's device (\\.\VPU981) */
+            if (atoi(argv[i + 1]) == 981)
+                dev_select_981(1);
+            if (!cmd)
+                g_force_ip = (unsigned)atoi(argv[i + 1]);
+            i++;
+        } else if (!cmd) {
             cmd = argv[i];
             first = i + 1;
         }

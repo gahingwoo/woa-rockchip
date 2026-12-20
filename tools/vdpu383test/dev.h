@@ -48,6 +48,8 @@ const char *dev_error(void);
 void dev_null_sessions(int on);
 /* the decoder the null device checks a decode for: 383 (default) or 381 */
 void dev_null_set_ip(unsigned ip);
+/* the real device: \\.\VPU981 (the RK3588's AV1 decoder) instead of \\.\VDPU383 */
+void dev_select_981(int on);
 void dev_null_select(unsigned session);          /* 1, 2, ...: the caller from now on */
 void dev_null_close(unsigned session);           /* its buffers and imports go */
 unsigned dev_null_refused(void);                 /* decodes the check refused */

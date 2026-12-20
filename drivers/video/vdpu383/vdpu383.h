@@ -15,6 +15,7 @@
 
 #include "vdpu383_ioctl.h"
 #include "lib/vdpu381_h264.h"   /* the RK3588 VDPU381 variant */
+#include "lib/vpu981_av1.h"     /* the RK3588 AV1 decoder (registers, IOMMU) */
 #include "vdpu383_import.h"
 #include "vdpu383_check.h"
 #include "../../include/rk_devmem.h"   /* uncached DMA memory: aligned accesses */
@@ -119,6 +120,7 @@ typedef struct _V383_ALLOC {
 /* The decoders this driver runs (DEVICE_CONTEXT.Ip, VDPU383_INFO.ip). */
 #define V38X_IP_VDPU383     383     /* RK3576 RKVDEC, ACPI\RKCP0383 */
 #define V38X_IP_VDPU381     381     /* RK3588 rkvdec0 (core 0 of ACPI\RKCP0381) */
+#define V38X_IP_VPU981      981     /* RK3588 AV1 decoder, ACPI\RKCP0981 (lib/vpu981_av1.h) */
 
 typedef struct _DEVICE_CONTEXT {
     WDFDEVICE       Device;
@@ -129,9 +131,19 @@ typedef struct _DEVICE_CONTEXT {
     ULONG           Ip;
     ULONG           MmuBase[2];
     ULONG           NumRegs;
+    ULONG           FuncOff;        /* register 0 of the function block: 0x100, the AV1 decoder 0 */
+    ULONG           RegBlock;       /* bytes of Regs mapped: 4 KiB, the AV1 decoder 0x800 */
     PUCHAR          Regs;
     SIZE_T          RegsLen;
     PHYSICAL_ADDRESS RegsPa;
+    /* The AV1 decoder's IOMMU (vsi-iommu, its own block, memory resource
+     * 1) and the page holding its "TLB array" entry, which names the
+     * directory in use */
+    PUCHAR          MmuRegs;
+    PHYSICAL_ADDRESS MmuRegsPa;
+    SIZE_T          MmuRegsLen;
+    PULONG64        PtaVa;
+    PHYSICAL_ADDRESS PtaPa;
     BOOLEAN         SramPresent;
     PHYSICAL_ADDRESS SramPa;
     ULONG           SramLen;
@@ -221,6 +233,16 @@ static __forceinline ULONG V383Rd(PDEVICE_CONTEXT c, ULONG off)
 static __forceinline VOID V383Wr(PDEVICE_CONTEXT c, ULONG off, ULONG v)
 {
     WRITE_REGISTER_ULONG((volatile ULONG *)(c->Regs + off), v);
+}
+
+static __forceinline ULONG V981MmuRd(PDEVICE_CONTEXT c, ULONG off)
+{
+    return READ_REGISTER_ULONG((volatile ULONG *)(c->MmuRegs + off));
+}
+
+static __forceinline VOID V981MmuWr(PDEVICE_CONTEXT c, ULONG off, ULONG v)
+{
+    WRITE_REGISTER_ULONG((volatile ULONG *)(c->MmuRegs + off), v);
 }
 
 /* driver.c */

@@ -1,5 +1,6 @@
 /*
- * driver.c - RK3576 video decoder (RKVDEC, VDPU383) and RK3588 VDPU381, bring-up driver
+ * driver.c - RK3576 video decoder (RKVDEC, VDPU383), RK3588 VDPU381 and RK3588
+ * AV1 decoder (VPU981), bring-up driver
  *
  * A KMDF function driver for ACPI\RKCP0383, which edk2-rk3576 publishes in
  * an SSDT (Vdec.asl) only when "Video Decoder (VDPU383)" is enabled in
@@ -44,6 +45,13 @@
  * time. Every address register of a decode is checked against the
  * caller's buffers before the decoder is started, unless the caller asks
  * not to.
+ *
+ * The RK3588's AV1 decoder (ACPI\RKCP0981, interface version 7) is a
+ * Verisilicon block with another register file, its own IOMMU in a block
+ * of its own (vsi-iommu: the same two-level tables in another entry
+ * layout, behind a "TLB array" page) and no cache or link block; the
+ * driver runs it as a third kind (Ip 981) with everything else shared,
+ * under its own name (\\.\VPU981), so it can sit next to the VDPU381.
  *
  * Sessions (interface version 4, vdpu383_check.h): a file object opened
  * from kernel mode, by the display driver for one of its processes, so
@@ -185,6 +193,76 @@ V383MmuEntry(_In_ ULONG64 Pa, _In_ ULONG Flags)
            (((ULONG)(Pa >> 36) & 0xF) << 4) | Flags;
 }
 
+/* An entry for this decoder's IOMMU: the RK v2 layout, or vsi-iommu's
+ * (vsi_mk_pte(): bits 35:32 in 7:4, 39:36 in 11:8, writable bit 2, valid
+ * bit 0; vsi_mk_dte(): the page table's address, below 4 GiB, | valid). */
+static __forceinline ULONG
+V38xMmuEntry(_In_ PDEVICE_CONTEXT Ctx, _In_ ULONG64 Pa, _In_ BOOLEAN Pte)
+{
+    if (Ctx->Ip == V38X_IP_VPU981)
+        return (ULONG)(Pa & 0xFFFFF000u) | (((ULONG)(Pa >> 32) & 0xF) << 4) | (((ULONG)(Pa >> 36) & 0xF) << 8) |
+               (Pte ? V981_PTE_W_VALID : V981_DTE_VALID);
+    return V383MmuEntry(Pa, Pte ? V383_PTE_RW_VALID : V383_DTE_VALID);
+}
+
+/* ---- vsi-iommu (the AV1 decoder's), from vsi-iommu.c */
+
+/* vsi_iommu_disable() */
+static VOID
+V981MmuOff(
+    _In_ PDEVICE_CONTEXT Ctx
+    )
+{
+    if (Ctx->MmuRegs)
+        V981MmuWr(Ctx, V981_MMU_CONTROL, 0);
+}
+
+static VOID
+V981MmuFlush(
+    _In_ PDEVICE_CONTEXT Ctx
+    )
+{
+    V981MmuWr(Ctx, V981_MMU_FLUSH, V981_MMU_FLUSH_BIT);
+    V981MmuWr(Ctx, V981_MMU_FLUSH, 0);
+}
+
+/* vsi_iommu_enable() + the flush of vsi_iommu_attach_device(), with the
+ * directory of Ctx->ActiveDom: the array page's first entry names it
+ * (vsi_mk_pta(): address bits 31:10, 4 KiB mode). Translation is turned
+ * off while the entry changes. TRUE if the control word reads back on. */
+static BOOLEAN
+V981MmuEnable(
+    _In_ PDEVICE_CONTEXT Ctx
+    )
+{
+    if (!Ctx->MmuRegs || !Ctx->PtaVa)
+        return FALSE;
+    V981MmuWr(Ctx, V981_MMU_CONTROL, 0);
+    WRITE_REGISTER_ULONG((volatile ULONG *)Ctx->PtaVa, (ULONG)(Ctx->ActiveDom->DtPa.QuadPart & 0xFFFFFC00u));
+    WRITE_REGISTER_ULONG((volatile ULONG *)Ctx->PtaVa + 1, 0);
+    KeMemoryBarrier();
+    __dsb(_ARM64_BARRIER_SY);          /* table writes (non-cached) before the walk */
+    V981MmuWr(Ctx, V981_MMU_TLB_ARRAY, (ULONG)Ctx->PtaPa.QuadPart);
+    V981MmuWr(Ctx, V981_MMU_CONFIG1, V981_MMU_OUT_OF_BOUND);
+    V981MmuWr(Ctx, V981_MMU_EXCEPTION, 1);
+    V981MmuWr(Ctx, V981_MMU_CONTROL, 1);
+    V981MmuFlush(Ctx);
+    Ctx->MmuEnables++;
+    return (V981MmuRd(Ctx, V981_MMU_CONTROL) & 1) ? TRUE : FALSE;
+}
+
+/* Whether the IOMMU translates now (for the "paging found off" check). */
+static BOOLEAN
+V38xMmuOn(
+    _In_ PDEVICE_CONTEXT Ctx
+    )
+{
+    if (Ctx->Ip == V38X_IP_VPU981)
+        return (V981MmuRd(Ctx, V981_MMU_CONTROL) & 1) ? TRUE : FALSE;
+    return (V383Rd(Ctx, Ctx->MmuBase[0] + RK_MMU_STATUS) & RK_MMU_STATUS_PAGING) &&
+           (V383Rd(Ctx, Ctx->MmuBase[1] + RK_MMU_STATUS) & RK_MMU_STATUS_PAGING);
+}
+
 static BOOLEAN
 V383MmuWaitBase(_In_ PDEVICE_CONTEXT Ctx, _In_ ULONG Base, _In_ ULONG Mask, _In_ ULONG Want)
 {
@@ -206,8 +284,14 @@ V383MmuPagingOff(
     _In_ ULONG Base
     )
 {
-    ULONG st = V383Rd(Ctx, Base + RK_MMU_STATUS);
+    ULONG st;
 
+    if (Ctx->Ip == V38X_IP_VPU981) {
+        if (Base == Ctx->MmuBase[0])
+            V981MmuOff(Ctx);
+        return;
+    }
+    st = V383Rd(Ctx, Base + RK_MMU_STATUS);
     if (!(st & RK_MMU_STATUS_PAGING))
         return;
 
@@ -241,6 +325,8 @@ V383MmuEnable(
     BOOLEAN ok = TRUE;
     ULONG i, st;
 
+    if (Ctx->Ip == V38X_IP_VPU981)
+        return V981MmuEnable(Ctx);
     KeMemoryBarrier();
     __dsb(_ARM64_BARRIER_SY);          /* table writes (non-cached) before the walk */
     for (i = 0; i < 2; i++) {
@@ -294,6 +380,10 @@ V383MmuZap(
     __dsb(_ARM64_BARRIER_SY);
     if (!Ctx->MmuLive)
         return;
+    if (Ctx->Ip == V38X_IP_VPU981) {
+        V981MmuFlush(Ctx);
+        return;
+    }
     V383Wr(Ctx, Ctx->MmuBase[0] + RK_MMU_COMMAND, RK_MMU_CMD_ZAP_CACHE);
     V383Wr(Ctx, Ctx->MmuBase[1] + RK_MMU_COMMAND, RK_MMU_CMD_ZAP_CACHE);
 }
@@ -328,6 +418,7 @@ V383TablePage(
  * the directory on first use. MmuLock held. */
 static PULONG
 V383MmuPt(
+    _In_ PDEVICE_CONTEXT Ctx,
     _In_ PV383_DOMAIN Dom,
     _In_ ULONG Iova
     )
@@ -340,7 +431,7 @@ V383MmuPt(
         if (!Dom->PtVa[d])
             return NULL;
         Dom->PtPa[d] = (ULONG64)pa.QuadPart;
-        Dom->Dt[d] = V383MmuEntry(Dom->PtPa[d], V383_DTE_VALID);
+        Dom->Dt[d] = V38xMmuEntry(Ctx, Dom->PtPa[d], FALSE);
     }
     return Dom->PtVa[d];
 }
@@ -384,13 +475,13 @@ V383MmuEnter(
     for (i = 0; i < Pages; i++) {
         ULONG va = Iova + (i << PAGE_SHIFT);
         ULONG64 pa = Pfns ? ((ULONG64)Pfns[i] << PAGE_SHIFT) : Pa + ((ULONG64)i << PAGE_SHIFT);
-        PULONG pt = V383MmuPt(Dom, va);
+        PULONG pt = V383MmuPt(Ctx, Dom, va);
 
         if (!pt || pa >= (1ull << 40)) {
             V383MmuClear(Ctx, Dom, Iova, i);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
-        pt[(va >> PAGE_SHIFT) & 0x3FF] = V383MmuEntry(pa, V383_PTE_RW_VALID);
+        pt[(va >> PAGE_SHIFT) & 0x3FF] = V38xMmuEntry(Ctx, pa, TRUE);
         Ctx->IovaPagesMapped++;
     }
     return STATUS_SUCCESS;
@@ -461,6 +552,8 @@ V383MmuUnmapRange(
     ExReleaseFastMutex(&Ctx->MmuLock);
 }
 
+static VOID V383DomainTablesFree(_In_ PV383_DOMAIN Dom);
+
 /* The directory and the IO address bitmap; page tables come on demand.
  * Kept until the device object goes (V383EvtDeviceCleanup), so buffers
  * that outlive a ReleaseHardware are still unmapped safely. */
@@ -479,6 +572,15 @@ V383MmuTablesInit(
         ExFreePoolWithTag(Ctx->IovaBits, V383_POOL_TAG);
         Ctx->IovaBits = NULL;
         return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    if (Ctx->Ip == V38X_IP_VPU981 && !Ctx->PtaVa) {
+        Ctx->PtaVa = (PULONG64)V383TablePage(&Ctx->PtaPa);
+        if (!Ctx->PtaVa) {
+            V383DomainTablesFree(&Ctx->Dom0);
+            ExFreePoolWithTag(Ctx->IovaBits, V383_POOL_TAG);
+            Ctx->IovaBits = NULL;
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
     }
     RtlInitializeBitMap(&Ctx->IovaMap, Ctx->IovaBits, V383_IOVA_PAGES);
     RtlClearAllBits(&Ctx->IovaMap);
@@ -513,6 +615,10 @@ V383MmuTablesFree(
     )
 {
     V383DomainTablesFree(&Ctx->Dom0);
+    if (Ctx->PtaVa) {
+        MmFreeContiguousMemory(Ctx->PtaVa);
+        Ctx->PtaVa = NULL;
+    }
     if (Ctx->IovaBits) {
         ExFreePoolWithTag(Ctx->IovaBits, V383_POOL_TAG);
         Ctx->IovaBits = NULL;
@@ -589,6 +695,8 @@ V383CacheConfig(
     _In_ PDEVICE_CONTEXT Ctx
     )
 {
+    if (Ctx->Ip == V38X_IP_VPU981)         /* no cache block */
+        return;
     if (Ctx->Ip == V38X_IP_VDPU381) {
         ULONG n;
 
@@ -612,6 +720,8 @@ V383CacheClear(
     _In_ PDEVICE_CONTEXT Ctx
     )
 {
+    if (Ctx->Ip == V38X_IP_VPU981)
+        return;
     if (Ctx->Ip == V38X_IP_VDPU381) {
         V383Wr(Ctx, V381_CACHE_CLR(0), 1);
         V383Wr(Ctx, V381_CACHE_CLR(1), 1);
@@ -673,6 +783,17 @@ V383IpReset(
 {
     ULONG st = 0, i;
 
+    if (Ctx->Ip == V38X_IP_VPU981) {
+        /* No reset in the AV1 decoder's registers either (mainline does
+         * none; hantro_watchdog() only fails the job): the interrupt
+         * register is cleared, which also drops dec_e, and the caller
+         * resets the block in the CRU through the firmware
+         * (V381CoreReset, \_SB.AV1D.CRST). */
+        st = V383Rd(Ctx, 4 * V981_REG_INTERRUPT);
+        V383Wr(Ctx, 4 * V981_REG_INTERRUPT, 0);
+        V383_LOG("AV1 decoder stop: interrupt register was 0x%08x", st);
+        return st;
+    }
     if (Ctx->Ip == V38X_IP_VDPU381) {
         /* The VDPU381 has no IP reset in its own registers: mainline does
          * no reset at all (vdpu381_irq_handler() restores the IOMMU, as
@@ -711,6 +832,10 @@ V383IpReset(
 }
 
 /*
+ * The AV1 decoder (Ip 981) the same way: its device's CRST (0) resets it
+ * through the CRU (SOFTRST_CON68: A/P_AV1 and their BIUs, behind a bus idle
+ * request on PD_AV1), and its IOMMU with it.
+ *
  * The VDPU381 after a decode that did not end with frame_rdy: reset the
  * core in the CRU, through the firmware (\_SB.VDEC.CRST (0), the method
  * behind _DSM function 1 of edk2-rk3588's Vdec.asl): bus idle request on
@@ -754,7 +879,7 @@ V381CoreReset(
         Ctx->CoreResets++;
     else
         Ctx->CoreResetFails++;
-    V383_LOG("VDPU381 core reset: status 0x%08x, CRST returned 0x%x", status, result);
+    V383_LOG("core reset (VDPU%u): status 0x%08x, CRST returned 0x%x", Ctx->Ip, status, result);
     V383Fact(Ctx, L"CoreResets", Ctx->CoreResets);
     V383Fact(Ctx, L"CoreResetFails", Ctx->CoreResetFails);
     V383Fact(Ctx, L"CoreResetLast", result);
@@ -789,7 +914,18 @@ V383EvtDecIsr(
 
     UNREFERENCED_PARAMETER(MessageID);
 
-    if (ctx->Ip == V38X_IP_VDPU381) {
+    if (ctx->Ip == V38X_IP_VPU981) {
+        /* rk3588_vpu981_irq(): read the interrupt register, write 0, and
+         * the clock gate bit alone to the config register. A finished
+         * decode drops dec_e: taken as ours too, so a status bit this
+         * driver does not know cannot leave the line asserted. */
+        status = V383Rd(ctx, 4 * V981_REG_INTERRUPT);
+        if (!(status & V981_INT_ANY) && !(ctx->RunPending && !(status & V981_INT_DEC_E)))
+            return FALSE;
+        V383Wr(ctx, 4 * V981_REG_INTERRUPT, 0);
+        V383Wr(ctx, 4 * V981_REG_CONFIG, V981_CONFIG_CLK_GATE_E);
+        irq = status;
+    } else if (ctx->Ip == V38X_IP_VDPU381) {
         /* rkvdec.c vdpu381_irq_handler(): read register 224, write 0 */
         status = V383Rd(ctx, V383_FUNC_OFFSET + 4 * V381_REG_STA_INT);
         if (!(status & (V381_STA_IRQ | V381_STA_IRQ_RAW)))
@@ -857,6 +993,29 @@ V383EvtMmuIsr(
     ULONG i;
 
     UNREFERENCED_PARAMETER(MessageID);
+
+    if (ctx->Ip == V38X_IP_VPU981) {
+        /* vsi_iommu_irq(): status [2:0], the fault address, write 0. The
+         * block has no interrupt mask: a storm is bounded by the decode
+         * being stopped (V383Run) after the first fault. */
+        ULONG st = ctx->MmuRegs ? V981MmuRd(ctx, V981_MMU_STATUS) : 0;
+        ULONG addr;
+
+        if (!(st & V981_MMU_IRQ_MASK))
+            return FALSE;
+        addr = V981MmuRd(ctx, V981_MMU_FAULT_ADDR);
+        V981MmuWr(ctx, V981_MMU_STATUS, 0);
+        ctx->MmuLastStatus[0] = st;
+        ctx->MmuLastFault[0] = addr;
+        InterlockedIncrement(&ctx->MmuFaults);
+        if (ctx->RunPending && InterlockedIncrement(&ctx->RunMmuFaults) == 1) {
+            ctx->RunFaultAddr = addr;
+            ctx->RunFaultStatus = st;
+        }
+        InterlockedIncrement(&ctx->MmuIrqCount);
+        WdfInterruptQueueDpcForIsr(Interrupt);
+        return TRUE;
+    }
 
     for (i = 0; i < 2; i++) {
         ULONG b = ctx->MmuBase[i];
@@ -980,41 +1139,106 @@ R88ReportDecoderClocks(
     }
 }
 
-/*
- * Which decoder this device is: the RK3588's VDPU381 when the hardware ID
- * is ACPI\RKCP0381 (edk2-rk3588 Vdec.asl), the RK3576's VDPU383 otherwise.
- * Only core 0 of the RKCP0381 device is run: its first memory resource
- * and first two interrupts are core 0's, laid out as on the RK3576.
- */
+/* The RK3588 AV1 decoder's clocks as the firmware left them (reads only;
+ * clk-rk3588.c): CLKSEL_CON163 [6:5] aclk_av1_root mux (gpll cpll aupll),
+ * [4:0] div, [8:7] pclk_av1_root mux (200/100/50/24 MHz); CLKGATE_CON68
+ * bits 0-5. */
 static VOID
-V38xSetVariant(
+R88ReportAv1Clocks(
     _In_ PDEVICE_CONTEXT Ctx
     )
 {
-    WDFMEMORY mem;
-    size_t len = 0, i;
-    PCWSTR id;
-    static const WCHAR want[] = L"RKCP0381";
+    PHYSICAL_ADDRESS pa;
+    volatile ULONG *cru;
+    ULONG cpll, gpll, sel163, gate68;
 
-    Ctx->Ip = V38X_IP_VDPU383;
-    if (NT_SUCCESS(WdfDeviceAllocAndQueryProperty(Ctx->Device, DevicePropertyHardwareID, NonPagedPoolNx,
-                                                  WDF_NO_OBJECT_ATTRIBUTES, &mem))) {
-        id = (PCWSTR)WdfMemoryGetBuffer(mem, &len);
-        len /= sizeof(WCHAR);
-        /*
-         * Every string of the MULTI_SZ: for an eight-character _HID the
-         * first one is ACPI\VEN_RKCP&DEV_0381 and ACPI\RKCP0381 comes
-         * second, so stopping at the first NUL never matched and the
-         * RK3588 ran the RK3576 path (warm-up and IP reset included).
-         */
-        for (i = 0; i + 8 <= len; i++)
-            if (RtlCompareMemory(&id[i], want, 8 * sizeof(WCHAR)) == 8 * sizeof(WCHAR)) {
-                Ctx->Ip = V38X_IP_VDPU381;
-                break;
-            }
+    pa.QuadPart = R88_CRU_BASE;
+    cru = (volatile ULONG *)MmMapIoSpaceEx(pa, PAGE_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
+    if (!cru)
+        return;
+    cpll = R88PllMhz(cru, 0x1A0);
+    gpll = R88PllMhz(cru, 0x1C0);
+    sel163 = cru[(0x300 + 163 * 4) / 4];
+    gate68 = cru[(0x800 + 68 * 4) / 4];
+    MmUnmapIoSpace((PVOID)cru, PAGE_SIZE);
+    V383Fact(Ctx, L"ClkSel163", sel163);
+    V383Fact(Ctx, L"ClkGate68", gate68);
+    {
+        ULONG am = (sel163 >> 5) & 3, ad = sel163 & 0x1F;
+
+        V383Fact(Ctx, L"ClkAclkAv1Mhz", am == 0 ? gpll / (ad + 1) : am == 1 ? cpll / (ad + 1) : 0);
+    }
+}
+
+/*
+ * Which decoder a hardware ID names: the RK3588's AV1 decoder for
+ * ACPI\RKCP0981, its VDPU381 for ACPI\RKCP0381 (edk2-rk3588 Vdec.asl), the
+ * RK3576's VDPU383 otherwise. Every string of the MULTI_SZ is looked at:
+ * for an eight-character _HID the first one is ACPI\VEN_RKCP&DEV_0381 and
+ * ACPI\RKCP0381 comes second, so stopping at the first NUL never matched
+ * and the RK3588 ran the RK3576 path (warm-up and IP reset included).
+ */
+static ULONG
+V38xIpFromIds(
+    _In_reads_(Len) PCWSTR Id,
+    _In_ size_t Len
+    )
+{
+    static const WCHAR id381[] = L"RKCP0381", id981[] = L"RKCP0981";
+    size_t i;
+
+    for (i = 0; i + 8 <= Len; i++) {
+        if (RtlCompareMemory(&Id[i], id981, 8 * sizeof(WCHAR)) == 8 * sizeof(WCHAR))
+            return V38X_IP_VPU981;
+        if (RtlCompareMemory(&Id[i], id381, 8 * sizeof(WCHAR)) == 8 * sizeof(WCHAR))
+            return V38X_IP_VDPU381;
+    }
+    return V38X_IP_VDPU383;
+}
+
+/* The same, before the device object exists (its name depends on it). */
+static ULONG
+V38xIpFromInit(
+    _In_ PWDFDEVICE_INIT DeviceInit
+    )
+{
+    WDFMEMORY mem;
+    size_t len = 0;
+    ULONG ip = V38X_IP_VDPU383;
+
+    if (NT_SUCCESS(WdfFdoInitAllocAndQueryProperty(DeviceInit, DevicePropertyHardwareID, NonPagedPoolNx,
+                                                   WDF_NO_OBJECT_ATTRIBUTES, &mem))) {
+        PCWSTR id = (PCWSTR)WdfMemoryGetBuffer(mem, &len);
+        ip = V38xIpFromIds(id, len / sizeof(WCHAR));
         WdfObjectDelete(mem);
     }
-    if (Ctx->Ip == V38X_IP_VDPU381) {
+    return ip;
+}
+
+/*
+ * What differs between the decoders: the IOMMU instances (+0x800/+0x900
+ * on the VDPU383, +0x700/+0x740 on the VDPU381, a block of its own on the
+ * AV1 decoder), where the function registers start and how many there
+ * are. Only core 0 of the RKCP0381 device is run: its first memory
+ * resource and first two interrupts are core 0's, laid out as on the
+ * RK3576.
+ */
+static VOID
+V38xSetVariant(
+    _In_ PDEVICE_CONTEXT Ctx,
+    _In_ ULONG Ip
+    )
+{
+    Ctx->Ip = Ip;
+    Ctx->FuncOff = V383_FUNC_OFFSET;
+    Ctx->RegBlock = V383_REG_BLOCK_SIZE;
+    if (Ctx->Ip == V38X_IP_VPU981) {
+        Ctx->MmuBase[0] = 0;            /* in MmuRegs */
+        Ctx->MmuBase[1] = 0;
+        Ctx->NumRegs = V383_NUM_REGS;   /* index 383 is register 394 */
+        Ctx->FuncOff = 0;
+        Ctx->RegBlock = V981_REG_BLOCK_SIZE;
+    } else if (Ctx->Ip == V38X_IP_VDPU381) {
         Ctx->MmuBase[0] = V381_MMU0_OFFSET;
         Ctx->MmuBase[1] = V381_MMU1_OFFSET;
         Ctx->NumRegs = V381_NUM_REGS;
@@ -1023,7 +1247,7 @@ V38xSetVariant(
         Ctx->MmuBase[1] = V383_MMU1_OFFSET;
         Ctx->NumRegs = V383_NUM_REGS;
     }
-    V383_LOG("decoder: VDPU%u", Ctx->Ip);
+    V383_LOG("decoder: %s%u", Ctx->Ip == V38X_IP_VPU981 ? "VPU" : "VDPU", Ctx->Ip);
 }
 
 NTSTATUS
@@ -1044,6 +1268,8 @@ V383EvtPrepareHardware(
     V383Fact(ctx, L"Ip", ctx->Ip);
     if (ctx->Ip == V38X_IP_VDPU381)
         R88ReportDecoderClocks(ctx);
+    if (ctx->Ip == V38X_IP_VPU981)
+        R88ReportAv1Clocks(ctx);
     ctx->IommuSetting = V383Setting(ctx, L"Iommu", 1);
     ctx->WakeBoost = V383Setting(ctx, L"WakeBoost", 1);
 
@@ -1055,6 +1281,9 @@ V383EvtPrepareHardware(
         if (nmem == 0) {
             ctx->RegsPa = d->u.Memory.Start;
             ctx->RegsLen = d->u.Memory.Length;
+        } else if (nmem == 1 && ctx->Ip == V38X_IP_VPU981) {
+            ctx->MmuRegsPa = d->u.Memory.Start;     /* vsi-iommu, not an SRAM */
+            ctx->MmuRegsLen = d->u.Memory.Length;
         } else if (nmem == 1) {
             ctx->SramPresent = TRUE;
             ctx->SramPa = d->u.Memory.Start;
@@ -1062,15 +1291,26 @@ V383EvtPrepareHardware(
         }
         nmem++;
     }
-    if (nmem == 0 || ctx->RegsLen < V383_REG_BLOCK_SIZE) {
-        V383_LOG("no register resource of 4 KiB (found %u memory resources)", nmem);
+    if (nmem == 0 || ctx->RegsLen < ctx->RegBlock) {
+        V383_LOG("no register resource of 0x%x bytes (found %u memory resources)", ctx->RegBlock, nmem);
         V383Crumb(ctx, L"PrepareHardware: no register resource");
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     }
+    if (ctx->Ip == V38X_IP_VPU981 && ctx->MmuRegsLen < V981_MMU_BLOCK_SIZE) {
+        V383_LOG("AV1 decoder: no IOMMU resource (found %u memory resources)", nmem);
+        V383Crumb(ctx, L"PrepareHardware: no IOMMU resource");
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
 
-    ctx->Regs = (PUCHAR)MmMapIoSpaceEx(ctx->RegsPa, V383_REG_BLOCK_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
+    ctx->Regs = (PUCHAR)MmMapIoSpaceEx(ctx->RegsPa, ctx->RegBlock, PAGE_READWRITE | PAGE_NOCACHE);
     if (!ctx->Regs)
         return STATUS_INSUFFICIENT_RESOURCES;
+    if (ctx->Ip == V38X_IP_VPU981) {
+        ctx->MmuRegs = (PUCHAR)MmMapIoSpaceEx(ctx->MmuRegsPa, V981_MMU_BLOCK_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
+        if (!ctx->MmuRegs)
+            return STATUS_INSUFFICIENT_RESOURCES;
+        V383Fact(ctx, L"MmuRegsPa", (ULONG)ctx->MmuRegsPa.QuadPart);
+    }
 
     V383_LOG("registers at 0x%llx, SRAM %s 0x%llx+0x%x", ctx->RegsPa.QuadPart,
              ctx->SramPresent ? "at" : "absent", ctx->SramPa.QuadPart, ctx->SramLen);
@@ -1127,8 +1367,12 @@ V383EvtReleaseHardware(
     }
     V383WarmupFree(ctx);
     if (ctx->Regs) {
-        MmUnmapIoSpace(ctx->Regs, V383_REG_BLOCK_SIZE);
+        MmUnmapIoSpace(ctx->Regs, ctx->RegBlock);
         ctx->Regs = NULL;
+    }
+    if (ctx->MmuRegs) {
+        MmUnmapIoSpace(ctx->MmuRegs, V981_MMU_BLOCK_SIZE);
+        ctx->MmuRegs = NULL;
     }
     return STATUS_SUCCESS;
 }
@@ -1151,7 +1395,18 @@ V383EvtD0Entry(
      * bugcheck), and LastStep is left saying so.
      */
     V383Crumb(ctx, L"D0Entry: first register read");
-    ver = V383Rd(ctx, V383_FUNC_OFFSET);
+    ver = V383Rd(ctx, ctx->FuncOff);
+    if (ctx->Ip == V38X_IP_VPU981) {
+        mmu0 = V981MmuRd(ctx, V981_MMU_CONTROL);
+        mmu1 = V981MmuRd(ctx, V981_MMU_STATUS);
+        V383Fact(ctx, L"Version", ver);
+        V383Fact(ctx, L"MmuControl", mmu0);
+        V383Fact(ctx, L"MmuStatus", mmu1);
+        V383Fact(ctx, L"IntAtD0", V383Rd(ctx, 4 * V981_REG_INTERRUPT));
+        V383Crumb(ctx, L"D0Entry: registers read");
+        V383_LOG("D0 entry: AV1 decoder ID 0x%08x, interrupt 0x%08x, IOMMU control 0x%08x status 0x%08x", ver,
+                 V383Rd(ctx, 4 * V981_REG_INTERRUPT), mmu0, mmu1);
+    } else {
     mmu0 = V383Rd(ctx, ctx->MmuBase[0] + RK_MMU_STATUS);
     mmu1 = V383Rd(ctx, ctx->MmuBase[1] + RK_MMU_STATUS);
     V383Fact(ctx, L"Version", ver);
@@ -1164,6 +1419,7 @@ V383EvtD0Entry(
     V383_LOG("D0 entry: version 0x%08x, link irq 0x%08x status 0x%08x, mmu 0x%08x/0x%08x",
              V383Rd(ctx, V383_FUNC_OFFSET), V383Rd(ctx, V383_LINK_IRQ), V383Rd(ctx, V383_LINK_STATUS),
              V383Rd(ctx, ctx->MmuBase[0] + RK_MMU_STATUS), V383Rd(ctx, ctx->MmuBase[1] + RK_MMU_STATUS));
+    }
 
     /*
      * IOMMU: paging on with this driver's tables (Iommu 1, the default), or
@@ -1177,9 +1433,14 @@ V383EvtD0Entry(
         ExAcquireFastMutex(&ctx->MmuLock);
         ok = V383MmuEnable(ctx);
         ExReleaseFastMutex(&ctx->MmuLock);
-        V383Fact(ctx, L"MmuDte0", V383Rd(ctx, ctx->MmuBase[0] + RK_MMU_DTE_ADDR));
-        V383Fact(ctx, L"MmuEnableStatus0", V383Rd(ctx, ctx->MmuBase[0] + RK_MMU_STATUS));
-        V383Fact(ctx, L"MmuEnableStatus1", V383Rd(ctx, ctx->MmuBase[1] + RK_MMU_STATUS));
+        if (ctx->Ip == V38X_IP_VPU981) {
+            V383Fact(ctx, L"MmuTlbArray", V981MmuRd(ctx, V981_MMU_TLB_ARRAY));
+            V383Fact(ctx, L"MmuEnableControl", V981MmuRd(ctx, V981_MMU_CONTROL));
+        } else {
+            V383Fact(ctx, L"MmuDte0", V383Rd(ctx, ctx->MmuBase[0] + RK_MMU_DTE_ADDR));
+            V383Fact(ctx, L"MmuEnableStatus0", V383Rd(ctx, ctx->MmuBase[0] + RK_MMU_STATUS));
+            V383Fact(ctx, L"MmuEnableStatus1", V383Rd(ctx, ctx->MmuBase[1] + RK_MMU_STATUS));
+        }
         if (!ok) {
             V383_LOG("IOMMU: paging did not come on; falling back to physical addresses");
             V383MmuPagingOff(ctx, ctx->MmuBase[0]);
@@ -1195,7 +1456,11 @@ V383EvtD0Entry(
     V383Fact(ctx, L"IommuOn", ctx->IommuOn);
 
     /* stale interrupt state from the firmware or a previous OS */
-    if (ctx->Ip == V38X_IP_VDPU381) {
+    if (ctx->Ip == V38X_IP_VPU981) {
+        V383Wr(ctx, 4 * V981_REG_INTERRUPT, 0);
+        if (ctx->MmuRegs)
+            V981MmuWr(ctx, V981_MMU_STATUS, 0);
+    } else if (ctx->Ip == V38X_IP_VDPU381) {
         V383Fact(ctx, L"StaIntAtD0", V383Rd(ctx, V383_FUNC_OFFSET + 4 * V381_REG_STA_INT));
         V383Wr(ctx, V383_FUNC_OFFSET + 4 * V381_REG_STA_INT, 0);
     } else {
@@ -1203,11 +1468,13 @@ V383EvtD0Entry(
         V383Wr(ctx, V383_LINK_STATUS, 0xFFFF0000);
     }
 
-    V383_LOG("D0 entry: cache cfg 0x%08x max reads 0x%08x (power-on values)",
-             V383Rd(ctx, V383_CACHE_OFFSET + V383_CACHE_CACHE0_CFG),
-             V383Rd(ctx, V383_CACHE_OFFSET + V383_CACHE_MAX_READS));
-    V383Fact(ctx, L"CacheCfgPowerOn", V383Rd(ctx, V383_CACHE_OFFSET + V383_CACHE_CACHE0_CFG));
-    V383Fact(ctx, L"CacheMaxReadsPowerOn", V383Rd(ctx, V383_CACHE_OFFSET + V383_CACHE_MAX_READS));
+    if (ctx->Ip != V38X_IP_VPU981) {
+        V383_LOG("D0 entry: cache cfg 0x%08x max reads 0x%08x (power-on values)",
+                 V383Rd(ctx, V383_CACHE_OFFSET + V383_CACHE_CACHE0_CFG),
+                 V383Rd(ctx, V383_CACHE_OFFSET + V383_CACHE_MAX_READS));
+        V383Fact(ctx, L"CacheCfgPowerOn", V383Rd(ctx, V383_CACHE_OFFSET + V383_CACHE_CACHE0_CFG));
+        V383Fact(ctx, L"CacheMaxReadsPowerOn", V383Rd(ctx, V383_CACHE_OFFSET + V383_CACHE_MAX_READS));
+    }
     V383CacheConfig(ctx);
     V383Crumb(ctx, L"D0Entry: IOMMU and cache set");
 
@@ -1704,6 +1971,8 @@ V38xIrqNow(
     _In_ PDEVICE_CONTEXT Ctx
     )
 {
+    if (Ctx->Ip == V38X_IP_VPU981)
+        return V383Rd(Ctx, 4 * V981_REG_INTERRUPT);
     return Ctx->Ip == V38X_IP_VDPU381 ? V383Rd(Ctx, V383_FUNC_OFFSET + 4 * V381_REG_STA_INT) :
                                         V383Rd(Ctx, V383_LINK_IRQ);
 }
@@ -1713,6 +1982,8 @@ V38xStatusNow(
     _In_ PDEVICE_CONTEXT Ctx
     )
 {
+    if (Ctx->Ip == V38X_IP_VPU981)
+        return V383Rd(Ctx, 4 * V981_REG_INTERRUPT);
     return Ctx->Ip == V38X_IP_VDPU381 ? V383Rd(Ctx, V383_FUNC_OFFSET + 4 * V381_REG_STA_INT) :
                                         V383Rd(Ctx, V383_LINK_STATUS);
 }
@@ -1785,11 +2056,8 @@ V383RunGated(
 
     /* Paging lost (an IP reset, or a core that reset itself after an
      * error): back on before the decoder is given IO addresses. */
-    if (Ctx->IommuOn && Ctx->MmuLive &&
-        (!(V383Rd(Ctx, Ctx->MmuBase[0] + RK_MMU_STATUS) & RK_MMU_STATUS_PAGING) ||
-         !(V383Rd(Ctx, Ctx->MmuBase[1] + RK_MMU_STATUS) & RK_MMU_STATUS_PAGING))) {
-        V383_LOG("IOMMU paging found off before a decode (0x%08x/0x%08x); restoring",
-                 V383Rd(Ctx, Ctx->MmuBase[0] + RK_MMU_STATUS), V383Rd(Ctx, Ctx->MmuBase[1] + RK_MMU_STATUS));
+    if (Ctx->IommuOn && Ctx->MmuLive && !V38xMmuOn(Ctx)) {
+        V383_LOG("IOMMU paging found off before a decode; restoring");
         V383MmuRestore(Ctx);
     }
 
@@ -1804,10 +2072,18 @@ V383RunGated(
     Ctx->RunFaultAddr = 0;
     Ctx->RunFaultStatus = 0;
 
-    for (r = 0; r < Ctx->NumRegs; r++)
-        if ((in->write_mask[r / 32] & (1u << (r % 32))) &&
-            !(Ctx->Ip == V38X_IP_VDPU381 && r == V381_REG_DEC_E))
-            V383Wr(Ctx, V383_FUNC_OFFSET + 4 * r, in->regs[r]);
+    if (Ctx->Ip == V38X_IP_VPU981) {
+        /* every register but 1, which starts the decoder; index 383 is
+         * register 394 (lib/vpu981_av1.h) */
+        for (r = 0; r < Ctx->NumRegs; r++)
+            if ((in->write_mask[r / 32] & (1u << (r % 32))) && r != V981_REG_INTERRUPT)
+                V383Wr(Ctx, 4 * V981_HW_REG(r), in->regs[r]);
+    } else {
+        for (r = 0; r < Ctx->NumRegs; r++)
+            if ((in->write_mask[r / 32] & (1u << (r % 32))) &&
+                !(Ctx->Ip == V38X_IP_VDPU381 && r == V381_REG_DEC_E))
+                V383Wr(Ctx, V383_FUNC_OFFSET + 4 * r, in->regs[r]);
+    }
 
     /* buffers written by user mode reach memory before the decoder reads */
     KeMemoryBarrier();
@@ -1816,7 +2092,13 @@ V383RunGated(
     V383CacheClear(Ctx);
     InterlockedExchange(&Ctx->RunPending, 1);
     t0 = KeQueryPerformanceCounter(NULL);
-    if (Ctx->Ip == V38X_IP_VDPU381) {
+    if (Ctx->Ip == V38X_IP_VPU981) {
+        /* rockchip_vpu981_av1_dec_run(): av1_dec_e last; the rest of
+         * register 1 as the register file has it (abort and tile
+         * interrupt enables 0) */
+        V383Wr(Ctx, 4 * V981_REG_INTERRUPT,
+               ((in->write_mask[0] & (1u << V981_REG_INTERRUPT)) ? in->regs[V981_REG_INTERRUPT] : 0) | V981_INT_DEC_E);
+    } else if (Ctx->Ip == V38X_IP_VDPU381) {
         /* rkvdec-vdpu381-h264.c rkvdec_h264_run(): the timeout is
          * register 32 of the file; start with register 10 */
         V383Wr(Ctx, V383_FUNC_OFFSET + 4 * V381_REG_DEC_E, 1);
@@ -1853,21 +2135,29 @@ V383RunGated(
         out->irq = V38xIrqNow(Ctx);
         out->status = V38xStatusNow(Ctx);
     } else {
-        ULONG errMask = Ctx->Ip == V38X_IP_VDPU381 ? V381_STA_ERROR_MASK : V383_STA_ERROR_MASK;
-        ULONG rdy = Ctx->Ip == V38X_IP_VDPU381 ? V381_STA_FRAME_RDY : V383_STA_FRAME_RDY;
+        ULONG errMask = Ctx->Ip == V38X_IP_VPU981 ? V981_INT_ERROR_MASK :
+                        Ctx->Ip == V38X_IP_VDPU381 ? V381_STA_ERROR_MASK : V383_STA_ERROR_MASK;
+        ULONG rdy = Ctx->Ip == V38X_IP_VPU981 ? V981_INT_RDY :
+                    Ctx->Ip == V38X_IP_VDPU381 ? V381_STA_FRAME_RDY : V383_STA_FRAME_RDY;
 
         out->irq = Ctx->RunIrq;
         out->status = Ctx->RunStatus;
         out->result = (out->status & errMask) || !(out->status & rdy) ? VDPU383_RUN_HW_ERROR : VDPU383_RUN_OK;
     }
-    out->mmu_status[0] = V383Rd(Ctx, Ctx->MmuBase[0] + RK_MMU_STATUS);
-    out->mmu_status[1] = V383Rd(Ctx, Ctx->MmuBase[1] + RK_MMU_STATUS);
-    out->mmu_int_rawstat[0] = V383Rd(Ctx, Ctx->MmuBase[0] + RK_MMU_INT_RAWSTAT);
-    out->mmu_int_rawstat[1] = V383Rd(Ctx, Ctx->MmuBase[1] + RK_MMU_INT_RAWSTAT);
+    if (Ctx->Ip == V38X_IP_VPU981) {
+        out->mmu_status[0] = V981MmuRd(Ctx, V981_MMU_CONTROL);
+        out->mmu_status[1] = V981MmuRd(Ctx, V981_MMU_STATUS);
+    } else {
+        out->mmu_status[0] = V383Rd(Ctx, Ctx->MmuBase[0] + RK_MMU_STATUS);
+        out->mmu_status[1] = V383Rd(Ctx, Ctx->MmuBase[1] + RK_MMU_STATUS);
+        out->mmu_int_rawstat[0] = V383Rd(Ctx, Ctx->MmuBase[0] + RK_MMU_INT_RAWSTAT);
+        out->mmu_int_rawstat[1] = V383Rd(Ctx, Ctx->MmuBase[1] + RK_MMU_INT_RAWSTAT);
+    }
 
     if (in->flags & VDPU383_RUN_READBACK) {
         for (r = 0; r < Ctx->NumRegs; r++)
-            out->regs[r] = V383Rd(Ctx, V383_FUNC_OFFSET + 4 * r);
+            out->regs[r] = Ctx->Ip == V38X_IP_VPU981 ? V383Rd(Ctx, 4 * V981_HW_REG(r)) :
+                                                       V383Rd(Ctx, V383_FUNC_OFFSET + 4 * r);
     } else {
         /* interface 6: where the time went (VDPU383_RUN_TIMING), in us */
         LONGLONG isr = Ctx->RunIsrQpc;
@@ -1887,17 +2177,20 @@ V383RunGated(
      * running there too). An error status resets only when asked.
      */
     if (timedOut || faulted || (out->result != VDPU383_RUN_OK &&
-                                ((in->flags & VDPU383_RUN_RESET_ON_ERROR) || Ctx->Ip == V38X_IP_VDPU381))) {
+                                ((in->flags & VDPU383_RUN_RESET_ON_ERROR) || Ctx->Ip != V38X_IP_VDPU383))) {
         WdfInterruptAcquireLock(Ctx->DecInterrupt);
         out->reset_status = V383IpReset(Ctx);
         WdfInterruptReleaseLock(Ctx->DecInterrupt);
-        if (Ctx->Ip == V38X_IP_VDPU381) {
+        if (Ctx->Ip == V38X_IP_VDPU381 || Ctx->Ip == V38X_IP_VPU981) {
             /* every failure, whatever the caller asked: the core does not
              * recover on its own (V381CoreReset) */
             out->reset_status = V381CoreReset(Ctx);
             V383CacheConfig(Ctx);
             WdfInterruptAcquireLock(Ctx->DecInterrupt);
-            V383Wr(Ctx, V383_FUNC_OFFSET + 4 * V381_REG_STA_INT, 0);
+            if (Ctx->Ip == V38X_IP_VPU981)
+                V383Wr(Ctx, 4 * V981_REG_INTERRUPT, 0);
+            else
+                V383Wr(Ctx, V383_FUNC_OFFSET + 4 * V381_REG_STA_INT, 0);
             WdfInterruptReleaseLock(Ctx->DecInterrupt);
         }
         didReset = TRUE;
@@ -2215,12 +2508,13 @@ fail:
 
 static BOOLEAN
 V383RegRangeOk(
+    _In_ PDEVICE_CONTEXT Ctx,
     _In_ ULONG Offset,
     _In_ ULONG Count
     )
 {
-    return !(Offset & 3) && Count <= V383_REG_BLOCK_SIZE / 4 && Offset <= V383_REG_BLOCK_SIZE &&
-           Offset + Count * 4 <= V383_REG_BLOCK_SIZE;
+    return !(Offset & 3) && Count <= Ctx->RegBlock / 4 && Offset <= Ctx->RegBlock &&
+           Offset + Count * 4 <= Ctx->RegBlock;
 }
 
 VOID
@@ -2301,15 +2595,21 @@ V383EvtIoDeviceControl(
         RtlZeroMemory(o, sizeof(*o));
         o->interface_version = VDPU383_INTERFACE_VERSION;
         o->ip = ctx->Ip;
-        o->reg_version = V383Rd(ctx, V383_FUNC_OFFSET);
+        o->reg_version = V383Rd(ctx, ctx->FuncOff);
         for (i = 0; i < 24; i++)
             o->link[i] = V383Rd(ctx, i * 4);
-        o->mmu_status[0] = V383Rd(ctx, ctx->MmuBase[0] + RK_MMU_STATUS);
-        o->mmu_status[1] = V383Rd(ctx, ctx->MmuBase[1] + RK_MMU_STATUS);
-        o->mmu_dte[0] = V383Rd(ctx, ctx->MmuBase[0] + RK_MMU_DTE_ADDR);
-        o->mmu_dte[1] = V383Rd(ctx, ctx->MmuBase[1] + RK_MMU_DTE_ADDR);
-        o->mmu_int_rawstat[0] = V383Rd(ctx, ctx->MmuBase[0] + RK_MMU_INT_RAWSTAT);
-        o->mmu_int_rawstat[1] = V383Rd(ctx, ctx->MmuBase[1] + RK_MMU_INT_RAWSTAT);
+        if (ctx->Ip == V38X_IP_VPU981) {
+            o->mmu_status[0] = V981MmuRd(ctx, V981_MMU_CONTROL);
+            o->mmu_status[1] = V981MmuRd(ctx, V981_MMU_STATUS);
+            o->mmu_dte[0] = V981MmuRd(ctx, V981_MMU_TLB_ARRAY);
+        } else {
+            o->mmu_status[0] = V383Rd(ctx, ctx->MmuBase[0] + RK_MMU_STATUS);
+            o->mmu_status[1] = V383Rd(ctx, ctx->MmuBase[1] + RK_MMU_STATUS);
+            o->mmu_dte[0] = V383Rd(ctx, ctx->MmuBase[0] + RK_MMU_DTE_ADDR);
+            o->mmu_dte[1] = V383Rd(ctx, ctx->MmuBase[1] + RK_MMU_DTE_ADDR);
+            o->mmu_int_rawstat[0] = V383Rd(ctx, ctx->MmuBase[0] + RK_MMU_INT_RAWSTAT);
+            o->mmu_int_rawstat[1] = V383Rd(ctx, ctx->MmuBase[1] + RK_MMU_INT_RAWSTAT);
+        }
         o->sram_present = ctx->SramPresent;
         o->sram_dma = (ULONG)ctx->SramPa.QuadPart;
         o->sram_size = ctx->SramLen;
@@ -2395,7 +2695,7 @@ V383EvtIoDeviceControl(
         if (!NT_SUCCESS(status))
             break;
         n = in->count;
-        if (!V383RegRangeOk(in->offset, n)) {
+        if (!V383RegRangeOk(ctx, in->offset, n)) {
             status = STATUS_INVALID_PARAMETER;
             break;
         }
@@ -2422,7 +2722,7 @@ V383EvtIoDeviceControl(
             break;
         }
         for (i = 0; i < in->count; i++)
-            if (!V383RegRangeOk(in->ops[i].offset, 1)) {
+            if (!V383RegRangeOk(ctx, in->ops[i].offset, 1)) {
                 status = STATUS_INVALID_PARAMETER;
                 break;
             }
@@ -2460,6 +2760,11 @@ V383EvtDeviceAdd(
     NTSTATUS status;
     DECLARE_CONST_UNICODE_STRING(name, L"\\Device\\VDPU383");
     DECLARE_CONST_UNICODE_STRING(link, VDPU383_DOS_NAME);
+    /* the RK3588's AV1 decoder is a second device of this driver next to
+     * the VDPU381, so it has a name of its own */
+    DECLARE_CONST_UNICODE_STRING(name981, L"\\Device\\VPU981");
+    DECLARE_CONST_UNICODE_STRING(link981, VPU981_DOS_NAME);
+    ULONG ip;
     DECLARE_CONST_UNICODE_STRING(sddl, L"D:P(A;;GA;;;SY)(A;;GA;;;BA)");
     /* UserAccess 1: users may open the device too, so that a video
      * player's process (the display driver's user-mode part decoding for
@@ -2477,6 +2782,7 @@ V383EvtDeviceAdd(
 
     UNREFERENCED_PARAMETER(Driver);
 
+    ip = V38xIpFromInit(DeviceInit);
     {
         WDFKEY key;
         DECLARE_CONST_UNICODE_STRING(n, L"UserAccess");
@@ -2508,7 +2814,7 @@ V383EvtDeviceAdd(
      * player process opens it for itself. */
     WdfDeviceInitSetExclusive(DeviceInit, FALSE);
 
-    status = WdfDeviceInitAssignName(DeviceInit, &name);
+    status = WdfDeviceInitAssignName(DeviceInit, ip == V38X_IP_VPU981 ? &name981 : &name);
     if (!NT_SUCCESS(status))
         return status;
     status = WdfDeviceInitAssignSDDLString(DeviceInit,
@@ -2526,7 +2832,7 @@ V383EvtDeviceAdd(
     ctx = GetContext(device);
     ctx->Device = device;
     ctx->UserAccess = userAccess;
-    V38xSetVariant(ctx);
+    V38xSetVariant(ctx, ip);
     ctx->ActiveDom = &ctx->Dom0;
     InitializeListHead(&ctx->Allocs);
     KeInitializeEvent(&ctx->RunDone, NotificationEvent, FALSE);
@@ -2536,7 +2842,7 @@ V383EvtDeviceAdd(
     if (!NT_SUCCESS(status))
         return status;
 
-    status = WdfDeviceCreateSymbolicLink(device, &link);
+    status = WdfDeviceCreateSymbolicLink(device, ip == V38X_IP_VPU981 ? &link981 : &link);
     if (!NT_SUCCESS(status))
         return status;
 

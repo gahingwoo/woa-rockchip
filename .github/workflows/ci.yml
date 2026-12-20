@@ -102,7 +102,8 @@ jobs:
               -o vdpu383test $T/main.c $T/h264parse.c $T/hevcparse.c $T/vp9parse.c $T/av1parse.c $T/dev.c $T/md5.c \
               $T/dxva_check.c $L/vdpu383_h264.c $L/vdpu381_h264.c $L/vdpu381_hevc.c $L/vdpu381_vp9.c \
               $L/vdpu383_cabac.c $L/vdpu383_hevc.c \
-              $L/vdpu383_hevc_cabac.c $L/vdpu383_vp9.c $L/vdpu383_vp9_probs.c $L/vdpu383_av1.c $L/vdpu383_av1_cdf.c
+              $L/vdpu383_hevc_cabac.c $L/vdpu383_vp9.c $L/vdpu383_vp9_probs.c $L/vdpu383_av1.c $L/vdpu383_av1_cdf.c \
+              $L/vpu981_av1.c $L/vpu981_av1_cdf.c
           ./vdpu383test selftest
           # the driver's session rules (vdpu383_check.h) on the null device
           ./vdpu383test --null sessiontest
@@ -125,6 +126,9 @@ jobs:
           gcc -std=c99 -ffreestanding -nostdinc -fno-builtin -mgeneral-regs-only -Wall -Wextra -Werror \
               -c $L/vdpu383_av1.c -o /dev/null
           gcc -std=c99 -ffreestanding -nostdinc -Wall -Wextra -Werror -c $L/vdpu383_av1_cdf.c -o /dev/null
+          gcc -std=c99 -ffreestanding -nostdinc -fno-builtin -mgeneral-regs-only -Wall -Wextra -Werror \
+              -c $L/vpu981_av1.c -o /dev/null
+          gcc -std=c99 -ffreestanding -nostdinc -Wall -Wextra -Werror -c $L/vpu981_av1_cdf.c -o /dev/null
       - name: H.264 streams through the VDPU381 (RK3588) register builder (no device)
         run: |
           # The board's H.264 regression set (drivers/video/vdpu383/README.md),
@@ -247,12 +251,16 @@ jobs:
           # Frame counts are dav1d's; every frame's address registers must
           # point into the tool's buffers, with the frame's OBUs and with the
           # tile data wrapped as a D3D11 driver would have to (both ways).
+          # Also through the RK3588 AV1 decoder's builder (--ip 981), with
+          # the parser's extra fields and DXVA-only, packed tiles and the
+          # frame's OBUs.
           set -eu
           mkdir -p av1 && cd av1
           fail=0
           while read -r dir name frames; do
             curl -sfL --retry 3 -o "$name.ivf" "https://fate-suite.ffmpeg.org/$dir/$name.ivf"
-            for mode in "" --dxva-only "--dxva-only --av1-synth 1"; do
+            for mode in "" --dxva-only "--dxva-only --av1-synth 1" "--ip 981" "--ip 981 --dxva-only" \
+                        "--ip 981 --av1-layout obu --fake-cdf-out"; do
               out=$(../vdpu383test --null --session decode "$name.ivf" $mode) || { echo "$name: exit $?"; fail=1; }
               echo "$out" | grep -E '^(av1|address check)' | sed "s/^/$name ${mode:-parser}: /"
               echo "$out" | grep -q "frames out $frames," || { echo "$name: expected $frames frames"; fail=1; }

@@ -276,6 +276,7 @@ typedef struct Fh {
     unsigned cdef_damping_m3, cdef_bits, cdef_y[8], cdef_uv[8];
     unsigned lr_type[3], lr_log2[3];
     unsigned tx_mode, reference_select, skip_mode, warped, reduced_tx;
+    unsigned skip_mode_frame[2];    /* SkipModeFrame[] (LAST = 1), 0 when skip mode is not allowed */
     unsigned gm_type[8];
     int      gm[8][6];
     Av1FilmGrain fg;
@@ -970,6 +971,8 @@ static int parse_frame_header(Av1Parser *p, Bits *b, Fh *h)
         }
         if (fwd >= 0 && bwd >= 0) {
             allowed = 1;
+            h->skip_mode_frame[0] = 1u + (unsigned)(fwd < bwd ? fwd : bwd);
+            h->skip_mode_frame[1] = 1u + (unsigned)(fwd > bwd ? fwd : bwd);
         } else if (fwd >= 0) {
             int f2 = -1, f2h = 0;
             for (i = 0; i < 7; i++) {
@@ -980,6 +983,10 @@ static int parse_frame_header(Av1Parser *p, Bits *b, Fh *h)
                 }
             }
             allowed = f2 >= 0;
+            if (allowed) {
+                h->skip_mode_frame[0] = 1u + (unsigned)(fwd < f2 ? fwd : f2);
+                h->skip_mode_frame[1] = 1u + (unsigned)(fwd > f2 ? fwd : f2);
+            }
         }
         if (allowed)
             h->skip_mode = f(b, 1);
@@ -1250,6 +1257,9 @@ static int finish_frame(Av1Parser *p, Cur *c, const uint8_t *obu_end, Av1DecodeF
     pic->bit_depth = p->seq.bit_depth;
     pic->refresh_frame_flags = h->refresh;
     pic->frame_header_bits = h->header_bits;
+    pic->error_resilient = h->error_res;
+    pic->skip_mode_frame[0] = h->skip_mode_frame[0];
+    pic->skip_mode_frame[1] = h->skip_mode_frame[1];
     if (dec && dec(ctx, pic))
         return -1;
     reference_update(p, h, c->surface);

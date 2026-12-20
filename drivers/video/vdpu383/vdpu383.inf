@@ -12,6 +12,10 @@
 ; driver then runs core 0 with the VDPU381 register file (driver.c,
 ; V38xSetVariant).
 ;
+; And ACPI\RKCP0981, the RK3588's AV1 decoder (a Verisilicon block with its
+; own IOMMU), published under the same option: a third decoder kind, opened
+; as \\.\VPU981 (lib/vpu981_av1.h).
+;
 ; Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
 ; SPDX-License-Identifier: GPL-2.0-only
 ;
@@ -40,6 +44,7 @@ vdpu383.sys = 1
 [Standard.NTARM64.10.0...16299]
 %VDPU383.DeviceDesc% = VDPU383_Inst,ACPI\RKCP0383
 %VDPU381.DeviceDesc% = VDPU383_Inst,ACPI\RKCP0381
+%VPU981.DeviceDesc%  = VDPU383_Inst,ACPI\RKCP0981
 
 [VDPU383_Inst.NT]
 CopyFiles = VDPU383_CopyFiles
@@ -68,4 +73,5 @@ ProviderName       = "woa-rk3576"
 DiskName           = "RK3576 Video Decoder Installation Disk"
 VDPU383.DeviceDesc = "Rockchip RK3576 Video Decoder (VDPU383, bring-up)"
 VDPU381.DeviceDesc = "Rockchip RK3588 Video Decoder (VDPU381, bring-up)"
+VPU981.DeviceDesc  = "Rockchip RK3588 AV1 Video Decoder (bring-up)"
 VDPU383.SvcDesc    = "Rockchip RK3576 Video Decoder bring-up driver"

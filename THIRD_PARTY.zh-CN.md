@@ -31,6 +31,8 @@
 |---|---|---|
 | `drivers/video/vdpu383/lib/vdpu383_cabac.c` | Rockchip Electronics（MPP） | Apache-2.0 OR MIT（文件头） |
 | `drivers/video/vdpu383/lib/vdpu383_h264.c`，寄存器布局 | 移植自 Rockchip MPP，mpp/hal/rkdec | Apache-2.0 OR MIT，按 MIT 使用；整个文件连同这里做的修改为 GPL-2.0-only（文件头） |
+| `drivers/video/vdpu383/lib/vpu981_av1.c`、`vpu981_av1_regs.h`、`vpu981_av1_cdf.h`，RK3588 AV1 解码器的寄存器、胶片颗粒和缓冲区处理 | 移植自 mainline Linux drivers/media/platform/verisilicon（rockchip_vpu981_hw_av1_dec.c 等），Collabora | GPL-2.0-only（文件头） |
+| `drivers/video/vdpu383/lib/vpu981_av1_cdf.c`，AV1 默认 CDF 表 | mainline Linux rockchip_av1_entropymode.c，Alliance for Open Media | BSD-2-Clause（文件头） |
 | `drivers/video/vdpu383/warmup.c`，预热数据和顺序 | Rockchip Electronics，厂商内核 mpp_hack_rk3576.c | GPL-2.0+ OR MIT，按 GPL-2.0 使用；该文件为 GPL-2.0-only（文件头） |
 | `drivers/video/rk3xhdmirx/hdmirx_regs.h`，HDMI RX 寄存器布局 | 主线 Linux drivers/media/platform/synopsys/hdmirx/snps_hdmirx.h，Rockchip Electronics | GPL-2.0（文件头） |
 

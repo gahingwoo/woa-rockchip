@@ -191,3 +191,16 @@ python3 compare-regs.py capture/CABA3_SVA_B/regs-pic-0003.txt win.txt --picture 
 2026-12-20 在 TaishanPi 4M（Windows 11 26H2）上板测：H.264 六个一致性码流逐位一致；HEVC 75/75；VP9 除小于 32 像素的帧和 vp90-2-16-intra-only（已知问题）外通过。
 Edge、Chrome、ffmpeg 通过 wddm-mali 的 D3D11 解码器使用它。AV1（RK3588 上是另一个硬件块）、10 bit 和小于 32x32 像素的 VP9 走软件解码。
 测试方法同 RK3576（`h264-regression.ps1`、`hevc-conformance.ps1`、`vp9-conformance.ps1`），没有 warm-up；解码失败后通过固件（`\_SB.VDEC.CRST`）复位解码核。细节见英文版。
+
+## RK3588 AV1 解码器（VPU981）
+
+尚未在硬件上运行（分支 `r88-av1`）。RK3588 的 AV1 解码不在 VDPU381 里，而是 0xFDC70000 处一个独立的
+Verisilicon 模块，有自己的 IOMMU（0xFDCA0000）、中断（GSIV 140/141）、电源域 PD_AV1、时钟和复位。
+edk2-rk3588 在同一个"Video decoder (experimental)"选项下把它描述为 `ACPI\RKCP0981`；本驱动把它作为第三种
+解码器（`ip` 981，接口 7）绑定，设备名 `\\.\VPU981`。寄存器构建库 `lib/vpu981_av1.c` 移植自 mainline
+`rockchip_vpu981_hw_av1_dec.c`；CDF 按 surface 保存。离线用 [oracle-vpu981](../../../tools/vdpu383test/oracle-vpu981)
+对比 mainline 自身代码：24 个 AV1 码流全部帧寄存器和缓冲区完全一致。
+
+板上测试：`vdpu383test --ip 981 info`，然后 `av1-conformance.ps1 -Extra "--ip 981"`，再加 `-DxvaOnly`，
+最后 `-Extra "--ip 981 --av1-layout obu"`。`MATCH` = 与 dav1d（含胶片颗粒）一致，`GRAIN-OFF` = 与不含颗粒的一致。
+
