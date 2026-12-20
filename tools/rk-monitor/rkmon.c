@@ -1622,6 +1622,7 @@ static void PopupApplyFrame(void)
 /* The popup's own place, once the user has dragged it (PopupX, PopupY in
  * HKCU\Software\RK3576\Monitor), if a monitor still shows its top left. */
 static BOOL g_popupPlaced;
+static ULONGLONG g_viewOpened;      /* when the popup was shown or the compact view raised */
 
 static BOOL PopupSavedPos(POINT *p)
 {
@@ -1689,6 +1690,7 @@ static void PopupShow(void)
     }
 
     PopupApplyFrame();
+    g_viewOpened = GetTickCount64();
     SetWindowPos(g_hwnd, HWND_TOPMOST, x, y, w, h, SWP_SHOWWINDOW);
     SetForegroundWindow(g_hwnd);
     InvalidateRect(g_hwnd, NULL, FALSE);
@@ -1714,7 +1716,8 @@ static BOOL g_clickThrough, g_widgetDrag;
  * lives (WidgetPlace): on the desktop (a child of the icon window, under
  * every application), always on top, or only when opened. Opened from the
  * tray or by collapsing the popup it is raised on top until it is closed
- * the same way (g_widgetRaised).
+ * the same way or another application comes to the front (g_widgetRaised,
+ * ForegroundChanged).
  */
 enum { WP_DESKTOP, WP_TOP, WP_DEMAND };
 static int g_wplace;
@@ -2163,6 +2166,7 @@ static void ViewCollapse(void)
     PopupHide();
     if (g_wplace != WP_TOP && !g_widgetRaised) {
         g_widgetRaised = TRUE;
+        g_viewOpened = GetTickCount64();
         WidgetApply();
     }
 }
@@ -2181,7 +2185,53 @@ static void ViewToggle(void)
         return;
     }
     g_widgetRaised = !g_widgetRaised;
+    g_viewOpened = GetTickCount64();
     WidgetApply();
+}
+
+/* An opened view is put away when another application comes to the front,
+ * as a flyout is: the popup hides, a raised compact view goes back to the
+ * desktop or closes. The popup also hides on WM_ACTIVATE, but only once it
+ * was active: when Windows refused it the foreground (SetForegroundWindow
+ * is not always allowed) it stayed on top, topmost, until clicked. A compact
+ * view raised from the tray or by collapsing the popup stayed topmost while
+ * "on the desktop" was chosen until the next tray click. The taskbar and
+ * its flyouts do not count: the click that opens a view goes there first. */
+static BOOL ForegroundIgnored(HWND h)
+{
+    static const wchar_t *const shell[] = {
+        L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd", L"NotifyIconOverflowWindow",
+        L"TopLevelWindowForOverflowXamlIsland", L"XamlExplorerHostIslandWindow",
+    };
+    wchar_t cls[64];
+    DWORD pid = 0;
+    size_t i;
+
+    if (!h)
+        return TRUE;
+    GetWindowThreadProcessId(h, &pid);
+    if (pid == GetCurrentProcessId())
+        return TRUE;
+    if (!GetClassNameW(h, cls, 64))
+        return FALSE;
+    for (i = 0; i < sizeof(shell) / sizeof(shell[0]); i++)
+        if (!wcscmp(cls, shell[i]))
+            return TRUE;
+    return FALSE;
+}
+
+static void CALLBACK ForegroundChanged(HWINEVENTHOOK hook, DWORD ev, HWND h, LONG obj, LONG child,
+                                       DWORD thread, DWORD ms)
+{
+    (void)hook; (void)ev; (void)obj; (void)child; (void)thread; (void)ms;
+    if (ForegroundIgnored(h) || GetTickCount64() - g_viewOpened < 500)
+        return;
+    if (IsWindowVisible(g_hwnd))
+        PopupHide();
+    if (g_widgetRaised && !g_widgetDrag && g_wplace != WP_TOP) {
+        g_widgetRaised = FALSE;
+        WidgetApply();
+    }
 }
 
 static LRESULT CALLBACK WidgetProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -2256,6 +2306,7 @@ static LRESULT CALLBACK WidgetProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 }
 
 static BOOL g_audioSwitch;          /* AutoSwitchHeadphones */
+static HWINEVENTHOOK g_fgHook;
 
 static void MenuShow(int x, int y)
 {
@@ -2463,6 +2514,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_DESTROY:
+        if (g_fgHook)
+            UnhookWinEvent(g_fgHook);
         AudioSwitchStop();
         KillTimer(hwnd, TIMER_SAMPLE);
         WidgetDestroy();
@@ -2563,8 +2616,15 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         HWND other = FindWindowW(APP_CLASS, NULL);
         /* started again at logon (HKLM and HKCU Run both set): stay quiet */
-        if (other && !(cmd && wcsstr(cmd, L"--autostart")))
+        if (other && !(cmd && wcsstr(cmd, L"--autostart"))) {
+            DWORD pid = 0;
+            /* this process may take the foreground (just started by the
+             * user); the running one may not unless given it, and a popup
+             * that is never active never hides */
+            GetWindowThreadProcessId(other, &pid);
+            AllowSetForegroundWindow(pid);
             PostMessageW(other, WM_SHOWPOPUP, 0, 0);
+        }
         return 0;
     }
 
@@ -2608,6 +2668,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     g_viewCompact = SettingGet(L"CompactView", 0) != 0;
     if (WidgetWanted())
         WidgetCreate();
+    g_fgHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL, ForegroundChanged, 0, 0,
+                               WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
     g_hotkey = RegisterHotKey(g_hwnd, HOTKEY_ID, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'R');
     SetTimer(g_hwnd, TIMER_SAMPLE, SAMPLE_MS, NULL);
     g_audioSwitch = SettingGet(L"AutoSwitchHeadphones", 1) != 0;
