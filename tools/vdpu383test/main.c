@@ -41,7 +41,11 @@
  *                   lib/vdpu383_vp9.c): every intra frame resets all four
  *                   contexts; the adapted context is written to the frame's
  *                   context even when the frame does not keep it; both
- *   --vp9-mpp-lasttile  VDPU381 VP9: register 78 as MPP writes it
+ *   --vp9-exact-lasttile, --vp9-intra-default-coef
+ *                   VDPU381 VP9 A/B: register 78 the exact last tile
+ *                   length (default: MPP's); an intra-only frame starts
+ *                   from context 0 with default skip, tx and coefficient
+ *                   probabilities (lib/vdpu381_vp9.h)
  *   --ip 381|383    the decoder (default: what the driver reports, else 383):
  *                   the RK3588's VDPU381 decodes H.264, HEVC Main and VP9
  *                   profile 0
@@ -965,7 +969,8 @@ static int setup_surfaces_vp9(Dec *d, unsigned width, unsigned height, unsigned 
     d->width = width;
     d->height = height;
     d->bit_depth = bit_depth;
-    d->hor = d->stride_mpp ? mpp_stride(bytes) : align_up(bytes, 64);
+    /* --stride mpp: MPP's VP9 stride on the VDPU381 (mpp_align_256_odd) */
+    d->hor = !d->stride_mpp ? align_up(bytes, 64) : d->ip == 381 ? (align_up(bytes, 256) | 256) : mpp_stride(bytes);
     d->ver = align_up(height, 64);
     d->surf_size = align_up(d->hor * d->ver * 3 / 2, 4096);
     for (i = 0; i < VP9_MAX_SLOTS; i++) {
@@ -1585,7 +1590,8 @@ static int cmd_decode(int argc, char **argv)
         else if (!strcmp(argv[i], "--vp9-mpp-intra")) d.vp9_options |= V383_VP9_OPT_MPP_INTRA_RESET;
         else if (!strcmp(argv[i], "--vp9-mpp-update")) d.vp9_options |= V383_VP9_OPT_MPP_UPDATE_BUF;
         else if (!strcmp(argv[i], "--vp9-mpp")) d.vp9_options |= V383_VP9_OPT_MPP_INTRA_RESET | V383_VP9_OPT_MPP_UPDATE_BUF;
-        else if (!strcmp(argv[i], "--vp9-mpp-lasttile")) d.vp9_options |= V381_VP9_OPT_MPP_LASTTILE;
+        else if (!strcmp(argv[i], "--vp9-exact-lasttile")) d.vp9_options |= V381_VP9_OPT_EXACT_LASTTILE;
+        else if (!strcmp(argv[i], "--vp9-intra-default-coef")) d.vp9_options |= V381_VP9_OPT_INTRA_DEFAULT_COEF;
         else if (argv[i][0] != '-' && !in_path) in_path = argv[i];
         else {
             fprintf(stderr, "unknown option %s\n", argv[i]);
@@ -2592,7 +2598,7 @@ static int cmd_selftest(void)
         CHECK(rf.regs[9] == 2 && rf.regs[10] == 0 && rf.regs[160] == 0x30000000u + V381_VP9_AUX_DELTA_OFF);
         CHECK(rf.regs[162] == 0x30000000u + V381_VP9_AUX_DEFPROB_OFF && rf.regs[172] == 0x30000000u + V381_VP9_AUX_CTX_OFF(0));
         CHECK(rf.regs[164] == 0x11000000u && rf.regs[165] == 0x12000000u && rf.regs[166] == 0x11000000u);
-        CHECK(rf.regs[76] == (unsigned)(got.tx_mode | (got.reference_mode << 3)) && rf.regs[78] == 100);
+        CHECK(rf.regs[76] == (unsigned)(got.tx_mode | (got.reference_mode << 3)) && rf.regs[78] == 120);
         CHECK(rf.regs[28] == 1 && rf.regs[65] == 1 && (rf.regs[103] & (1u << 20)) && (rf.regs[103] & (1u << 22)));
         CHECK(memcmp(vaux + V381_VP9_AUX_DELTA_OFF, rec, sizeof(rec)) == 0);
         for (r = 0; r < V383_NUM_REGS; r++)

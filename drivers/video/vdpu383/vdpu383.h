@@ -11,6 +11,7 @@
 #include <ntifs.h>     /* KeStackAttachProcess; includes ntddk.h */
 #include <wdf.h>
 #include <intrin.h>
+#include <acpiioct.h>
 
 #include "vdpu383_ioctl.h"
 #include "lib/vdpu381_h264.h"   /* the RK3588 VDPU381 variant */
@@ -152,6 +153,7 @@ typedef struct _DEVICE_CONTEXT {
     ULONG           LastIrq, LastStatus;
     ULONG           MmuLastStatus[2], MmuLastFault[2];
     ULONG           Runs, Timeouts;
+    ULONG           CoreResets, CoreResetFails;     /* VDPU381: firmware CRU resets (V381CoreReset) */
 
     /* breadcrumbs (Device Parameters), settings */
     volatile LONG   StepSeq;

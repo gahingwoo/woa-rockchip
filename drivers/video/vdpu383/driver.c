@@ -677,9 +677,9 @@ V383IpReset(
         /* The VDPU381 has no IP reset in its own registers: mainline does
          * no reset at all (vdpu381_irq_handler() restores the IOMMU, as
          * the callers do here), the vendor kernel asks TF-A
-         * (sip_smc_vpu_reset()) or resets it in the CRU. The firmware's
-         * _DSM function 1 (Vdec.asl) is the CRU reset, not called yet.
-         * The interrupt status is cleared. */
+         * (sip_smc_vpu_reset()) or resets it in the CRU. Here: the
+         * interrupt status is cleared, and the caller resets the core in
+         * the CRU through the firmware (V381CoreReset), at PASSIVE_LEVEL. */
         st = V383Rd(Ctx, V383_FUNC_OFFSET + 4 * V381_REG_STA_INT);
         V383Wr(Ctx, V383_FUNC_OFFSET + 4 * V381_REG_STA_INT, 0);
         V383_LOG("VDPU381 stop: status was 0x%08x (no IP reset on this decoder)", st);
@@ -708,6 +708,57 @@ V383IpReset(
      * (V383MmuRestore), outside the interrupt lock. */
     V383CacheConfig(Ctx);
     return st;
+}
+
+/*
+ * The VDPU381 after a decode that did not end with frame_rdy: reset the
+ * core in the CRU, through the firmware (\_SB.VDEC.CRST (0), the method
+ * behind _DSM function 1 of edk2-rk3588's Vdec.asl): bus idle request on
+ * PD_RKVDEC0, SOFTRST_CON40 bits 3-9 (A/H, their NIUs, CABAC, HEVC CABAC,
+ * core) asserted for 10 us and released, idle request released; the
+ * vendor kernel's rkvdec2_reset(). Without it a core that failed once
+ * times out on every later decode until a reboot (TaishanPi 4M,
+ * 2026-12-20: status 0x23 on every decode after one failed VP9 frame).
+ * The IOMMU is reset with the core; the caller programs it again
+ * (V383MmuRestore), as mainline does after every vdpu381 error
+ * (rkvdec_iommu_restore()). PASSIVE_LEVEL; the result is CRST's (0 reset,
+ * 2 the bus did not go idle and nothing was reset), or 0xFFFFFFFF when
+ * the method could not be run (older firmware).
+ */
+_IRQL_requires_(PASSIVE_LEVEL)
+static ULONG
+V381CoreReset(
+    _In_ PDEVICE_CONTEXT Ctx
+    )
+{
+    ACPI_EVAL_INPUT_BUFFER_SIMPLE_INTEGER in;
+    ACPI_EVAL_OUTPUT_BUFFER out;
+    WDF_MEMORY_DESCRIPTOR inDesc, outDesc;
+    ULONG_PTR got = 0;
+    NTSTATUS status;
+    ULONG result = 0xFFFFFFFFu;
+
+    RtlZeroMemory(&in, sizeof(in));
+    RtlZeroMemory(&out, sizeof(out));
+    in.Signature = ACPI_EVAL_INPUT_BUFFER_SIMPLE_INTEGER_SIGNATURE;
+    in.MethodNameAsUlong = (ULONG)'TSRC';          /* "CRST" */
+    in.IntegerArgument = 0;                         /* core 0 */
+    WDF_MEMORY_DESCRIPTOR_INIT_BUFFER(&inDesc, &in, (ULONG)sizeof(in));
+    WDF_MEMORY_DESCRIPTOR_INIT_BUFFER(&outDesc, &out, (ULONG)sizeof(out));
+    status = WdfIoTargetSendInternalIoctlSynchronously(WdfDeviceGetIoTarget(Ctx->Device), NULL,
+                                                       IOCTL_ACPI_EVAL_METHOD, &inDesc, &outDesc, NULL, &got);
+    if (NT_SUCCESS(status) && out.Signature == ACPI_EVAL_OUTPUT_BUFFER_SIGNATURE && out.Count >= 1 &&
+        out.Argument[0].Type == ACPI_METHOD_ARGUMENT_INTEGER)
+        result = out.Argument[0].Argument;
+    if (result == 0)
+        Ctx->CoreResets++;
+    else
+        Ctx->CoreResetFails++;
+    V383_LOG("VDPU381 core reset: status 0x%08x, CRST returned 0x%x", status, result);
+    V383Fact(Ctx, L"CoreResets", Ctx->CoreResets);
+    V383Fact(Ctx, L"CoreResetFails", Ctx->CoreResetFails);
+    V383Fact(Ctx, L"CoreResetLast", result);
+    return result;
 }
 
 /* After an IP reset or a decode error: paging back on with the tables
@@ -1835,10 +1886,20 @@ V383RunGated(
      * "Stop the VDPU383 core on timeout"; before it, a timed-out core kept
      * running there too). An error status resets only when asked.
      */
-    if (timedOut || faulted || (out->result != VDPU383_RUN_OK && (in->flags & VDPU383_RUN_RESET_ON_ERROR))) {
+    if (timedOut || faulted || (out->result != VDPU383_RUN_OK &&
+                                ((in->flags & VDPU383_RUN_RESET_ON_ERROR) || Ctx->Ip == V38X_IP_VDPU381))) {
         WdfInterruptAcquireLock(Ctx->DecInterrupt);
         out->reset_status = V383IpReset(Ctx);
         WdfInterruptReleaseLock(Ctx->DecInterrupt);
+        if (Ctx->Ip == V38X_IP_VDPU381) {
+            /* every failure, whatever the caller asked: the core does not
+             * recover on its own (V381CoreReset) */
+            out->reset_status = V381CoreReset(Ctx);
+            V383CacheConfig(Ctx);
+            WdfInterruptAcquireLock(Ctx->DecInterrupt);
+            V383Wr(Ctx, V383_FUNC_OFFSET + 4 * V381_REG_STA_INT, 0);
+            WdfInterruptReleaseLock(Ctx->DecInterrupt);
+        }
         didReset = TRUE;
         /* the reset took the IOMMU with it; on a fault, also unmasks its
          * interrupt (rkvdec_iommu_restore() after every vdpu383 error) */
