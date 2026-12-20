@@ -87,6 +87,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
+#include <stdarg.h>
 
 #include "audioswitch.h"
 
@@ -1434,6 +1435,123 @@ static void SettingSet(const wchar_t *name, DWORD v)
     RegSetKeyValueW(HKEY_CURRENT_USER, SET_KEY, name, REG_DWORD, &v, sizeof(v));
 }
 
+/*
+ * THE DIAGNOSTIC LOG (DiagLog = 1 in HKCU\Software\RK3576\Monitor, read
+ * again every 5 s): every decision about where the compact view and the
+ * popup are, as UTF-8 lines in %LOCALAPPDATA%\rk-monitor\rk-monitor.log;
+ * past 1 MiB it becomes rk-monitor.log.1 and a new one starts.
+ */
+#define DIAG_MAX    (1024 * 1024)
+static BOOL g_diag;
+
+static void Diag(const wchar_t *fmt, ...)
+{
+    wchar_t dir[MAX_PATH], path[MAX_PATH], old[MAX_PATH], line[768];
+    char u8[2304];
+    va_list ap;
+    SYSTEMTIME t;
+    HANDLE f;
+    DWORD n, len;
+    LARGE_INTEGER size;
+    int k;
+
+    if (!g_diag)
+        return;
+    n = GetEnvironmentVariableW(L"LOCALAPPDATA", dir, MAX_PATH);
+    if (!n || n >= MAX_PATH - 40)
+        return;
+    wcscat_s(dir, MAX_PATH, L"\\rk-monitor");
+    CreateDirectoryW(dir, NULL);
+    swprintf(path, MAX_PATH, L"%ls\\rk-monitor.log", dir);
+    f = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                    OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE)
+        return;
+    if (GetFileSizeEx(f, &size) && size.QuadPart > DIAG_MAX) {
+        CloseHandle(f);
+        swprintf(old, MAX_PATH, L"%ls.1", path);
+        MoveFileExW(path, old, MOVEFILE_REPLACE_EXISTING);
+        f = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                        OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (f == INVALID_HANDLE_VALUE)
+            return;
+    }
+    GetLocalTime(&t);
+    k = swprintf(line, 768, L"%04u-%02u-%02u %02u:%02u:%02u.%03u ", t.wYear, t.wMonth, t.wDay, t.wHour,
+                 t.wMinute, t.wSecond, t.wMilliseconds);
+    va_start(ap, fmt);
+    if (k > 0)
+        vswprintf(line + k, 768 - k - 3, fmt, ap);
+    va_end(ap);
+    wcscat_s(line, 768, L"\r\n");
+    len = (DWORD)WideCharToMultiByte(CP_UTF8, 0, line, -1, u8, sizeof(u8), NULL, NULL);
+    if (len > 1)
+        WriteFile(f, u8, len - 1, &n, NULL);
+    CloseHandle(f);
+}
+
+/* A window as the log shows it: handle, class, parent, topmost, visible,
+ * rectangle, and the monitor and DPI it is on. */
+static const wchar_t *DiagWnd(HWND h, wchar_t *buf, int n)
+{
+    wchar_t cls[48] = L"-", pcls[48] = L"-";
+    HWND parent;
+    RECT rc = { 0, 0, 0, 0 }, mr = { 0, 0, 0, 0 };
+    MONITORINFO mi;
+    HMONITOR mon;
+    UINT dx = 0, dy = 0;
+
+    if (!h) {
+        swprintf(buf, n, L"(none)");
+        return buf;
+    }
+    if (!IsWindow(h)) {
+        swprintf(buf, n, L"%p(dead)", (void *)h);
+        return buf;
+    }
+    GetClassNameW(h, cls, 48);
+    parent = GetAncestor(h, GA_PARENT);
+    if (parent == GetDesktopWindow())
+        parent = NULL;
+    if (parent)
+        GetClassNameW(parent, pcls, 48);
+    GetWindowRect(h, &rc);
+    mon = MonitorFromRect(&rc, MONITOR_DEFAULTTONULL);
+    mi.cbSize = sizeof(mi);
+    if (mon && GetMonitorInfoW(mon, &mi))
+        mr = mi.rcMonitor;
+    if (mon)
+        GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &dx, &dy);
+    swprintf(buf, n, L"%p %ls parent=%p %ls topmost=%d visible=%d rect=%ld,%ld %ldx%ld monitor=%ls%ld,%ld %ldx%ld dpi=%u",
+             (void *)h, cls, (void *)parent, pcls, (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0,
+             IsWindowVisible(h) != 0, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
+             mon ? L"" : L"NONE ", mr.left, mr.top, mr.right - mr.left, mr.bottom - mr.top, dx);
+    return buf;
+}
+
+/* All monitors, for a display change. */
+static BOOL CALLBACK DiagMonitor(HMONITOR mon, HDC dc, LPRECT r, LPARAM lp)
+{
+    MONITORINFOEXW mi;
+    UINT dx = 0, dy = 0;
+
+    (void)dc; (void)r; (void)lp;
+    mi.cbSize = sizeof(mi);
+    GetMonitorInfoW(mon, (MONITORINFO *)&mi);
+    GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &dx, &dy);
+    Diag(L"  monitor %ls%ls %ld,%ld %ldx%ld work %ld,%ld %ldx%ld dpi=%u", mi.szDevice,
+         (mi.dwFlags & MONITORINFOF_PRIMARY) ? L" primary" : L"", mi.rcMonitor.left, mi.rcMonitor.top,
+         mi.rcMonitor.right - mi.rcMonitor.left, mi.rcMonitor.bottom - mi.rcMonitor.top, mi.rcWork.left,
+         mi.rcWork.top, mi.rcWork.right - mi.rcWork.left, mi.rcWork.bottom - mi.rcWork.top, dx);
+    return TRUE;
+}
+
+static void DiagMonitors(void)
+{
+    if (g_diag)
+        EnumDisplayMonitors(NULL, NULL, DiagMonitor, 0);
+}
+
 static void AutostartSet(BOOL on)
 {
     HKEY k;
@@ -1692,13 +1810,19 @@ static void PopupShow(void)
     PopupApplyFrame();
     g_viewOpened = GetTickCount64();
     SetWindowPos(g_hwnd, HWND_TOPMOST, x, y, w, h, SWP_SHOWWINDOW);
-    SetForegroundWindow(g_hwnd);
+    {
+        BOOL fg = SetForegroundWindow(g_hwnd);
+        wchar_t b[320];
+        Diag(L"popup shown, SetForegroundWindow=%d active=%d: %ls", fg, GetForegroundWindow() == g_hwnd,
+             DiagWnd(g_hwnd, b, 320));
+    }
     InvalidateRect(g_hwnd, NULL, FALSE);
 }
 
 static void PopupHide(void)
 {
     if (IsWindowVisible(g_hwnd)) {
+        Diag(L"popup hidden");
         ShowWindow(g_hwnd, SW_HIDE);
         g_hiddenAt = GetTickCount64();
     }
@@ -1753,14 +1877,30 @@ static int WS(int v)
  * the TaishanPi 4M); SHELLDLL_DefView is a layered window that is. */
 static HWND DesktopHost(void)
 {
-    HWND progman = FindWindowW(L"Progman", NULL), w = NULL, dv;
+    HWND progman = FindWindowW(L"Progman", NULL), w = NULL, dv = NULL;
 
     if (progman && (dv = FindWindowExW(progman, NULL, L"SHELLDLL_DefView", NULL)) != NULL)
         return dv;
     while ((w = FindWindowExW(NULL, w, L"WorkerW", NULL)) != NULL)
         if ((dv = FindWindowExW(w, NULL, L"SHELLDLL_DefView", NULL)) != NULL)
-            return dv;
-    return NULL;
+            break;
+    if (!w)
+        dv = NULL;
+    return dv;
+}
+
+/* DesktopHost, logged when its answer changes. */
+static HWND DesktopHostLogged(void)
+{
+    static HWND last = (HWND)(LONG_PTR)-1;
+    HWND h = DesktopHost();
+    wchar_t b[320];
+
+    if (h != last) {
+        Diag(L"desktop window: %ls", h ? DiagWnd(h, b, 320) : L"none (Explorer has not made SHELLDLL_DefView)");
+        last = h;
+    }
+    return h;
 }
 
 static UINT DpiAt(POINT pt)
@@ -1859,6 +1999,11 @@ static void WidgetMoveTo(POINT scr, int w, int h, UINT flags)
 
     if (g_widgetHost)
         ScreenToClient(g_widgetHost, &c);
+    if (!g_widgetDrag)
+        Diag(L"SetWindowPos widget %p: %ls at %ld,%ld (client %ld,%ld)%ls", (void *)g_widget,
+             (flags & SWP_NOZORDER) ? L"same z-order" :
+             g_widgetHost ? L"HWND_TOP in the desktop" : (WidgetOnTop() ? L"HWND_TOPMOST" : L"HWND_BOTTOM"),
+             scr.x, scr.y, c.x, c.y, (flags & SWP_NOSIZE) ? L"" : L", resized");
     SetWindowPos(g_widget, g_widgetHost ? HWND_TOP : (WidgetOnTop() ? HWND_TOPMOST : HWND_BOTTOM),
                  c.x, c.y, w, h, flags | SWP_NOACTIVATE);
 }
@@ -2056,14 +2201,23 @@ static void WidgetApplyClickThrough(void)
     SetWindowLongPtrW(g_widget, GWL_EXSTYLE, ex);
 }
 
-static void WidgetDestroy(void)
+static void WidgetDestroy(const wchar_t *why)
 {
+    wchar_t b[320];
+
     if (g_widget) {
         HWND w = g_widget;
+        Diag(L"destroy widget (%ls): %ls", why, DiagWnd(w, b, 320));
         g_widget = NULL;
         DestroyWindow(w);
     }
     g_widgetHost = NULL;
+}
+
+static const wchar_t *PlaceName(void)
+{
+    static const wchar_t *const n[] = { L"desktop", L"top", L"when opened" };
+    return n[g_wplace >= WP_DESKTOP && g_wplace <= WP_DEMAND ? g_wplace : 0];
 }
 
 static void WidgetCreate(void)
@@ -2075,12 +2229,14 @@ static void WidgetCreate(void)
     static BOOL creating;
     POINT pos;
     HWND host;
+    wchar_t b[320];
+    const wchar_t *kind;
 
     if (g_widget || creating)
         return;
     creating = TRUE;
     pos = WidgetSavedPos();
-    host = WidgetOnTop() ? NULL : DesktopHost();
+    host = WidgetOnTop() ? NULL : DesktopHostLogged();
     /* at logon, or when Explorer restarts, it may not have made the desktop
      * yet: wait for it (WidgetTick tries every second) rather than show the
      * fallback */
@@ -2088,6 +2244,7 @@ static void WidgetCreate(void)
         creating = FALSE;
         return;
     }
+    kind = WidgetOnTop() ? L"topmost window" : L"child of the desktop";
     if (WidgetOnTop())  /* always on top, or opened: a topmost top-level window */
         g_widget = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
                                    WIDGET_CLASS, APP_NAME, WS_POPUP, pos.x, pos.y, 1, 1, NULL, NULL,
@@ -2100,23 +2257,157 @@ static void WidgetCreate(void)
         g_widget = CreateWindowExW(WS_EX_LAYERED | WS_EX_NOACTIVATE, WIDGET_CLASS, APP_NAME,
                                    WS_CHILD | WS_CLIPSIBLINGS, c.x, c.y, 1, 1, host, NULL,
                                    GetModuleHandleW(NULL), NULL);
-        if (g_widget)
+        if (g_widget) {
             g_widgetHost = host;
-        else
+        } else {
+            Diag(L"create: the desktop window %p refused a child (error %lu)", (void *)host, GetLastError());
             g_childFailed = host;
+        }
     }
+    if (!g_widget && !WidgetOnTop())
+        kind = L"bottom-most window (no desktop window)";
     if (!g_widget)      /* no desktop window: a bottom-most top-level window (Win+D hides it) */
         g_widget = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, WIDGET_CLASS, APP_NAME,
                                    WS_POPUP, pos.x, pos.y, 1, 1, NULL, NULL, GetModuleHandleW(NULL), NULL);
     creating = FALSE;
-    if (!g_widget)
+    if (!g_widget) {
+        Diag(L"create: failed (error %lu)", GetLastError());
         return;
+    }
     WidgetApplyClickThrough();
     g_wdpi = 0;
     g_wsig = 0;
     WidgetMoveTo(pos, 1, 1, 0);
     WidgetPaint(TRUE);
     ShowWindow(g_widget, SW_SHOWNOACTIVATE);
+    Diag(L"create widget, place %ls%ls, %ls: %ls", PlaceName(), g_widgetRaised ? L" (raised)" : L"", kind,
+         DiagWnd(g_widget, b, 320));
+}
+
+/* At its saved place, kept on screen (WidgetSavedPos): after a display
+ * change the old place may be on no monitor, and a child of the desktop
+ * keeps its place relative to SHELLDLL_DefView, whose origin can move. */
+static void WidgetReplace(const wchar_t *why)
+{
+    POINT want, cur;
+
+    if (!g_widget || g_widgetDrag)
+        return;
+    want = WidgetSavedPos();
+    WidgetScreenPos(&cur);
+    if (cur.x == want.x && cur.y == want.y)
+        return;
+    Diag(L"move widget (%ls): %ld,%ld -> %ld,%ld", why, cur.x, cur.y, want.x, want.y);
+    WidgetMoveTo(want, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+    WidgetPaint(TRUE);
+}
+
+static BOOL ForegroundOurs(void)
+{
+    DWORD pid = 0;
+
+    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    return pid == GetCurrentProcessId();
+}
+
+/*
+ * The self-check, every 5 s: is each view where its settings say? A
+ * widget that should not be there, one that is hidden, has lost its
+ * parent, has the wrong topmost state for its place, is off every monitor
+ * or is drawn for another DPI is put right, and the log says so. The state
+ * is logged when it changes and once a minute.
+ */
+static int g_popupStray;
+static ULONGLONG g_replaceUntil;    /* re-place the widget each second until then (display change) */
+
+static void ViewsCheck(void)
+{
+    static wchar_t last[320];
+    static ULONGLONG lastAt;
+    wchar_t b[320];
+    RECT rc;
+    MONITORINFO mi;
+    HMONITOR mon;
+    BOOL top;
+    POINT pos;
+
+    g_diag = SettingGet(L"DiagLog", 0) != 0;
+    if (g_widgetDrag)
+        return;
+    if (IsWindowVisible(g_hwnd) && !ForegroundOurs()) {
+        if (++g_popupStray >= 2) {
+            Diag(L"repair: the popup is shown but not active for 10 s: hidden");
+            PopupHide();
+            g_popupStray = 0;
+        }
+    } else {
+        g_popupStray = 0;
+    }
+    if (g_widget && !IsWindow(g_widget)) {
+        Diag(L"repair: the widget %p is gone", (void *)g_widget);
+        g_widget = NULL;
+        g_widgetHost = NULL;
+    }
+    if (g_widget && !WidgetWanted()) {
+        WidgetDestroy(L"repair: not wanted in this place");
+        return;
+    }
+    if (!g_widget)
+        goto state;
+    if (WidgetOnTop() && g_widgetHost) {
+        WidgetDestroy(L"repair: a child of the desktop where a topmost window belongs");
+        WidgetCreate();
+        return;
+    }
+    if (g_widgetHost && (!IsWindow(g_widgetHost) || GetAncestor(g_widget, GA_PARENT) != g_widgetHost)) {
+        WidgetDestroy(L"repair: its desktop window is gone or is not its parent");
+        WidgetCreate();
+        return;
+    }
+    if (!g_widgetHost) {
+        top = (GetWindowLongPtrW(g_widget, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+        if (top != WidgetOnTop()) {
+            Diag(L"repair: topmost=%d in place %ls%ls: set to %d", top, PlaceName(),
+                 g_widgetRaised ? L" (raised)" : L"", WidgetOnTop());
+            SetWindowPos(g_widget, WidgetOnTop() ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            if (!WidgetOnTop())
+                SetWindowPos(g_widget, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
+    if (!IsWindowVisible(g_widget)) {
+        Diag(L"repair: the widget is hidden: shown");
+        ShowWindow(g_widget, SW_SHOWNOACTIVATE);
+    }
+    GetWindowRect(g_widget, &rc);
+    mon = MonitorFromRect(&rc, MONITOR_DEFAULTTONULL);
+    mi.cbSize = sizeof(mi);
+    if (!mon || !GetMonitorInfoW(mon, &mi) || rc.left < mi.rcMonitor.left || rc.top < mi.rcMonitor.top ||
+        rc.right > mi.rcMonitor.right || rc.bottom > mi.rcMonitor.bottom) {
+        Diag(L"repair: the widget is not whole on a monitor: %ls", DiagWnd(g_widget, b, 320));
+        WidgetReplace(L"self-check");
+        GetWindowRect(g_widget, &rc);
+    }
+    pos.x = rc.left;
+    pos.y = rc.top;
+    if (rc.right - rc.left != MulDiv(WIDGET_W, (int)DpiAt(pos), 96)) {
+        Diag(L"repair: the widget is %ld wide, not drawn for %u DPI: redrawn", rc.right - rc.left, DpiAt(pos));
+        WidgetPaint(TRUE);
+    }
+state:
+    if (!g_diag)
+        return;
+    swprintf(b, 320, L"place %ls%ls compact=%d popup=%d widget %ls", PlaceName(), g_widgetRaised ? L" (raised)" : L"",
+             g_viewCompact, IsWindowVisible(g_hwnd) != 0, g_widget ? L"" : L"(none)");
+    if (g_widget) {
+        size_t k = wcslen(b);
+        DiagWnd(g_widget, b + k, (int)(320 - k));
+    }
+    if (wcscmp(b, last) || GetTickCount64() - lastAt >= 60000) {
+        Diag(L"check: %ls", b);
+        wcscpy_s(last, 320, b);
+        lastAt = GetTickCount64();
+    }
 }
 
 /* Each second: draw if something changed; every few seconds, check the
@@ -2124,25 +2415,44 @@ static void WidgetCreate(void)
  * another window) and that nothing of the desktop's own covers the widget. */
 static void WidgetTick(void)
 {
+    HWND host;
+
+    if (g_replaceUntil) {
+        if (GetTickCount64() < g_replaceUntil)
+            WidgetReplace(L"display change");
+        else
+            g_replaceUntil = 0;
+    }
+    if (g_tick % 5 == 0)
+        ViewsCheck();
     if (!WidgetWanted())
         return;
-    if (!g_widget || (g_tick % 5 == 0 && !g_widgetDrag &&
-                      (g_widgetHost ? (!IsWindow(g_widgetHost) || DesktopHost() != g_widgetHost)
-                                    : (!WidgetOnTop() && DesktopHost() != NULL &&
-                                       DesktopHost() != g_childFailed)))) {
-        WidgetDestroy();
+    if (!g_widget) {
         WidgetCreate();
         return;
     }
-    if (g_widgetHost && !g_widgetDrag && GetWindow(g_widget, GW_HWNDPREV))
+    if (g_tick % 5 == 0 && !g_widgetDrag) {
+        host = DesktopHostLogged();
+        if (g_widgetHost ? (!IsWindow(g_widgetHost) || host != g_widgetHost)
+                         : (!WidgetOnTop() && host != NULL && host != g_childFailed)) {
+            WidgetDestroy(g_widgetHost ? L"the desktop window changed" : L"a desktop window is there now");
+            WidgetCreate();
+            return;
+        }
+    }
+    if (g_widgetHost && !g_widgetDrag && GetWindow(g_widget, GW_HWNDPREV)) {
+        wchar_t b[320];
+        Diag(L"z-order: %ls is above the widget in the desktop window: widget raised",
+             DiagWnd(GetWindow(g_widget, GW_HWNDPREV), b, 320));
         SetWindowPos(g_widget, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
     WidgetPaint(FALSE);
 }
 
 /* Make the widget what WidgetPlace and g_widgetRaised say now. */
-static void WidgetApply(void)
+static void WidgetApply(const wchar_t *why)
 {
-    WidgetDestroy();
+    WidgetDestroy(why);
     if (WidgetWanted())
         WidgetCreate();
 }
@@ -2153,7 +2463,7 @@ static void WidgetPlaceSet(int place)
     g_widgetRaised = FALSE;
     SettingSet(L"WidgetPlace", (DWORD)place);
     SettingSet(L"Widget", place != WP_DEMAND);     /* what older versions read */
-    WidgetApply();
+    WidgetApply(L"place chosen in the menu");
 }
 
 static void PopupShow(void);
@@ -2166,7 +2476,7 @@ static void ViewExpand(void)
     SettingSet(L"CompactView", 0);
     if (g_widgetRaised) {
         g_widgetRaised = FALSE;
-        WidgetApply();
+        WidgetApply(L"expanded to the popup");
     }
     PopupShow();
 }
@@ -2180,7 +2490,7 @@ static void ViewCollapse(void)
     if (g_wplace != WP_TOP && !g_widgetRaised) {
         g_widgetRaised = TRUE;
         g_viewOpened = GetTickCount64();
-        WidgetApply();
+        WidgetApply(L"collapsed from the popup: raised");
     }
 }
 
@@ -2199,7 +2509,7 @@ static void ViewToggle(void)
     }
     g_widgetRaised = !g_widgetRaised;
     g_viewOpened = GetTickCount64();
-    WidgetApply();
+    WidgetApply(g_widgetRaised ? L"tray or hotkey: raised" : L"tray or hotkey: put back");
 }
 
 /* An opened view is put away when another application comes to the front,
@@ -2239,11 +2549,15 @@ static void CALLBACK ForegroundChanged(HWINEVENTHOOK hook, DWORD ev, HWND h, LON
     (void)hook; (void)ev; (void)obj; (void)child; (void)thread; (void)ms;
     if (ForegroundIgnored(h) || GetTickCount64() - g_viewOpened < 500)
         return;
+    if (IsWindowVisible(g_hwnd) || g_widgetRaised) {
+        wchar_t b[320];
+        Diag(L"foreground: %ls", DiagWnd(h, b, 320));
+    }
     if (IsWindowVisible(g_hwnd))
         PopupHide();
     if (g_widgetRaised && !g_widgetDrag && g_wplace != WP_TOP) {
         g_widgetRaised = FALSE;
-        WidgetApply();
+        WidgetApply(L"another application came to the front: put back");
     }
 }
 
@@ -2297,6 +2611,7 @@ static LRESULT CALLBACK WidgetProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             WidgetScreenPos(&p);
             SettingSet(L"WidgetX", (DWORD)p.x);
             SettingSet(L"WidgetY", (DWORD)p.y);
+            Diag(L"widget dragged to %ld,%ld (saved)", p.x, p.y);
             WidgetPaint(FALSE);     /* another monitor's DPI */
         }
         return 0;
@@ -2308,9 +2623,14 @@ static LRESULT CALLBACK WidgetProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         /* also when Explorer goes away and takes its children with it;
          * WidgetTick makes a new one */
         if (hwnd == g_widget) {
+            Diag(L"widget %p destroyed from outside (its desktop window went away)", (void *)hwnd);
             g_widget = NULL;
             g_widgetHost = NULL;
         }
+        return 0;
+    case WM_DPICHANGED:
+        Diag(L"widget WM_DPICHANGED %u", HIWORD(wp));
+        WidgetPaint(TRUE);
         return 0;
     default:
         (void)lp;
@@ -2392,11 +2712,12 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (msg == g_msgTaskbarCreated && msg != 0) {
         g_trayAdded = FALSE;        /* explorer restarted */
+        Diag(L"TaskbarCreated: Explorer (re)started");
         TrayUpdate(TRUE);
         g_hostWait = GetTickCount64();
         g_childFailed = NULL;
         if (WidgetWanted()) {       /* its desktop went with it */
-            WidgetDestroy();
+            WidgetDestroy(L"Explorer restarted (TaskbarCreated)");
             WidgetCreate();
         }
         return 0;
@@ -2488,7 +2809,22 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (wp == VK_ESCAPE)
             PopupHide();
         return 0;
+    case WM_DISPLAYCHANGE:
+        /* a mode change, or a monitor came or went (HDMI hot-plug): the
+         * saved place may be on no monitor now, the DPI may differ, and
+         * Explorer may make its desktop windows again (WidgetTick) */
+        Diag(L"WM_DISPLAYCHANGE %ux%u %u bpp", LOWORD(lp), HIWORD(lp), (UINT)wp);
+        DiagMonitors();
+        PopupHide();
+        g_replaceUntil = GetTickCount64() + 6000;
+        return 0;
     case WM_SETTINGCHANGE:
+        if (wp == SPI_SETWORKAREA) {    /* the taskbar moved or changed size */
+            Diag(L"WM_SETTINGCHANGE SPI_SETWORKAREA");
+            g_replaceUntil = GetTickCount64() + 3000;
+        } else if (lp) {
+            Diag(L"WM_SETTINGCHANGE %ls", (const wchar_t *)lp);
+        }
         if (lp && !wcscmp((const wchar_t *)lp, L"ImmersiveColorSet")) {
             ThemeRead();
             PopupApplyFrame();
@@ -2498,6 +2834,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         return 0;
     case WM_DPICHANGED:
+        Diag(L"popup WM_DPICHANGED %u", HIWORD(wp));
         g_dpi = HIWORD(wp);
         FontsMake();
         InvalidateRect(hwnd, NULL, FALSE);
@@ -2531,7 +2868,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             UnhookWinEvent(g_fgHook);
         AudioSwitchStop();
         KillTimer(hwnd, TIMER_SAMPLE);
-        WidgetDestroy();
+        WidgetDestroy(L"exit");
         TrayRemove();
         PostQuitMessage(0);
         return 0;
@@ -2679,6 +3016,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     if (g_wplace < WP_DESKTOP || g_wplace > WP_DEMAND)
         g_wplace = WP_DESKTOP;
     g_viewCompact = SettingGet(L"CompactView", 0) != 0;
+    g_diag = SettingGet(L"DiagLog", 0) != 0;
+    Diag(L"start%ls: place %ls, compact=%d, click-through=%d, saved place %ls%ld,%ld", g_autostart ? L" (logon)" : L"",
+         PlaceName(), g_viewCompact, g_clickThrough, SettingHas(L"WidgetX") ? L"" : L"(none) ",
+         (long)SettingGet(L"WidgetX", 0), (long)SettingGet(L"WidgetY", 0));
+    DiagMonitors();
     if (WidgetWanted())
         WidgetCreate();
     g_fgHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL, ForegroundChanged, 0, 0,

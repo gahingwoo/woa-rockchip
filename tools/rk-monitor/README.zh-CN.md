@@ -58,6 +58,9 @@ Explorer 重启后，小部件会和托盘图标一起回来。如果桌面窗�
 （`HKLM\Software\RK3576\Monitor`，`Widget` = 1）；每个用户自己的选择保存在 `HKCU\Software\RK3576\Monitor`
 （`WidgetPlace`：0 桌面、1 总在最前、2 打开时才显示；`CompactView`、`WidgetClickThrough`、`WidgetX`、`WidgetY`、`PopupX`、`PopupY`）。
 
+显示设置变化后（换分辨率、插拔 HDMI），紧凑视图回到保存的位置，并留在屏幕内。`DiagLog` = 1 时，每个放置决定都记录到
+`%LOCALAPPDATA%\rk-monitor\rk-monitor.log`（满 1 MiB 后改名为 `.log.1`）。
+
 ## 使用
 
 它就是一个便携 exe：`rk-monitor.exe`。复制到任意位置运行即可；或者用 RK3576 工具包

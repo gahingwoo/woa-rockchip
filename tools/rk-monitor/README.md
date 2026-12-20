@@ -80,6 +80,11 @@ the compact view is on the desktop by default (`HKLM\Software\RK3576\Monitor`,
 (`WidgetPlace` 0 desktop, 1 on top, 2 when opened; `CompactView`,
 `WidgetClickThrough`, `WidgetX`, `WidgetY`, `PopupX`, `PopupY`).
 
+After a display change (a mode change, HDMI plugged or unplugged) the
+compact view goes back to its saved place, kept on screen. `DiagLog` = 1
+logs every placement decision to `%LOCALAPPDATA%\rk-monitor\rk-monitor.log`
+(1 MiB, then `.log.1`).
+
 ## Use
 
 It is one portable exe, `rk-monitor.exe`. Copy it anywhere and run it, or
