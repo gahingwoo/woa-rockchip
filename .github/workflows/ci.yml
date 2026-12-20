@@ -173,6 +173,22 @@ jobs:
           LTRPSPS_A_Qualcomm_1 500
           SLIST_D_Sony_9 65
           LIST
+          # Main 10: the VDPU381 builder only (the VDPU383's is Main)
+          while read -r name frames; do
+            curl -sfL --retry 3 -o "$name.bit" "https://fate-suite.ffmpeg.org/hevc-conformance/$name.bit"
+            for mode in "--ip 381" "--ip 381 --dxva-only"; do
+              out=$(../vdpu383test --null --session decode "$name.bit" $mode)
+              echo "$out" | grep -E '^(rps check|pictures)' | sed "s/^/$name $mode: /"
+              echo "$out" | grep -q "frames out $frames," || { echo "$name: expected $frames frames"; fail=1; }
+              echo "$out" | grep -q "with the SPS's sets 0 differ; rebuilt from DXVA 0 differ, 0 had no table" || fail=1
+              echo "$out" | grep -q "session check: 0 decodes refused" || { echo "$name: session check"; fail=1; }
+            done
+          done <<'LIST'
+          WP_A_MAIN10_Toshiba_3 256
+          WPP_B_ericsson_MAIN10_2 48
+          DBLK_A_MAIN10_VIXS_3 8
+          INITQP_B_Sony_1 90
+          LIST
           exit $fail
       - name: VP9 test vectors through the parser and the register builder (no device)
         run: |
@@ -192,7 +208,6 @@ jobs:
                  ffmpeg -nostdin -v error -i "$name.webm" -c copy -copyinkf -f ivf "$name.ivf" ;;
             esac
             modes='"" --dxva-only "--ip 381 --vp9-allow-tiny" "--ip 381 --vp9-allow-tiny --dxva-only"'
-            case $name in vp92*) modes='"" --dxva-only';; esac    # the VDPU381 builder: profile 0
             eval "set -- $modes"
             for mode in "$@"; do
               out=$(../vdpu383test --null --session decode "$name.ivf" $mode) || { echo "$name: exit $?"; fail=1; }

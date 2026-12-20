@@ -54,7 +54,7 @@
  *                   the RK3588's VDPU381 decodes H.264, HEVC Main and VP9
  *                   profile 0
  *
- * VP9: output is I420 (yuv420p), or with 16-bit samples (yuv420p10le) for
+ * HEVC Main 10 (VDPU381) as VP9 10 bit below. VP9: output is I420 (yuv420p), or with 16-bit samples (yuv420p10le) for
  * 10 bit, each frame at its own size, as FFmpeg writes them with
  * -autoscale 0. --dxva-only hands frame_context_idx on as FFmpeg and
  * Chromium do (0 on intra frames). Every frame's address registers are
@@ -109,6 +109,7 @@ static double now_ms(void)
 #include "../../drivers/video/vdpu383/lib/vdpu381_h264.h"
 #include "../../drivers/video/vdpu383/lib/vdpu381_hevc.h"
 #include "../../drivers/video/vdpu383/lib/vdpu381_vp9.h"
+#include "../../drivers/video/vdpu383/lib/v38x_nv15.h"
 
 /* --session: decode as a session of the driver (dev_null_sessions) */
 static int g_session_mode;
@@ -730,7 +731,8 @@ static void output_cb(void *ctx, int slot, unsigned decode_index, int poc)
     unsigned x, y;
     uint8_t *p;
     char hex[33];
-    size_t fsize = (size_t)w * h * 3 / 2;
+    unsigned bps = d->bit_depth > 8 ? 2 : 1;
+    size_t fsize = (size_t)w * h * 3 / 2 * bps;
 
     if (!s)
         return;
@@ -740,6 +742,34 @@ static void output_cb(void *ctx, int slot, unsigned decode_index, int poc)
         d->frame_size = fsize;
     }
     p = d->frame;
+    if (bps == 2) {
+        /* 10 bit: NV15 rows through the library's P010 unpack (what a
+         * D3D11 decoder does into the application's texture), then
+         * I420 with 16-bit little-endian samples (yuv420p10le) */
+        static unsigned short row[2 * 8192 + 8];
+        unsigned cw = w / 2, ch = h / 2;
+        uint8_t *u = p + (size_t)w * h * 2, *v = u + (size_t)cw * ch * 2;
+
+        for (y = 0; y < h; y++) {
+            v38x_nv15_row_to_p010(s + (size_t)(y + d->crop_t) * d->hor, row, d->crop_l + w);
+            for (x = 0; x < w; x++) {
+                unsigned val = row[d->crop_l + x] >> 6;
+                *p++ = (uint8_t)val;
+                *p++ = (uint8_t)(val >> 8);
+            }
+        }
+        for (y = 0; y < ch; y++) {
+            v38x_nv15_row_to_p010(s + (size_t)d->hor * d->ver + (size_t)(y + d->crop_t / 2) * d->hor, row,
+                                  d->crop_l + 2 * cw);
+            for (x = 0; x < cw; x++) {
+                unsigned a = row[d->crop_l + 2 * x] >> 6, b = row[d->crop_l + 2 * x + 1] >> 6;
+                u[2 * (y * cw + x)] = (uint8_t)a;
+                u[2 * (y * cw + x) + 1] = (uint8_t)(a >> 8);
+                v[2 * (y * cw + x)] = (uint8_t)b;
+                v[2 * (y * cw + x) + 1] = (uint8_t)(b >> 8);
+            }
+        }
+    } else {
     for (y = 0; y < h; y++, p += w)
         memcpy(p, s + (size_t)(y + d->crop_t) * d->hor + d->crop_l, w);
     /* NV12 -> I420 */
@@ -752,6 +782,7 @@ static void output_cb(void *ctx, int slot, unsigned decode_index, int poc)
                 u[y * (w / 2) + x] = q[0];
                 v[y * (w / 2) + x] = q[1];
             }
+    }
     }
     md5_update(&d->total, d->frame, fsize);
     if (d->out)
@@ -767,7 +798,7 @@ static void output_cb(void *ctx, int slot, unsigned decode_index, int poc)
                 d->first_mismatch = d->out_count;
             printf("frame %4u: past the end of the reference\n", d->out_count);
         } else if (memcmp(d->ref + off, d->frame, fsize)) {
-            size_t i, bad[3] = { 0, 0, 0 }, ysz = (size_t)w * h;
+            size_t i, bad[3] = { 0, 0, 0 }, ysz = (size_t)w * h * bps;
             for (i = 0; i < fsize; i++)
                 if (d->ref[off + i] != d->frame[i])
                     bad[i < ysz ? 0 : (i < ysz + ysz / 4 ? 1 : 2)]++;
@@ -785,13 +816,16 @@ static void output_cb(void *ctx, int slot, unsigned decode_index, int poc)
 static int setup_surfaces_hevc(Dec *d, const HevcPicture *pic)
 {
     unsigned i, colmv, cb = 1u << (pic->pp.log2_min_luma_coding_block_size_minus3 + 3);
+    unsigned depth = 8 + V383_HEVC_BIT_DEPTH_LUMA_MINUS8(&pic->pp);
+    unsigned bytes = (pic->width * depth + 7) / 8;     /* 10 bit: NV15 rows */
 
-    if (d->width == pic->width && d->height == pic->height && d->surf[0].handle)
+    if (d->width == pic->width && d->height == pic->height && d->bit_depth == depth && d->surf[0].handle)
         return 0;
     free_surfaces(d);
     d->width = pic->width;
     d->height = pic->height;
-    d->hor = d->stride_mpp ? mpp_stride(pic->width) : align_up(pic->width, 64);
+    d->bit_depth = depth;
+    d->hor = d->stride_mpp ? mpp_stride(bytes) : align_up(bytes, 64);
     d->ver = align_up(pic->height, 16);
     colmv = d->ip == 381 ? v381_hevc_colmv_size(pic->width, pic->height) :
             v383_hevc_colmv_size(pic->width, pic->height, cb);
@@ -812,8 +846,8 @@ static int setup_surfaces_hevc(Dec *d, const HevcPicture *pic)
         return -1;
     }
     memset(d->rcb.cpu, 0, d->rcb.size);
-    printf("# HEVC %ux%u, stride %u x %u, %u surfaces of %u bytes, colmv at +0x%x\n",
-           pic->width, pic->height, d->hor, d->ver, HEVC_MAX_SLOTS, d->surf_size, d->colmv_off);
+    printf("# HEVC %ux%u, %u bit, stride %u x %u, %u surfaces of %u bytes, colmv at +0x%x\n",
+           pic->width, pic->height, depth, d->hor, d->ver, HEVC_MAX_SLOTS, d->surf_size, d->colmv_off);
     return 0;
 }
 
@@ -1217,13 +1251,9 @@ static int decode_cb_vp9(void *ctx, const Vp9Picture *pic)
  * (4 samples in 5 bytes, least significant bits first). */
 static unsigned vp9_sample(const uint8_t *row, unsigned x, unsigned bit_depth)
 {
-    unsigned bit, v;
-
     if (bit_depth == 8)
         return row[x];
-    bit = x * 10;
-    v = row[bit >> 3] | ((unsigned)row[(bit >> 3) + 1] << 8);
-    return (v >> (bit & 7)) & 0x3FF;
+    return v38x_nv15_sample(row, x);
 }
 
 /* A shown frame: cropped to its own size, I420 (8 bit) or I420 with 16-bit
@@ -2539,7 +2569,14 @@ static int cmd_selftest(void)
         /* DXVA only: pps id from the slice, the table rebuilt */
         hi.extra = NULL;
         CHECK(v381_hevc_build(&hi, &rf) == V383_OK);
-        hp.wFormatAndSequenceInfoFlags = 1 | (1u << 3);   /* 10 bit: Main only */
+        /* Main 10: NV15 rows (1920 * 10 / 8 bytes); 9 bit refused */
+        hp.wFormatAndSequenceInfoFlags = 1 | (2u << 3) | (2u << 6) | (4u << 9);
+        CHECK(v381_hevc_build(&hi, &rf) == V383_E_INVALID);
+        hi.hor_stride = 2432;
+        CHECK(v381_hevc_build(&hi, &rf) == V383_OK && rf.regs[18] == 2432 / 16);
+        v381_hevc_write_spspps(&hp, 0, 0, 0, rec);
+        CHECK((rec[5] >> 2 & 15) == 10 && ((rec[5] >> 6) | ((rec[6] & 3) << 2)) == 10);  /* bit depths at bits 42, 46 */
+        hp.wFormatAndSequenceInfoFlags = 1 | (1u << 3) | (1u << 6);
         CHECK(v381_hevc_build(&hi, &rf) == V383_E_UNSUPPORTED);
         printf("vdpu381 hevc: registers, record at every pps id, tables, address check\n");
     }
@@ -2632,9 +2669,43 @@ static int cmd_selftest(void)
         /* the next frame reads the context this one wrote */
         CHECK(v381_vp9_build(&vi, &rf) == V383_OK);
         CHECK(rf.regs[162] == 0x30000000u + V381_VP9_AUX_CTX_OFF(0) && rf.regs[28] == 0x11 && rf.regs[65] == 2);
+        /* profile 2: 10 bit with NV15 rows (stride for 352 * 10 / 8 bytes);
+         * 12 bit and 10 bit in profile 0 refused */
         vp.BitDepthMinus8Luma = vp.BitDepthMinus8Chroma = 2;
         vp.profile = 2;
+        CHECK(v381_vp9_build(&vi, &rf) == V383_E_INVALID);          /* stride 384 < 440 */
+        vi.hor_stride = 448;
+        CHECK(v381_vp9_build(&vi, &rf) == V383_OK && rf.regs[18] == 448 / 16);
+        vp.BitDepthMinus8Luma = vp.BitDepthMinus8Chroma = 4;
         CHECK(v381_vp9_build(&vi, &rf) == V383_E_UNSUPPORTED);
+        vp.BitDepthMinus8Luma = vp.BitDepthMinus8Chroma = 2;
+        vp.profile = 0;
+        CHECK(v381_vp9_build(&vi, &rf) == V383_E_UNSUPPORTED);
+    }
+
+    /* NV15 -> P010 (v38x_nv15.h): random rows packed here, unpacked by
+     * the library, all lengths and both ways of reading */
+    {
+        static unsigned char packed[1300];
+        static unsigned short want[1024], got[1024];
+        unsigned n, k, bad = 0;
+
+        st_rand_state = 99;
+        for (n = 1; n <= 1024; n += (n < 16 ? 1 : 37)) {
+            memset(packed, 0, sizeof(packed));
+            for (k = 0; k < n; k++) {
+                unsigned v = st_rand() & 0x3FF, bit = k * 10;
+                want[k] = (unsigned short)(v << 6);
+                packed[bit >> 3] = (unsigned char)(packed[bit >> 3] | (v << (bit & 7)));
+                packed[(bit >> 3) + 1] = (unsigned char)(packed[(bit >> 3) + 1] | (v >> (8 - (bit & 7))));
+            }
+            v38x_nv15_row_to_p010(packed, got, n);
+            for (k = 0; k < n; k++)
+                if (got[k] != want[k] || (v38x_nv15_sample(packed, k) << 6) != want[k])
+                    bad++;
+        }
+        CHECK(bad == 0);
+        printf("nv15: P010 unpack checked\n");
     }
 
     printf("selftest: %s\n", fails ? "FAILED" : "passed");

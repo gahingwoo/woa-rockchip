@@ -262,6 +262,14 @@ skip the 10-bit stream). VP9 A/B flags if a stream fails: `--vp9-mpp`,
 `--vp9-exact-lasttile`, `--vp9-intra-default-coef`, `--vp9-surface-colmv`, `--stride mpp`. VP9 frames under 32 px are refused on the VDPU381 (board: their inter frames decode wrong; `--vp9-allow-tiny` decodes them anyway; the runners count them as SKIPPED). Board 2026-12-20: HEVC 75/75 (parser and DXVA-only), VP9 168/215 with every remaining failure under 32 px but one: vp90-2-16-intra-only, known issue (its fifth frame times out). AV1 is not this decoder: the RK3588 decodes AV1 in a
 separate block (`av1d`, a Verisilicon design), which needs its own driver.
 
+10 bit (branch `r88-10bit`, not run on a board yet): HEVC Main 10 and VP9
+profile 2 on the VDPU381. The decoder writes NV15 (four samples in five
+bytes, mainline's only 10-bit format for this decoder), not P010, so a D3D11
+10-bit decoder decodes into its own NV15 surfaces and unpacks each picture
+into the application's P010 texture (`lib/v38x_nv15.h`; CPU first, a GPU
+shader later). `vdpu383test` writes 10-bit output as yuv420p10le through
+that unpack.
+
 On the TaishanPi 4M: enable the option, boot Windows, install the package,
 then run the H.264 set as on the RK3576 (`h264-regression.ps1`, or
 `vdpu383test decode NAME --ref NAME_ref.yuv` per stream). No warm-up
