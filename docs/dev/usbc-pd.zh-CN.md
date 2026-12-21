@@ -18,7 +18,7 @@ ACPI `\_SB.I2C1.PDC0`（`RKCP0302`）只在设置里 "USB-C DisplayPort" 打开�
 
 ## 与 maliwddm 的接口
 
-命名回调对象 `\Callback\RkUsbcPort0`（`drivers/include/rk_usbc_port.h`），工作线程在 PASSIVE_LEVEL 调 `ExNotifyCallback`：`StateChanged`（插拔、HPD、IRQ_HPD）、`PhyPrepare`（PHY 复位前，maliwddm 停止访问 PMA、等 HwLock 后确认；不确认就推迟）、`PhyDone`（新映射就绪、DP 已上电，maliwddm 重新 `MwDpStart`）、`Query`（maliwddm 后启动时查询）。`UsbcDp` = 2 时，开机没插也保留 DP 子设备。
+命名回调对象 `\Callback\RkUsbcPort0`（`drivers/include/rk_usbc_port.h`），工作线程在 PASSIVE_LEVEL 调 `ExNotifyCallback`：`StateChanged`（插拔、HPD、IRQ_HPD）、`PhyPrepare`（PHY 复位前，maliwddm 停止访问 PMA、等 HwLock 后确认；不确认就推迟）、`PhyDone`（新映射就绪、DP 已上电，maliwddm 重新 `MwDpStart`）、`Query`（maliwddm 后启动时查询）。PHY 复位要所有监听者确认；PHY 里 DP 已上电而没有监听者（maliwddm `UsbcDp` 1，或开机时还没启动）就一直等。启动进度（`Services\rkusbcpd\Parameters` 的 `Stage`）和开关 `Disable` = 1 见 `drivers/usb/rkusbcpd/README.md`。`UsbcDp` = 2 时，开机没插也保留 DP 子设备。
 
 Pin D 是 2 条 DP + USB3，pin C/E 是 4 条 DP、无 USB3。改映射会复位 PHY，正在用的 USB3 链路会断开重连。
 

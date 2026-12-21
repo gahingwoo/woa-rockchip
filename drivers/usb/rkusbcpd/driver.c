@@ -14,7 +14,27 @@
  * already shows stays. docs/dev/usbc-pd.md has the design.
  *
  * Trace: REG_DWORD values Pd_* under the device's Device Parameters.
- * Settings there: Usb3 (1), VbusMilliAmps (1500), Vconn (1), UseIrq (1).
+ * Settings there: Usb3 (1), VbusMilliAmps (1500), Vconn (1), UseIrq (1),
+ * Disable (0), PhyWithoutAck (0).
+ *
+ * How far a start got, flushed to disk at each stage so that it survives a
+ * bugcheck: Services\rkusbcpd\Parameters Stage (the last stage reached),
+ * Status (its NTSTATUS), Loads (DriverEntry count) and Prepares
+ * (PrepareHardware count). Stages:
+ *    1 DriverEntry                  10 DeviceAdd
+ *   20 PrepareHardware entered      21 disabled, nothing touched
+ *   22 resources parsed             23 I2C opened       24 GPIOs opened
+ *   25+n PHY block n mapped         30 PrepareHardware done
+ *   40 D0Entry entered              41 disabled, no worker
+ *   42 callback registered          43 worker created
+ *   50 worker running               51 PHY mapping read
+ *   52 port started (adoption)      53 first events handled
+ *   60 PHY set-up begins            61 PHY set-up done
+ *   62 PHY set-up put off (no ack from the display driver)
+ *
+ * Kill switch: Disable = 1 (REG_DWORD) under Services\rkusbcpd\Parameters
+ * or the device's Device Parameters: the device starts and nothing is
+ * opened, mapped or written.
  *
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
  * SPDX-License-Identifier: GPL-2.0-only
@@ -52,6 +72,8 @@ enum { PIN_VBUS = 0, PIN_SBU1, PIN_SBU2, PIN_COUNT };
 
 typedef struct _PD_CONTEXT {
     WDFDEVICE       Device;
+    BOOLEAN         Disabled;       /* kill switch: nothing touched */
+    BOOLEAN         PhyWithoutAck;  /* PhyWithoutAck setting */
     WDFIOTARGET     Spb;
     LARGE_INTEGER   SpbId;
     BOOLEAN         HaveSpb;
@@ -90,6 +112,7 @@ typedef struct _PD_CONTEXT {
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(PD_CONTEXT, PdGetContext)
 
 DRIVER_INITIALIZE DriverEntry;
+EVT_WDF_DRIVER_UNLOAD PdEvtDriverUnload;
 EVT_WDF_DRIVER_DEVICE_ADD PdEvtDeviceAdd;
 EVT_WDF_DEVICE_PREPARE_HARDWARE PdEvtPrepareHardware;
 EVT_WDF_DEVICE_RELEASE_HARDWARE PdEvtReleaseHardware;
@@ -257,6 +280,50 @@ static ULONG Setting(PPD_CONTEXT Ctx, PCWSTR Name, ULONG Default)
     return v;
 }
 
+/* Services\rkusbcpd\Parameters, open from DriverEntry to unload. */
+static WDFKEY DrvKey;
+
+static void FlushKey(WDFKEY Key)
+{
+    HANDLE h = WdfRegistryWdmGetHandle(Key);
+
+    if (h != NULL)
+        (void)ZwFlushKey(h);
+}
+
+static ULONG DrvValue(PCWSTR Name, ULONG Default)
+{
+    UNICODE_STRING n;
+    ULONG v = Default;
+
+    if (DrvKey == NULL)
+        return Default;
+    RtlInitUnicodeString(&n, Name);
+    if (!NT_SUCCESS(WdfRegistryQueryULong(DrvKey, &n, &v)))
+        v = Default;
+    return v;
+}
+
+static void DrvSet(PCWSTR Name, ULONG Value)
+{
+    UNICODE_STRING n;
+
+    if (DrvKey == NULL)
+        return;
+    RtlInitUnicodeString(&n, Name);
+    (void)WdfRegistryAssignULong(DrvKey, &n, Value);
+}
+
+/* The stage reached, on disk before the next step runs (header comment). */
+static void Stage(ULONG Step, NTSTATUS Status)
+{
+    if (DrvKey == NULL)
+        return;
+    DrvSet(L"Stage", Step);
+    DrvSet(L"Status", (ULONG)Status);
+    FlushKey(DrvKey);
+}
+
 static void TraceAll(PPD_CONTEXT Ctx)
 {
     RK_PORT *p = &Ctx->Port;
@@ -355,17 +422,35 @@ static BOOLEAN PhyWork(PPD_CONTEXT Ctx, BOOLEAN Remap)
     if (Ctx->Callback != NULL)
         ExNotifyCallback(Ctx->Callback, RK_USBC_PORT_PHY_PREPARE, &prep);
     Ctx->PhyAcks = (ULONG)prep.Acks;
-    /* A display driver in the middle of a mode set: not now, the PHY stays
-     * as it is (PHY_DONE with the old generation), asked again next poll;
-     * after 20 tries (about 4 s) it is done anyway. */
-    if (prep.Acks < prep.Listeners && ++Ctx->PhyPostponed % 20 != 0) {
+    /*
+     * The PHY is reset only when nobody can be using DP through it: every
+     * display driver that heard PHY_PREPARE acked, and at least one heard
+     * it while DP is powered in the PHY. Otherwise (a display driver in a
+     * mode set, or one that drives DP without listening: maliwddm UsbcDp 1,
+     * or UsbcDp 2 not registered yet at boot) the PHY stays as it is
+     * (PHY_DONE with the old generation) and it is asked again next poll.
+     * A PMA access while pma_apb is held in reset never completes, and a
+     * live DP link would lose its lanes under the display driver.
+     * PhyWithoutAck 1: the old behaviour, done anyway after 20 tries.
+     */
+    if (Remap && (prep.Acks < prep.Listeners || (prep.Listeners == 0 && Ctx->PhyDpOn)) &&
+        (!Ctx->PhyWithoutAck || ++Ctx->PhyPostponed % 20 != 0)) {
+        if (!Ctx->PhyWithoutAck)
+            Ctx->PhyPostponed++;
+        if (!Ctx->PhyWaiting) {
+            Trace(Ctx, L"Pd_PhyPostponed", Ctx->PhyPostponed);
+            Trace(Ctx, L"Pd_PhyListeners", (ULONG)prep.Listeners);
+            Stage(62, STATUS_SUCCESS);
+        }
         Ctx->PhyWaiting = TRUE;
         Publish(Ctx, RK_USBC_PORT_PHY_DONE);
         return FALSE;
     }
     Ctx->PhyWaiting = FALSE;
     if (Remap) {
+        Stage(60, STATUS_SUCCESS);
         r = UdphyApply(&Ctx->PhyOps, &p->Map, Ctx->Usb3Allowed, dp);
+        Stage(61, r == 0 ? STATUS_SUCCESS : STATUS_TIMEOUT);
         Ctx->PhyApplies++;
         if (r != 0) {
             Ctx->PhyFails++;
@@ -406,6 +491,8 @@ static void Handle(PPD_CONTEXT Ctx, upd_u32 Ev)
 {
     RK_PORT *p = &Ctx->Port;
     BOOLEAN sink = (BOOLEAN)(p->State == RkPortSinkUsb || p->State == RkPortSinkDp);
+    /* Only the retry of a PHY set-up put off: no trace unless it ran. */
+    BOOLEAN retry = (BOOLEAN)(Ev == RK_PORT_EV_MAP && Ctx->PhyWaiting);
 
     if (Ev == 0)
         return;
@@ -429,7 +516,8 @@ static void Handle(PPD_CONTEXT Ctx, upd_u32 Ev)
         SetHpd(Ctx, p->State == RkPortSinkDp ? UDPHY_HPD_HIGH : UDPHY_HPD_LOW);
     if (Ev & (RK_PORT_EV_CHANGED | RK_PORT_EV_HPD | RK_PORT_EV_IRQ_HPD | RK_PORT_EV_DETACHED))
         Publish(Ctx, RK_USBC_PORT_STATE_CHANGED);
-    TraceAll(Ctx);
+    if (!(retry && Ctx->PhyWaiting))
+        TraceAll(Ctx);
 }
 
 VOID PdWorker(PVOID Context)
@@ -440,6 +528,7 @@ VOID PdWorker(PVOID Context)
     LARGE_INTEGER t;
     upd_u32 ev;
 
+    Stage(50, STATUS_SUCCESS);
     valid = UdphyReadMap(&ctx->PhyOps, &m, &dpOn);
     RkPortSetPhyMap(&ctx->Port, &m, valid);
     ctx->PhyDpOn = (BOOLEAN)(valid && dpOn);
@@ -449,10 +538,16 @@ VOID PdWorker(PVOID Context)
         ctx->Usb3Allowed = FALSE;
     }
     Trace(ctx, L"Pd_PhyAtStart", valid ? (m.DpLanes | (m.AuxInvert ? 0x100u : 0) | (dpOn ? 0x1000u : 0)) : 0xFFFFFFFFu);
+    Stage(51, STATUS_SUCCESS);
     ev = RkPortStart(&ctx->Port);
     PD_LOG("start: port %s, %u DP lanes, adopted %d", RkPortStateName(ctx->Port.State),
            ctx->Port.Dp.DpLanes, ctx->Port.Dp.Adopted);
+    Trace(ctx, L"Pd_StartEvents", ev);
+    Stage(52, STATUS_SUCCESS);
     Handle(ctx, ev | RK_PORT_EV_CHANGED);
+    if (ctx->Key != NULL)
+        FlushKey(ctx->Key);
+    Stage(53, STATUS_SUCCESS);
 
     while (!ctx->Stop) {
         t.QuadPart = -(LONGLONG)RkPortPollMs(&ctx->Port) * 10000;
@@ -512,6 +607,20 @@ NTSTATUS PdEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST ResourcesRaw, WDFCM
     ULONG count, i;
     NTSTATUS status;
 
+    DrvSet(L"Prepares", DrvValue(L"Prepares", 0) + 1);
+    Stage(20, STATUS_SUCCESS);
+    if (ctx->Key == NULL)
+        (void)WdfDeviceOpenRegistryKey(Device, PLUGPLAY_REGKEY_DEVICE, KEY_WRITE | KEY_READ,
+                                       WDF_NO_OBJECT_ATTRIBUTES, &ctx->Key);
+    ctx->Disabled = (BOOLEAN)(DrvValue(L"Disable", 0) != 0 || Setting(ctx, L"Disable", 0) != 0);
+    ctx->PhyWithoutAck = (BOOLEAN)(Setting(ctx, L"PhyWithoutAck", 0) != 0);
+    Trace(ctx, L"Pd_Disabled", ctx->Disabled);
+    if (ctx->Disabled) {
+        PD_LOG("disabled (Disable = 1): nothing opened or mapped%s", "");
+        Stage(21, STATUS_SUCCESS);
+        return STATUS_SUCCESS;
+    }
+
     ctx->HaveSpb = FALSE;
     ctx->Pins = 0;
     ctx->Interrupt = NULL;
@@ -548,33 +657,40 @@ NTSTATUS PdEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST ResourcesRaw, WDFCM
             }
         }
     }
+    Stage(22, STATUS_SUCCESS);
     if (!ctx->HaveSpb || ctx->Pins < PIN_COUNT) {
         PD_LOG("_CRS needs an I2cSerialBus and three GpioIo (VBUS, SBU1, SBU2): %u GpioIo", ctx->Pins);
+        Stage(22, STATUS_DEVICE_CONFIGURATION_ERROR);
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     }
     status = OpenTarget(ctx, ctx->SpbId, &ctx->Spb);
     if (!NT_SUCCESS(status)) {
         PD_LOG("opening I2C failed 0x%08X (is rk3xi2c installed?)", status);
+        Stage(23, status);
         return status;
     }
+    Stage(23, STATUS_SUCCESS);
     for (i = 0; i < PIN_COUNT; i++) {
         status = OpenTarget(ctx, ctx->PinId[i], &ctx->Pin[i]);
         if (!NT_SUCCESS(status)) {
             PD_LOG("opening GPIO %u failed 0x%08X (is rk3xgpio installed?)", i, status);
+            Stage(24, status);
             return status;
         }
     }
+    Stage(24, STATUS_SUCCESS);
     for (i = 0; i < UDPHY_BLOCKS; i++) {
         PHYSICAL_ADDRESS pa;
         pa.QuadPart = (LONGLONG)PhyPa[i];
         ctx->Va[i] = (PUCHAR)MmMapIoSpaceEx(pa, PhyLen[i], PAGE_READWRITE | PAGE_NOCACHE);
         if (ctx->Va[i] == NULL) {
             PD_LOG("mapping block %u failed", i);
+            Stage(25 + i, STATUS_INSUFFICIENT_RESOURCES);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
+        Stage(25 + i, STATUS_SUCCESS);
     }
-    (void)WdfDeviceOpenRegistryKey(Device, PLUGPLAY_REGKEY_DEVICE, KEY_WRITE | KEY_READ,
-                                   WDF_NO_OBJECT_ATTRIBUTES, &ctx->Key);
+    Stage(30, STATUS_SUCCESS);
     return STATUS_SUCCESS;
 }
 
@@ -624,6 +740,11 @@ NTSTATUS PdEvtD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE PreviousState)
     NTSTATUS status;
 
     UNREFERENCED_PARAMETER(PreviousState);
+    Stage(40, STATUS_SUCCESS);
+    if (ctx->Disabled) {
+        Stage(41, STATUS_SUCCESS);
+        return STATUS_SUCCESS;
+    }
     ctx->Ops.Ctx = ctx;
     ctx->Ops.Read = I2cRead;
     ctx->Ops.Write = I2cWrite;
@@ -651,15 +772,21 @@ NTSTATUS PdEvtD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE PreviousState)
         PD_LOG("no callback object (0x%08X): the display driver will not hear of the port", status);
         ctx->Callback = NULL;
     }
+    Stage(42, status);
 
     KeClearEvent(&ctx->Wake);
     ctx->Stop = 0;
     status = PsCreateSystemThread(&h, THREAD_ALL_ACCESS, NULL, NULL, NULL, PdWorker, ctx);
-    if (!NT_SUCCESS(status))
+    if (!NT_SUCCESS(status)) {
+        Stage(43, status);
         return status;
+    }
     status = ObReferenceObjectByHandle(h, THREAD_ALL_ACCESS, *PsThreadType, KernelMode,
                                        (PVOID *)&ctx->Thread, NULL);
+    if (!NT_SUCCESS(status))
+        ctx->Thread = NULL;
     ZwClose(h);
+    Stage(43, status);
     return status;
 }
 
@@ -711,13 +838,35 @@ NTSTATUS PdEvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     ctx->Device = device;
     KeInitializeEvent(&ctx->Wake, SynchronizationEvent, FALSE);
     KeInitializeSpinLock(&ctx->StateLock);
+    Stage(10, STATUS_SUCCESS);
     return STATUS_SUCCESS;
+}
+
+VOID PdEvtDriverUnload(WDFDRIVER Driver)
+{
+    UNREFERENCED_PARAMETER(Driver);
+    if (DrvKey != NULL) {
+        WdfRegistryClose(DrvKey);
+        DrvKey = NULL;
+    }
 }
 
 NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
 {
     WDF_DRIVER_CONFIG config;
+    WDFDRIVER driver;
+    NTSTATUS status;
 
     WDF_DRIVER_CONFIG_INIT(&config, PdEvtDeviceAdd);
-    return WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &config, WDF_NO_HANDLE);
+    config.EvtDriverUnload = PdEvtDriverUnload;
+    status = WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &config, &driver);
+    if (!NT_SUCCESS(status))
+        return status;
+    /* Parameters is created by the INF; no key, no trace, still a driver. */
+    if (!NT_SUCCESS(WdfDriverOpenParametersRegistryKey(driver, KEY_READ | KEY_WRITE,
+                                                       WDF_NO_OBJECT_ATTRIBUTES, &DrvKey)))
+        DrvKey = NULL;
+    DrvSet(L"Loads", DrvValue(L"Loads", 0) + 1);
+    Stage(1, STATUS_SUCCESS);
+    return STATUS_SUCCESS;
 }

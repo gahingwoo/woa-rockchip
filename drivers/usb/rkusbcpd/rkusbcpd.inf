@@ -49,6 +49,12 @@ ServiceType   = 1 ; SERVICE_KERNEL_DRIVER
 StartType     = 3 ; SERVICE_DEMAND_START
 ErrorControl  = 1 ; SERVICE_ERROR_NORMAL
 ServiceBinary = %13%\rkusbcpd.sys
+AddReg        = RKPD_ServiceReg
+
+; Parameters: the start trace (Stage, Status, Loads, Prepares) and the kill
+; switch Disable (REG_DWORD 1: the device starts, nothing is touched).
+[RKPD_ServiceReg]
+HKR,Parameters,,0x00000010
 
 [RKPD_Inst.NT.Wdf]
 KmdfService = rkusbcpd, RKPD_wdfsect

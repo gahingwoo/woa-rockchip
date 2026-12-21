@@ -22,4 +22,17 @@ Trace: `Pd_*` values under
 `HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP0302\0\Device Parameters`
 (`Pd_State` 1 idle, 3 USB device, 4 DisplayPort; `Pd_Lanes`, `Pd_Pin`,
 `Pd_Adopted`, `Pd_PhyApplies`). Settings there: `Usb3` (1), `UseIrq` (1),
-`VbusMilliAmps` (1500), `Vconn` (1).
+`VbusMilliAmps` (1500), `Vconn` (1), `PhyWithoutAck` (0).
+
+How far a start got, written to disk at each step so it survives a crash:
+`HKLM\SYSTEM\CurrentControlSet\Services\rkusbcpd\Parameters` `Stage`,
+`Status`, `Loads`, `Prepares` (the stage numbers are in `driver.c`'s header).
+
+Kill switch: `Disable` = 1 (REG_DWORD) in that `Parameters` key (or in
+`Device Parameters`). The device starts and nothing is opened or touched.
+From WinRE: `reg load HKLM\S C:\Windows\System32\config\SYSTEM`, set
+`HKLM\S\ControlSet001\Services\rkusbcpd\Parameters\Disable`, `reg unload HKLM\S`.
+
+The PHY is reset for a new lane mapping only when every display driver
+listening on `\Callback\RkUsbcPort0` acked, and never while DP is powered
+in the PHY with no listener (maliwddm `UsbcDp` 1, or not started yet).

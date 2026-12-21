@@ -54,6 +54,10 @@ Named callback object `\Callback\RkUsbcPort0` (`drivers/include/rk_usbc_port.h`)
 | `PhyDone` | PHY remapped, DP powered | PMA usable again; restart DP if configured |
 | `Query` | maliwddm starts after rkusbcpd | rkusbcpd fills the state |
 
+A PHY reset needs an ack from every listener; with DP powered in the PHY
+and nobody listening (maliwddm `UsbcDp` 1, or not started yet at boot) it
+waits. Start trace and the `Disable` kill switch: `drivers/usb/rkusbcpd/README.md`.
+
 rkusbcpd owns the PHY and VO0 GRF (lanes, AUX polarity, HPD forced high
 while the mode is entered, low otherwise). maliwddm owns DP0, VP1 and link
 training; with `UsbcDp` = 2 it keeps the DP child even when nothing was
