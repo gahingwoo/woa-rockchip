@@ -1,0 +1,32 @@
+# USB-C 热插拔（TaishanPi 4M）：rkusbcpd
+
+[English](usbc-pd.md) | 简体中文
+
+以前只有固件在开机时协商一次 PD 和 DisplayPort Alt Mode，进 Windows 后没人应答这个口，开机后插上（或拔下再插）的 DP 转接头没有画面，只能重启。`rkusbcpd` 在 Windows 下接管这个口。尚未上板。
+
+## 选择：一个小的 KMDF 驱动，不用 UcmCx
+
+FUSB302 不是 TCPCI 芯片，`UcmTcpciCx` 驱动不了它。写 `UcmCx` 客户端照样要自己的 PD 栈，还多出不需要的东西（角色交换、充电界面、数据角色切换；这个口始终是主机）。`rkusbcpd` 只做板子缺的：PD 2.0（5 V 源、DFP）、VCONN、DP Alt Mode（发现、进入、配置、Attention）、VBUS、SBU 偏置脚和 USBDP PHY 的通道映射。USB 数据仍由系统自带的 xHCI 驱动负责。PD 代码移植自固件的 `Fusb302Lib`，它在这块板上进过 alt mode（2026-12-16）。
+
+## 交接
+
+ACPI `\_SB.I2C1.PDC0`（`RKCP0302`）只在设置里 "USB-C DisplayPort" 打开时出现（否则 AcpiPlatformDxe 把它的 `_STA` 置 0）。固件没有运行时部分，交接就是它留下的状态：
+
+- 口空闲：FUSB302 复位、VBUS 关、HPD 位 00。驱动开始监视。
+- 已进 alt mode：PD 会话保持（Rp、自动 GoodCRC），DP 已上电，HPD 强制为高。驱动接管：`Soft_Reset`（重置 MessageID，不退出模式）、重新签约、发现、`DP Status`。ACK 说明模式仍在；PHY 的通道数与引脚分配一致时不再发 `Configure`。`Soft_Reset` 没有应答：发 Hard Reset，从头再来。
+- USB 设备或电源：像开机时一样重新探测。
+
+## 与 maliwddm 的接口
+
+命名回调对象 `\Callback\RkUsbcPort0`（`drivers/include/rk_usbc_port.h`），工作线程在 PASSIVE_LEVEL 调 `ExNotifyCallback`：`StateChanged`（插拔、HPD、IRQ_HPD）、`PhyPrepare`（PHY 复位前，maliwddm 停止访问 PMA、等 HwLock 后确认；不确认就推迟）、`PhyDone`（新映射就绪、DP 已上电，maliwddm 重新 `MwDpStart`）、`Query`（maliwddm 后启动时查询）。PHY 复位要所有监听者确认；PHY 里 DP 已上电而没有监听者（maliwddm `UsbcDp` 1，或开机时还没启动）就一直等。启动进度（`Services\rkusbcpd\Parameters` 的 `Stage`）和开关 `Disable` = 1 见 `drivers/usb/rkusbcpd/README.md`。`UsbcDp` = 2 时，开机没插也保留 DP 子设备。
+
+Pin D 是 2 条 DP + USB3，pin C/E 是 4 条 DP、无 USB3。改映射会复位 PHY，正在用的 USB3 链路会断开重连。
+
+## 上板测试
+
+1. 带 ACPI 节点的固件、选项打开、装好驱动，开机不插任何东西。
+2. 登录后插 USB-C 转 DP（pin C），两个方向各至少 5 次：有画面，`Pd_State` 4、`Pd_Lanes` 4。拔掉：显示器移除。
+3. 扩展坞（pin D）：有画面，坞上 USB3 设备是 SuperSpeed。
+4. 插着转接头开机：接管时不黑屏。
+5. U 盘、手机充电器、电脑接到这个口：只有 sink 才给 VBUS。
+6. 插拔 50 次后关机、重启都正常（无 WHEA）。
