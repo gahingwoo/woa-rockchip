@@ -116,13 +116,15 @@ BOOLEAN CCsAudioRk3xHW::jack_connected() {
 	return this->jackIsConnected;
 }
 
-void CCsAudioRk3xHW::jack_report(BOOLEAN connected) {
+// force: raise the event even with the same presence (HDMI: another
+// monitor, a new name).
+void CCsAudioRk3xHW::jack_report(BOOLEAN connected, BOOLEAN force) {
 	if (KeGetCurrentIrql() > APC_LEVEL) {
 		return;
 	}
 
 	KeAcquireGuardedMutex(&this->jackLock);
-	BOOLEAN changed = (this->jackIsConnected != connected) || !this->jackReported;
+	BOOLEAN changed = (this->jackIsConnected != connected) || !this->jackReported || force;
 	this->jackIsConnected = connected;
 	this->jackReported = TRUE;
 	this->jackReports++;
@@ -164,6 +166,12 @@ void CCsAudioRk3xHW::jack_diag_save() {
 	jack_put(key, L"JackReports", this->jackReports);
 	jack_put(key, L"JackEvents", this->jackEvents);
 	jack_put(key, L"JackTopologyRegistered", this->jackPortEvents != NULL);
+	if (this->isHdmi) {
+		jack_put(key, L"HdmiSinkVersion", this->hdmiSink.Version);
+		jack_put(key, L"HdmiSinkAudio", this->hdmiSink.Audio);
+		jack_put(key, L"HdmiSinkId", (ULONG)this->hdmiSink.ManufacturerId << 16 | this->hdmiSink.ProductId);
+		jack_put(key, L"HdmiSinkUpdates", this->hdmiUpdates);
+	}
 	ZwClose(key);
 }
 

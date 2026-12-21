@@ -70,6 +70,25 @@ is written for a DVI sink or a sink whose EDID declares no basic audio. It
 then publishes `\_SB.SAI6` with `"rockchip,tplg" = "hdmi"`. The HDMI topology
 has no capture endpoint.
 
+### Monitor plugged in, and its name (CI only)
+
+wddm-mali reads HPD and the EDID; with its `HdmiAudioJack` (on by
+default) it sends the HDMI port's state through `\Callback\RkHdmiSink0`
+([rk_hdmi_sink.h](../../drivers/include/rk_hdmi_sink.h)). csaudiork3x
+(`hdmisink.cpp`) then reports the HDMI endpoint's jack as connected only
+while a monitor that takes audio is there, answers `KSPROPERTY_JACK_SINK_INFO`
+with the monitor's name and EDID IDs, and raises
+`KSEVENT_PINCAPS_JACKINFOCHANGE` when either changes. Windows shows
+"Rockchip HDMI" as unplugged with nothing connected, and names it after the
+monitor. With an older wddm-mali, `HdmiHpd` 0, or no EDID, the endpoint stays
+connected as before.
+
+Registry, the SAI6 adapter's `Device Parameters`: `HdmiJack` = 0 turns this
+off; `HdmiPort` (default 0) says which display port this endpoint is. The
+driver writes `HdmiSinkVersion` (0: wddm-mali has not reported),
+`HdmiSinkAudio`, `HdmiSinkId` and `HdmiSinkUpdates` next to the `Jack*`
+values.
+
 ## Analog audio on the TaishanPi 3M
 
 The ES8388 is not in the mainline device tree. The wiring is LCKFB's vendor
@@ -221,6 +240,8 @@ The PL330 programs are 32-bit: the audio buffer must be below 4 GB.
 
 ## What is not done
 
+- The container ID (`KSPROPERTY_JACK_CONTAINERID`): the HDMI endpoint
+  stays under the computer, not under the monitor, in Devices.
 - Hardware volume: Windows' volume is applied in software; the codec sits at
   0 dB.
 - The headset microphone (RINPUT), sample rates other than 48 kHz, and

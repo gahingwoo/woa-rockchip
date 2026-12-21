@@ -87,6 +87,20 @@ public:
     {
         return m_AdapterCommon ? m_AdapterCommon->JackIsConnected() : TRUE;
     }
+
+    // The HDMI monitor from the display driver (hdmisink.cpp).
+    BOOLEAN HdmiSinkInfo(_Out_ PKSJACK_SINK_INFORMATION Info)
+    {
+        if (m_AdapterCommon)
+            return m_AdapterCommon->HdmiSinkInfo(Info);
+        RtlZeroMemory(Info, sizeof(*Info));
+        return FALSE;
+    }
+
+    BOOLEAN HdmiKnown()
+    {
+        return m_AdapterCommon ? m_AdapterCommon->HdmiKnown() : FALSE;
+    }
 };
 
 typedef CMiniportTopology *PCMiniportTopology;

@@ -61,6 +61,20 @@ HDMI 控制器的驱动，所以固件在 ExitBootServices 时通过 `PcdHdmiAud
 status，audio InfoFrame，ACR/AUDI/AUDS 包）。对 DVI 显示器，或 EDID 没有声明 basic audio 的显示器，什么都不写。
 然后固件发布 `\_SB.SAI6`，带 `"rockchip,tplg" = "hdmi"`。HDMI 拓扑没有录音端点。
 
+### 显示器是否接上，以及显示器名字（仅 CI）
+
+wddm-mali 读 HPD 和 EDID；它的 `HdmiAudioJack`（默认开）通过
+`\Callback\RkHdmiSink0`（[rk_hdmi_sink.h](../../drivers/include/rk_hdmi_sink.h)）
+发送 HDMI 口的状态。csaudiork3x（`hdmisink.cpp`）只在接着能放声音的显示器时才把
+HDMI 端点报告为已插入，用显示器的名字和 EDID ID 回答 `KSPROPERTY_JACK_SINK_INFO`，
+任一项变化时发出 `KSEVENT_PINCAPS_JACKINFOCHANGE`。没接显示器时 Windows 把
+"Rockchip HDMI" 显示为未插入，并用显示器名字命名它。旧版 wddm-mali、`HdmiHpd` 0
+或读不到 EDID 时，端点照旧保持已连接。
+
+注册表，SAI6 适配器的 `Device Parameters`：`HdmiJack` = 0 关闭此功能；`HdmiPort`
+（默认 0）指定此端点对应哪个显示口。驱动在 `Jack*` 旁边写入 `HdmiSinkVersion`
+（0：wddm-mali 还没报告）、`HdmiSinkAudio`、`HdmiSinkId` 和 `HdmiSinkUpdates`。
+
 ## TaishanPi 3M 的模拟音频
 
 ES8388 不在 mainline 设备树里。接线取自立创的厂商设备树（以 Armbian 板级补丁中的形式）：codec 在 I2C3 的 0x11，
@@ -158,6 +172,7 @@ PL330 的程序是 32 位的：音频缓冲区必须在 4 GB 以下。
 
 ## 还没做的
 
+- 容器 ID（`KSPROPERTY_JACK_CONTAINERID`）：在“设备”里 HDMI 端点仍归在电脑下，不归在显示器下。
 - 硬件音量：Windows 的音量在软件里实现，codec 固定在 0 dB。
 - 耳麦麦克风（RINPUT）、48 kHz 以外的采样率，以及 16 位格式。
 - CM5-IO 的 ES8388：已描述和配置，没在板子上运行过。

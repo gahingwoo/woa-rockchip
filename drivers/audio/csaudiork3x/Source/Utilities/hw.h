@@ -16,6 +16,9 @@ Abstract:
 #ifndef _CSAUDIORK3X_HW_H_
 #define _CSAUDIORK3X_HW_H_
 
+// What the display driver says of the HDMI monitor (hdmisink.cpp).
+#include "../../../../include/rk_hdmi_sink.h"
+
 typedef enum {
     CSAudioEndpointTypeDSP,
     CSAudioEndpointTypeSpeaker,
@@ -145,6 +148,26 @@ public:
     void jack_unregister(_In_ PPORTEVENTS portEvents);
     BOOLEAN jack_connected();
 
+    //
+    // HDMI monitor presence and name (hdmisink.cpp), from the display
+    // driver (wddm-mali) through \Callback\RkHdmiSink0.  The HDMI
+    // topology reads them; a change goes through jack_report.  Until the
+    // display driver answers the endpoint stays connected.
+    //
+    BOOLEAN hdmi_sink_info(_Out_ PKSJACK_SINK_INFORMATION info);
+    BOOLEAN hdmi_known();
+    void hdmi_state(_In_ const RK_HDMI_SINK_STATE* state);
+
+private:
+    PCALLBACK_OBJECT hdmiObj;
+    PVOID hdmiReg;
+    KSPIN_LOCK hdmiLock;
+    RK_HDMI_SINK_STATE hdmiSink;    // Version 0: unknown
+    ULONG hdmiPort;                 // HdmiPort, RK_HDMI_SINK_PORT_*
+    ULONG hdmiUpdates;
+    NTSTATUS hdmi_open();
+    void hdmi_close();
+
 private:
     KGUARDED_MUTEX jackLock;
     PPORTEVENTS jackPortEvents;     // not referenced: the miniport unregisters first
@@ -153,7 +176,7 @@ private:
     BOOLEAN jackReported;
     ULONG jackReports;
     ULONG jackEvents;
-    void jack_report(BOOLEAN connected);
+    void jack_report(BOOLEAN connected, BOOLEAN force = FALSE);
     void jack_diag_save();
 
 private:
@@ -180,6 +203,7 @@ protected:
 public:
     RK_TPLG rkTPLG;
     BOOLEAN isJack;
+    BOOLEAN isHdmi;     // "hdmi" topology
     BOOLEAN isSai;      // RK3576 SAI instead of the RK3588 I2S/TDM block
     PDEVICE_OBJECT diagPdo;     // set by CAdapterCommon::Init; NULL = no diag
     void diag_event(BOOLEAN capture, ULONG id, ULONG value);
