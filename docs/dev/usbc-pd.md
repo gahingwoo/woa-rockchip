@@ -5,7 +5,7 @@ English | [简体中文](usbc-pd.zh-CN.md)
 Today the firmware negotiates PD and DisplayPort Alt Mode once, at boot.
 Under Windows nothing answers the port, so a DP adapter plugged in later (or
 pulled and plugged back) gives no picture until a reboot. `rkusbcpd` runs
-the port under Windows. Not run on a board yet.
+the port under Windows. Board-tested 2026-12-21 on the TaishanPi 4M: an adapter plugged in after boot, DP cable replug and adapter flip all bring the picture back (with wddm-mali UsbcDp 2). Needs rk3xi2c from main eeffc33 or newer.
 
 ## Choice: a small KMDF driver, not a UcmCx client
 

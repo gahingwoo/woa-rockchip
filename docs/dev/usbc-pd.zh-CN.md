@@ -2,7 +2,7 @@
 
 [English](usbc-pd.md) | 简体中文
 
-以前只有固件在开机时协商一次 PD 和 DisplayPort Alt Mode，进 Windows 后没人应答这个口，开机后插上（或拔下再插）的 DP 转接头没有画面，只能重启。`rkusbcpd` 在 Windows 下接管这个口。尚未上板。
+以前只有固件在开机时协商一次 PD 和 DisplayPort Alt Mode，进 Windows 后没人应答这个口，开机后插上（或拔下再插）的 DP 转接头没有画面，只能重启。`rkusbcpd` 在 Windows 下接管这个口。2026-12-21 在泰山派 4M 上板通过：开机后再插转接头、重插 DP 线、翻面插转接头，画面都能恢复（配合 wddm-mali UsbcDp 2）。需要 main eeffc33 或更新的 rk3xi2c。
 
 ## 选择：一个小的 KMDF 驱动，不用 UcmCx
 
