@@ -86,6 +86,6 @@ still resets the chip.
 ## GPU temperature
 
 wddm-mali reads `TSADC_DATA5` (RK3588) itself, read-only, after it has
-checked the CRU (`drivers/maliwddm/adapter.c`, `TsadcMapIfRunning`). That stays the GPU
+checked the CRU (its `adapter.c`, `TsadcMapIfRunning`). That stays the GPU
 driver's source for DVFS and the WDDM temperature. rktsadc and wddm-mali only
 read the data registers, so neither gets in the other's way.
