@@ -12,8 +12,8 @@
 // headphone jack does.
 //
 // Until the display driver answers (an older wddm-mali, HdmiHpd 0, its
-// HdmiAudioJack 0), and with HdmiJack = 0 here, the endpoint stays
-// connected as it always was.
+// HdmiAudioJack 0), and with HdmiJack 0 here (the default), the endpoint
+// stays connected as it always was.
 //
 // Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
 // SPDX-License-Identifier: GPL-2.0-only
@@ -56,16 +56,17 @@ static ULONG HdmiSetting(PDEVICE_OBJECT Pdo, PCWSTR Name, ULONG Default)
 	return val;
 }
 
-// From ResourcesValidated, for the "hdmi" topology.  HdmiJack (default 1)
-// and HdmiPort (default 0, RK_HDMI_SINK_PORT_HDMI0) in the adapter's
-// Device Parameters.
+// From ResourcesValidated, for the "hdmi" topology.  HdmiJack (default 0,
+// until it has run on a board: 1 listens to the display driver) and
+// HdmiPort (default 0, RK_HDMI_SINK_PORT_HDMI0) in the adapter's Device
+// Parameters.
 NTSTATUS CCsAudioRk3xHW::hdmi_open() {
 	OBJECT_ATTRIBUTES oa;
 	UNICODE_STRING name;
 	RK_HDMI_SINK_STATE q;
 	NTSTATUS status;
 
-	if (HdmiSetting(this->diagPdo, L"HdmiJack", 1) == 0)
+	if (HdmiSetting(this->diagPdo, L"HdmiJack", 0) == 0)
 		return STATUS_SUCCESS;
 	this->hdmiPort = HdmiSetting(this->diagPdo, L"HdmiPort", RK_HDMI_SINK_PORT_HDMI0);
 

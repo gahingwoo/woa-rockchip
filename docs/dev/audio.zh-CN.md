@@ -63,7 +63,7 @@ status，audio InfoFrame，ACR/AUDI/AUDS 包）。对 DVI 显示器，或 EDID �
 
 ### 显示器是否接上，以及显示器名字（仅 CI）
 
-wddm-mali 读 HPD 和 EDID；它的 `HdmiAudioJack`（默认开）通过
+两边默认都关。wddm-mali 读 HPD 和 EDID；它的 `HdmiAudioJack` 设为 1 时通过
 `\Callback\RkHdmiSink0`（[rk_hdmi_sink.h](../../drivers/include/rk_hdmi_sink.h)）
 发送 HDMI 口的状态。csaudiork3x（`hdmisink.cpp`）只在接着能放声音的显示器时才把
 HDMI 端点报告为已插入，用显示器的名字和 EDID ID 回答 `KSPROPERTY_JACK_SINK_INFO`，
@@ -71,9 +71,17 @@ HDMI 端点报告为已插入，用显示器的名字和 EDID ID 回答 `KSPROPE
 "Rockchip HDMI" 显示为未插入，并用显示器名字命名它。旧版 wddm-mali、`HdmiHpd` 0
 或读不到 EDID 时，端点照旧保持已连接。
 
-注册表，SAI6 适配器的 `Device Parameters`：`HdmiJack` = 0 关闭此功能；`HdmiPort`
-（默认 0）指定此端点对应哪个显示口。驱动在 `Jack*` 旁边写入 `HdmiSinkVersion`
-（0：wddm-mali 还没报告）、`HdmiSinkAudio`、`HdmiSinkId` 和 `HdmiSinkUpdates`。
+打开方法（RK3576）：在管理员 PowerShell 里把两边都设上，然后重启：
+
+```powershell
+$gpu = 'HKLM:\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP7402\0\Device Parameters'
+Set-ItemProperty $gpu HdmiAudioJack 1 -Type DWord        # wddm-mali
+$snd = 'HKLM:\SYSTEM\CurrentControlSet\Enum\CSAUDIO\RK&CLTR\27D50000\Device Parameters'
+Set-ItemProperty $snd HdmiJack 1 -Type DWord             # csaudiork3x，SAI6
+```
+
+任一边为 0 或删掉该值就关闭。`HdmiJack` 旁边的 `HdmiPort`（默认 0）指定此端点对应哪个显示口。
+驱动在 `Jack*` 旁边写入 `HdmiSinkVersion`（0：wddm-mali 还没报告）、`HdmiSinkAudio`、`HdmiSinkId` 和 `HdmiSinkUpdates`。
 
 ## TaishanPi 3M 的模拟音频
 

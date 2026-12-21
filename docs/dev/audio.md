@@ -72,8 +72,9 @@ has no capture endpoint.
 
 ### Monitor plugged in, and its name (CI only)
 
-wddm-mali reads HPD and the EDID; with its `HdmiAudioJack` (on by
-default) it sends the HDMI port's state through `\Callback\RkHdmiSink0`
+Off by default on both sides. wddm-mali reads HPD and the EDID; with its
+`HdmiAudioJack` 1 it sends the HDMI port's state through
+`\Callback\RkHdmiSink0`
 ([rk_hdmi_sink.h](../../drivers/include/rk_hdmi_sink.h)). csaudiork3x
 (`hdmisink.cpp`) then reports the HDMI endpoint's jack as connected only
 while a monitor that takes audio is there, answers `KSPROPERTY_JACK_SINK_INFO`
@@ -83,11 +84,20 @@ with the monitor's name and EDID IDs, and raises
 monitor. With an older wddm-mali, `HdmiHpd` 0, or no EDID, the endpoint stays
 connected as before.
 
-Registry, the SAI6 adapter's `Device Parameters`: `HdmiJack` = 0 turns this
-off; `HdmiPort` (default 0) says which display port this endpoint is. The
-driver writes `HdmiSinkVersion` (0: wddm-mali has not reported),
-`HdmiSinkAudio`, `HdmiSinkId` and `HdmiSinkUpdates` next to the `Jack*`
-values.
+To turn it on (RK3576), set both sides from an elevated PowerShell and
+restart:
+
+```powershell
+$gpu = 'HKLM:\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP7402\0\Device Parameters'
+Set-ItemProperty $gpu HdmiAudioJack 1 -Type DWord        # wddm-mali
+$snd = 'HKLM:\SYSTEM\CurrentControlSet\Enum\CSAUDIO\RK&CLTR\27D50000\Device Parameters'
+Set-ItemProperty $snd HdmiJack 1 -Type DWord             # csaudiork3x on SAI6
+```
+
+Either one at 0, or removed, turns it off. `HdmiPort` (default 0), next to
+`HdmiJack`, says which display port this endpoint is. The driver writes
+`HdmiSinkVersion` (0: wddm-mali has not reported), `HdmiSinkAudio`,
+`HdmiSinkId` and `HdmiSinkUpdates` next to the `Jack*` values.
 
 ## Analog audio on the TaishanPi 3M
 
