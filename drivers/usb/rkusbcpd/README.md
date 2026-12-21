@@ -37,6 +37,10 @@ From WinRE: `reg load HKLM\S C:\Windows\System32\config\SYSTEM`, set
 only read (no PHY set-up, no USB GRF, CRU or VO0 GRF write, no HPD forcing).
 `Pd_PhySkips` counts what was left out.
 
+I2C tests (in `Device Parameters`): `PollMs` = n polls every n ms in any
+state (0: per state). `I2cHammer` = n adds n reads of the FUSB302 ID
+register per poll, I2C traffic with no PD logic behind it.
+
 The PHY is reset for a new lane mapping only when every display driver
 listening on `\Callback\RkUsbcPort0` acked, and never while DP is powered
 in the PHY with no listener (maliwddm `UsbcDp` 1, or not started yet).

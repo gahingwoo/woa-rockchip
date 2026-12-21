@@ -15,7 +15,7 @@
  *
  * Trace: REG_DWORD values Pd_* under the device's Device Parameters.
  * Settings there: Usb3 (1), VbusMilliAmps (1500), Vconn (1), UseIrq (1),
- * Disable (0), PhyWithoutAck (0), NoPhy (0).
+ * Disable (0), PhyWithoutAck (0), NoPhy (0), PollMs (0), I2cHammer (0).
  *
  * How far a start got, flushed to disk at each stage so that it survives a
  * bugcheck: Services\rkusbcpd\Parameters Stage (the last stage reached),
@@ -41,6 +41,12 @@
  * USB GRF, VO0 GRF or CRU write, so no PHY set-up and no HPD forcing.
  * Pd_PhySkips counts the PHY steps left out. To tell a problem of the
  * port from one of the PHY under a running USB controller.
+ *
+ * I2C isolation (Device Parameters): PollMs = n polls the port every n ms
+ * whatever its state (0: the state's own interval; with UseIrq = 0 and a
+ * large PollMs the port is touched only at start). I2cHammer = n reads the
+ * FUSB302 DEVICE_ID register n more times per worker pass: I2C traffic
+ * through SpbCx and the controller driver with no PD logic behind it.
  *
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
  * SPDX-License-Identifier: GPL-2.0-only
@@ -109,6 +115,8 @@ typedef struct _PD_CONTEXT {
     ULONG           PhyGeneration;
     ULONG           PhyApplies, PhyFails, PhyAcks;
     ULONG           I2cErrors, Irqs;
+    ULONG           PollMs;         /* PollMs setting, 0 = per state */
+    ULONG           Hammer;         /* I2cHammer setting */
     ULONG           Notifies;       /* ExNotifyCallback calls made */
     ULONG           Listeners;      /* display drivers that heard the last PHY_PREPARE */
     volatile LONG   Queries;        /* QUERYs answered */
@@ -578,10 +586,15 @@ VOID PdWorker(PVOID Context)
     Stage(53, STATUS_SUCCESS);
 
     while (!ctx->Stop) {
-        t.QuadPart = -(LONGLONG)RkPortPollMs(&ctx->Port) * 10000;
+        t.QuadPart = -(LONGLONG)(ctx->PollMs ? ctx->PollMs : RkPortPollMs(&ctx->Port)) * 10000;
         (void)KeWaitForSingleObject(&ctx->Wake, Executive, KernelMode, FALSE, &t);
         if (ctx->Stop)
             break;
+        for (ULONG i = 0; i < ctx->Hammer && !ctx->Stop; i++) {
+            upd_u8 id;
+
+            (void)I2cRead(ctx, 0x01, &id);   /* DEVICE_ID, read only */
+        }
         ev = RkPortPoll(&ctx->Port);
         if (ctx->PhyWaiting)
             ev |= RK_PORT_EV_MAP;   /* a PHY set-up put off: again */
@@ -789,6 +802,10 @@ NTSTATUS PdEvtD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE PreviousState)
     ctx->PhyOps.Wr = PhyWr;
     ctx->PhyOps.DelayUs = PhyDelay;
     ctx->Usb3Allowed = (BOOLEAN)(Setting(ctx, L"Usb3", 1) != 0);
+    ctx->PollMs = Setting(ctx, L"PollMs", 0);
+    ctx->Hammer = Setting(ctx, L"I2cHammer", 0);
+    if (ctx->Hammer > 1000)
+        ctx->Hammer = 1000;
     ctx->Hpd = -1;
     RkPortInit(&ctx->Port, &ctx->Ops, Setting(ctx, L"VbusMilliAmps", 1500),
                Setting(ctx, L"Vconn", 1) != 0, ctx->Interrupt != NULL);
