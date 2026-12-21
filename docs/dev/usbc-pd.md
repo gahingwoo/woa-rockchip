@@ -45,7 +45,10 @@ The firmware has no runtime part, so the handover is the state it leaves:
 ## Interface to maliwddm
 
 Named callback object `\Callback\RkUsbcPort0` (`drivers/include/rk_usbc_port.h`),
-`ExNotifyCallback` from the worker thread at PASSIVE_LEVEL:
+`ExNotifyCallback` from the worker thread at PASSIVE_LEVEL. Both sides open
+it with `OBJ_PERMANENT` (`RK_USBC_PORT_OBJ_ATTRIBUTES`): without it the name
+is gone as soon as `ExCreateCallback` returns and each driver gets its own
+object. Trace: `Pd_Notifies`, `Pd_Listeners` (last `PhyPrepare`), `Pd_Queries`.
 
 | Code | When | maliwddm |
 |---|---|---|

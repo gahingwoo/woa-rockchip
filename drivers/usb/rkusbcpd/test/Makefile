@@ -6,13 +6,17 @@ SRC = test.c ../fusb302.c ../udphy.c
 test: $(SRC) ../fusb302.h ../udphy.h ../usbpd_dp.h ../typec_map.h
 	$(CC) $(CFLAGS) -o $@ $(SRC)
 
-run: test
+contract: contract.c ../../../include/rk_usbc_port.h
+	$(CC) $(CFLAGS) -o $@ contract.c
+
+run: test contract
 	./test
+	./contract
 	# the core as the kernel build sees it: no C library
 	$(CC) -std=c99 -ffreestanding -nostdinc -fno-builtin -Wall -Wextra -Werror -c ../fusb302.c -o /dev/null
 	$(CC) -std=c99 -ffreestanding -nostdinc -fno-builtin -Wall -Wextra -Werror -c ../udphy.c -o /dev/null
 
 clean:
-	rm -f test
+	rm -f test contract
 
 .PHONY: run clean

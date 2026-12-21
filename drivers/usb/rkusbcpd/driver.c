@@ -101,6 +101,9 @@ typedef struct _PD_CONTEXT {
     ULONG           PhyGeneration;
     ULONG           PhyApplies, PhyFails, PhyAcks;
     ULONG           I2cErrors, Irqs;
+    ULONG           Notifies;       /* ExNotifyCallback calls made */
+    ULONG           Listeners;      /* display drivers that heard the last PHY_PREPARE */
+    volatile LONG   Queries;        /* QUERYs answered */
 
     /* the display driver's side */
     PCALLBACK_OBJECT Callback;
@@ -354,6 +357,9 @@ static void TraceAll(PPD_CONTEXT Ctx)
     Trace(Ctx, L"Pd_PhyPostponed", Ctx->PhyPostponed);
     Trace(Ctx, L"Pd_I2cErrors", Ctx->I2cErrors);
     Trace(Ctx, L"Pd_Irqs", Ctx->Irqs);
+    Trace(Ctx, L"Pd_Notifies", Ctx->Notifies);
+    Trace(Ctx, L"Pd_Listeners", Ctx->Listeners);
+    Trace(Ctx, L"Pd_Queries", (ULONG)Ctx->Queries);
 }
 
 /* ---- the display driver ---- */
@@ -387,8 +393,10 @@ static void Publish(PPD_CONTEXT Ctx, PVOID Code)
     KeAcquireSpinLock(&Ctx->StateLock, &irql);
     Ctx->State = s;
     KeReleaseSpinLock(&Ctx->StateLock, irql);
-    if (Ctx->Callback != NULL)
+    if (Ctx->Callback != NULL) {
+        Ctx->Notifies++;
         ExNotifyCallback(Ctx->Callback, Code, &s);
+    }
 }
 
 /* QUERY from a display driver that started after us; everything else is ours. */
@@ -403,6 +411,7 @@ VOID PdCallback(PVOID CallbackContext, PVOID Argument1, PVOID Argument2)
     KeAcquireSpinLock(&ctx->StateLock, &irql);
     *out = ctx->State;
     KeReleaseSpinLock(&ctx->StateLock, irql);
+    InterlockedIncrement(&ctx->Queries);
 }
 
 /*
@@ -419,9 +428,12 @@ static BOOLEAN PhyWork(PPD_CONTEXT Ctx, BOOLEAN Remap)
 
     RtlZeroMemory(&prep, sizeof(prep));
     FillState(Ctx, &prep.State);
-    if (Ctx->Callback != NULL)
+    if (Ctx->Callback != NULL) {
+        Ctx->Notifies++;
         ExNotifyCallback(Ctx->Callback, RK_USBC_PORT_PHY_PREPARE, &prep);
+    }
     Ctx->PhyAcks = (ULONG)prep.Acks;
+    Ctx->Listeners = (ULONG)prep.Listeners;
     /*
      * The PHY is reset only when nobody can be using DP through it: every
      * display driver that heard PHY_PREPARE acked, and at least one heard
@@ -763,8 +775,18 @@ NTSTATUS PdEvtD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE PreviousState)
     RkPortInit(&ctx->Port, &ctx->Ops, Setting(ctx, L"VbusMilliAmps", 1500),
                Setting(ctx, L"Vconn", 1) != 0, ctx->Interrupt != NULL);
 
+    /* A QUERY before the first Publish gets the state, not zeros (Version 0
+     * reads as "rkusbcpd not running"). The worker is not running yet. */
+    {
+        RK_USBC_PORT_STATE s;
+        KIRQL irql;
+        FillState(ctx, &s);
+        KeAcquireSpinLock(&ctx->StateLock, &irql);
+        ctx->State = s;
+        KeReleaseSpinLock(&ctx->StateLock, irql);
+    }
     RtlInitUnicodeString(&name, RK_USBC_PORT_CALLBACK_NAME);
-    InitializeObjectAttributes(&oa, &name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    InitializeObjectAttributes(&oa, &name, RK_USBC_PORT_OBJ_ATTRIBUTES, NULL, NULL);
     status = ExCreateCallback(&ctx->Callback, &oa, TRUE, TRUE);
     if (NT_SUCCESS(status)) {
         ctx->CallbackReg = ExRegisterCallback(ctx->Callback, PdCallback, ctx);
