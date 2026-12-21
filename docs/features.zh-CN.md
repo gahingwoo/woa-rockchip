@@ -43,7 +43,7 @@
 
 ## 视频解码器
 
-[vdpu383](../drivers/video/vdpu383) 和它的测试工具 `vdpu383test` 在 TaishanPi 3M 上解码 H.264，一致性码流的输出与 FFmpeg 逐位一致；在 ROCK 4D 上也能用。需要在固件设置里打开 *Video Decoder (VDPU383)*（从 0.5.0 起默认打开）。播放器还用不上它：见[视频解码](dev/video-decode.zh-CN.md)。
+[vdpu383](../drivers/video/vdpu383) 和它的测试工具 `vdpu383test` 在 TaishanPi 3M 上解码 H.264，一致性码流的输出与 FFmpeg 逐位一致；在 ROCK 4D 上也能用。需要在固件设置里打开 *Video Decoder (VDPU383)*（从 0.5.0 起默认打开）。配合 wddm-mali，Edge、Chrome、mpv 可以用它硬解 H.264、HEVC、VP9 和 AV1：见[视频解码](dev/video-decode.zh-CN.md)。
 
 ## TaishanPi 3M 上的按键（仅 CI）
 

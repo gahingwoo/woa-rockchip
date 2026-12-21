@@ -34,8 +34,8 @@ TaishanPi 4M（RK3588）上的 Windows 11，装在 eMMC 上，从 0.8.0 正式�
 | 触摸（10.1 寸 DSI 屏） | gt9271 | 板测 | |
 | GPIO、I2C、DMA | rk3xgpio、rk3xi2c、pl330dma | 板测 | 触摸和音频依赖它们 |
 | GPU | [wddm-mali](https://github.com/gahingwoo/wddm-mali)（Mali-G610） | 板测 | |
-| 显示：DSI 屏、HDMI0、HDMI1 | wddm-mali | 板测 | 两个 HDMI 口都支持热插拔；屏幕和 HDMI 默认组成扩展桌面，触摸留在屏幕上。接了第二个显示器时屏幕不能旋转；屏幕不支持复制模式 |
-| USB-C DisplayPort | wddm-mali | 板测 | 默认关闭（注册表 `UsbcDp` 1，[设置](https://github.com/gahingwoo/wddm-mali/blob/main/docs/SETTINGS.md)）；开机前插好转接器，开机后重新插拔需要重启 |
+| 显示：DSI 屏、HDMI0、HDMI1 | wddm-mali | 板测 | 两个 HDMI 口都支持热插拔；屏幕和 HDMI 默认组成扩展桌面，触摸留在屏幕上。0.8.0 之后的驱动包：接了第二个显示器时屏幕也能旋转，屏幕支持复制模式（注册表 `HdmiDuplicate` 1） |
+| USB-C DisplayPort | wddm-mali | 板测 | 默认关闭（注册表 `UsbcDp` 1，[设置](https://github.com/gahingwoo/wddm-mali/blob/main/docs/SETTINGS.md)）；开机前插好转接器。热插拔：`UsbcDp` 2，配合 [rkusbcpd](../dev/usbc-pd.zh-CN.md) 和比 v1.1-tspi4m.1 更新的固件 |
 | NPU，24H2 及更新版本 | [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu) rknpumcdm | 板测 | 任务管理器里能看到 |
 | NPU，23H2 | woa-rockchip-npu rknpu（KMDF） | 未试 | 同一个驱动在这块板的 26H2 上跑过 |
 | HDMI 音频、耳机口 | worproject rk3xi2sbus、csaudiork3x、es8323 | 板测 | |
@@ -43,7 +43,7 @@ TaishanPi 4M（RK3588）上的 Windows 11，装在 eMMC 上，从 0.8.0 正式�
 | 状态 LED | rkled | 板测 | 心跳闪烁 |
 | HDMI IN | [rk3xhdmirx](../../drivers/video/rk3xhdmirx) | 板测 | 在 OBS、ffmpeg、Edge 中作为摄像头：1080p60 和 2160p30；相机应用暂不可用（需要 GPU 驱动支持 D3D11 视频）；不支持 4K60、隔行信号和音频 |
 | 蓝牙 | rtkbtusb（挂在自带 BthUsb 下的过滤驱动） | 板测 | RTL8852BE 网卡；耳机音频、BLE 鼠标和键盘；0.8.0 之后的驱动包才有 |
-| 视频解码 | vdpu383、[wddm-mali](https://github.com/gahingwoo/wddm-mali)（D3D11） | 板测 | Edge、Chrome、ffmpeg：H.264、HEVC Main、VP9 profile 0。需在固件设置里打开 *ACPI / Device Tree* > *Video decoder (experimental)*。AV1、10 bit 和小于 32x32 像素的 VP9 走软件解码 |
+| 视频解码 | vdpu383、[wddm-mali](https://github.com/gahingwoo/wddm-mali)（D3D11） | 板测 | 0.8.0 之后的驱动包才有。Edge、Chrome、ffmpeg：H.264、HEVC Main、VP9 profile 0，固件比 v1.1-tspi4m.1 新时还有 AV1；10 bit 需设 `UmdVideo10Bit` 1。需在固件设置里打开 *ACPI / Device Tree* > *Video decoder (experimental)*。小于 32x32 像素的 VP9 走软件解码 |
 
 ## 维护说明
 

@@ -7,9 +7,14 @@ English | [简体中文](README.zh-CN.md)
 
 Windows on Arm drivers for Rockchip RK3576 boards (ArmSoM CM5-IO, JLCLab (LCKFB)
 TaishanPi 3M, Radxa ROCK 4D), the JLCLab (LCKFB) TaishanPi 1M (RK3566) and
-TaishanPi 4M (RK3588), and the WinPE image and scripts that install
-Windows 11 23H2 on the eMMC (NVMe on the ROCK 4D). The firmware comes first:
-[edk2-rk3576](https://github.com/gahingwoo/edk2-rk3576#from-a-new-board-to-windows-or-linux).
+TaishanPi 4M (RK3588), and the WinPE image and scripts that install Windows
+on the eMMC (NVMe on the ROCK 4D). The firmware comes first.
+
+| Board | SoC | Windows 11 | Firmware | What works |
+|---|---|---|---|---|
+| ArmSoM CM5-IO, TaishanPi 3M, Radxa ROCK 4D | RK3576 | 23H2 at most | [edk2-rk3576 0.6.2](https://github.com/gahingwoo/edk2-rk3576/releases/tag/0.6.2) | [table below](#rk3576-boards) |
+| TaishanPi 4M | RK3588 | 23H2 or later, tested on 26H2 | [edk2-rk3588 v1.1-tspi4m.1](https://github.com/gahingwoo/edk2-rk3588/releases/tag/v1.1-tspi4m.1) (pre-release) | [TaishanPi 4M](docs/boards/tspi4m-windows.md#status) |
+| TaishanPi 1M | RK3566 | 23H2 or later | [quartz64_uefi v2.3-tspi1m.4](https://github.com/gahingwoo/quartz64_uefi/releases/tag/v2.3-tspi1m.4) | [TaishanPi 1M](docs/boards/tspi1m-windows.md) |
 
 ![Windows 11 on the TaishanPi 3M's DSI screen in landscape, reporting 10 touch points](docs/imgs/tspi3m-win11-touch-landscape.png)
 
@@ -19,6 +24,10 @@ Windows 11 23H2 on the eMMC (NVMe on the ROCK 4D). The firmware comes first:
 
 ## Install
 
+These steps are for the RK3576 boards; the
+[TaishanPi 4M](docs/boards/tspi4m-windows.md) and
+[TaishanPi 1M](docs/boards/tspi1m-windows.md) have their own pages.
+
 1. Write the edk2-rk3576 firmware to the eMMC as the whole image (ROCK 4D:
    SPI NOR and NVMe, see [its notes](docs/INSTALL.md#radxa-rock-4d)).
 2. Follow [docs/INSTALL.md](docs/INSTALL.md): WinPE stick from the
@@ -26,13 +35,15 @@ Windows 11 23H2 on the eMMC (NVMe on the ROCK 4D). The firmware comes first:
    `install.wim` from a Windows 11 23H2 ARM64 ISO, one script.
 
 [Maskrom Studio](https://github.com/gahingwoo/maskrom-studio) does the same
-install from a PC without a stick (CI only).
+install from a PC without a stick.
 
 Then: [using the hardware](docs/features.md),
 [adding and replacing drivers](docs/drivers.md),
 [troubleshooting](docs/troubleshooting.md).
 
 ## Status
+
+### RK3576 boards
 
 Windows 11 23H2 (22631). board-tested: seen working on that board.
 CI only: builds in CI, not run on that board. not tried: not run on that
@@ -57,7 +68,7 @@ The ROCK 4D runs Windows from its NVMe drive.
 | Bluetooth | bcm4345bt | board-tested | board-tested | none | no voice. CM5-IO: radio up, pairing not tried |
 | Wi-Fi | bcmwlwifi (Windows 11), bcmwlwdi (Windows 10) | board-tested | board-tested | none | 2.4 GHz; 5 GHz fails on one router on channel 36. ROCK 4D: no driver for its AIC8800. [wireless](docs/dev/wireless.md) |
 | NPU | [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu) | board-tested | board-tested | board-tested | CM5-IO: tested on Windows 10 |
-| Video decoder (VDPU383) | vdpu383 | board-tested | board-tested | board-tested | test tool only, no players yet |
+| Video decoder (VDPU383) | vdpu383 | board-tested | board-tested | board-tested | H.264, HEVC, VP9 and AV1 in Edge, Chrome and mpv, with wddm-mali |
 | ADC keys | [rk3xsaradc](drivers/adc/rk3xsaradc) | board-tested | board-tested | board-tested | TaishanPi 3M: Recovery key = power button |
 | Power button (RK806) | [rk806pwrkey](drivers/input/rk806pwrkey) | board-tested | n/a | board-tested | |
 | Board LEDs | [rkled](drivers/leds/rkled) | n/a | board-tested | board-tested | |
@@ -66,9 +77,12 @@ The ROCK 4D runs Windows from its NVMe drive.
 | EEPROM | [rkeeprom](drivers/misc/rkeeprom) | n/a | n/a | board-tested | |
 
 Each result is from one board. Details: [features](docs/features.md).
-The TaishanPi 1M and 4M have their own pages:
-[TaishanPi 1M](docs/boards/tspi1m-windows.md),
-[TaishanPi 4M](docs/boards/tspi4m-windows.md).
+
+### TaishanPi 4M and 1M
+
+The [TaishanPi 4M](docs/boards/tspi4m-windows.md#status) (RK3588) and the
+[TaishanPi 1M](docs/boards/tspi1m-windows.md) (RK3566) use partly other
+drivers and have their own tables.
 
 ## Releases
 

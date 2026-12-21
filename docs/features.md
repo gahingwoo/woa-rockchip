@@ -63,7 +63,8 @@ bcm4345bt by hand: fetch it once with the driver's `install-firmware.ps1`
 [vdpu383](../drivers/video/vdpu383) and its test tool `vdpu383test` decode
 H.264 on the TaishanPi 3M, matching FFmpeg bit for bit on the conformance
 streams, and work on the ROCK 4D too. Needs *Video Decoder (VDPU383)* enabled in firmware
-setup (on by default since 0.5.0). Players do not use it yet: [video decode](dev/video-decode.md).
+setup (on by default since 0.5.0). With wddm-mali, Edge, Chrome and mpv decode H.264, HEVC,
+VP9 and AV1 on it: [video decode](dev/video-decode.md).
 
 ## Buttons on the TaishanPi 3M (CI only)
 

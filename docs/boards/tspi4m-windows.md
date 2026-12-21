@@ -42,8 +42,8 @@ run here.
 | Touch (10.1in DSI screen) | gt9271 | board-tested | |
 | GPIO, I2C, DMA | rk3xgpio, rk3xi2c, pl330dma | board-tested | the touch and audio run on them |
 | GPU | [wddm-mali](https://github.com/gahingwoo/wddm-mali) (Mali-G610) | board-tested | |
-| Displays: DSI screen, HDMI0, HDMI1 | wddm-mali | board-tested | hot-plug on both HDMI ports; screen and HDMI as an extended desktop (default), touch stays on the screen. The screen cannot rotate while a second display is on; Duplicate does not work with the screen |
-| DisplayPort over USB-C | wddm-mali | board-tested | off by default (registry `UsbcDp` 1, [settings](https://github.com/gahingwoo/wddm-mali/blob/main/docs/SETTINGS.md)); plug the adapter in before power-on, reboot after replugging it |
+| Displays: DSI screen, HDMI0, HDMI1 | wddm-mali | board-tested | hot-plug on both HDMI ports; screen and HDMI as an extended desktop (default), touch stays on the screen. After the 0.8.0 package: the screen also rotates with a second display on, and Duplicate works with the screen (registry `HdmiDuplicate` 1) |
+| DisplayPort over USB-C | wddm-mali | board-tested | off by default (registry `UsbcDp` 1, [settings](https://github.com/gahingwoo/wddm-mali/blob/main/docs/SETTINGS.md)); plug the adapter in before power-on. Hot-plug: `UsbcDp` 2 with [rkusbcpd](../dev/usbc-pd.md) and firmware newer than v1.1-tspi4m.1 |
 | NPU, 24H2 and later | [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu) rknpumcdm | board-tested | Task Manager lists it |
 | NPU, 23H2 | woa-rockchip-npu rknpu (KMDF) | not tried | the same driver ran on this board on 26H2 |
 | HDMI audio, headphone jack | worproject rk3xi2sbus, csaudiork3x, es8323 | board-tested | |
@@ -51,7 +51,7 @@ run here.
 | Status LED | rkled | board-tested | heartbeat |
 | HDMI IN | [rk3xhdmirx](../../drivers/video/rk3xhdmirx) | board-tested | a camera in OBS, ffmpeg and Edge: 1080p60 and 2160p30; not the Camera app yet (needs D3D11 video in the GPU driver); no 4K60, no interlaced sources, no audio |
 | Bluetooth | rtkbtusb (filter under the inbox BthUsb) | board-tested | RTL8852BE card; headset audio, BLE mouse and keyboard; after the 0.8.0 package |
-| Video decoder | vdpu383, [wddm-mali](https://github.com/gahingwoo/wddm-mali) (D3D11) | board-tested | Edge, Chrome, ffmpeg: H.264, HEVC Main, VP9 profile 0. Turn on *ACPI / Device Tree* > *Video decoder (experimental)* in the firmware setup. AV1, 10-bit and VP9 under 32x32 px decode in software |
+| Video decoder | vdpu383, [wddm-mali](https://github.com/gahingwoo/wddm-mali) (D3D11) | board-tested | after the 0.8.0 package. Edge, Chrome, ffmpeg: H.264, HEVC Main, VP9 profile 0, and AV1 with firmware newer than v1.1-tspi4m.1; 10-bit with `UmdVideo10Bit` 1. Turn on *ACPI / Device Tree* > *Video decoder (experimental)* in the firmware setup. VP9 under 32x32 px decodes in software |
 
 ## Maintainer notes
 

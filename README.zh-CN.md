@@ -2,7 +2,13 @@
 
 [English](README.md) | 简体中文
 
-Rockchip RK3576 开发板（ArmSoM CM5-IO、JLCLab (LCKFB) TaishanPi 3M、Radxa ROCK 4D）以及 JLCLab (LCKFB) TaishanPi 1M（RK3566）和 TaishanPi 4M（RK3588）的 Windows on Arm 驱动，以及把 Windows 11 23H2 装到 eMMC（ROCK 4D 上是 NVMe）上的 WinPE 映像和脚本。先装固件：[edk2-rk3576](https://github.com/gahingwoo/edk2-rk3576/blob/main/README.zh-CN.md)。
+Rockchip RK3576 开发板（ArmSoM CM5-IO、JLCLab (LCKFB) TaishanPi 3M、Radxa ROCK 4D）以及 JLCLab (LCKFB) TaishanPi 1M（RK3566）和 TaishanPi 4M（RK3588）的 Windows on Arm 驱动，以及把 Windows 装到 eMMC（ROCK 4D 上是 NVMe）上的 WinPE 映像和脚本。先装固件。
+
+| 板子 | SoC | Windows 11 | 固件 | 能用什么 |
+|---|---|---|---|---|
+| ArmSoM CM5-IO、TaishanPi 3M、Radxa ROCK 4D | RK3576 | 最高 23H2 | [edk2-rk3576 0.6.2](https://github.com/gahingwoo/edk2-rk3576/releases/tag/0.6.2) | [见下表](#rk3576-板子) |
+| TaishanPi 4M | RK3588 | 23H2 或更新，在 26H2 上测试 | [edk2-rk3588 v1.1-tspi4m.1](https://github.com/gahingwoo/edk2-rk3588/releases/tag/v1.1-tspi4m.1)（预发布版） | [TaishanPi 4M](docs/boards/tspi4m-windows.zh-CN.md) |
+| TaishanPi 1M | RK3566 | 23H2 或更新 | [quartz64_uefi v2.3-tspi1m.4](https://github.com/gahingwoo/quartz64_uefi/releases/tag/v2.3-tspi1m.4) | [TaishanPi 1M](docs/boards/tspi1m-windows.zh-CN.md) |
 
 ![TaishanPi 3M 的 DSI 屏上横屏显示的 Windows 11，报告 10 点触摸](docs/imgs/tspi3m-win11-touch-landscape.png)
 
@@ -10,14 +16,18 @@ Rockchip RK3576 开发板（ArmSoM CM5-IO、JLCLab (LCKFB) TaishanPi 3M、Radxa 
 
 ## 安装
 
+下面是 RK3576 板子的步骤；[TaishanPi 4M](docs/boards/tspi4m-windows.zh-CN.md) 和 [TaishanPi 1M](docs/boards/tspi1m-windows.zh-CN.md) 见各自的页面。
+
 1. 把 edk2-rk3576 固件以完整映像写到 eMMC（ROCK 4D：SPI NOR 和 NVMe，见[它的说明](docs/INSTALL.zh-CN.md#radxa-rock-4d)）。
 2. 按[安装说明](docs/INSTALL.zh-CN.md)操作：[最新正式版](https://github.com/gahingwoo/woa-rockchip/releases/latest)的 WinPE U 盘，Windows 11 23H2 ARM64 ISO 里的 `install.wim`，运行一个脚本。
 
-也可以用 [Maskrom Studio](https://github.com/gahingwoo/maskrom-studio) 在电脑上直接安装，不用 U 盘（仅 CI）。
+也可以用 [Maskrom Studio](https://github.com/gahingwoo/maskrom-studio) 在电脑上直接安装，不用 U 盘。
 
 之后：[在 Windows 下使用硬件](docs/features.zh-CN.md)、[添加和替换驱动](docs/drivers.zh-CN.md)、[故障排查](docs/troubleshooting.zh-CN.md)。
 
 ## 状态
+
+### RK3576 板子
 
 Windows 11 23H2（22631）。板测：在该板上实际跑通。仅 CI：CI 能编译，没在该板上跑过。没试过：没在该板上跑过。请用 [edk2-rk3576 0.6.2](https://github.com/gahingwoo/edk2-rk3576/releases/tag/0.6.2) 固件；下面所有功能都需要 0.5.0 或更新。ROCK 4D 从 NVMe 运行 Windows。
 
@@ -39,7 +49,7 @@ Windows 11 23H2（22631）。板测：在该板上实际跑通。仅 CI：CI 能
 | 蓝牙 | bcm4345bt | 板测 | 板测 | 无 | 不能通话。CM5-IO：射频启动，没试过配对 |
 | Wi-Fi | bcmwlwifi（Windows 11）、bcmwlwdi（Windows 10） | 板测 | 板测 | 无 | 2.4 GHz；5 GHz 连不上某台用 36 信道的路由器。ROCK 4D：它的 AIC8800 没有驱动。[无线](docs/dev/wireless.zh-CN.md) |
 | NPU | [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu) | 板测 | 板测 | 板测 | CM5-IO：在 Windows 10 上测试 |
-| 视频解码器（VDPU383） | vdpu383 | 板测 | 板测 | 板测 | 只有测试工具，播放器还不能用 |
+| 视频解码器（VDPU383） | vdpu383 | 板测 | 板测 | 板测 | 配合 wddm-mali，Edge、Chrome、mpv 可硬解 H.264、HEVC、VP9、AV1 |
 | ADC 按键 | [rk3xsaradc](drivers/adc/rk3xsaradc) | 板测 | 板测 | 板测 | TaishanPi 3M：Recovery 键作电源按钮 |
 | 电源键（RK806） | [rk806pwrkey](drivers/input/rk806pwrkey) | 板测 | 无此硬件 | 板测 | |
 | 板载指示灯 | [rkled](drivers/leds/rkled) | 无此硬件 | 板测 | 板测 | |
@@ -48,7 +58,10 @@ Windows 11 23H2（22631）。板测：在该板上实际跑通。仅 CI：CI 能
 | EEPROM | [rkeeprom](drivers/misc/rkeeprom) | 无此硬件 | 无此硬件 | 板测 | |
 
 每项结果都来自同一块板子。细节见[硬件功能](docs/features.zh-CN.md)。
-TaishanPi 1M 和 4M 有各自的页面：[TaishanPi 1M](docs/boards/tspi1m-windows.zh-CN.md)、[TaishanPi 4M](docs/boards/tspi4m-windows.zh-CN.md)。
+
+### TaishanPi 4M 和 1M
+
+[TaishanPi 4M](docs/boards/tspi4m-windows.zh-CN.md)（RK3588）和 [TaishanPi 1M](docs/boards/tspi1m-windows.zh-CN.md)（RK3566）用的驱动有一部分不同，状态表在各自的页面里。
 
 ## 正式版
 
