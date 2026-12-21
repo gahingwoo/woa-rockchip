@@ -33,6 +33,10 @@ Kill switch: `Disable` = 1 (REG_DWORD) in that `Parameters` key (or in
 From WinRE: `reg load HKLM\S C:\Windows\System32\config\SYSTEM`, set
 `HKLM\S\ControlSet001\Services\rkusbcpd\Parameters\Disable`, `reg unload HKLM\S`.
 
+`NoPhy` = 1 (same places): PD and the alt mode run, the PHY registers are
+only read (no PHY set-up, no USB GRF, CRU or VO0 GRF write, no HPD forcing).
+`Pd_PhySkips` counts what was left out.
+
 The PHY is reset for a new lane mapping only when every display driver
 listening on `\Callback\RkUsbcPort0` acked, and never while DP is powered
 in the PHY with no listener (maliwddm `UsbcDp` 1, or not started yet).

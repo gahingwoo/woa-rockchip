@@ -15,7 +15,7 @@
  *
  * Trace: REG_DWORD values Pd_* under the device's Device Parameters.
  * Settings there: Usb3 (1), VbusMilliAmps (1500), Vconn (1), UseIrq (1),
- * Disable (0), PhyWithoutAck (0).
+ * Disable (0), PhyWithoutAck (0), NoPhy (0).
  *
  * How far a start got, flushed to disk at each stage so that it survives a
  * bugcheck: Services\rkusbcpd\Parameters Stage (the last stage reached),
@@ -35,6 +35,12 @@
  * Kill switch: Disable = 1 (REG_DWORD) under Services\rkusbcpd\Parameters
  * or the device's Device Parameters: the device starts and nothing is
  * opened, mapped or written.
+ *
+ * NoPhy = 1 (same two places): the port runs (CC, VBUS, PD, the alt mode,
+ * SBU, the callbacks) and the PHY blocks are only read: no PMA, PHY GRF,
+ * USB GRF, VO0 GRF or CRU write, so no PHY set-up and no HPD forcing.
+ * Pd_PhySkips counts the PHY steps left out. To tell a problem of the
+ * port from one of the PHY under a running USB controller.
  *
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
  * SPDX-License-Identifier: GPL-2.0-only
@@ -74,6 +80,8 @@ typedef struct _PD_CONTEXT {
     WDFDEVICE       Device;
     BOOLEAN         Disabled;       /* kill switch: nothing touched */
     BOOLEAN         PhyWithoutAck;  /* PhyWithoutAck setting */
+    BOOLEAN         NoPhy;          /* NoPhy setting: PHY blocks read only */
+    ULONG           PhySkips;       /* PHY steps left out for NoPhy */
     WDFIOTARGET     Spb;
     LARGE_INTEGER   SpbId;
     BOOLEAN         HaveSpb;
@@ -360,6 +368,7 @@ static void TraceAll(PPD_CONTEXT Ctx)
     Trace(Ctx, L"Pd_Notifies", Ctx->Notifies);
     Trace(Ctx, L"Pd_Listeners", Ctx->Listeners);
     Trace(Ctx, L"Pd_Queries", (ULONG)Ctx->Queries);
+    Trace(Ctx, L"Pd_PhySkips", Ctx->PhySkips);
 }
 
 /* ---- the display driver ---- */
@@ -426,6 +435,10 @@ static BOOLEAN PhyWork(PPD_CONTEXT Ctx, BOOLEAN Remap)
     BOOLEAN dp = (BOOLEAN)(p->State == RkPortSinkDp);
     int r;
 
+    if (Ctx->NoPhy) {
+        Ctx->PhySkips++;
+        return FALSE;
+    }
     RtlZeroMemory(&prep, sizeof(prep));
     FillState(Ctx, &prep.State);
     if (Ctx->Callback != NULL) {
@@ -485,7 +498,10 @@ static BOOLEAN PhyWork(PPD_CONTEXT Ctx, BOOLEAN Remap)
 static void SetHpd(PPD_CONTEXT Ctx, int Hpd)
 {
     if (Ctx->Hpd != Hpd) {
-        UdphySetHpd(&Ctx->PhyOps, Hpd);
+        if (Ctx->NoPhy)
+            Ctx->PhySkips++;
+        else
+            UdphySetHpd(&Ctx->PhyOps, Hpd);
         Ctx->Hpd = Hpd;
     }
 }
@@ -626,7 +642,9 @@ NTSTATUS PdEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST ResourcesRaw, WDFCM
                                        WDF_NO_OBJECT_ATTRIBUTES, &ctx->Key);
     ctx->Disabled = (BOOLEAN)(DrvValue(L"Disable", 0) != 0 || Setting(ctx, L"Disable", 0) != 0);
     ctx->PhyWithoutAck = (BOOLEAN)(Setting(ctx, L"PhyWithoutAck", 0) != 0);
+    ctx->NoPhy = (BOOLEAN)(DrvValue(L"NoPhy", 0) != 0 || Setting(ctx, L"NoPhy", 0) != 0);
     Trace(ctx, L"Pd_Disabled", ctx->Disabled);
+    Trace(ctx, L"Pd_NoPhy", ctx->NoPhy);
     if (ctx->Disabled) {
         PD_LOG("disabled (Disable = 1): nothing opened or mapped%s", "");
         Stage(21, STATUS_SUCCESS);
