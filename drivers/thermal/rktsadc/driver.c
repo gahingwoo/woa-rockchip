@@ -158,7 +158,7 @@ TsComplete(
     _In_ ULONG Temperature
     )
 {
-    PULONG buf;
+    PULONG buf = NULL;
     size_t len;
     NTSTATUS status;
 
@@ -184,7 +184,7 @@ TsScanLocked(
 {
     WDFREQUEST cur = NULL;
     WDFREQUEST prev;
-    WDFREQUEST got;
+    WDFREQUEST got = NULL;
     LONGLONG now;
     LONGLONG earliest = TS_NO_DEADLINE;
     BOOLEAN waiting = FALSE;
@@ -264,11 +264,11 @@ TsReadTemperature(
     _In_ WDFREQUEST Request
     )
 {
-    PTHERMAL_WAIT_READ wait;
-    PTS_REQUEST r;
+    PTHERMAL_WAIT_READ wait = NULL;
+    PTS_REQUEST r = NULL;
     WDF_OBJECT_ATTRIBUTES attr;
     size_t len;
-    PVOID out;
+    PVOID out = NULL;
     LONGLONG now;
     LONGLONG deadline;
     ULONG low, high;
