@@ -194,7 +194,7 @@ Edge、Chrome、ffmpeg 通过 wddm-mali 的 D3D11 解码器使用它。AV1（RK3
 
 ## RK3588 AV1 解码器（VPU981）
 
-2026-12-21 板测（TaishanPi 4M，分支 `r88-av1`）：24 个码流中 22 个在三种模式下逐位一致；两个失败的是 352 宽的 10 bit，`r88-av1-10bit` 按 MPP 的参考帧行大小（每行位数向上对齐到 128）修复，尚未复测。RK3588 的 AV1 解码不在 VDPU381 里，而是 0xFDC70000 处一个独立的
+2026-12-21 板测（TaishanPi 4M）：24 个码流在三种模式（parser、DXVA-only、OBU 布局）下全部逐位一致，无超时，无 IOMMU 错误。需要描述了该解码器（`RKCP0981`）的 edk2-rk3588 固件。RK3588 的 AV1 解码不在 VDPU381 里，而是 0xFDC70000 处一个独立的
 Verisilicon 模块，有自己的 IOMMU（0xFDCA0000）、中断（GSIV 140/141）、电源域 PD_AV1、时钟和复位。
 edk2-rk3588 在同一个"Video decoder (experimental)"选项下把它描述为 `ACPI\RKCP0981`；本驱动把它作为第三种
 解码器（`ip` 981，接口 7）绑定，设备名 `\\.\VPU981`。寄存器构建库 `lib/vpu981_av1.c` 移植自 mainline

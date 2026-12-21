@@ -281,10 +281,9 @@ firmware (`\_SB.VDEC.CRST`).
 
 ## RK3588 AV1 decoder (VPU981)
 
-Board 2026-12-21 (TaishanPi 4M, branch `r88-av1`): 22/24 kit streams bit
-exact in all three modes below, no timeouts, no IOMMU faults. The two
-failures were 10 bit at 352 wide; fixed on `r88-av1-10bit` by MPP's
-reference row size (below), not yet rerun on the board.
+Board 2026-12-21 (TaishanPi 4M): 24/24 kit streams bit exact in all three
+modes below (parser, DXVA-only, OBU layout), no timeouts, no IOMMU faults.
+Needs edk2-rk3588 firmware that describes the decoder (`RKCP0981`).
 
 The RK3588's AV1 decoder is a Verisilicon block at 0xFDC70000 with its own
 IOMMU (`verisilicon,iommu-1.2` at 0xFDCA0000), interrupts (GSIV 140
