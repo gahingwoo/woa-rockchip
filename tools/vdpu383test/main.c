@@ -2815,6 +2815,22 @@ static int cmd_selftest(void)
         md5_hex(rf.regs, sizeof(rf.regs), hex);
         printf("av1 981: register file md5 %s\n", hex);
         CHECK(!strcmp(hex, V981_SELFTEST_MD5));
+        /* reference rows: the row's bits rounded up to 128 (MPP); 10 bit at
+         * 352 wide is 448 bytes, not 440 (board: mismatched until then) */
+        CHECK(v981_av1_ref_row_bytes(320, 10) == 400 && v981_av1_ref_row_bytes(352, 10) == 448 &&
+              v981_av1_ref_row_bytes(352, 8) == 352 && v981_av1_ref_row_bytes(1280, 8) == 1280 &&
+              v981_av1_ref_row_bytes(1920, 10) == 2400 && v981_av1_ref_row_bytes(368, 10) == 464);
+        CHECK(v981_av1_ref_size(352, 288, 10) >= 448 * 288 * 3 / 2);
+        CHECK(rf.regs[99] == sf[8].ref_dma + 1280 * 720);                       /* tile out chroma */
+        ap.bitdepth = 10;
+        ap.width = 352;
+        ap.height = 288;
+        bi.pic_width = 352;
+        bi.pic_height = 288;
+        bi.out_stride = 704;
+        CHECK(v981_av1_build(&bi, &rf) == V383_OK);
+        CHECK(rf.regs[65] == sf[8].ref_dma && rf.regs[99] == sf[8].ref_dma + 448 * 288);
+        printf("av1 981: 10-bit reference rows 400 bytes at 320 wide, 448 at 352\n");
         free(st);
     }
     /* VDPU381: a picture builds; its address registers are the expected

@@ -281,7 +281,10 @@ firmware (`\_SB.VDEC.CRST`).
 
 ## RK3588 AV1 decoder (VPU981)
 
-Not run on hardware yet (branch `r88-av1`).
+Board 2026-12-21 (TaishanPi 4M, branch `r88-av1`): 22/24 kit streams bit
+exact in all three modes below, no timeouts, no IOMMU faults. The two
+failures were 10 bit at 352 wide; fixed on `r88-av1-10bit` by MPP's
+reference row size (below), not yet rerun on the board.
 
 The RK3588's AV1 decoder is a Verisilicon block at 0xFDC70000 with its own
 IOMMU (`verisilicon,iommu-1.2` at 0xFDCA0000), interrupts (GSIV 140
@@ -311,7 +314,10 @@ decoder takes the tile data and a tile table, so DXVA's bitstream buffer
 goes in as it is (no OBU synthesis). It does not keep CDFs: the builder
 keeps the adapted CDFs per surface (mainline per reference slot; the two
 are equivalent) and builds each frame's table from the primary reference.
-It decodes into its own tiled reference buffer per surface; the
+It decodes into its own tiled reference buffer per surface, each row the
+row's bits rounded up to 128 as in MPP's `hal_av1d_vdpu.c` (mainline's
+unrounded width * bit depth / 8 is too small for 10 bit at 352 wide;
+`v981_av1_ref_row_bytes()`, and the oracle applies the same rule); the
 post-processor writes NV12 (P010 for 10 bit) into the surface. DXVA lacks
 `error_resilient_mode` and `TileSizeBytes`: taken as the spec forces them
 (switch frames and shown key frames are error resilient) and from the gaps

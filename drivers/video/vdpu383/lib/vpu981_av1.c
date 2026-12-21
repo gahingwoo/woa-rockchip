@@ -217,9 +217,26 @@ static int is_intra(unsigned int type)
 
 /* ----------------------------------------------------- buffer geometry */
 
+/*
+ * The decoder's own picture is 4x4 tiled; a row of its luma (and of its
+ * interleaved chroma) takes the row's bits rounded up to 128, as MPP
+ * sizes it (mpp/hal/vpu/av1d/hal_av1d_vdpu.c, vdpu_av1d_setup_tile_bufs():
+ * out_w = MPP_ALIGN(dxva->max_width * dxva->bitdepth, 16 * 8) / 8;
+ * luma_size = out_w * out_h; the chroma at luma_size). Mainline
+ * (rockchip_vpu981_av1_dec_luma_size()) takes width * bit_depth / 8
+ * unrounded: the same for 8 bit and for widths where width * 10 is a
+ * multiple of 128, too small otherwise. Board 2026-12-21: 10-bit 352x288
+ * (440 bytes a row, the decoder writes 448) mismatched on every frame,
+ * 320x240 (400 bytes, already aligned) matched.
+ */
+unsigned int v981_av1_ref_row_bytes(unsigned int pic_width, unsigned int bit_depth)
+{
+    return ALIGN_UP(pic_width * bit_depth, 128u) / 8;
+}
+
 static unsigned int luma_size(const V981_Av1Input *in, unsigned int bd)
 {
-    return in->pic_width * in->pic_height * bd / 8;
+    return v981_av1_ref_row_bytes(in->pic_width, bd) * in->pic_height;
 }
 
 static unsigned int chroma_size(const V981_Av1Input *in, unsigned int bd)
@@ -236,7 +253,7 @@ static unsigned int mv_size(unsigned int w, unsigned int h)
 
 unsigned int v981_av1_ref_size(unsigned int pic_width, unsigned int pic_height, unsigned int bit_depth)
 {
-    unsigned int l = pic_width * pic_height * bit_depth / 8;
+    unsigned int l = v981_av1_ref_row_bytes(pic_width, bit_depth) * pic_height;
 
     return ALIGN_UP(ALIGN_UP(l * 3 / 2, 64u) + mv_size(pic_width, pic_height), 4096u);
 }

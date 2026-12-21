@@ -186,6 +186,9 @@ void v981_av1_reset(V981_Av1State *s);
 
 /* Bytes of the auxiliary buffer for frames up to width x height. */
 unsigned int v981_av1_aux_size(unsigned int width, unsigned int height, unsigned int bit_depth);
+/* Bytes of one row of the decoder's own (reference) picture: the row's
+ * bits rounded up to 128, as MPP (352 wide, 10 bit: 448, not 440). */
+unsigned int v981_av1_ref_row_bytes(unsigned int pic_width, unsigned int bit_depth);
 /* Bytes of a surface's reference picture (pic_width, pic_height as in
  * V981_Av1Input). */
 unsigned int v981_av1_ref_size(unsigned int pic_width, unsigned int pic_height, unsigned int bit_depth);
