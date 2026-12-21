@@ -75,6 +75,8 @@ struct i2c_timings {
     UINT32 analog_filter_cutoff_freq_hz;
 };
 
+#define RK3X_MAX_SEGS 16
+
 typedef struct _RK3XI2C_CONTEXT
 {
 	//
@@ -99,8 +101,13 @@ typedef struct _RK3XI2C_CONTEXT
     KEVENT waitEvent;
     BOOLEAN isBusy;
 
-    //Current Message
-    PMDL currentMDLChain;
+    //Current Message: the transfer buffers, mapped at PASSIVE_LEVEL
+    //before the transfer starts (see mdlchain.c)
+    struct {
+        PUCHAR va;
+        size_t len;
+    } seg[RK3X_MAX_SEGS];
+    ULONG segCount;
     SPB_TRANSFER_DESCRIPTOR currentDescriptor;
     UINT8 I2CAddress;
     unsigned int mode;
@@ -114,7 +121,7 @@ typedef struct _RK3XI2C_CONTEXT
     //SOC Data
     struct i2c_timings timings;
     NTSTATUS (*calcTimings)(unsigned long, struct i2c_timings*, struct rk3x_i2c_calced_timings*);
-} RK3XI2C_CONTEXT, *PRK3XI2C_CONTEXT;
+} RK3XI2C_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(RK3XI2C_CONTEXT, GetDeviceContext)
 
