@@ -1,5 +1,5 @@
 # install-gpu-firmware.ps1 - fetch the Mali-G610 firmware maliwddm needs on
-# the TaishanPi 4M (RK3588) and put it in System32\drivers.
+# the RK3588 (TaishanPi 4M and other boards) and put it in System32\drivers.
 #
 # The G610's command stream frontend runs Arm's firmware, mali_csffw.bin
 # (arch10.8), from linux-firmware (arm/mali/arch10.8, LICENCE.mali_csffw).

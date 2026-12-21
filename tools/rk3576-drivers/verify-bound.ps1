@@ -59,6 +59,10 @@
 #    It does not restart the audio services: on the TaishanPi 3M (Windows
 #    10) stopping Audiosrv and AudioEndpointBuilder hung the board until the
 #    watchdog reset it, three times out of three (2026-11-30).
+# 3a. Board rk3588 (any RK3588 board): once every device took its driver,
+#    reads from maliwddm's trace whether the GPU has a temperature and tells
+#    the signed-in users when it has none (the driver then keeps the
+#    firmware's GPU clock). Only says so, changes nothing.
 # Never re-marked whatever expected.json says: the SD/eMMC hosts (dwcsdhc,
 # dwcmshc), and the Ethernet adapter (dwc_eqos, dwc_eqos10) once it has any
 # driver.
@@ -78,7 +82,8 @@
 # for the match scan. "services": {"<service>": "<BINARY_PATH_NAME>"} stands
 # in for sc qc (a service missing from it is not installed). "pnp":
 # [{"id", "present": true or false, "parent", "index", "name"}] stands in
-# for the audio devices and endpoints of step 2b.
+# for the audio devices and endpoints of step 2b. "trace": {"<value>":
+# <number>} stands in for maliwddm's trace of step 3a.
 # Log: verify-bound.log next to this script.
 #
 # Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
@@ -222,6 +227,30 @@ function Resolve-ImageFile([string]$image) {
     if ($p -match '^System32\\(.*)$') { return (Join-Path $Sys $Matches[1]) }
     if ($p -notmatch '^[A-Za-z]:\\|^\\\\') { return (Join-Path $env:SystemRoot $p) }
     $p
+}
+
+# 3a. Whether the GPU of a generic RK3588 board has a temperature.
+function Show-GpuTemp {
+    $t = $null
+    if ($sim) { $t = $sim.trace }
+    else {
+        $dev = Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -like 'ACPI\RKCP7410\*' } | Select-Object -First 1
+        if ($dev) { $t = Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Enum\$($dev.InstanceId)\Device Parameters\maliwddm" -ErrorAction SilentlyContinue }
+    }
+    if (-not $t -or -not $t.PSObject.Properties['GpuClkR88TempValid']) { Say 'GPU temperature: maliwddm has not said (it did not start, or stopped early)'; return }
+    if ([int]$t.GpuClkR88TempValid) { Say 'GPU temperature: available'; return }
+    $m = 'The GPU driver is installed, but the firmware gives it no GPU temperature (the TSADC is not running). '
+    if ($t.PSObject.Properties['GpuClkR88NoTemp']) { $m += 'The GPU stays at the clock the firmware set, 300 MHz with edk2-rk3588, instead of 750 MHz.' }
+    else { $m += 'GpuClkR88 is set, so the driver follows that setting with no temperature to slow it down.' }
+    Say "GPU temperature: $m"
+    Write-Event 'WARNING' $m
+    if (Test-UserPresent (Get-OwnerSids)) {
+        Act 'tell the signed-in users about the GPU temperature' {
+            # Not on Windows Home; the log and the event have it too.
+            $msg = Join-Path $Sys 'msg.exe'
+            if (Test-Path -LiteralPath $msg) { & $msg * /time:86400 $m }
+        }
+    }
 }
 
 function Act([string]$what, [scriptblock]$do) {
@@ -425,6 +454,7 @@ try {
     if (-not $bad.Count) {
         Say 'every device took its new driver'
         Write-Event 'INFORMATION' "RK3576 drivers $($exp.package): every updated device took its new driver."
+        if ($exp.board -eq 'rk3588') { Show-GpuTemp }
         Remove-Tasks
     } elseif ([int]$st.retries -ge [int]$st.max) {
         $t = "RK3576 drivers $($exp.package): $($bad.Count) device(s) still on the old driver after $($st.retries) retry: $($bad -join ', '). See $logFile."

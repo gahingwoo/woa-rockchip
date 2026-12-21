@@ -27,6 +27,7 @@ Maskrom Studio 按所选的板子安装它。从 [0.7.0 正式版](https://githu
   以及 NPU：24H2 之前是 `rknpu-kmdf`（rknpu，KMDF），24H2 起是 `rknpumcdm`（MCDM）；两者都绑定 RKCP3588，所以按版本只装一个。SD 卡和音频用 worproject v0.2 正式版里的 RK3588 版本，未经改动
   （`wp-dwcmshc`、`wp-rk3xi2sbus`、`wp-csaudiork3x`、`wp-es8323`）：我们的同名驱动面向 RK3576。
   另有 Recovery 键（`rk3xsaradc`，作电源键）和状态 LED（`rkled`）。
+- 其他任何 RK3588 或 RK3588S 板子（`rk3588`）：GPU、视频解码和 NPU，见[下文](#其他-rk3588-板子)。
 
 Windows 10（19041 到 19045）和 Windows 11 各装适合自己版本号的驱动：Windows 10 上以太网用
 `dwc_eqos10`（NetAdapterCx 2.0），不用 `dwc_eqos`。目标 Windows 版本还没有构建的驱动，`install.cmd` 会逐个说明。
@@ -65,7 +66,37 @@ Windows 10（19041 到 19045）和 Windows 11 各装适合自己版本号的驱�
 DISM 把驱动包放进镜像的 DriverStore。它是否会把已有的 SD/eMMC 主控服务切到新映像，还没在板子上确认过：
 首次启动后运行一次 `install.cmd /online <board>`，没切过去它就切，已经切过去则什么也不做。它还会删除旧的音频设备（见上）。
 
-板子写 `tspi3m`、`cm5io`、`rock4d`、`tspi1m` 或 `tspi4m`。
+板子写 `tspi3m`、`cm5io`、`rock4d`、`tspi1m` 或 `tspi4m`；其他 RK3588 板子写 `rk3588`。
+
+## 其他 RK3588 板子
+
+适用于装了 Windows 11 的 Orange Pi 5、ROCK 5B、NanoPC-T6 等。RK3588 的 GPU 驱动仍在开发中，我们只在 TaishanPi 4M 上测试。
+固件必须描述 GPU：[用什么固件、怎么打开](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.zh-CN.md)。
+联网后（要下载 GPU 的固件），在管理员命令提示符里运行：
+
+    install.cmd /online rk3588
+    shutdown /r /t 0
+
+它先检查 ARM64、Windows 11、管理员权限、Secure Boot、测试签名、GPU 设备，以及 GPU 上有没有别的驱动。
+缺什么就告诉你怎么做，并且不做任何改动。要删除它装的东西（也只删这些），用同一个包：
+
+    install.cmd /uninstall rk3588
+    shutdown /r /t 0
+
+| 安装的驱动 | 设备 | 需要 |
+|---|---|---|
+| `maliwddm` | GPU，`RKCP7410` | 固件描述 GPU |
+| `vdpu383` | 视频解码，`RKCP0381` 和 `RKCP0981` | 固件里的视频解码选项 |
+| `rknpumcdm`（24H2 起）或 `rknpu-kmdf` | NPU，`RKCP3588` | 固件里的 NPU 选项 |
+
+选项没打开时，驱动先等着，设备出现后会自动装上。其余驱动是有意不装的：
+
+- SD、eMMC、以太网、I2C、GPIO、DMA 和音频：这些板子大多已经在用 worproject 的
+  [驱动](https://github.com/worproject/Rockchip-Windows-Drivers)。同一个设备有两个驱动会互相顶替，而 Windows 可能正从那块盘运行。
+- 触摸、Wi-Fi、蓝牙、USB-C、HDMI IN、按键和 LED：取决于我们板子上的芯片和引脚。
+
+固件不提供 GPU 温度时，驱动会自己保持固件设的 GPU 频率。重启两分钟后会弹出消息说明（家庭版没有），
+`%ProgramData%\RK3576\drivers\verify-bound.log` 里也有。
 
 ## Wi-Fi 固件和蓝牙 patchram
 
@@ -104,4 +135,4 @@ Windows 10 on Arm 的 Windows PowerShell 是 x86 程序；这时脚本经 `Sysna
 `.github/workflows/drivers.yml` 用同一个提交构建并签名本仓库的驱动（`build-woa.ps1`），
 从 wddm-mali 和 woa-rockchip-npu 最近一次成功的构建取 maliwddm 和 rknpu（rknpumcdm 取自同一次构建），按 SHA-256 取 worproject 的 v0.2 正式版，再运行 `assemble.py`；Windows 10 会装到的驱动若要求高于 KMDF 1.31，它会报错（GPU 和 NPU 只警告）。
 `test_assemble.py` 测试它；工作流还会在 Windows runner 上为每块板子规划一次在线安装，
-并用 `test_online.ps1` 拿虚构的设备跑一遍重启后的检查。
+并用 `test_online.ps1` 拿虚构的设备跑一遍重启后的检查。`rk3588` 还会在 Windows on ARM runner 上（没有对应硬件）真正安装并卸载一次。

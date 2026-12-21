@@ -41,6 +41,9 @@ TSPI1M = ('dwcsdhc', 'dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', '
 TSPI4M = ('dwcsdhc', 'wp-dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', 'gt9271',
           'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323', 'rkohci', 'rtw8852bewifi', 'rtkbtusb', 'maliwddm', 'rknpumcdm',
           'rknpu-kmdf', 'rk3xsaradc', 'rkled', 'rk3xhdmirx', 'vdpu383', 'rkusbcpd')
+# Any other RK3588 board: the SoC's own blocks only. None of worproject's
+# drivers and none for an ID theirs bind (their users keep those).
+RK3588 = ('maliwddm', 'vdpu383', 'rknpumcdm', 'rknpu-kmdf')
 WP = ('dwcmshc', 'rk3xi2sbus', 'csaudiork3x', 'es8323')
 
 
@@ -115,6 +118,9 @@ def run(top, woa, gpu, npu, table=TABLE, driver_files=('bcmwlwdi=' + FIRMWARE, '
            '--script', os.path.join(HERE, 'mark-reinstall.ps1'),
            '--script', os.path.join(HERE, 'verify-bound.ps1'),
            '--script', os.path.join(HERE, 'win10-nvme.cmd'),
+           '--script', os.path.join(HERE, 'install-gpu-firmware.ps1'),
+           '--script', os.path.join(HERE, 'rk3588.ps1'),
+           '--script', os.path.join(HERE, 'uninstall-online.ps1'),
            '--script', FIRMWARE,
            '--readme', os.path.join(HERE, 'README.md'),
            '--woa', woa, '--gpu', gpu, '--npu', npu,
@@ -139,11 +145,11 @@ class Assemble(unittest.TestCase):
                             and d['builds'][0] <= build <= d['builds'][1]]
                     got = lines(os.path.join(root, 'boards', b + osk + '.txt'))
                     self.assertEqual(want, got, b + osk)
-                    if b in ('tspi1m', 'tspi4m'):
+                    if b in ('tspi1m', 'tspi4m', 'rk3588'):
                         continue
                     for d in EVERY_BOARD:
                         self.assertIn(eth if d == 'dwc_eqos' else d, got, f'{b}{osk} has no {d}')
-            self.assertEqual(m['boards'], ['tspi3m', 'cm5io', 'rock4d', 'tspi1m', 'tspi4m'])
+            self.assertEqual(m['boards'], ['tspi3m', 'cm5io', 'rock4d', 'tspi1m', 'tspi4m', 'rk3588'])
             self.assertEqual(sorted(d['dir'] for d in m['drivers'] if 'tspi4m' in d['default']), sorted(TSPI4M))
             self.assertFalse([d['dir'] for d in m['drivers'] if 'tspi4m' in d['optional']])
             for d in WP:
@@ -165,7 +171,7 @@ class Assemble(unittest.TestCase):
             self.assertIn(['bcmwlwifi', '22000', '99999'], by)
             self.assertNotIn('rkcp0d20-ehci', lines(os.path.join(root, 'boards', 'tspi1m.txt')))
             self.assertTrue(os.path.isfile(os.path.join(root, 'drivers', 'rkcp0d20-ehci', 'rkcp0d20-ehci.inf')))
-            for f in ('install.cmd', 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'win10-nvme.cmd', 'install-firmware.ps1', 'VERSION.txt', 'SHA256SUMS.txt'):
+            for f in ('install.cmd', 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'win10-nvme.cmd', 'install-firmware.ps1', 'install-gpu-firmware.ps1', 'rk3588.ps1', 'uninstall-online.ps1', 'VERSION.txt', 'SHA256SUMS.txt'):
                 self.assertTrue(os.path.isfile(os.path.join(root, f)), f)
             self.assertTrue(os.path.isfile(os.path.join(root, 'drivers', 'rk3576-null', 'rk3576-null.inf')))
             self.assertFalse(os.path.exists(os.path.join(root, 'drivers', 'rk3576-null', 'rk3576-null.pdb')))
@@ -173,6 +179,43 @@ class Assemble(unittest.TestCase):
                 names = z.namelist()
             self.assertIn('rk3576-drivers/install-online.ps1', names)
             self.assertIn('rk3576-drivers/drivers/csaudiork3x/csaudiork3x.sys', names)
+
+    def test_rk3588(self):
+        # Any other RK3588 board: the SoC's own blocks, one NPU driver per
+        # build, nothing optional and nothing skipped. The other boards'
+        # lists are the same bytes as without it.
+        with tempfile.TemporaryDirectory() as top:
+            inputs = make_inputs(top)
+            r, out = run(top, *inputs)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            bd = os.path.join(out, 'rk3576-drivers', 'boards')
+            with open(os.path.join(out, 'rk3576-drivers', 'manifest.json')) as f:
+                m = json.load(f)
+            self.assertEqual(sorted(d['dir'] for d in m['drivers'] if 'rk3588' in d['default']), sorted(RK3588))
+            self.assertFalse([d['dir'] for d in m['drivers'] if 'rk3588' in d['optional']])
+            by = {l.split('\t')[0]: l.split('\t')[1:] for l in lines(os.path.join(bd, 'rk3588-builds.txt'))}
+            self.assertEqual(by, {'maliwddm': ['0', '99999'], 'vdpu383': ['0', '99999'],
+                                  'rknpumcdm': ['26100', '99999'], 'rknpu-kmdf': ['0', '26099']})
+            self.assertFalse([l for l in lines(os.path.join(bd, 'skipped.txt')) if 'rk3588' in l.split('\t')[3].split(',')])
+
+            def others():
+                got = {}
+                for n in sorted(os.listdir(bd)):
+                    if not n.startswith('rk3588'):
+                        with open(os.path.join(bd, n), 'rb') as f:
+                            got[n] = f.read()
+                return got
+            now = others()
+            table = os.path.join(top, 'drivers.tsv')
+            with open(TABLE, encoding='utf-8') as f:
+                t = f.read()
+            self.assertEqual(t.count(',rk3588 '), len(RK3588))
+            with open(table, 'w', encoding='utf-8') as f:
+                f.write(t.replace(',rk3588 ', ' '))
+            r, out = run(top, *inputs, table=table)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(now, others())
+            self.assertEqual(len(now), 5 * 6 + 2)
 
     def test_kmdf_for_windows_10(self):
         # A woa driver that Windows 10 gets must not ask for more than KMDF

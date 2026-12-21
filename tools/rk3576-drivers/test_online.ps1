@@ -30,6 +30,10 @@
 # 4. Everything bound (one device on a newer package than expected): removes
 #    its task, marks nothing.
 # 5. Nobody signed in: restarts by itself.
+# 10. Board rk3588 (any RK3588 board): each check that stops the install
+#    says what to do, with made-up facts (-FakeSystem); another driver on
+#    the NPU leaves ours out; the GPU temperature line; the boot check's
+#    word about a missing temperature.
 # 7. The 2026-11-29 case: an audio device marked under one instance ID is
 #    absent after the restart, and the two audio devices are present under
 #    other IDs, one on the new package and one on the old. The check finds
@@ -88,7 +92,7 @@ if ($Package) {
     $pkg = Join-Path $tmp 'pkg'
     $board = 'test'
     New-Item -ItemType Directory -Path (Join-Path $pkg 'boards') | Out-Null
-    foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1') { Copy-Item (Join-Path $here $f) $pkg }
+    foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'rk3588.ps1') { Copy-Item (Join-Path $here $f) $pkg }
     'ci-test' | Out-File (Join-Path $pkg 'VERSION.txt') -Encoding ascii
     $infs = [ordered]@{
         'maliwddm'   = @('ACPI\RKCP7402', '11/27/2026,7.11.32.717')
@@ -98,6 +102,17 @@ if ($Package) {
         'es8323'     = @('ACPI\RKCP8388', '11/27/2026,1.0.40.0')
         'csaudiork3x' = @('CSAUDIO\RK&CLTR', '11/27/2026,1.0.0.6')
     }
+    # board rk3588 (step 10), not in the made-up board's list
+    $r88Infs = [ordered]@{
+        'vdpu383'    = @('ACPI\RKCP0383, ACPI\RKCP0381, ACPI\RKCP0981', '11/27/2026,1.0.40.0')
+        'rknpumcdm'  = @('ACPI\RKCP3588', '11/27/2026,1.0.40.0')
+        'rknpu-kmdf' = @('ACPI\RKCP3588', '11/27/2026,1.0.40.0')
+    }
+    $infs['maliwddm'][0] = 'ACPI\RKCP7402, ACPI\RKCP7410'
+    $boardDirs = @($infs.Keys)
+    foreach ($d in $r88Infs.Keys) { $infs[$d] = $r88Infs[$d] }
+    "maliwddm`t0`t99999", "vdpu383`t0`t99999", "rknpumcdm`t26100`t99999", "rknpu-kmdf`t0`t26099" | Out-File (Join-Path $pkg 'boards\rk3588-builds.txt') -Encoding ascii
+    'maliwddm', 'vdpu383', 'rknpu-kmdf' | Out-File (Join-Path $pkg 'boards\rk3588.txt') -Encoding ascii
     foreach ($d in $infs.Keys) {
         $dir = Join-Path $pkg "drivers\$d"
         New-Item -ItemType Directory -Path $dir | Out-Null
@@ -107,7 +122,7 @@ if ($Package) {
           '[Strings]', "Svc = `"$d`"") | Out-File (Join-Path $dir "$d.inf") -Encoding ascii
         "binary of $d" | Out-File (Join-Path $dir "$d.sys") -Encoding ascii
     }
-    @($infs.Keys) | Out-File (Join-Path $pkg "boards\$board.txt") -Encoding ascii
+    $boardDirs | Out-File (Join-Path $pkg "boards\$board.txt") -Encoding ascii
 }
 
 # 1. The plan.
@@ -375,6 +390,78 @@ Reset-State 0
 $r = Invoke-Verify $newer $user @{ dwcmshc = $newPath } $clean
 Check (Has $r 'audio: 2 present, 0 not present; 0 left behind*') 'a clean board: nothing left behind'
 Check (-not (Has $r 'WOULD remove-device*') -and -not (Has $r 'WOULD set the endpoint name number*')) 'and nothing changed'
+
+Write-Host '--- 10. any other RK3588 board'
+$G610 = 'ACPI\RKCP7410\0'
+$NPU = 'ACPI\RKCP3588\0'
+$good = @{ Arch = 'ARM64'; Admin = $true; SecureBoot = $false; TestSigning = $true }
+$gpuDev = @{ Id = $G610; Name = 'GPU'; Ids = @('ACPI\RKCP7410'); Driver = $null; Service = '' }
+$npuDev = @{ Id = $NPU; Name = 'NPU'; Ids = @('ACPI\RKCP3588'); Driver = $null; Service = '' }
+function Invoke-R88($facts, $devs, [int]$build = 26300, [string]$out = '') {
+    Write-Json $facts (Join-Path $tmp 'sys.json')
+    Write-Json @($devs) (Join-Path $tmp 'r88dev.json')
+    $a = @('-Board', 'rk3588', '-Plan', '-Build', $build, '-FakeSystem', (Join-Path $tmp 'sys.json'), '-FakeDevices', (Join-Path $tmp 'r88dev.json'))
+    if ($out) { $a += '-ExpectedOut', $out }
+    $r = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $pkg 'install-online.ps1') @a
+    $script:prc = $LASTEXITCODE
+    $r | ForEach-Object { Write-Host "  | $_" }
+    $r
+}
+function With($h, [string]$k, $v) { $n = $h.Clone(); $n[$k] = $v; $n }
+$r88Exp = Join-Path $tmp 'expected-r88.json'
+$r = Invoke-R88 $good @($gpuDev, $npuDev) 26300 $r88Exp
+Check ($prc -eq 0) "a board that is ready: exits 0 (got $prc)"
+Check (-not (Has $r 'Would stop:*')) 'and nothing stops it'
+Check (Has $r "    $G610 *: marked for reinstall") 'the GPU is marked'
+Check (Has $r "    $NPU *: marked for reinstall") 'the NPU is marked'
+Check ((Has $r 'rknpumcdm: would stage *') -and -not (Has $r 'rknpu-kmdf: would stage *')) 'one NPU driver, of the build'
+Check (Has $r 'vdpu383: the firmware does not describe the video decoder*') 'says the video decoder is not described'
+Check (Has $r 'maliwddm: would run install-gpu-firmware.ps1 *') 'fetches the GPU firmware'
+Check (Has $r 'GPU temperature: known once the driver has started.*') 'the temperature is not known yet'
+$r = Invoke-R88 $good @($gpuDev, $npuDev) 22631
+Check ((Has $r 'rknpu-kmdf: would stage *') -and -not (Has $r 'rknpumcdm: would stage *')) 'below 24H2: the other NPU driver'
+$r = Invoke-R88 (With $good 'Arch' 'AMD64') @($gpuDev)
+Check (Has $r 'Would stop: This Windows is AMD64*') 'not ARM64: stops'
+$r = Invoke-R88 (With $good 'Admin' $false) @($gpuDev)
+Check (Has $r 'Would stop: Not an administrator*') 'not an administrator: stops'
+$r = Invoke-R88 (With $good 'SecureBoot' $true) @($gpuDev)
+Check (Has $r 'Would stop: Secure Boot is on*') 'Secure Boot on: stops'
+$r = Invoke-R88 (With $good 'TestSigning' $false) @($gpuDev)
+Check ((Has $r 'Would stop: Test signing is off*') -and (Has $r '*bcdedit /set testsigning on*')) 'test signing off: stops with the command'
+$r = Invoke-R88 $good @($npuDev)
+Check (Has $r 'Would stop: The firmware does not describe the GPU*RK3588-OTHER-BOARDS*') 'no GPU device: stops and points to the guide'
+$r = Invoke-R88 $good @($gpuDev) 19045
+Check (Has $r 'Would stop: Windows build 19045*') 'Windows 10: stops'
+$foreign = @{ Inf = 'oem5.inf'; Date = '2020-01-01'; Version = '1.0.0.0' }
+$r = Invoke-R88 $good @((With (With $gpuDev 'Service' 'othergpu') 'Driver' $foreign))
+Check ((Has $r 'Would stop: The GPU already has another driver (othergpu, oem5.inf)*') -and (Has $r '*pnputil /delete-driver oem5.inf /uninstall*')) 'another GPU driver: stops'
+$r = Invoke-R88 $good @($gpuDev, (With (With $npuDev 'Service' 'othernpu') 'Driver' $foreign))
+Check ((Has $r 'rknpumcdm: left out, the NPU already has another driver (othernpu, oem5.inf)*') -and -not (Has $r 'rknpumcdm: would stage *') -and -not (Has $r 'Would stop:*')) 'another NPU driver: ours is left out, the rest goes on'
+$ours = With (With $gpuDev 'Service' 'maliwddm') 'Driver' $foreign
+$r = Invoke-R88 (With $good 'Trace' @{ GpuClkR88TempValid = 0; GpuClkR88NoTemp = 1; TsadcMapped = 0 }) @($ours)
+Check ((Has $r 'GPU temperature: NOT available*') -and -not (Has $r 'Would stop:*')) 'our older driver ran without a temperature: says so'
+$r = Invoke-R88 (With (With $good 'Trace' @{ GpuClkR88TempValid = 1; TsadcMapped = 1 }) 'GpuClkR88' 0) @($ours)
+Check ((Has $r 'GPU temperature: available.') -and (Has $r 'GpuClkR88 is 0:*reg delete*')) 'a GpuClkR88 of 0 left from the old guide is named'
+$r = Invoke-R88 (With (With $good 'Trace' @{ GpuClkR88TempValid = 0; TsadcMapped = 0 }) 'GpuClkR88' 750) @($ours)
+Check (Has $r 'GpuClkR88 is 750:*even without a temperature*') 'a clock set by hand without a temperature is named'
+
+$xe = Get-Content -LiteralPath $r88Exp -Raw | ConvertFrom-Json
+$xg = $xe.devices | Where-Object { $_.id -eq $G610 }
+Check ($xe.board -eq 'rk3588' -and $xg.dir -eq 'maliwddm') 'expected.json is for rk3588'
+foreach ($case in @(@{ t = @{ GpuClkR88TempValid = 0; GpuClkR88NoTemp = 1 }; want = 'GPU temperature: *stays at the clock the firmware set*'; tell = $true },
+                    @{ t = @{ GpuClkR88TempValid = 1 }; want = 'GPU temperature: available'; tell = $false },
+                    @{ t = $null; want = 'GPU temperature: maliwddm has not said*'; tell = $false })) {
+    Reset-State 0
+    Copy-Item -LiteralPath $r88Exp -Destination (Join-Path $stDir 'expected.json') -Force
+    $devs = @{}
+    foreach ($d in $xe.devices) { $devs[$d.id] = @{ inf = 'oem90.inf'; date = $d.date; version = $d.version; problem = 0 } }
+    Write-Json @{ devices = $devs; owners = $user; trace = $case.t } (Join-Path $tmp 'sim.json')
+    $r = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $stDir 'verify-bound.ps1') -Simulate (Join-Path $tmp 'sim.json')
+    $r | ForEach-Object { Write-Host "  | $_" }
+    Check (Has $r $case.want) "the boot check says: $($case.want)"
+    Check ((Has $r 'WOULD tell the signed-in users about the GPU temperature') -eq $case.tell) "and $(if ($case.tell) { 'tells' } else { 'does not bother' }) the user"
+    Check (Has $r 'WOULD delete task rk3576-drivers-verify') 'and removes its task'
+}
 
 function Invoke-Live {
     $here = $pkg

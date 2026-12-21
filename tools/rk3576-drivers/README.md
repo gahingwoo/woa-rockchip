@@ -41,6 +41,8 @@ has the untested build of `main`).
   unchanged (`wp-dwcmshc`, `wp-rk3xi2sbus`, `wp-csaudiork3x`, `wp-es8323`):
   ours of the same name drive the RK3576 blocks. Also the Recovery key
   (`rk3xsaradc`, as the power button) and the status LED (`rkled`).
+- Any other RK3588 or RK3588S board (`rk3588`): the GPU, the video decoders
+  and the NPU, see [below](#any-other-rk3588-board).
 
 Windows 10 (19041 to 19045) and Windows 11 get the drivers for their
 build: on Windows 10, Ethernet is `dwc_eqos10` (NetAdapterCx 2.0) instead of
@@ -103,7 +105,49 @@ board: after the first boot, `install.cmd /online <board>` points it there
 if it is not (and does nothing if it is), and removes the old audio
 devices (see above).
 
-The board is `tspi3m`, `cm5io`, `rock4d`, `tspi1m` or `tspi4m`.
+The board is `tspi3m`, `cm5io`, `rock4d`, `tspi1m` or `tspi4m`, or `rk3588`
+for any other RK3588 board.
+
+## Any other RK3588 board
+
+For an Orange Pi 5, ROCK 5B, NanoPC-T6 and so on with Windows 11. The RK3588
+GPU driver is work in progress, and we test only on the TaishanPi 4M. The
+firmware must describe the GPU:
+[which firmware, and how](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.md).
+From an administrator prompt, with a network (it downloads the GPU's
+firmware):
+
+    install.cmd /online rk3588
+    shutdown /r /t 0
+
+It first checks ARM64, Windows 11, administrator rights, Secure Boot, test
+signing, the GPU's device and that no other GPU driver is on it. If something
+is missing it says what to do and changes nothing. To remove what it
+installed, and only that, use the same package:
+
+    install.cmd /uninstall rk3588
+    shutdown /r /t 0
+
+| Installed | Device | Needs |
+|---|---|---|
+| `maliwddm` | GPU, `RKCP7410` | the GPU in the firmware |
+| `vdpu383` | video decoders, `RKCP0381` and `RKCP0981` | the firmware's video decoder option |
+| `rknpumcdm` (24H2 and later) or `rknpu-kmdf` | NPU, `RKCP3588` | the firmware's NPU option |
+
+Without its option a driver waits; it installs by itself when the device
+appears. Everything else is left out on purpose:
+
+- SD, eMMC, Ethernet, I2C, GPIO, DMA and audio: most of these boards already
+  run worproject's
+  [drivers](https://github.com/worproject/Rockchip-Windows-Drivers). Two
+  drivers for one device replace each other, and Windows may be running from
+  that disk.
+- Touch, Wi-Fi, Bluetooth, USB-C, HDMI IN, keys and LEDs: they depend on the
+  chips and pins of our boards.
+
+Without a GPU temperature from the firmware the driver keeps the firmware's
+GPU clock by itself. A message says so two minutes after the restart (not on
+Windows Home); it is in `%ProgramData%\RK3576\drivers\verify-bound.log` too.
 
 ## Wi-Fi firmware and Bluetooth patchram
 
@@ -163,4 +207,5 @@ the same run), worproject's v0.2 release by SHA-256, and runs
 `assemble.py`, which fails if a driver Windows 10 gets asks for more than
 KMDF 1.31 (a warning for the GPU and NPU). `test_assemble.py` tests it; the workflow also plans an
 online install of each board on a Windows runner, and `test_online.ps1`
-runs the follow-up check against made-up devices.
+runs the follow-up check against made-up devices. `rk3588` is also installed
+and uninstalled for real on a Windows on ARM runner, without the hardware.

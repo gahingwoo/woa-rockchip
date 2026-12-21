@@ -13,6 +13,13 @@ rem                                             to take them at the next boot;
 rem                                             a task checks after that boot
 rem                                             that they did (verify-bound.ps1)
 rem
+rem   install.cmd /online rk3588                any other RK3588 or RK3588S
+rem                                             board: GPU, video decoders, NPU.
+rem                                             It checks the Windows and the
+rem                                             firmware first (rk3588.ps1)
+rem   install.cmd /uninstall rk3588             removes what that installed
+rem                                             (uninstall-online.ps1)
+rem
 rem Which drivers go in depends on the target's Windows build:
 rem boards\<board>-builds.txt (and -builds-optional.txt) give each driver the
 rem builds it is for (drivers.tsv's os column), and the ones that cover the
@@ -39,7 +46,8 @@ rem (drivers\rtkbtusb\install-firmware.ps1: System32\drivers\rtl_bt),
 rem downloaded the same way.
 rem
 rem <board> is tspi3m, cm5io, rock4d, tspi1m (TaishanPi 1M, RK3566) or
-rem tspi4m (TaishanPi 4M, RK3588).
+rem tspi4m (TaishanPi 4M, RK3588); rk3588 is any other RK3588 board, online
+rem only.
 rem boards\<board>.txt lists the driver
 rem folders installed by default, boards\<board>-optional.txt the ones added
 rem with /optional (untested on that board). manifest.json says what each is.
@@ -76,6 +84,11 @@ if exist "%HERE%VERSION.txt" set /p VER=<"%HERE%VERSION.txt"
 echo RK3576 driver package %VER%, board %B%.
 
 if /i "%T%"=="/online" goto :online
+if /i "%T%"=="/uninstall" goto :uninstall
+if /i "%B%"=="rk3588" (
+  echo Board rk3588 goes into a running Windows only: install.cmd /online rk3588.
+  exit /b 2
+)
 
 if "%T:~-1%"=="\" set T=%T:~0,-1%
 if not exist "%T%\Windows\System32\config\SYSTEM" (
@@ -220,8 +233,24 @@ if not defined PS set PS=powershell
 "%PS%" -NoProfile -ExecutionPolicy Bypass -File "%HERE%install-online.ps1" -Board %B% %OPT%
 exit /b %errorlevel%
 
+:uninstall
+if /i not "%B%"=="rk3588" (
+  echo Only install.cmd /online rk3588 keeps a record to uninstall from.
+  exit /b 2
+)
+net session >nul 2>&1 || (
+  echo Run this from an administrator command prompt.
+  exit /b 2
+)
+call :native_ps
+if not defined PS set PS=powershell
+"%PS%" -NoProfile -ExecutionPolicy Bypass -File "%HERE%uninstall-online.ps1"
+exit /b %errorlevel%
+
 :usage
 echo Usage: install.cmd W:\ ^<board^> [/optional]
 echo        install.cmd /online ^<board^> [/optional]
-echo ^<board^>: tspi3m, cm5io, rock4d, tspi1m or tspi4m
+echo        install.cmd /online rk3588
+echo        install.cmd /uninstall rk3588
+echo ^<board^>: tspi3m, cm5io, rock4d, tspi1m or tspi4m; rk3588 for any other RK3588 board
 exit /b 2

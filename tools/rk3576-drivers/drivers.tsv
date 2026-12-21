@@ -1,12 +1,15 @@
 # The RK3576 Windows driver package: which driver goes onto which board.
 # It also carries the JLCLab (LCKFB) TaishanPi 1M (RK3566), board id tspi1m,
 # and the JLCLab (LCKFB) TaishanPi 4M (RK3588), board id tspi4m.
+# Board id rk3588 is any other RK3588 or RK3588S board: only the drivers of
+# blocks inside the SoC (GPU, video decoders, NPU), none that depend on the
+# board's wiring and none for an ID that worproject's drivers bind.
 #
 # One line per driver folder of the package (drivers\<dir>). Columns, separated
 # by tabs or spaces:
 #   dir       the folder in the package, and the name the boards\ lists use
 #   default   boards it is installed on by default: "all", a comma list of
-#             board ids (tspi3m, cm5io, rock4d, tspi1m, tspi4m), or "-".
+#             board ids (tspi3m, cm5io, rock4d, tspi1m, tspi4m, rk3588), or "-".
 #             "all" is the three RK3576 boards; the TaishanPi 1M (RK3566)
 #             and 4M (RK3588) are named where a driver is for them too
 #             ("all,tspi1m").
@@ -44,7 +47,7 @@ pl330dma     all,tspi1m,tspi4m -      woa    DMA (PL330)
 dwc_eqos     all,tspi1m,tspi4m -      woa    win11  Ethernet (GMAC)
 dwc_eqos10   all,tspi1m     -         woa    win10:dwc_eqos  Ethernet (GMAC), NetAdapterCx 2.0 build for Windows 10
 rk3xspi      all            -         woa    SPI
-vdpu383      all,tspi4m     -         woa    Video decoder (VDPU383; VDPU381 and the AV1 decoder on the TaishanPi 4M)
+vdpu383      all,tspi4m,rk3588 -         woa    Video decoder (VDPU383; VDPU381 and the AV1 decoder on the TaishanPi 4M)
 rk3xsaradc   all,tspi1m,tspi4m -      woa    ADC keys and headphone detect (SARADC)
 rk3xuart     all            -         woa    40-pin UART
 rk806pwrkey  cm5io,rock4d,tspi1m -    woa    Power button (RK806; RK809 on the TaishanPi 1M)
@@ -70,10 +73,10 @@ rtw8852bewifi tspi4m        -         woa    22000-  Wi-Fi of the TaishanPi 4M (
 rtkbtusb     tspi4m         -         woa    Bluetooth of the TaishanPi 4M (RTL8852BE USB: the patch loader below the inbox BthUsb)
 rkusbcpd     tspi4m         -         woa    USB-C port controller of the TaishanPi 4M (FUSB302: DisplayPort hot-plug)
 rk3xhdmirx   tspi4m         -         woa    HDMI IN of the TaishanPi 4M, as a camera (rk3xhdmirx)
-maliwddm     all,tspi1m,tspi4m -      gpu    GPU (Mali-G52, maliwddm, with the D3D and OpenGL user-mode drivers; RK3566 Mali-G52 2EE on the TaishanPi 1M, RK3588 Mali-G610 on the TaishanPi 4M)
+maliwddm     all,tspi1m,tspi4m,rk3588 -      gpu    GPU (Mali-G52, maliwddm, with the D3D and OpenGL user-mode drivers; RK3566 Mali-G52 2EE on the TaishanPi 1M, RK3588 Mali-G610 on the TaishanPi 4M)
 malivop      all            -         gpu    Display controller name (VOP2, null driver)
 rknpu        all            -         npu    NPU (rknpu)
-rknpumcdm    tspi4m         -         npumcdm 26100- NPU of the TaishanPi 4M (rknpumcdm, MCDM: Task Manager lists it)
-# The 4M before 24H2: rknpu (KMDF), the same package as the rknpu row.
+rknpumcdm    tspi4m,rk3588  -         npumcdm 26100- NPU of the TaishanPi 4M (rknpumcdm, MCDM: Task Manager lists it)
+# The RK3588 before 24H2: rknpu (KMDF), the same package as the rknpu row.
 # Both bind ACPI\RKCP3588, so the build picks one, never both.
-rknpu-kmdf   tspi4m         -         npu    0-26099:rknpumcdm  NPU of the TaishanPi 4M before 24H2 (rknpu, KMDF)
+rknpu-kmdf   tspi4m,rk3588  -         npu    0-26099:rknpumcdm  NPU of the TaishanPi 4M before 24H2 (rknpu, KMDF)

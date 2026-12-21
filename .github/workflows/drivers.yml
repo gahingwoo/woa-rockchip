@@ -196,6 +196,8 @@ jobs:
             --script tools/rk3576-drivers/win10-nvme.cmd \
             --script drivers/net/bcmwlsdio/install-firmware.ps1 \
             --script tools/rk3576-drivers/install-gpu-firmware.ps1 \
+            --script tools/rk3576-drivers/rk3588.ps1 \
+            --script tools/rk3576-drivers/uninstall-online.ps1 \
             --driver-file bcmwlwdi=drivers/net/bcmwlsdio/install-firmware.ps1 \
             --driver-file bcmwlwifi=drivers/net/bcmwlsdio/install-firmware.ps1 \
             --driver-file gp7101=tools/gp7101/brightness.ps1 \
@@ -237,9 +239,9 @@ jobs:
                   assert want == got, (b, osk, want, got)
                   for d in want:
                       assert os.listdir(f'drivers/{d}'), d
-                  # the TaishanPi 1M (RK3566) and 4M (RK3588): their own
-                  # lists, below
-                  if b in ('tspi1m', 'tspi4m'):
+                  # the TaishanPi 1M (RK3566) and 4M (RK3588) and any other
+                  # RK3588 board: their own lists, below
+                  if b in ('tspi1m', 'tspi4m', 'rk3588'):
                       continue
                   # every board boots from its storage with these, and has
                   # audio, Ethernet and the no-driver devices, on both
@@ -277,6 +279,12 @@ jobs:
                                'maliwddm', 'rknpumcdm', 'rknpu-kmdf', 'rk3xsaradc', 'rkled', 'rk3xhdmirx',
                                'vdpu383', 'rkusbcpd']), t4
           assert not [d['dir'] for d in m['drivers'] if 'tspi4m' in d['optional']]
+          # Any other RK3588 board: GPU, video decoders, NPU, nothing that
+          # depends on the board's wiring or that worproject has too.
+          t88 = sorted(d['dir'] for d in m['drivers'] if 'rk3588' in d['default'])
+          assert t88 == sorted(['maliwddm', 'vdpu383', 'rknpumcdm', 'rknpu-kmdf']), t88
+          assert not [d['dir'] for d in m['drivers'] if 'rk3588' in d['optional']]
+          assert os.path.isfile('rk3588.ps1') and os.path.isfile('uninstall-online.ps1')
           for d in ('wp-dwcmshc', 'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323'):
               n = d[3:]
               assert sorted(os.listdir(f'drivers/{d}')) == [n + '.cat', n + '.inf', n + '.sys'], d
@@ -350,7 +358,7 @@ jobs:
         shell: powershell
         run: |
           Expand-Archive pkg\rk3576-drivers-arm64.zip -DestinationPath pkg
-          foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'install-firmware.ps1', 'install-gpu-firmware.ps1', 'drivers\rtw8852bewifi\install-firmware.ps1', 'drivers\rtkbtusb\install-firmware.ps1') {
+          foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'install-firmware.ps1', 'install-gpu-firmware.ps1', 'rk3588.ps1', 'uninstall-online.ps1', 'drivers\rtw8852bewifi\install-firmware.ps1', 'drivers\rtkbtusb\install-firmware.ps1') {
             $tok = $null; $err = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "pkg\rk3576-drivers\$f"), [ref]$tok, [ref]$err)
             if ($err) { $err | Out-Host; throw "$f does not parse" }
@@ -478,6 +486,19 @@ jobs:
               if (-not ($o | Where-Object { $_ -like "$($d[0]): would run $($d[1]) *" })) { $o | Out-Host; throw "tspi4m $($case[0]): no firmware step for $($d[0])" }
             }
           }
+          # Any other RK3588 board: the GPU, the video decoders and the NPU
+          # driver of the build, for the RK3588's IDs, and nothing else.
+          foreach ($case in @(@(26300, 'rknpumcdm'), @(22631, 'rknpu-kmdf'))) {
+            $o = & powershell -NoProfile -ExecutionPolicy Bypass -File pkg\rk3576-drivers\install-online.ps1 -Board rk3588 -Plan -Build $case[0]
+            if ($LASTEXITCODE -ne 0) { $o | Out-Host; throw "rk3588 plan for $($case[0]): exit $LASTEXITCODE" }
+            $staged = @($o | Where-Object { $_ -match '^([\w-]+): would stage ' } | ForEach-Object { ($_ -split ':')[0] })
+            if ((@($staged | Sort-Object) -join ' ') -ne (@('maliwddm', 'vdpu383', $case[1] | Sort-Object) -join ' ')) { $o | Out-Host; throw "rk3588 $($case[0]): staged $staged" }
+            foreach ($d in @(@('maliwddm', 'RKCP7410'), @('vdpu383', 'RKCP0381'), @('vdpu383', 'RKCP0981'), @($case[1], 'RKCP3588'))) {
+              if (-not ($o | Where-Object { $_ -like "$($d[0]): would stage *ACPI\$($d[1])*" })) { $o | Out-Host; throw "rk3588 $($case[0]): $($d[0]) not planned for ACPI\$($d[1])" }
+            }
+            # the runner is no ARM64 board: the check says so
+            if (-not ($o | Where-Object { $_ -like 'Would stop: This Windows is *, not ARM64*' })) { $o | Out-Host; throw "rk3588 $($case[0]): the ARM64 check did not stop" }
+          }
           $o = & powershell -NoProfile -ExecutionPolicy Bypass -File pkg\rk3576-drivers\install-online.ps1 -Board nosuch -Plan
           if ($LASTEXITCODE -ne 2) { throw "an unknown board should exit 2, got $LASTEXITCODE" }
           $global:LASTEXITCODE = 0
@@ -518,6 +539,74 @@ jobs:
           & powershell -NoProfile -ExecutionPolicy Bypass -File tools\rk3576-drivers\test_online.ps1 -Package pkg\rk3576-drivers
           if ($LASTEXITCODE -ne 0) { throw "test_online.ps1: exit $LASTEXITCODE" }
 
+  online-rk3588:
+    name: install.cmd /online rk3588 and /uninstall, for real on Windows on ARM
+    # The runner has none of the devices and no test signing, so the plain
+    # command must refuse and change nothing. With -SkipChecks the real
+    # package goes in (certificates, GPU firmware, three drivers staged),
+    # and /uninstall must leave the DriverStore, the certificate stores and
+    # System32 as they were.
+    needs: package
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rk3576-drivers-arm64
+          path: pkg
+      - name: Install and uninstall (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          Expand-Archive pkg\rk3576-drivers-arm64.zip -DestinationPath C:\rkpkg
+          $p = 'C:\rkpkg\rk3576-drivers'
+          function Snap {
+            $s = @(Get-ChildItem C:\Windows\INF -Filter oem*.inf | ForEach-Object { "$($_.Name) $((Get-FileHash $_.FullName).Hash)" })
+            # the package's certificates only: Windows adds roots by itself
+            foreach ($c in Get-ChildItem "$p\certs" -Filter *.cer) {
+              $tp = (New-Object Security.Cryptography.X509Certificates.X509Certificate2 $c.FullName).Thumbprint
+              foreach ($st in 'Root', 'TrustedPublisher') { if (Test-Path "Cert:\LocalMachine\$st\$tp") { $s += "$st $($c.Name)" } }
+            }
+            foreach ($f in 'drivers\mali_csffw.bin', 'OpenCL.dll') { if (Test-Path "C:\Windows\System32\$f") { $s += "$f $((Get-FileHash "C:\Windows\System32\$f").Hash)" } }
+            foreach ($k in 'maliwddm', 'vdpu383', 'rknpumcdm') { if (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$k") { $s += "service $k" } }
+            $s += "EnablePreemption $((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers\Scheduler' -ErrorAction SilentlyContinue).EnablePreemption)"
+            $s += "ProgramData $(Test-Path C:\ProgramData\RK3576)"
+            $s += @(Get-ChildItem C:\Windows\Temp -Filter rk3576-drivers-* | ForEach-Object { $_.Name })
+            $s | Sort-Object
+          }
+          function Same($a, $b, $what) {
+            $d = Compare-Object @($a) @($b)
+            if ($d) { $d | Out-Host; throw "$what changed this Windows" }
+          }
+          $before = Snap
+          $o = & cmd /c "$p\install.cmd /online rk3588"
+          $rc = $LASTEXITCODE; $o | Out-Host
+          if ($rc -ne 3) { throw "install.cmd /online rk3588 on the runner: exit $rc, want 3" }
+          if (-not ($o | Where-Object { $_ -like '*no device ACPI\RKCP7410*' })) { throw 'no word about the missing GPU' }
+          if (-not ($o | Where-Object { $_ -like '*bcdedit /set testsigning on*' })) { throw 'no test signing command' }
+          Same $before (Snap) 'the refused install'
+          & cmd /c "$p\install.cmd /online rk3588x"; if ($LASTEXITCODE -ne 2) { throw 'an unknown board' }
+          & cmd /c "$p\install.cmd C:\ rk3588"; if ($LASTEXITCODE -ne 2) { throw 'rk3588 offline should be refused' }
+          & cmd /c "$p\install.cmd /uninstall tspi4m"; if ($LASTEXITCODE -ne 2) { throw '/uninstall tspi4m should be refused' }
+          & cmd /c "$p\install.cmd /uninstall rk3588"; if ($LASTEXITCODE -ne 2) { throw '/uninstall without a record should exit 2' }
+          # twice: the second run finds everything there and keeps the record
+          foreach ($pass in 1, 2) {
+            & powershell -NoProfile -ExecutionPolicy Bypass -File "$p\install-online.ps1" -Board rk3588 -SkipChecks | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "install pass ${pass}: exit $LASTEXITCODE" }
+          }
+          $rec = Get-Content C:\ProgramData\RK3576\rk3588\installed.json -Raw; $rec | Out-Host
+          $rec = $rec | ConvertFrom-Json
+          if (@($rec.packages).Count -ne 3) { throw "the record has $(@($rec.packages).Count) packages, want 3" }
+          if (@($rec.packages | Where-Object { -not $_.image }).Count) { throw 'a package without its DriverStore image' }
+          if (-not (Test-Path C:\Windows\System32\drivers\mali_csffw.bin)) { throw 'no GPU firmware' }
+          if (@($rec.certs | Where-Object { $_.name -eq 'worproject.cer' }).Count) { throw 'worproject.cer was trusted' }
+          $mid = Snap
+          & powershell -NoProfile -ExecutionPolicy Bypass -File "$p\uninstall-online.ps1" -Plan | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "uninstall plan: exit $LASTEXITCODE" }
+          Same $mid (Snap) 'the uninstall plan'
+          & cmd /c "$p\install.cmd /uninstall rk3588" | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "uninstall: exit $LASTEXITCODE" }
+          Same $before (Snap) 'install and uninstall together'
+          $global:LASTEXITCODE = 0
+
   online-verify:
     name: install.cmd /online follow-up check, simulated on a Windows runner
     # test_online.ps1 on a small made-up package from this commit's scripts:
@@ -528,7 +617,7 @@ jobs:
       - name: Parse under Windows PowerShell 5.1
         shell: powershell
         run: |
-          foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'test_online.ps1') {
+          foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'rk3588.ps1', 'uninstall-online.ps1', 'test_online.ps1') {
             $tok = $null; $err = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "tools\rk3576-drivers\$f"), [ref]$tok, [ref]$err)
             if ($err) { $err | Out-Host; throw "$f does not parse" }
@@ -543,7 +632,7 @@ jobs:
 
   release:
     name: Rolling "ci" release (driver package)
-    needs: [package, online-plan, online-verify]
+    needs: [package, online-plan, online-rk3588, online-verify]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:

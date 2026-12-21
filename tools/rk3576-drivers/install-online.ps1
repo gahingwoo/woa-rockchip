@@ -1,8 +1,14 @@
 # install-online.ps1 - install.cmd /online: put the driver package for one
 # board into this running Windows without starting any of it.
 #
-#   install-online.ps1 -Board tspi3m|cm5io|rock4d|tspi1m|tspi4m [-Optional] [-Plan]
+#   install-online.ps1 -Board tspi3m|cm5io|rock4d|tspi1m|tspi4m|rk3588 [-Optional] [-Plan]
 #
+# 0. rk3588 (any other RK3588 board) only, see rk3588.ps1: checks ARM64,
+#    Windows 11, administrator, Secure Boot, test signing, the GPU's ACPI
+#    device and that no other driver has it, and stops (exit 3, nothing
+#    changed) with what to do. Then fetches the GPU firmware first and
+#    stops if that fails, and records everything it adds for
+#    uninstall-online.ps1 (install.cmd /uninstall rk3588).
 # 1. Trusts certs\*.cer (Root and TrustedPublisher).
 # 2. Stages every driver of boards\<board>.txt (and <board>-optional.txt with
 #    -Optional): pnputil /add-driver, never /install. Nothing is loaded now.
@@ -83,10 +89,14 @@
 # With -Plan only, for tests: -FakeDevices F.json takes the devices from F
 # instead of this Windows ([{"Id", "Name", "Ids": [...], "Present": true or
 # false (default true), "Parent" (audio devices and endpoints, step 4a),
-# "Driver": null or {"Inf", "Date", "Version"}}]),
+# "Driver": null or {"Inf", "Date", "Version"}, "Service" (rk3588)}]),
+# -FakeSystem F.json the facts of rk3588's checks ({"Arch", "Admin",
+# "SecureBoot", "TestSigning", "Trace": {...}, "GpuClkR88"}),
 # -FakeServices F.json the services' ImagePath ({"<service>": "<path>"}),
 # -FakeStore DIR a folder standing in for DriverStore\FileRepository, and
 # -ExpectedOut F writes the expected.json step 4 would write.
+# -SkipChecks goes on past step 0's checks (rk3588; CI installs on a runner
+# without the hardware).
 # Log: install-online.log in a new %SystemRoot%\Temp\rk3576-drivers-<id>
 # folder (made here, so only administrators can write to it: the SYSTEM
 # task runs the copy of mark-reinstall.ps1 in it).
@@ -102,6 +112,8 @@ param(
     [string]$ExpectedOut,
     [string]$FakeServices,
     [string]$FakeStore,
+    [string]$FakeSystem,
+    [switch]$SkipChecks,
     # The Windows build to pick the drivers for; 0 (the default) is this
     # Windows'. For -Plan runs of another build.
     [int]$Build = 0
@@ -308,10 +320,26 @@ function Invoke-MarkTask([string]$dir) {
     @(Get-Content -LiteralPath $mlog)
 }
 
+# A folder only SYSTEM and administrators may write to (the SYSTEM task runs
+# the scripts in it); a user may have made %ProgramData%\RK3576 first, so its
+# owner and ACL are set too.
+function Set-AdminOnly([string]$dir) {
+    $acl = New-Object System.Security.AccessControl.DirectorySecurity
+    $acl.SetAccessRuleProtection($true, $false)
+    $acl.SetOwner((New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-544'))
+    $inh = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+    $prop = [System.Security.AccessControl.PropagationFlags]::None
+    foreach ($r in @(('S-1-5-18', 'FullControl'), ('S-1-5-32-544', 'FullControl'), ('S-1-5-32-545', 'ReadAndExecute'))) {
+        $sid = New-Object System.Security.Principal.SecurityIdentifier $r[0]
+        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule $sid, $r[1], $inh, $prop, 'Allow'))
+    }
+    Set-Acl -LiteralPath $dir -AclObject $acl
+}
+
 $fake = @{}
 $fakeSvc = $null
-if ($FakeDevices -or $ExpectedOut -or $FakeServices -or $FakeStore) {
-    if (-not $Plan) { Write-Host '-FakeDevices, -FakeServices, -FakeStore and -ExpectedOut go with -Plan only.'; exit 2 }
+if ($FakeDevices -or $ExpectedOut -or $FakeServices -or $FakeStore -or $FakeSystem) {
+    if (-not $Plan) { Write-Host '-FakeDevices, -FakeServices, -FakeStore, -FakeSystem and -ExpectedOut go with -Plan only.'; exit 2 }
 }
 if ($FakeDevices) {
     # Windows PowerShell 5.1 passes a JSON array down the pipeline as one object.
@@ -399,12 +427,106 @@ Say "Windows build $build$(if ($osk) { ': the Windows 10 drivers' } else { ': th
 foreach ($m in $skippedMsgs) { Say $m }
 
 $failed = 0
+# Step 0: rk3588 only.
+$r88 = $Board -eq 'rk3588'
+if ($r88) {
+    . (Join-Path $here 'rk3588.ps1')
+    $facts = if ($FakeSystem) { Get-Content -LiteralPath $FakeSystem -Raw | ConvertFrom-Json } else { Get-R88System }
+    # The present devices of this board's drivers, with the driver each has.
+    $r88Devs = @()
+    if ($FakeDevices) {
+        foreach ($f in $fake.Values) {
+            if ($f.PSObject.Properties['Present'] -and $f.Present -eq $false) { continue }
+            $r88Devs += [pscustomobject]@{ Id = $f.Id; Service = "$($f.Service)"; Inf = $(if ($f.Driver) { $f.Driver.Inf } else { '' }) }
+        }
+    } else {
+        $r88Devs = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -like 'ACPI\RKCP*' } | ForEach-Object {
+            $b = Get-DriverOf $_.InstanceId
+            [pscustomobject]@{ Id = $_.InstanceId; Service = "$($_.Service)"; Inf = $(if ($b) { $b.Inf } else { '' }) }
+        })
+    }
+    $gpu = $r88Devs | Where-Object { $_.Id -like "$R88Gpu\*" } | Select-Object -First 1
+    $problems = @(Get-R88Problems $facts $build $gpu)
+    foreach ($m in $problems) { Say "$(if ($Plan) { 'Would stop: ' } else { '  - ' })$m" }
+    if ($problems.Count -and -not $Plan -and -not $SkipChecks) {
+        Write-Host 'Nothing was installed or changed.'
+        exit 3
+    }
+    # What is there to drive. A device the firmware does not describe (its
+    # setup option is off) gets its driver from the DriverStore when it
+    # comes; one that has somebody else's driver keeps it.
+    $keep = @()
+    foreach ($d in $dirs) {
+        $w = $R88Devices[$d]
+        $have = @($r88Devs | Where-Object { $w.Ids -contains ($_.Id -replace '\\[^\\]*$', '') })
+        $other = @($have | Where-Object { $_.Service -and $R88Services -notcontains $_.Service })
+        if ($d -ne 'maliwddm' -and $other.Count) { Say "${d}: left out, the $($w.What) already has another driver ($($other[0].Service), $($other[0].Inf))."; continue }
+        if (-not $have.Count) { Say "${d}: the firmware does not describe the $($w.What) ($($w.Ids -join ', ')); the driver waits until it does." }
+        $keep += $d
+    }
+    $dirs = $keep
+    $trace = $null; $clk = $null
+    if ($FakeSystem) { $trace = $facts.Trace; $clk = $facts.GpuClkR88 }
+    elseif ($gpu) {
+        $k = "HKLM:\SYSTEM\CurrentControlSet\Enum\$($gpu.Id)\Device Parameters"
+        $trace = Get-ItemProperty -LiteralPath "$k\maliwddm" -ErrorAction SilentlyContinue
+        $v = Get-ItemProperty -LiteralPath $k -Name GpuClkR88 -ErrorAction SilentlyContinue
+        if ($v) { $clk = $v.GpuClkR88 }
+    }
+    $r88Temp = @(Get-R88TempNote $trace $clk "$(if ($gpu) { $gpu.Id } else { "$R88Gpu\0" })")
+    if ($Plan) { Say 'maliwddm: would run install-gpu-firmware.ps1 (Mali-G610 firmware, mali_csffw.bin, downloaded: not in the package) before anything else.' }
+    else {
+        # The record, before the first change.
+        $rec = Read-R88Record
+        $top = Split-Path -Parent $R88State
+        foreach ($dir in $top, $R88State) {
+            if ((Test-Path -LiteralPath $dir) -and ((Get-Item -LiteralPath $dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "$dir is a link" }
+        }
+        if (-not (Test-R88State) -and (Test-Path -LiteralPath $R88State)) { Remove-Item -LiteralPath $R88State -Recurse -Force }
+        foreach ($dir in $top, $R88State) {
+            if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
+            Set-AdminOnly $dir
+        }
+        $rec.package = $pkgVer
+        if (-not $rec.preemption) { $rec.preemption = [ordered]@{ before = Get-R88Preemption } }
+        foreach ($f in 'drivers\mali_csffw.bin', 'OpenCL.dll') {
+            if ($rec.files | Where-Object { $_.name -eq $f }) { continue }
+            $h = Get-R88Hash (Join-Path $Sys $f)
+            if ($h) { Copy-Item -LiteralPath (Join-Path $Sys $f) -Destination (Join-Path $R88State (Split-Path $f -Leaf)) -Force }
+            $rec.files = @($rec.files) + [ordered]@{ name = $f; before = $h; installed = $null }
+        }
+        Save-R88Record $rec
+        # Without its firmware the GPU does not start: first, and no driver
+        # without it.
+        Say 'maliwddm: install-gpu-firmware.ps1 (Mali-G610 firmware, mali_csffw.bin)...'
+        $ErrorActionPreference = 'Continue'
+        $o = & (Native 'WindowsPowerShell\v1.0\powershell.exe') -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here 'install-gpu-firmware.ps1') 2>&1
+        $rc = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
+        $o | ForEach-Object { Say "    $_" }
+        if ($rc -ne 0) {
+            Write-Host "The GPU firmware is not installed, so nothing else was. Connect the board to a network and run this again, or copy mali_csffw.bin onto it and run: powershell -ExecutionPolicy Bypass -File `"$(Join-Path $here 'install-gpu-firmware.ps1')`" -Dir <folder>, then this again."
+            exit 1
+        }
+        ($rec.files | Where-Object { $_.name -eq 'drivers\mali_csffw.bin' }).installed = Get-R88Hash (Join-Path $Sys 'drivers\mali_csffw.bin')
+        Save-R88Record $rec
+    }
+}
 if (-not $Plan) {
     # pnputil refuses a catalog signed "in the future"; a board without an
     # RTC battery may boot with a clock behind. Best effort.
     & (Native 'w32tm.exe') /resync /force | Out-Null
     foreach ($c in Get-ChildItem (Join-Path $here 'certs') -Filter *.cer) {
+        # rk3588 installs none of worproject's drivers.
+        if ($r88 -and $c.Name -eq 'worproject.cer') { continue }
         foreach ($store in 'Root', 'TrustedPublisher') {
+            if ($r88) {
+                $tp = (New-Object Security.Cryptography.X509Certificates.X509Certificate2 $c.FullName).Thumbprint
+                if (-not (Test-Path -LiteralPath "Cert:\LocalMachine\$store\$tp")) {
+                    $rec.certs = @($rec.certs) + [ordered]@{ store = $store; thumbprint = $tp; name = $c.Name }
+                    Save-R88Record $rec
+                }
+            }
             & (Native 'certutil.exe') -f -addstore $store $c.FullName | Out-Null
             if ($LASTEXITCODE -ne 0) { Say "Could not trust $($c.Name) ($store, exit $LASTEXITCODE)."; $failed++ }
         }
@@ -451,6 +573,7 @@ foreach ($d in $dirs) {
     if (-not $infs) { Say "${d}: no INF in drivers\$d."; $failed++; continue }
     foreach ($i in $infs) {
         if (-not $Plan) {
+            if ($r88) { $r88Hash = Get-R88Hash $i.FullName; $r88Had = @(Find-R88Oem $r88Hash) }
             $o = & (Native 'pnputil.exe') /add-driver $i.FullName
             $rc = $LASTEXITCODE
             if ($rc -ne 0 -and $rc -ne 3010) {
@@ -461,6 +584,19 @@ foreach ($d in $dirs) {
             }
         }
         $pkg = Read-Inf $i.FullName
+        if ($r88 -and -not $Plan) {
+            # Recorded only when it was not in the DriverStore before. Its
+            # service too: pnputil may leave the key behind.
+            $r88New = @(Find-R88Oem $r88Hash)
+            if (-not $r88New.Count) { Say "${d}: no copy of $($i.Name) in $env:SystemRoot\INF, so install.cmd /uninstall cannot remove it."; $failed++ }
+            foreach ($n in @($r88New | Where-Object { $r88Had -notcontains $_ })) {
+                $svc = @($pkg.Services)[0]
+                $img = $null
+                if ($svc) { $c = Find-StagedCopy (Join-Path $Sys 'DriverStore\FileRepository') $i.Name (Join-Path $i.DirectoryName $svc.Binary); if ($c) { $img = $c.ImagePath } }
+                $rec.packages = @($rec.packages) + [ordered]@{ name = $n; dir = $d; inf = $i.Name; hash = $r88Hash; service = $(if ($svc) { $svc.Name }); image = $img }
+                Save-R88Record $rec
+            }
+        }
         $vtext = if ($pkg.Date) { '{0:MM/dd/yyyy},{1}' -f $pkg.Date, $pkg.Version } else { 'no DriverVer' }
         Say "${d}: $(if ($Plan) { 'would stage' } else { 'staged' }) $($i.Name) ($vtext; IDs: $($pkg.Ids -join ' '))"
         if (-not $NeverMark.ContainsKey($d) -and $pkg.Date) {
@@ -637,28 +773,14 @@ function Get-Expected {
 
 $followup = "at the next boot the SYSTEM task $VerifyTask checks that the $($mark.Count) marked device(s) took the new driver ($($absent.Count) not present now: checked once they are back) and that the $($repoint.Count) service(s) pointed at a new image still are (sc qc)$(if ($audioCleanup) { ', removes the audio devices an older package left behind' }), marks any device that did not once more and asks for one more restart (it restarts by itself only when nobody is signed in), then removes itself. Log: $state\verify-bound.log."
 
+if ($r88) { foreach ($m in $r88Temp) { Say $m } }
+
 if ($Plan) {
     Say "$($mark.Count) device(s) would be marked for reinstall ($($absent.Count) of them not present)."
     Say "$($repoint.Count) service(s) would be pointed at the new package's image."
     Say $(if ($mark.Count -or $repoint.Count -or $audioCleanup) { "Follow-up check (would be set up): $followup" } else { 'Follow-up check: none, nothing would be marked or pointed.' })
     if ($ExpectedOut) { Get-Expected | Out-File -FilePath $ExpectedOut -Encoding utf8 }
     exit $(if ($failed) { 1 } else { 0 })
-}
-
-# A folder only SYSTEM and administrators may write to (the SYSTEM task runs
-# the scripts in it); a user may have made %ProgramData%\RK3576 first, so its
-# owner and ACL are set too.
-function Set-AdminOnly([string]$dir) {
-    $acl = New-Object System.Security.AccessControl.DirectorySecurity
-    $acl.SetAccessRuleProtection($true, $false)
-    $acl.SetOwner((New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-544'))
-    $inh = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
-    $prop = [System.Security.AccessControl.PropagationFlags]::None
-    foreach ($r in @(('S-1-5-18', 'FullControl'), ('S-1-5-32-544', 'FullControl'), ('S-1-5-32-545', 'ReadAndExecute'))) {
-        $sid = New-Object System.Security.Principal.SecurityIdentifier $r[0]
-        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule $sid, $r[1], $inh, $prop, 'Allow'))
-    }
-    Set-Acl -LiteralPath $dir -AclObject $acl
 }
 
 function Register-Followup {
@@ -727,6 +849,18 @@ try {
     New-Item -ItemType Directory -Force -Path $work | Out-Null
     $log | Out-File -FilePath (Join-Path $work 'install-online.log') -Encoding utf8
 } catch { }
+if ($r88) {
+    $rec.folders = @($rec.folders) + (Split-Path $work -Leaf)
+    Save-R88Record $rec
+    Write-Host ''
+    Write-Host 'To go back: install.cmd /uninstall rk3588, then restart. It removes only what this installed.'
+    Write-Host 'If the screen stays black after the restart: wait two minutes, then switch the power off and on until Windows opens'
+    Write-Host 'Automatic Repair (or boot a WinPE stick), and in its command prompt, with the letter of the Windows drive, turn the driver off:'
+    Write-Host '    reg load HKLM\S C:\Windows\System32\config\SYSTEM'
+    Write-Host '    reg add HKLM\S\ControlSet001\Services\maliwddm /v Start /t REG_DWORD /d 4 /f'
+    Write-Host '    reg unload HKLM\S'
+    Write-Host ''
+}
 if ($failed) {
     Write-Host "$failed step(s) failed (log: $work\install-online.log)."
     exit 1
