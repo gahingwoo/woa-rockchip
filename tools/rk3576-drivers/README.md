@@ -32,7 +32,8 @@ has the untested build of `main`).
 - JLCLab (LCKFB) TaishanPi 4M (RK3588, `tspi4m`), Windows 11: eMMC, GPIO,
   I2C, DMA, Ethernet, the GT9271 touch screen, USB 1.1 devices on the USB
   2.0 ports (`rkohci`), HDMI IN as a camera (`rk3xhdmirx`), the RTL8852BE
-  Wi-Fi (`rtw8852bewifi`), the GPU
+  Wi-Fi (`rtw8852bewifi`), the video decoders (`vdpu383`), DisplayPort
+  hot-plug on USB-C (`rkusbcpd`), the GPU
   (maliwddm, Mali-G610) and the NPU: `rknpu-kmdf` (rknpu, KMDF) below
   24H2, `rknpumcdm` (MCDM) from 24H2; both bind RKCP3588, so the build
   picks one. SD card

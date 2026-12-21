@@ -44,7 +44,7 @@ pl330dma     all,tspi1m,tspi4m -      woa    DMA (PL330)
 dwc_eqos     all,tspi1m,tspi4m -      woa    win11  Ethernet (GMAC)
 dwc_eqos10   all,tspi1m     -         woa    win10:dwc_eqos  Ethernet (GMAC), NetAdapterCx 2.0 build for Windows 10
 rk3xspi      all            -         woa    SPI
-vdpu383      all            -         woa    Video decoder (VDPU383)
+vdpu383      all,tspi4m     -         woa    Video decoder (VDPU383; VDPU381 and the AV1 decoder on the TaishanPi 4M)
 rk3xsaradc   all,tspi1m,tspi4m -      woa    ADC keys and headphone detect (SARADC)
 rk3xuart     all            -         woa    40-pin UART
 rk806pwrkey  cm5io,rock4d,tspi1m -    woa    Power button (RK806; RK809 on the TaishanPi 1M)
@@ -68,6 +68,7 @@ rkcp0d20-ehci tspi1m       -         woa    26100-  USB 2.0 Type-A port of the T
 rkohci       tspi4m         -         woa    USB 1.1 devices on the TaishanPi 4M USB 2.0 ports (OHCI)
 rtw8852bewifi tspi4m        -         woa    22000-  Wi-Fi of the TaishanPi 4M (RTL8852BE PCIe, WiFiCx)
 rtkbtusb     tspi4m         -         woa    Bluetooth of the TaishanPi 4M (RTL8852BE USB: the patch loader below the inbox BthUsb)
+rkusbcpd     tspi4m         -         woa    USB-C port controller of the TaishanPi 4M (FUSB302: DisplayPort hot-plug)
 rk3xhdmirx   tspi4m         -         woa    HDMI IN of the TaishanPi 4M, as a camera (rk3xhdmirx)
 maliwddm     all,tspi1m,tspi4m -      gpu    GPU (Mali-G52, maliwddm, with the D3D and OpenGL user-mode drivers; RK3566 Mali-G52 2EE on the TaishanPi 1M, RK3588 Mali-G610 on the TaishanPi 4M)
 malivop      all            -         gpu    Display controller name (VOP2, null driver)

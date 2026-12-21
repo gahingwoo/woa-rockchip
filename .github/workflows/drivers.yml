@@ -267,13 +267,15 @@ jobs:
                                'rk3576-null', 'rkcp0d20-ehci', 'maliwddm']), t1
           # TaishanPi 4M (RK3588), Windows 11 24H2 and later: eMMC, GPIO,
           # I2C, DMA, Ethernet, the GT9271 touch, rkohci, HDMI IN, the RTL8852BE
-          # Wi-Fi, the G610 (maliwddm), the NPU (rknpu or rknpumcdm by build) and worproject's SD
+          # Wi-Fi, the G610 (maliwddm), the video decoders (vdpu383), the USB-C
+          # port (rkusbcpd), the NPU (rknpu or rknpumcdm by build) and worproject's SD
           # and audio drivers; none of ours that clash with those (dwcmshc,
           # rk3xspi, rk3xi2sbus, csaudiork3x, es8323) and no RK3576-only one.
           t4 = sorted(d['dir'] for d in m['drivers'] if 'tspi4m' in d['default'])
           assert t4 == sorted(['dwcsdhc', 'wp-dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', 'gt9271',
                                'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323', 'rkohci', 'rtw8852bewifi', 'rtkbtusb',
-                               'maliwddm', 'rknpumcdm', 'rknpu-kmdf', 'rk3xsaradc', 'rkled', 'rk3xhdmirx']), t4
+                               'maliwddm', 'rknpumcdm', 'rknpu-kmdf', 'rk3xsaradc', 'rkled', 'rk3xhdmirx',
+                               'vdpu383', 'rkusbcpd']), t4
           assert not [d['dir'] for d in m['drivers'] if 'tspi4m' in d['optional']]
           for d in ('wp-dwcmshc', 'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323'):
               n = d[3:]
@@ -458,10 +460,11 @@ jobs:
                              @('wp-es8323', 'ACPI\ESSX8388'), @('maliwddm', 'ACPI\RKCP7410'), @('rkohci', 'ACPI\RKCP0D21'),
                              @('rtw8852bewifi', 'PCI\VEN_10EC&DEV_B852'), @('dwcsdhc', 'ACPI\RKCP0D40'), @('dwc_eqos', 'ACPI\RKCP6543'),
                              @('rk3xsaradc', 'ACPI\RKCP0ADC'), @('rkled', 'ACPI\RKCP1ED0'), @('rk3xhdmirx', 'ACPI\RKCPDEE0'),
-                             @('rtkbtusb', 'USB\VID_0BDA&PID_B85B'))) {
+                             @('rtkbtusb', 'USB\VID_0BDA&PID_B85B'), @('vdpu383', 'ACPI\RKCP0381'), @('vdpu383', 'ACPI\RKCP0981'),
+                             @('rkusbcpd', 'ACPI\RKCP0302'))) {
               if (-not ($o | Where-Object { $_ -like "$($d[0]): would stage *$($d[1])*" })) { $o | Out-Host; throw "tspi4m $($case[0]): $($d[0]) not planned for $($d[1])" }
             }
-            foreach ($d in 'dwcmshc', 'rk3xspi', 'rk3xi2sbus', 'csaudiork3x', 'es8323', 'rknpu', 'vdpu383', 'malivop', 'rk3576-null') {
+            foreach ($d in 'dwcmshc', 'rk3xspi', 'rk3xi2sbus', 'csaudiork3x', 'es8323', 'rknpu', 'malivop', 'rk3576-null') {
               if ($o | Where-Object { $_ -like "${d}: would stage *" }) { $o | Out-Host; throw "tspi4m $($case[0]): $d planned" }
             }
             # NPU: rknpumcdm (MCDM) from 26100, rknpu (KMDF, rknpu-kmdf)
