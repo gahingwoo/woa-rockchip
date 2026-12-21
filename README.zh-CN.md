@@ -46,6 +46,7 @@ Windows 11 23H2（22631）。板测：在该板上实际跑通。仅 CI：CI 能
 | 硬件看门狗 | 系统自带（固件 WDAT） | 板测 | 板测 | 板测 | 用 [wdthang](tools/wdthang) 测试 |
 | RTC、PMIC、引脚控制器 | [null](drivers/null) | 板测 | 板测 | 板测 | 不需要驱动，只给设备起名 |
 | EEPROM | [rkeeprom](drivers/misc/rkeeprom) | 无此硬件 | 无此硬件 | 板测 | |
+| 温度传感器 | [rktsadc](drivers/thermal/rktsadc) | 未测 | 未测 | 未测 | 需要发布传感器设备的固件，尚未发布 |
 
 每项结果都来自同一块板子。细节见[硬件功能](docs/features.zh-CN.md)。
 TaishanPi 1M 和 4M 有各自的页面：[TaishanPi 1M](docs/boards/tspi1m-windows.zh-CN.md)、[TaishanPi 4M](docs/boards/tspi4m-windows.zh-CN.md)。

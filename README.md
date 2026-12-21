@@ -64,6 +64,7 @@ The ROCK 4D runs Windows from its NVMe drive.
 | Hardware watchdog | inbox (firmware WDAT) | board-tested | board-tested | board-tested | test with [wdthang](tools/wdthang) |
 | RTC, PMIC, pin controller | [null](drivers/null) | board-tested | board-tested | board-tested | no driver needed, only names the devices |
 | EEPROM | [rkeeprom](drivers/misc/rkeeprom) | n/a | n/a | board-tested | |
+| Temperature sensor | [rktsadc](drivers/thermal/rktsadc) | not tried | not tried | not tried | needs firmware with the sensor devices, none released |
 
 Each result is from one board. Details: [features](docs/features.md).
 The TaishanPi 1M and 4M have their own pages:

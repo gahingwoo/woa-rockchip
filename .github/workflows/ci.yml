@@ -1324,6 +1324,25 @@ jobs:
           printf '#include "%s/rk3xsaradc_ioctl.h"\nint main(void){return sizeof(RK3X_SARADC_INFO)==4*54?0:1;}\n' "$PWD/$D" > hdr.c
           gcc -std=c11 -Wall -Wextra -Werror -o hdr hdr.c && ./hdr
 
+  tsadc-logic:
+    name: rktsadc request and poll decisions (Linux, gcc)
+    # drivers/thermal/rktsadc: when an IOCTL_THERMAL_READ_TEMPERATURE is
+    # done (trip or timeout), the poll interval and the next wake-up are
+    # plain C with no WDK dependency.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test
+        run: |
+          set -eux
+          D=drivers/thermal/rktsadc
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -o tsadc_logic_test $D/test/tsadc_logic_test.c $D/tsadc_logic.c
+          ./tsadc_logic_test
+          gcc -std=c11 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror \
+              -o tsadc_logic_asan $D/test/tsadc_logic_test.c $D/tsadc_logic.c
+          ./tsadc_logic_asan
+          gcc -std=c99 -ffreestanding -nostdinc -fno-builtin -Wall -Wextra -Werror -c $D/tsadc_logic.c -o /dev/null
+
   usbcpd-logic:
     name: rkusbcpd PD, alt mode and PHY remap (Linux, gcc)
     # drivers/usb/rkusbcpd: the port state machine, PD 2.0 source, DP Alt
@@ -1790,6 +1809,80 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+  rktsadc-package:
+    name: rktsadc package, test-signed (TSADC temperature sensor)
+    # For a board session: rktsadc test-signed with a certificate made for
+    # this run, with signer.cer and a short README. It binds only once the
+    # firmware publishes ACPI\RKCP0E50 sensor devices (drivers/thermal/rktsadc/README.md).
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: x64
+      - name: Build, catalog and sign
+        shell: pwsh
+        run: |
+          msbuild drivers\thermal\rktsadc\rktsadc.vcxproj /p:Configuration=Release /p:Platform=ARM64 `
+                  /p:WindowsTargetPlatformVersion=$env:WDK_VERSION /p:SignMode=Off /m /nologo /v:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'msbuild failed for rktsadc' }
+
+          $pkg = 'C:\rktsadc-pkg'
+          New-Item -ItemType Directory -Force -Path $pkg | Out-Null
+          Get-ChildItem drivers\thermal\rktsadc\ARM64\Release\rktsadc -Include *.sys,*.inf -Recurse |
+            Copy-Item -Destination $pkg -Force
+
+          $inf = Get-Content "$pkg\rktsadc.inf" -Raw
+          if ($inf -notmatch '(?m)^%ProviderName%\s*=\s*Standard,NTARM64\.10\.0\.\.\.16299\s*$') { throw 'rktsadc.inf: models are not NTARM64.10.0...16299 without an upper bound' }
+          if ($inf -notmatch 'ACPI\\RKCP0E50') { throw 'rktsadc.inf does not bind ACPI\RKCP0E50' }
+          if ($inf -notmatch 'KmdfLibraryVersion\s*=\s*1\.31') { throw 'rktsadc.inf does not ask for KMDF 1.31' }
+          # the driver evaluates RTMP and never maps the TSADC
+          $img = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$pkg\rktsadc.sys"))
+          if ($img -match 'MmMapIoSpace') { throw 'rktsadc.sys imports MmMapIoSpace' }
+
+          $kits = 'C:\Program Files (x86)\Windows Kits\10'
+          $st   = Join-Path $kits "bin\$env:WDK_VERSION\x86\signtool.exe"
+          $i2c  = Join-Path $kits "bin\$env:WDK_VERSION\x86\inf2cat.exe"
+          $pw = [guid]::NewGuid().ToString()
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=woa-rk3576 rktsadc test signing' `
+                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)
+          $pfx = Join-Path $env:RUNNER_TEMP 'rktsadc.pfx'
+          Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString $pw -Force -AsPlainText) | Out-Null
+          Export-Certificate -Cert $cert -FilePath "$pkg\signer.cer" | Out-Null
+          & $i2c /driver:"$pkg" /os:10_RS5_ARM64,10_VB_ARM64,10_CO_ARM64,10_NI_ARM64,10_GE_ARM64 /verbose
+          if ($LASTEXITCODE) { throw "inf2cat failed: $LASTEXITCODE" }
+          $files = Get-ChildItem $pkg -Include *.cat,*.sys -Recurse | Select-Object -ExpandProperty FullName
+          & $st sign /fd sha256 /f $pfx /p $pw $files
+          if ($LASTEXITCODE) { throw "signtool failed: $LASTEXITCODE" }
+          Remove-Item $pfx
+          foreach ($sig in Get-AuthenticodeSignature $files) {
+            Write-Host ("   {0,-14} {1}" -f $sig.Status, (Split-Path $sig.Path -Leaf))
+            if ($sig.Status -eq 'NotSigned') { throw "$($sig.Path) came out unsigned" }
+          }
+          certutil -f -addstore Root "$pkg\signer.cer" | Out-Null
+          & $st verify /pa /q /c "$pkg\rktsadc.cat" "$pkg\rktsadc.inf"
+          if ($LASTEXITCODE) { throw 'rktsadc.inf is not in the catalog, or the catalog does not verify' }
+          & $st verify /pa /q /c "$pkg\rktsadc.cat" "$pkg\rktsadc.sys"
+          if ($LASTEXITCODE) { throw 'rktsadc.sys is not in the catalog' }
+          certutil -delstore Root $cert.Thumbprint | Out-Null
+          $global:LASTEXITCODE = 0
+          foreach ($f in 'rktsadc.inf', 'rktsadc.sys', 'rktsadc.cat', 'signer.cer') {
+            if (-not (Test-Path (Join-Path $pkg $f))) { throw "rktsadc package: $f missing" }
+          }
+          @(
+            'rktsadc (TSADC temperature sensor, ACPI\RKCP0E50), test-signed. Needs test signing on and firmware that publishes the sensor devices (drivers/thermal/rktsadc/README.md).'
+            'Install: certutil -addstore -f Root signer.cer; certutil -addstore -f TrustedPublisher signer.cer; pnputil /add-driver rktsadc.inf /install.'
+            'Check: pnputil /enum-devices /deviceid "ACPI\RKCP0E50" /drivers lists one Started device per sensor; the thermal zones read: (Get-Counter "\Thermal Zone Information(*)\High Precision Temperature").CounterSamples.'
+          ) | Set-Content "$pkg\README.txt" -Encoding ascii
+          "woa-rk3576 $env:GITHUB_SHA, run ${{ github.run_number }}" | Set-Content "$pkg\VERSION.txt" -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rktsadc-signed-arm64
+          path: C:\rktsadc-pkg\
+          retention-days: 30
+          if-no-files-found: error
+
   rtw8852be-package:
     name: RTL8852BE package, test-signed (rtw8852be, rtw8852bewifi)
     # For a TaishanPi 4M board session: rtw8852be (the bring-up stages,
@@ -2048,6 +2141,7 @@ jobs:
           - { name: pwrkey, proj: drivers/input/rk806pwrkey/rk806pwrkey.vcxproj }
           - { name: leds, proj: drivers/leds/rkled/rkled.vcxproj }
           - { name: eeprom, proj: drivers/misc/rkeeprom/rkeeprom.vcxproj }
+          - { name: tsadc, proj: drivers/thermal/rktsadc/rktsadc.vcxproj }
           - { name: rk809codec, proj: drivers/audio/codecs/rk809/rk809codec.vcxproj }
           - { name: eepromtool, proj: tools/eeprom/eeprom.vcxproj }
           - { name: wdthang, proj: tools/wdthang/wdthang.vcxproj }

@@ -1,0 +1,75 @@
+;
+; rktsadc.inf - TSADC temperature sensor for ACPI thermal zones
+;
+; Target: Windows on ARM64, RK3576 and RK3588. Binds ACPI\RKCP0E50, one
+; device per TSADC channel that the firmware ties to a thermal zone
+; (the zone's Microsoft thermal extensions _DSM, function 2, and _DEP).
+; The driver reads the device's AML method RTMP and answers the ACPI
+; driver's IOCTL_THERMAL_READ_TEMPERATURE; it never touches the TSADC.
+;
+; Setting (DWORD, device hardware key, read at start):
+;   PollIntervalMs  how often the sensor is read while the thermal zone
+;                   waits for a trip point, 100..60000, default 1000
+;
+; Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+; SPDX-License-Identifier: GPL-2.0-only
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider    = %ProviderName%
+DriverVer   = ; set by stampinf during build
+CatalogFile = rktsadc.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+rktsadc.sys = 1
+
+[Manufacturer]
+%ProviderName% = Standard,NTARM64.10.0...16299
+
+[Standard.NTARM64.10.0...16299]
+%RKTS.DeviceDesc% = RKTS_Inst,ACPI\RKCP0E50
+
+[RKTS_Inst.NT]
+CopyFiles = RKTS_CopyFiles
+
+[RKTS_CopyFiles]
+rktsadc.sys
+
+[RKTS_Inst.NT.HW]
+AddReg = RKTS_Inst.NT.HW.AddReg
+
+[RKTS_Inst.NT.HW.AddReg]
+; Only the system talks to the sensor.
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)"
+
+[RKTS_Inst.NT.Services]
+AddService = rktsadc,0x00000002,RKTS_Service
+
+[RKTS_Service]
+DisplayName   = %RKTS.SvcDesc%
+ServiceType   = 1 ; SERVICE_KERNEL_DRIVER
+StartType     = 3 ; SERVICE_DEMAND_START
+ErrorControl  = 1 ; SERVICE_ERROR_NORMAL
+ServiceBinary = %13%\rktsadc.sys
+
+[RKTS_Inst.NT.Wdf]
+KmdfService = rktsadc, RKTS_wdfsect
+
+[RKTS_wdfsect]
+KmdfLibraryVersion = 1.31
+
+[Strings]
+ProviderName     = "woa-rk3576"
+DiskName         = "Rockchip TSADC Temperature Sensor Installation Disk"
+RKTS.DeviceDesc  = "Rockchip TSADC temperature sensor"
+RKTS.SvcDesc     = "Rockchip TSADC Temperature Sensor Driver"
