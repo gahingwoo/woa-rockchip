@@ -36,7 +36,7 @@ static void rk3x_i2c_stop(PRK3XI2C_CONTEXT pDevice, NTSTATUS status)
 	unsigned int ctrl;
 
 	pDevice->processed = 0;
-	pDevice->currentMDLChain = NULL;
+	pDevice->segCount = 0;
 	RtlZeroBytes(&pDevice->currentDescriptor, sizeof(pDevice->currentDescriptor));
 	pDevice->transactionStatus = status;
 
@@ -120,12 +120,12 @@ static void rk3x_i2c_fill_transmit_buf(PRK3XI2C_CONTEXT pDevice)
 			if (pDevice->processed == 0 && cnt == 0)
 				byte = (pDevice->I2CAddress & 0x7f) << 1;
 			else {
-				NTSTATUS status = MdlChainGetByte(pDevice->currentMDLChain,
-					pDevice->currentDescriptor.TransferLength,
+				NTSTATUS status = SegGetByte(pDevice,
 					pDevice->processed++,
 					&byte);
-				if (!NT_SUCCESS(status)) { //Failed to get byte from MDL chain
+				if (!NT_SUCCESS(status)) { //Failed to get byte from the buffer
 					pDevice->transactionStatus = status;
+					byte = 0;
 				}
 			}
 
@@ -218,8 +218,7 @@ static void rk3x_i2c_handle_read(PRK3XI2C_CONTEXT pDevice, unsigned int ipd)
 			val = read32(pDevice, RXBUFFER_BASE + (i / 4) * 4);
 
 		byte = (val >> ((i % 4) * 8)) & 0xff;
-		NTSTATUS status = MdlChainSetByte(pDevice->currentMDLChain,
-			pDevice->currentDescriptor.TransferLength,
+		NTSTATUS status = SegSetByte(pDevice,
 			pDevice->processed++,
 			byte);
 		if (!NT_SUCCESS(status)) {
@@ -363,6 +362,14 @@ NTSTATUS i2c_xfer_single(
 
 	UINT32 addr = (pTarget->Settings.Address & 0x7f) << 1;
 
+	/*
+	 * Map the buffers here, at PASSIVE_LEVEL. The ISR moves the bytes and
+	 * must not call MmGetSystemAddressForMdlSafe itself.
+	 */
+	status = MdlChainMap(pDevice, mdlChain, descriptor.TransferLength);
+	if (!NT_SUCCESS(status))
+		return status;
+
 	KeClearEvent(&pDevice->waitEvent);
 
 	if (descriptor.Direction == SpbTransferDirectionFromDevice) { //xfer read
@@ -382,7 +389,6 @@ NTSTATUS i2c_xfer_single(
 	}
 
 	pDevice->currentDescriptor = descriptor;
-	pDevice->currentMDLChain = mdlChain;
 
 	pDevice->isLastMsg = FALSE;
 	pDevice->I2CAddress = (UINT8)pTarget->Settings.Address;
@@ -394,24 +400,62 @@ NTSTATUS i2c_xfer_single(
 	rk3x_i2c_start(pDevice);
 
 	LARGE_INTEGER Timeout;
-	Timeout.QuadPart = -10 * 100 * WAIT_TIMEOUT;
-	status = KeWaitForSingleObject(&pDevice->waitEvent, Executive, KernelMode, TRUE, &Timeout); //Wait for interrupt
+	LARGE_INTEGER Deadline;
+	BOOLEAN done = FALSE;
 
-	if (status == STATUS_TIMEOUT) {
+	/* Same 100 ms the driver always waited (100 ns units, absolute). */
+	KeQuerySystemTime(&Deadline);
+	Deadline.QuadPart += 10LL * 100 * WAIT_TIMEOUT;
+
+	/*
+	 * Wait until the ISR says this transfer is over (isBusy cleared). The
+	 * event alone is not proof: a DPC queued by an earlier transfer can set
+	 * it after the KeClearEvent above. Not alertable: an early return here
+	 * would complete the request while the ISR still uses its buffers.
+	 */
+	for (;;) {
+		Timeout = Deadline;
+		status = KeWaitForSingleObject(&pDevice->waitEvent, Executive, KernelMode, FALSE, &Timeout);
+
+		/* Clear first: a completion after the check below sets it again. */
+		KeClearEvent(&pDevice->waitEvent);
+		WdfInterruptAcquireLock(pDevice->Interrupt);
+		done = !pDevice->isBusy;
+		WdfInterruptReleaseLock(pDevice->Interrupt);
+
+		if (done || status == STATUS_TIMEOUT)
+			break;
+	}
+
+	if (!done) {
 		Rk3xI2CPrint(DEBUG_LEVEL_ERROR, DBG_IOCTL, "timeout, ipd: 0x%02x, state: %d\n",
 			read32(pDevice, REG_IPD), pDevice->state);
 
-		/* Force a STOP condition without interrupt */
+		/*
+		 * Force a STOP condition without interrupt, and take the transfer
+		 * away from the ISR under its lock: once this returns the request
+		 * is completed and its MDLs are unlocked, unmapped and freed, so
+		 * no ISR may still be running on, or later touch, these buffers.
+		 */
+		WdfInterruptAcquireLock(pDevice->Interrupt);
 		write32(pDevice, REG_IEN, 0);
 		UINT32 val = read32(pDevice, REG_CON) & REG_CON_TUNING_MASK;
 		val |= REG_CON_EN | REG_CON_STOP;
 		write32(pDevice, REG_CON, val);
+		rk3x_i2c_clean_ipd(pDevice);
 
 		pDevice->state = STATE_IDLE;
+		pDevice->isBusy = FALSE;
+		pDevice->segCount = 0;
+		pDevice->processed = 0;
+		WdfInterruptReleaseLock(pDevice->Interrupt);
 
-		status = STATUS_IO_TIMEOUT;
-		return status;
+		return STATUS_IO_TIMEOUT;
 	}
+
+	WdfInterruptAcquireLock(pDevice->Interrupt);
+	pDevice->segCount = 0;
+	WdfInterruptReleaseLock(pDevice->Interrupt);
 
 	status = pDevice->transactionStatus;
 

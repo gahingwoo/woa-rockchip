@@ -1,100 +1,89 @@
 #include "driver.h"
 
+/*
+ * The transfer buffers are mapped here, at PASSIVE_LEVEL, before the
+ * transfer starts. The ISR only ever touches the addresses saved in
+ * pDevice->seg[]. MmGetSystemAddressForMdlSafe may allocate system PTEs
+ * and must not run above DISPATCH_LEVEL; calling it from the ISR (as this
+ * driver used to) runs the system PTE allocator at DIRQL. The mappings
+ * belong to the MDLs and are torn down by whoever unlocks them (SpbCx or
+ * the framework) when the request completes.
+ */
+_IRQL_requires_max_(DISPATCH_LEVEL)
 NTSTATUS
-MdlChainGetByte(
+MdlChainMap(
+	PRK3XI2C_CONTEXT pDevice,
 	PMDL pMdlChain,
-	size_t Length,
-	size_t Index,
-	UCHAR* pByte)
+	size_t Length)
 {
 	PMDL mdl = pMdlChain;
-	size_t mdlByteCount;
-	size_t currentOffset = Index;
-	PUCHAR pBuffer;
-	NTSTATUS status = STATUS_INFO_LENGTH_MISMATCH;
+	size_t total = 0;
+	ULONG n = 0;
 
-	// Check for out-of-bounds index
+	pDevice->segCount = 0;
 
-	if (Index < Length) {
+	while (mdl != NULL && total < Length) {
+		size_t count = MmGetMdlByteCount(mdl);
 
-		while (mdl != NULL) {
+		if (count != 0) {
+			PUCHAR va;
 
-			mdlByteCount = MmGetMdlByteCount(mdl);
-
-			if (currentOffset < mdlByteCount) {
-
-				pBuffer = (PUCHAR)MmGetSystemAddressForMdlSafe(mdl,
-					NormalPagePriority |
-					MdlMappingNoExecute);
-
-				if (pBuffer != NULL) {
-
-					// Byte found, mark successful
-
-					*pByte = pBuffer[currentOffset];
-					status = STATUS_SUCCESS;
-				}
-
-				break;
-			}
-
-			currentOffset -= mdlByteCount;
-			mdl = mdl->Next;
+			if (n == RK3X_MAX_SEGS)
+				return STATUS_INSUFFICIENT_RESOURCES;
+			va = (PUCHAR)MmGetSystemAddressForMdlSafe(mdl,
+				NormalPagePriority | MdlMappingNoExecute);
+			if (va == NULL)
+				return STATUS_INSUFFICIENT_RESOURCES;
+			pDevice->seg[n].va = va;
+			pDevice->seg[n].len = count;
+			n++;
+			total += count;
 		}
-
-		// If after walking the MDL the byte hasn't been found,
-		// status will still be STATUS_INFO_LENGTH_MISMATCH
+		mdl = mdl->Next;
 	}
 
-	return status;
+	if (total < Length)
+		return STATUS_INFO_LENGTH_MISMATCH;
+
+	pDevice->segCount = n;
+	return STATUS_SUCCESS;
+}
+
+/* ISR safe: no Mm calls, only the addresses MdlChainMap saved. */
+static PUCHAR SegByte(PRK3XI2C_CONTEXT pDevice, size_t Index)
+{
+	for (ULONG i = 0; i < pDevice->segCount; i++) {
+		if (Index < pDevice->seg[i].len)
+			return pDevice->seg[i].va + Index;
+		Index -= pDevice->seg[i].len;
+	}
+	return NULL;
 }
 
 NTSTATUS
-MdlChainSetByte(
-	PMDL pMdlChain,
-	size_t Length,
+SegGetByte(
+	PRK3XI2C_CONTEXT pDevice,
 	size_t Index,
-	UCHAR Byte
-)
+	UCHAR* pByte)
 {
-	PMDL mdl = pMdlChain;
-	size_t mdlByteCount;
-	size_t currentOffset = Index;
-	PUCHAR pBuffer;
-	NTSTATUS status = STATUS_INFO_LENGTH_MISMATCH;
+	PUCHAR p = SegByte(pDevice, Index);
 
-	// Check for out-of-bounds index
+	if (p == NULL)
+		return STATUS_INFO_LENGTH_MISMATCH;
+	*pByte = *p;
+	return STATUS_SUCCESS;
+}
 
-	if (Index < Length) {
+NTSTATUS
+SegSetByte(
+	PRK3XI2C_CONTEXT pDevice,
+	size_t Index,
+	UCHAR Byte)
+{
+	PUCHAR p = SegByte(pDevice, Index);
 
-		while (mdl != NULL) {
-
-			mdlByteCount = MmGetMdlByteCount(mdl);
-
-			if (currentOffset < mdlByteCount) {
-
-				pBuffer = (PUCHAR)MmGetSystemAddressForMdlSafe(mdl,
-					NormalPagePriority |
-					MdlMappingNoExecute);
-
-				if (pBuffer != NULL) {
-
-					// Byte found, mark successful
-
-					pBuffer[currentOffset] = Byte;
-					status = STATUS_SUCCESS;
-				}
-
-				break;
-			}
-
-			currentOffset -= mdlByteCount;
-			mdl = mdl->Next;
-		}
-
-		// If after walking the MDL the byte hasn't been found,
-		// status will still be STATUS_INFO_LENGTH_MISMATCH
-	}
-
-	return status;
+	if (p == NULL)
+		return STATUS_INFO_LENGTH_MISMATCH;
+	*p = Byte;
+	return STATUS_SUCCESS;
 }

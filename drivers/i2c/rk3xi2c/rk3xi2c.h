@@ -186,19 +186,24 @@ enum rk3x_i2c_state {
     STATE_STOP
 };
 
+typedef struct _RK3XI2C_CONTEXT *PRK3XI2C_CONTEXT;
+
 NTSTATUS
-MdlChainGetByte(
+MdlChainMap(
+    PRK3XI2C_CONTEXT pDevice,
     PMDL pMdlChain,
-    size_t Length,
+    size_t Length);
+
+NTSTATUS
+SegGetByte(
+    PRK3XI2C_CONTEXT pDevice,
     size_t Index,
     UCHAR* pByte);
 
 NTSTATUS
-MdlChainSetByte(
-    PMDL pMdlChain,
-    size_t Length,
+SegSetByte(
+    PRK3XI2C_CONTEXT pDevice,
     size_t Index,
-    UCHAR Byte
-);
+    UCHAR Byte);
 
 #endif /* __CROS_EC_REGS_H__ */
