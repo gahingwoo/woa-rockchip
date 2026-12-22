@@ -11,7 +11,7 @@ unsigned sim_seed, sim_uframes;
 EU8 sim_desc[EHCI_DESC_BYTES] __attribute__((aligned(4096)));
 EU8 sim_bounce[BOUNCE_SIZE] __attribute__((aligned(4096)));
 SIM_EP sim_eps[64];
-int sim_ports_companion, sim_no_doorbell, sim_race, sim_n_cc, sim_ppc, sim_wake;
+int sim_ports_companion, sim_no_doorbell, sim_race, sim_n_cc, sim_ppc, sim_wake, sim_unmapped;
 
 static EU32 regs[EHCI_REG_SPAN / 4];
 static int attached, attached_speed, resetting, in_controller;
@@ -492,6 +492,7 @@ void EhciDevWr(volatile void *P, EU32 V)
 EU32 EhciOsRead(void *Os, EU32 Reg)
 {
     (void)Os;
+    CHECK(!sim_unmapped);
     if (Reg == 0)
         return 0x01000000u | CAPLEN;
     if (Reg == EHCI_HCSPARAMS)
@@ -555,6 +556,7 @@ void EhciOsWrite(void *Os, EU32 Reg, EU32 V)
     EU32 op = Reg - CAPLEN;
 
     (void)Os;
+    CHECK(!sim_unmapped);
     CHECK(Reg >= CAPLEN && Reg < EHCI_REG_SPAN && !(Reg & 3));
     switch (op) {
     case EHCI_USBCMD:
@@ -636,7 +638,7 @@ void sim_reset(unsigned seed)
     memset(split_frame, 0, sizeof(split_frame));
     memset(fetched_at, 0, sizeof(fetched_at));
     attached = resetting = async_busy = 0;
-    sim_no_doorbell = sim_wake = sim_ports_companion = 0;
+    sim_no_doorbell = sim_unmapped = sim_wake = sim_ports_companion = 0;
     sim_ppc = 0;
     sim_n_cc = 1;
     sim_race = 20;

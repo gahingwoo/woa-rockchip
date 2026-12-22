@@ -743,6 +743,24 @@ static void test_power(unsigned seed)
     wait_for(p, 200);
     CHECK(xfer[p].result == EhciOk && same(buffer, 1, 0, 100000));
 
+    /* the driver is removed: endpoints are deleted after the registers are gone */
+    e = sim_add_ep(5, 3, 1, EHCI_TYPE_INTERRUPT, EHCI_SPEED_HIGH, 8);
+    p = open_pipe(e, 4);
+    submit(p, NULL, buffer, 8, 1);
+    steps(20);
+    EhciCoreStop(C);
+    sim_unmapped = 1;
+    EhciCoreFailAll(C);
+    CHECK(xfer[p].done && xfer[p].result == EhciGone);
+    for (p = 0; p < EHCI_PIPES; p++) {
+        EhciPipeRelease(C, p);
+        CHECK(!core.Pipes[p].InUse);
+    }
+    CHECK(!EhciCoreInterrupt(C, 0) && !EhciCoreTick(C));
+    sim_unmapped = 0;
+    tick_armed = 0;
+    CHECK(EhciCoreStart(C));
+
     /* the frame number goes on past the register's end */
     end = EhciCoreFrame(C);
     steps(5000 * 8);

@@ -32,6 +32,7 @@ MUTANTS = [
     ('periodic bandwidth is not given back', '    AddLoad(C, P, 0);\n', ''),
     ('a lost doorbell hangs', '            answered = 1;\n', ''),
     ('the port reset is never ended', "        OpWr(C, EHCI_PORTSC(Port), PortBits(ps, 0, EHCI_PORT_PR));\n        q->Op = PortResetSettle;", '        q->Op = PortResetSettle;'),
+    ('registers read after they are gone', '        if (C->Running)     /* stopped', '        if (1)     /* stopped'),
     ('sleep forgets the ports it suspended', 'C->Ports[n].SuspendedByUs = 1;', ';'),
 ]
 

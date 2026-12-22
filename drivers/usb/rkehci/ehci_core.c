@@ -622,7 +622,8 @@ static void UnlinkQh(EHCI_CORE *C, EHCI_PIPE *P)
             at = &C->Pipes[*at].Next;
         *at = P->Next;
         LinkPeriodic(C);
-        P->FrameStamp = OpRd(C, EHCI_FRINDEX);
+        if (C->Running)     /* stopped, the registers may be unmapped already */
+            P->FrameStamp = OpRd(C, EHCI_FRINDEX);
         P->Qh = QhWaitFrame;
     } else {
         QhWr(C, P->Prev, EHCI_QH_LINK, QhRd(C, pipe, EHCI_QH_LINK));

@@ -78,4 +78,5 @@ extern int sim_ports_companion; /* 1: a companion owns port 1 */
 extern int sim_no_doorbell;     /* never answer the async advance doorbell */
 extern int sim_race;            /* percent of memory accesses that let the controller run */
 extern int sim_n_cc, sim_ppc;
+extern int sim_unmapped;        /* any register access is an error */
 extern int sim_wake;            /* raise a remote wake-up */
