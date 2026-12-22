@@ -1710,6 +1710,65 @@ jobs:
           name: rk3xhdmirx-signed-arm64
           path: C:\rk3xhdmirx-pkg
 
+  rkvenc-package:
+    name: rkvenc package, test-signed (RK3588 video encoder, test driver)
+    # For a board session on the TaishanPi 4M: rkvenc test-signed with a
+    # certificate made for this run, signer.cer and the test tool. Not in
+    # install.cmd or the release package.
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: x64
+      - name: Build, catalog and sign
+        shell: pwsh
+        run: |
+          msbuild drivers\video\rkvenc\rkvenc.vcxproj /p:Configuration=Release /p:Platform=ARM64 `
+                  /p:WindowsTargetPlatformVersion=$env:WDK_VERSION /p:SignMode=Off /m /nologo /v:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'msbuild failed for rkvenc' }
+          msbuild tools\rkvencrun\rkvencrun.vcxproj /p:Configuration=Release /p:Platform=ARM64 `
+                  /p:WindowsTargetPlatformVersion=$env:WDK_VERSION /m /nologo /v:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'msbuild failed for rkvencrun' }
+
+          $pkg = 'C:\rkvenc-pkg'
+          New-Item -ItemType Directory -Force -Path $pkg | Out-Null
+          Get-ChildItem drivers\video\rkvenc\ARM64\Release\rkvenc -Include *.sys,*.inf -Recurse |
+            Copy-Item -Destination $pkg -Force
+          $inf = Get-Content "$pkg\rkvenc.inf" -Raw
+          if ($inf -notmatch 'ACPI\\RKCP0580') { throw 'rkvenc.inf does not bind ACPI\RKCP0580' }
+
+          $kits = 'C:\Program Files (x86)\Windows Kits\10'
+          $st   = Join-Path $kits "bin\$env:WDK_VERSION\x86\signtool.exe"
+          $i2c  = Join-Path $kits "bin\$env:WDK_VERSION\x86\inf2cat.exe"
+          $pw = [guid]::NewGuid().ToString()
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=woa-rockchip rkvenc test signing' `
+                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)
+          $pfx = Join-Path $env:RUNNER_TEMP 'rkvenc.pfx'
+          Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString $pw -Force -AsPlainText) | Out-Null
+          Export-Certificate -Cert $cert -FilePath "$pkg\signer.cer" | Out-Null
+          & $i2c /driver:"$pkg" /os:10_VB_ARM64,10_CO_ARM64,10_NI_ARM64,10_GE_ARM64 /verbose
+          if ($LASTEXITCODE) { throw "inf2cat failed: $LASTEXITCODE" }
+          $files = Get-ChildItem $pkg -Include *.cat,*.sys -Recurse | Select-Object -ExpandProperty FullName
+          & $st sign /fd sha256 /f $pfx /p $pw $files
+          if ($LASTEXITCODE) { throw "signtool failed: $LASTEXITCODE" }
+          Remove-Item $pfx
+          foreach ($sig in Get-AuthenticodeSignature $files) {
+            Write-Host ("   {0,-14} {1}" -f $sig.Status, (Split-Path $sig.Path -Leaf))
+            if ($sig.Status -eq 'NotSigned') { throw "$($sig.Path) came out unsigned" }
+          }
+          # after signing: the catalog covers the driver only
+          Copy-Item tools\rkvencrun\ARM64\Release\rkvencrun.exe, drivers\video\rkvenc\README.md $pkg
+          foreach ($f in 'rkvenc.inf', 'rkvenc.sys', 'rkvenc.cat', 'signer.cer', 'rkvencrun.exe') {
+            if (-not (Test-Path (Join-Path $pkg $f))) { throw "rkvenc package: $f missing" }
+          }
+          $global:LASTEXITCODE = 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rkvenc-signed-arm64
+          path: C:\rkvenc-pkg
+
   rkusbcpd-package:
     name: rkusbcpd package, test-signed (TaishanPi 4M USB-C PD and DP hot-plug)
     # For a board session on the TaishanPi 4M: rkusbcpd test-signed with a
@@ -2112,6 +2171,8 @@ jobs:
           - { name: serialtest, proj: tools/serialtest/serialtest.vcxproj }
           - { name: vdpu383, proj: drivers/video/vdpu383/vdpu383.vcxproj }
           - { name: vdpu383test, proj: tools/vdpu383test/vdpu383test.vcxproj }
+          - { name: rkvenc, proj: drivers/video/rkvenc/rkvenc.vcxproj }
+          - { name: rkvencrun, proj: tools/rkvencrun/rkvencrun.vcxproj }
           - { name: saradc, proj: drivers/adc/rk3xsaradc/rk3xsaradc.vcxproj }
           - { name: adctest, proj: tools/adctest/adctest.vcxproj }
           - { name: pwrkey, proj: drivers/input/rk806pwrkey/rk806pwrkey.vcxproj }

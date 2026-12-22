@@ -1,10 +1,17 @@
 # Hardware video encode on Windows: design
 
-Work in progress. No driver encodes video today. What exists is a register
-builder for one H.264 intra picture on the RK3588
-(`drivers/video/rkvenc/lib`) with a host test (`tools/rkvenctest`). It is
-not built into any driver and has not run on a board. Decoding is described
-in [video-decode.md](dev/video-decode.md).
+Work in progress. Apps cannot encode with the hardware today. What exists
+is for the first board test and has not run on a board yet:
+
+- [rkvenc](../drivers/video/rkvenc), a test driver that encodes single
+  H.264 intra pictures on the RK3588, and [rkvencrun](../tools/rkvencrun),
+  which runs it. Not in the release package.
+- "Video encoder (experimental)" in the TaishanPi 4M's firmware setup, off
+  by default.
+- [mftenctest](../tools/mftenctest), an encoder without hardware that shows
+  whether Media Foundation and Edge would pick one of ours.
+
+Decoding is described in [video-decode.md](dev/video-decode.md).
 
 ## Decision
 
@@ -126,22 +133,19 @@ with an escape through the display driver (wddm-mali
 
 | | Result | Needs |
 |---|---|---|
-| E0 | Register builder and host test. Done | nothing |
-| E1 | One 1080p intra picture on an RK3588 board, decoded by ffmpeg on a PC | firmware: PD_VENC0, clocks, resets and an ACPI device, off by default. A small KMDF driver and a test tool |
+| E0 | Register builder, host test, test driver, firmware option, MFT without hardware. Done | nothing |
+| E1 | One 1080p intra picture on an RK3588 board, decoded by ffmpeg on a PC | a board session |
 | E2 | P pictures, both cores, rate control, error recovery | E1 |
 | E3 | The MFT: Camera and a Media Foundation test program record H.264 | E2 |
 | E4 | Edge through the display driver | E3, change in wddm-mali |
 | E5 | HEVC, zero-copy from GPU textures, RK3576, RK3566 | E3 |
 
-E1 on a board: turn the encoder on in firmware setup, install the test
-driver, read the version register, then encode an NV12 picture at fixed QP
-and compare it with the source. The first run also decides the `src_range`
+The steps for E1 are in the [driver's README](../drivers/video/rkvenc/README.md).
+The first run also decides the `src_range`
 setting, and later runs compare the two tuning sets of the RFC.
 
 ## Effort
 
-- E1 is small: the `vdpu383` driver already has the same structure (IOMMU,
-  interrupt, reset, test tool) and the builder exists.
 - E2 is medium. The RFC did it on this core; the RK3576 shows it can stall.
 - E3 is the largest part. There is no code of ours to start from, and
   Media Foundation's rules for asynchronous encoders are strict.
@@ -154,7 +158,7 @@ Board time decides the schedule, so there are no dates here.
 - P pictures hang the RK3576 core for a reason not yet known.
   Casanova's driver supports that core and is the place to compare.
 - An encoder MFT without Microsoft's merit certificate may be ranked last or
-  skipped by some apps. Test this with an empty MFT before E3 is written.
+  skipped by some apps. `mftenctest` answers this before E3 is written.
 - Edge may refuse the MFT for a reason that shows only on a board.
 - The tuning values are undocumented; wrong ones probably
   cost quality, not function.
@@ -175,4 +179,4 @@ at eight sizes and compares them with the builder's: 1118 registers each,
 all equal. Addresses, start registers and the two-core register 0x304 are
 left out. The captures cover High profile with row rate control only. The
 SPS, PPS and slice header fields are checked by decoding small streams with
-ffmpeg. The test is not in CI yet.
+ffmpeg. CI runs it on every push.

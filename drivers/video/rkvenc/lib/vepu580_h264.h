@@ -2,7 +2,7 @@
  * vepu580_h264.h - one H.264 intra picture -> RK3588 VEPU580 (RKVENC v2)
  * register image, and the SPS and PPS that go in front of it
  *
- * Not built into any driver yet: see docs/VIDEO-ENCODE.md. The RK3588 has
+ * Used by ../driver.c; the plan is in docs/VIDEO-ENCODE.md. The RK3588 has
  * two such cores, rkvenc0 at 0xFDBD0000 and rkvenc1 at 0xFDBE0000, each
  * with its own IOMMU (two instances, at +0xF000 and +0xF040).
  *

@@ -1,0 +1,88 @@
+/*
+ * rkvenc_ioctl.h - the interface of rkvenc.sys, used by tools/rkvencrun
+ *
+ * A caller names buffers by handle and says what to encode. It never sees
+ * or gives an address, and cannot read or write a register: the driver
+ * builds the register file itself (lib/vepu580_h264.c). Include after
+ * <windows.h> or <ntddk.h>.
+ *
+ * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+ * SPDX-License-Identifier: GPL-2.0-only
+ */
+
+#ifndef RKVENC_IOCTL_H
+#define RKVENC_IOCTL_H
+
+#define RKVENC_DOS_NAME             L"\\DosDevices\\RKVENC"
+#define RKVENC_USER_PATH            L"\\\\.\\RKVENC"
+#define RKVENC_INTERFACE_VERSION    1u
+
+#define RKVENC_DEVICE_TYPE          0x8580u
+#define IOCTL_RKVENC_GET_INFO  CTL_CODE(RKVENC_DEVICE_TYPE, 0x800, METHOD_BUFFERED, FILE_READ_ACCESS)
+#define IOCTL_RKVENC_ALLOC     CTL_CODE(RKVENC_DEVICE_TYPE, 0x801, METHOD_BUFFERED, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
+#define IOCTL_RKVENC_FREE      CTL_CODE(RKVENC_DEVICE_TYPE, 0x802, METHOD_BUFFERED, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
+#define IOCTL_RKVENC_ENCODE    CTL_CODE(RKVENC_DEVICE_TYPE, 0x803, METHOD_BUFFERED, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
+
+typedef struct RKVENC_INFO {
+    unsigned int interface_version;
+    unsigned int hw_version;            /* register 0; the TRM gives 0x5060030B */
+    unsigned int iommu;                 /* 1: translation is on. 0: nothing can be encoded */
+    unsigned int mmu_status[2];
+    unsigned int interrupts;            /* encoder interrupts seen */
+    unsigned int mmu_faults;
+    unsigned int last_irq;
+    unsigned int last_fault;            /* IO address */
+    unsigned int encodes, failures;
+    unsigned int resets, reset_failures;
+    unsigned int stopped;               /* 1: a reset failed, no more encodes until a restart */
+    unsigned int pages;                 /* 4 KiB pages the encoder can reach now */
+} RKVENC_INFO;
+
+typedef struct RKVENC_ALLOC_IN {
+    unsigned int size;                  /* rounded up to 4 KiB, at most 64 MiB */
+    unsigned int reserved;              /* 0 */
+} RKVENC_ALLOC_IN;
+
+typedef struct RKVENC_ALLOC_OUT {
+    unsigned int handle;
+    unsigned int size;
+    unsigned long long user_va;         /* in the calling process, write combined */
+} RKVENC_ALLOC_OUT;
+
+typedef struct RKVENC_FREE_IN {
+    unsigned int handle;
+} RKVENC_FREE_IN;
+
+/* One H.264 IDR picture at a fixed QP. */
+typedef struct RKVENC_ENCODE_IN {
+    unsigned int source;                /* handle: NV12, chroma right after stride * height bytes */
+    unsigned int bitstream;             /* handle */
+    unsigned int width, height;         /* 64 to 4096, even */
+    unsigned int stride;                /* bytes, a multiple of 16 */
+    unsigned int qp;                    /* 0 to 51 */
+    unsigned int profile_idc;           /* 66, 77 or 100 */
+    unsigned int idr_pic_id;            /* differs between pictures in a row */
+} RKVENC_ENCODE_IN;
+
+#define RKVENC_OK               0
+#define RKVENC_BAD_PARAMETERS   1       /* detail: V580_Result */
+#define RKVENC_NOT_READY        2       /* no IOMMU, no interrupt, or stopped */
+#define RKVENC_HW_ERROR         3       /* irq says which */
+#define RKVENC_TIMEOUT          4
+#define RKVENC_MMU_FAULT        5       /* detail: IO address */
+
+#define RKVENC_HEADER_BYTES     64
+
+typedef struct RKVENC_ENCODE_OUT {
+    unsigned int result;
+    unsigned int detail;
+    unsigned int irq;                   /* interrupt status, V580_INT_* */
+    unsigned int slice_bytes;           /* at the start of the bitstream buffer */
+    unsigned int qp_sum;                /* over all macroblocks */
+    unsigned int elapsed_us;            /* start to completion */
+    unsigned int reset;                 /* after a failure: 0 reset, else the firmware's answer */
+    unsigned int header_bytes;
+    unsigned char headers[RKVENC_HEADER_BYTES];     /* SPS and PPS, to go in front of the slice */
+} RKVENC_ENCODE_OUT;
+
+#endif

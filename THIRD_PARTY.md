@@ -40,6 +40,7 @@ Not from worproject. The vendor code is dual licensed; the option used is named:
 | `drivers/video/vdpu383/lib/vpu981_av1_cdf.c`, the AV1 default CDF tables | mainline Linux rockchip_av1_entropymode.c, Alliance for Open Media | BSD-2-Clause (file header) |
 | `drivers/video/vdpu383/warmup.c`, warm-up data and sequence | Rockchip Electronics, vendor kernel mpp_hack_rk3576.c | GPL-2.0+ OR MIT, used as GPL-2.0; the file is GPL-2.0-only (file header) |
 | `drivers/video/rk3xhdmirx/hdmirx_regs.h`, the HDMI RX register layout | mainline Linux drivers/media/platform/synopsys/hdmirx/snps_hdmirx.h, Rockchip Electronics | GPL-2.0 (file header) |
+| `drivers/video/rkvenc`, the RK3588 encoder's register values, start and error sequences | based on "media: rockchip: Add a VEPU580 stateless video encoder driver", Arun Iyengar, linux-media, 2026-11-10 | GPL-2.0 (file headers) |
 
 Two entries have no explicit licence: `dwcsdhc` and `csaudiork3x`.
 
