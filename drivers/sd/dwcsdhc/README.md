@@ -12,7 +12,7 @@ The controller itself is SDHCI-compliant, with some peculiarities and a few more
 ## Supported features
 - ADMA2 transfers
 - up to HS SDR52 speed mode (52 MB/s)
-- HS200 (200 MB/s bus) on the RK3588, experimental, off unless the firmware's setup option sets the ACPI integer `EHS2` to 1. Not yet tried on a board. If the delay lines, the tuning or any later transfer fails, the driver goes back to 52 MHz until the next boot and says so in the System event log. To turn it off, turn the setup option off.
+- HS200 (200 MB/s bus) on the RK3588, experimental, off unless the firmware's setup option "eMMC HS200 in Windows (experimental)" sets the ACPI integer `EHS2` to 1. Board-tested on the TaishanPi 4M: 136 MB/s read, 121 MB/s write. If the delay lines, the tuning or any later transfer fails, the driver goes back to 52 MHz until the next boot and says so in the System event log. To turn it off, turn the setup option off.
 - crash dump (`dump_dwcsdhc.sys` under dumpsdport), off unless `Parameters\CrashDump` is 1, not yet tried on a board; see [docs/dev/crashdump.md](../../../docs/dev/crashdump.md)
 
 ## To-do
