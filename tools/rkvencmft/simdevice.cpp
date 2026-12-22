@@ -26,7 +26,7 @@
 struct Sim {
     std::map<unsigned int, std::vector<unsigned char>> buffers;
     unsigned int next = 0, encodes = 0, pictures = 0, fail = 0;
-    bool have = false;
+    bool have = false, last_idr = false;
     unsigned int width = 0, height = 0, profile = 0, level = 0;
 };
 
@@ -109,6 +109,8 @@ HRESULT RkDevice::Encode(const RKVENC_ENCODE_IN &in, RKVENC_ENCODE_OUT *out)
         out->result = RKVENC_NEED_IDR;
         return S_OK;
     }
+    if (in.flags & RKVENC_FLAG_REDO)
+        idr = s->last_idr;
     Sleep(1);
     if (++s->encodes == s->fail) {
         s->have = false;
@@ -125,6 +127,7 @@ HRESULT RkDevice::Encode(const RKVENC_ENCODE_IN &in, RKVENC_ENCODE_OUT *out)
         return S_OK;
     }
     s->have = true;
+    s->last_idr = idr;
     s->width = in.width;
     s->height = in.height;
     s->profile = in.profile_idc;
