@@ -496,6 +496,15 @@ class Assemble(unittest.TestCase):
         for hid in ('ACPI\\HYMB0001', 'ACPI\\RKCP0806', 'ACPI\\RKCP3005', 'ACPI\\HISI0031', 'ACPI\\AMZN0001'):
             self.assertIn('= Null_Inst, ' + hid + '\n', inf)
 
+    def test_offline_scripts_run_in_winpe(self):
+        # WinPE has find.exe but no findstr.exe: install.cmd W:\\ <board> there
+        # skipped win10-nvme.cmd (Windows 10 then stops with 0x7E on an NVMe
+        # drive) and never said that the Wi-Fi firmware is still to install.
+        for name in ('install.cmd', 'win10-nvme.cmd'):
+            with open(os.path.join(HERE, name), encoding='ascii') as f:
+                used = [l for l in f if 'findstr' in l.lower() and not l.lower().lstrip().startswith('rem')]
+            self.assertFalse(used, name)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
