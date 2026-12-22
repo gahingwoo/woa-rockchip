@@ -291,10 +291,12 @@ static void Unqueue(EHCI_ISO *I, EHCI_ISO_REQ *R)
 {
     EHCI_ISO_REQ **at = &I->First, *last = 0;
 
-    while (*at != R) {
+    while (*at && *at != R) {
         last = *at;
         at = &(*at)->Next;
     }
+    if (!*at)
+        return;
     *at = R->Next;
     if (I->Last == R)
         I->Last = last;
@@ -352,10 +354,12 @@ int EhciIsoService(EHCI_CORE *C)
     for (i = 0; i < EHCI_ISO_PIPES; i++) {
         EHCI_ISO *I = &C->Iso[i];
 
-        if (I->Pipe == EHCI_NONE || C->Pipes[I->Pipe].Qh != QhLinked)
+        if (I->Pipe == EHCI_NONE || (!I->First && !I->RecordCount))
             continue;
-        if (!I->First && !I->RecordCount)
+        if (C->Pipes[I->Pipe].Qh != QhLinked) {
+            waiting |= I->First != 0;       /* it comes back in a moment */
             continue;
+        }
         Harvest(C, I);
         Fill(C, I);
         Finish(C, I);

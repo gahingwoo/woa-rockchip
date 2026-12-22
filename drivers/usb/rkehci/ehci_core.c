@@ -1432,10 +1432,10 @@ EU32 EhciCoreInterrupt(EHCI_CORE *C, EU32 Status)
     for (i = 0; i < EHCI_PIPES; i++)
         if (C->Pipes[i].InUse)
             ScanPipe(C, &C->Pipes[i]);
-    if (EhciIsoService(C))
-        EhciOsArmTick(C->Os, EHCI_ISO_TICK_MS);
     if (ProcessWaits(C))
         EhciOsArmTick(C->Os, DOORBELL_POLL_MS);
+    if (EhciIsoService(C))      /* after the waits: they bring streams back */
+        EhciOsArmTick(C->Os, EHCI_ISO_TICK_MS);
 
     for (i = 1; i <= C->NumPorts; i++) {
         EU32 ps = OpRd(C, EHCI_PORTSC(i));
@@ -1457,10 +1457,10 @@ EU32 EhciCoreTick(EHCI_CORE *C)
 
     if (!C->Running)
         return 0;
-    if (EhciIsoService(C))
-        next = EHCI_ISO_TICK_MS;
     if (ProcessWaits(C))
         next = SETTLE_MS;
+    if (EhciIsoService(C) && !next)
+        next = EHCI_ISO_TICK_MS;
     for (n = 1; n <= C->NumPorts; n++) {
         ms = PortStep(C, n);
         if (ms && (!next || ms < next))

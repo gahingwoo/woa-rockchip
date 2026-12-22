@@ -205,14 +205,16 @@ RkEhciAttachIso(PRKEHCI Hc, ULONG Pipe, ULONG Slots)
     if (!EhciIsoAttach(&Hc->Core, Pipe, Hc->IsoScratch, Slots))
         return TRUE;
     S->Iso = Hc->Core.Pipes[Pipe].Iso;
-    for (i = 0; S->IsoSlots < Slots; i++) {
-        for (f = 0; f < RKEHCI_SLAB_SLOTS && S->IsoSlots < Slots; f++) {
+    n = 0;
+    for (i = 0; i < RKEHCI_SLABS && n < Slots; i++) {
+        for (f = 0; f < RKEHCI_SLAB_SLOTS && n < Slots; f++) {
             if (Hc->Slabs[i].Used & (1u << f))
                 continue;
             Hc->Slabs[i].Used |= (UCHAR)(1u << f);
-            Hc->IsoSlot[S->Iso][S->IsoSlots++] = (UCHAR)(i * RKEHCI_SLAB_SLOTS + f);
+            Hc->IsoSlot[S->Iso][n++] = (UCHAR)(i * RKEHCI_SLAB_SLOTS + f);
         }
     }
+    S->IsoSlots = (UCHAR)n;
     return TRUE;
 }
 
