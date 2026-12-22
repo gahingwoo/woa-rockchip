@@ -1581,6 +1581,19 @@ V383ImportRelease(
     (VOID)V383ExporterCall(VDPU383_IMPORT_OP_RELEASE, &r);
 }
 
+/* The entries of a buffer cleared, its IO addresses still reserved. */
+static VOID
+V383MmuDrop(
+    _In_ PDEVICE_CONTEXT Ctx,
+    _In_ PV383_ALLOC A
+    )
+{
+    ExAcquireFastMutex(&Ctx->MmuLock);
+    V383MmuClear(Ctx, A->Dom, A->Dma, (ULONG)(A->Size >> PAGE_SHIFT));
+    V383MmuZap(Ctx);
+    ExReleaseFastMutex(&Ctx->MmuLock);
+}
+
 /* ---------------------------------------------------- DMA buffers */
 
 static VOID
@@ -1593,10 +1606,13 @@ V383FreeAlloc(
     BOOLEAN attach = (A->Process && A->Process != PsGetCurrentProcess());
 
     /* An import: out of the list already (under the decode gate), so no
-     * revoke reaches it; the exporter is told before the IO addresses go
-     * back to the pool. */
-    if (A->Import && A->Token)
+     * revoke reaches it. The entries go first (the exporter may reuse the
+     * pages once told), then the exporter is told, and only then do the IO
+     * addresses go back to the pool. */
+    if (A->Import && A->Token) {
+        V383MmuDrop(Ctx, A);
         V383ImportRelease(A->Token, A->Handle);
+    }
     /* the decoder loses the pages before anything else does */
     if (A->Iova && A->Dma)
         V383MmuUnmapRange(Ctx, A->Dom, A->Dma, A->Size);
@@ -1763,16 +1779,24 @@ V383Alloc(
     ObReferenceObject(a->Process);
     a->Owner = WdfRequestGetFileObject(Request);
 
+    /* Once in the list the buffer can be freed by another thread of the
+     * caller, so the answer is written first. This runs outside the queue
+     * and can meet the handle's cleanup: nothing goes into the list after
+     * that, or nobody would free it. */
     WdfWaitLockAcquire(Ctx->AllocLock, NULL);
+    if (f->Closed) {
+        WdfWaitLockRelease(Ctx->AllocLock);
+        V383FreeAlloc(Ctx, a);
+        return STATUS_FILE_CLOSED;
+    }
     a->Handle = ++Ctx->NextHandle;
-    InsertTailList(&Ctx->Allocs, &a->Link);
-    WdfWaitLockRelease(Ctx->AllocLock);
-
     out->handle = a->Handle;
     out->dma = a->Dma;
     out->size = (ULONG)size;
     out->flags = a->Iova ? VDPU383_ALLOC_IOVA : 0;
     out->user_va = (ULONGLONG)(ULONG_PTR)a->UserVa;
+    InsertTailList(&Ctx->Allocs, &a->Link);
+    WdfWaitLockRelease(Ctx->AllocLock);
     *Info = sizeof(*out);
     return STATUS_SUCCESS;
 }
@@ -1825,6 +1849,7 @@ V383EvtFileCleanup(
     InitializeListHead(&mine);
     V383GateEnter(ctx);
     WdfWaitLockAcquire(ctx->AllocLock, NULL);
+    GetFileContext(FileObject)->Closed = TRUE;
     for (e = ctx->Allocs.Flink; e != &ctx->Allocs; e = next) {
         PV383_ALLOC a = CONTAINING_RECORD(e, V383_ALLOC, Link);
         next = e->Flink;
@@ -1956,7 +1981,8 @@ V383AddrCheck(
     for (e = ctx->Allocs.Flink; e != &ctx->Allocs; e = e->Flink) {
         PV383_ALLOC a = CONTAINING_RECORD(e, V383_ALLOC, Link);
         if (a->Owner == l->Fo && Addr >= a->Dma && (ULONG64)Addr < (ULONG64)a->Dma + a->Size)
-            return a->Dead ? V383_ADDR_DEAD : V383_ADDR_OK;
+            return !v383_buffer_usable(a->Iova, ctx->IommuOn) ? V383_ADDR_BAD :
+                   a->Dead ? V383_ADDR_DEAD : V383_ADDR_OK;
     }
     return V383_ADDR_BAD;
 }
@@ -2012,12 +2038,11 @@ V383RunGated(
     status = WdfRequestRetrieveOutputBuffer(Request, sizeof(*out), (PVOID *)&out, NULL);
     if (!NT_SUCCESS(status))
         return status;
-    /* METHOD_BUFFERED: in and out are the same system buffer */
-    {
-        static VDPU383_RUN_IN copy;     /* the queue is sequential */
-        RtlCopyMemory(&copy, in, sizeof(copy));
-        in = &copy;
-    }
+    /* METHOD_BUFFERED: in and out are the same system buffer. The copy is
+     * the device's (the RK3588 has two of them, decoding at the same time)
+     * and the gate is held. */
+    RtlCopyMemory(&Ctx->RunIn, in, sizeof(Ctx->RunIn));
+    in = &Ctx->RunIn;
     if (f->Session)
         v383_session_sanitize_run(in);
     RtlZeroMemory(out, sizeof(*out));
@@ -2046,7 +2071,7 @@ V383RunGated(
 
     /* The directory with this file's buffers: a session's own, or the
      * device's (V383UseDomain does nothing when it is already in use). */
-    if (f->Session && !f->Dom) {
+    if (f->Session && (!f->Dom || !Ctx->IommuOn)) {
         out->result = VDPU383_RUN_BAD_ADDRESS;  /* IOMMU off: sessions never decode */
         return STATUS_SUCCESS;
     }
@@ -2059,6 +2084,11 @@ V383RunGated(
     if (Ctx->IommuOn && Ctx->MmuLive && !V38xMmuOn(Ctx)) {
         V383_LOG("IOMMU paging found off before a decode; restoring");
         V383MmuRestore(Ctx);
+    }
+    if (!v383_paging_ok(Ctx->IommuOn, Ctx->MmuLive && V38xMmuOn(Ctx))) {
+        V383_LOG("IOMMU paging is off; decode refused");
+        out->result = VDPU383_RUN_BUSY;
+        return STATUS_SUCCESS;
     }
 
     Ctx->Runs++;
@@ -2109,7 +2139,7 @@ V383RunGated(
         V383Wr(Ctx, V383_LINK_DEC_E, 1);
     }
 
-    timeout.QuadPart = -10000LL * (in->timeout_ms ? in->timeout_ms : 1000);
+    timeout.QuadPart = -10000LL * v383_run_timeout_ms(in->timeout_ms);
     wait = KeWaitForSingleObject(&Ctx->RunDone, Executive, KernelMode, FALSE, &timeout);
     t1 = KeQueryPerformanceCounter(NULL);
     __dsb(_ARM64_BARRIER_SY);
@@ -2352,7 +2382,7 @@ V383Import(
     PPFN_NUMBER pfns;
     PLIST_ENTRY e;
     ULONG64 token;
-    ULONG pages, handle, stage = V383_IMPORT_STAGE_PARAMS;
+    ULONG pages, handle, cookie = 0, stage = V383_IMPORT_STAGE_PARAMS;
     BOOLEAN created = FALSE, imported = FALSE;
     NTSTATUS status;
 
@@ -2433,16 +2463,27 @@ V383Import(
             status = STATUS_INSUFFICIENT_RESOURCES;
             goto fail;
         }
+        /* as in V383Alloc: nothing is added once the handle is closed */
         WdfWaitLockAcquire(Ctx->AllocLock, NULL);
-        a->Handle = ++Ctx->NextHandle;
-        InsertTailList(&Ctx->Allocs, &a->Link);
+        if (!f->Closed) {
+            a->Handle = ++Ctx->NextHandle;
+            InsertTailList(&Ctx->Allocs, &a->Link);
+            created = TRUE;
+        }
         WdfWaitLockRelease(Ctx->AllocLock);
-        created = TRUE;
+        if (!created) {
+            V383MmuUnmapRange(Ctx, a->Dom, a->Dma, a->Size);
+            ExFreePoolWithTag(a, V383_POOL_TAG);
+            a = NULL;
+            status = STATUS_FILE_CLOSED;
+            goto fail;
+        }
     }
 
     r.Token = token;
     r.ProcessId = f->Session ? f->Pid : PsGetCurrentProcessId();
-    r.Cookie = a->Handle;
+    cookie = a->Handle;
+    r.Cookie = cookie;
     r.Revoke = V383ImportRevoke;
     r.RevokeContext = Ctx;
     r.Pfns = pfns;
@@ -2492,9 +2533,10 @@ fail:
     }
     V383GateLeave(Ctx);
     /* the exporter holds our revoke routine for this token: given back
-     * with no lock of ours held */
+     * with no lock of ours held. A refreshed import may be freed by now
+     * (it stays in the list), so only its number is used. */
     if (imported)
-        V383ImportRelease(token, a->Handle);
+        V383ImportRelease(token, cookie);
     if (created) {
         V383MmuUnmapRange(Ctx, a->Dom, a->Dma, a->Size);
         ExFreePoolWithTag(a, V383_POOL_TAG);
@@ -2713,6 +2755,10 @@ V383EvtIoDeviceControl(
     case IOCTL_VDPU383_WRITE_REGS: {
         VDPU383_WRITE_REGS_IN *in;
         size_t len;
+        if (!v383_raw_write_ok(ctx->UserAccess)) {
+            status = STATUS_ACCESS_DENIED;
+            break;
+        }
         status = WdfRequestRetrieveInputBuffer(Request, sizeof(*in), (PVOID *)&in, &len);
         if (!NT_SUCCESS(status))
             break;

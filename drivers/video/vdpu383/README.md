@@ -63,7 +63,7 @@ when the device starts (restart the device or reboot after a change):
 | `WarmupAtD0` | 1 | run the warm-up decode at every D0 entry and IP reset. 0: never (H.264 is then wrong until `vdpu383test warmup` runs) |
 | `Iommu` | 1 | map buffers through the decoder IOMMU. 0: physically contiguous buffers below 4 GiB, paging off (large surfaces fail with error 1450) |
 | `WakeBoost` | 1 | the thread waiting for a decode gets a video I/O priority boost when it completes. 0: no boost |
-| `UserAccess` | 0 | Who may open `\\.\VDPU383` from user mode. 0: SYSTEM and administrators, one handle. 1: every user, many handles. 2: low-integrity processes too. With 1 or 2, `VDPU383_RUN_NO_ADDR_CHECK` is ignored and each handle may hold at most 384 MiB. Players need none of it: they decode through the display driver (sessions, below) |
+| `UserAccess` | 0 | Who may open `\\.\VDPU383` from user mode. 0: SYSTEM and administrators, one handle. 1: every user, many handles. 2: low-integrity processes too. With 1 or 2, `VDPU383_RUN_NO_ADDR_CHECK` is ignored, `WRITE_REGS` is refused and each handle may hold at most 384 MiB. Players need none of it: they decode through the display driver (sessions, below) |
 
 `UserAccess` 1 and 2 are for test boards only, as a back-out for the
 display driver's path. The interface lets the caller write decoder
