@@ -42,7 +42,7 @@ jobs:
           tools\perf-sched\perf-stick.ps1 -Rounds 4 -Out s.txt
           $t = (Get-Content s.txt) -join "`n"
           if ($t -notmatch 'verdict\s+not stuck') { throw 'this machine has a fixed clock: nothing can be stuck' }
-          if ($t -match 'poll\.end\s+ticking') { throw 'found firmware ticks on a virtual machine' }
+          if ($t -match 'poll\.end\s+(fast|slow)') { throw 'found firmware ticks on a virtual machine' }
           if (Test-Path $env:TEMP\rk-perf-stick.etl) { throw 'trace file left behind' }
       - name: Placement with a window in front
         shell: powershell
