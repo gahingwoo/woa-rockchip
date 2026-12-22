@@ -2,13 +2,14 @@
 
 [English](README.md) | 简体中文
 
-三个脚本，用于 RK3588、RK3576 和 RK356x 开发板上的 Windows on Arm。
+四个脚本，用于 RK3588、RK3576 和 RK356x 开发板上的 Windows on Arm。
 把整个文件夹复制到板子上，用管理员 PowerShell 运行。
 
 | 脚本 | 作用 |
 |---|---|
 | `perf-info.ps1` | 显示各个核心、电源计划的 CPU 设置，以及每个核心的负载、DPC 和中断占比。不做任何修改 |
 | `perf-bench.ps1` | 测量频率、从空闲到满频的时间、线程在哪些核心上运行、内存、磁盘和温度。大约两分钟，不修改设置 |
+| `perf-stick.ps1` | 用 90 秒检查大核频率是否卡住，以及卡在 Windows 还是固件。不做任何修改 |
 | `perf-preset.ps1` | 把当前电源计划设为 `performance`（性能）、`balanced`（均衡）或 `quiet`（静音），或恢复原值 |
 
 ## 前后对比
@@ -23,6 +24,18 @@ powershell -ExecutionPolicy Bypass -File perf-preset.ps1 -Restore
 
 请先在不做修改的情况下运行两次，看看数值本身的波动有多大。要测量前台程序的线程位置，
 请在桌面上（不要通过 SSH）运行 `perf-bench.ps1 -Foreground`。
+
+## 大核卡在低频
+
+泰山派 4M：固件设置里打开“CPU Frequency Scaling”后，频率有可能不再跟随负载，直到下次重启。
+`perf-bench.ps1` 会在 `clock.stuck_at_start` 和 `clock.stuck_at_end` 里指出；这时其他数值没有对比意义。
+要查明原因，请重启后在管理员 PowerShell 中运行：
+
+```
+powershell -ExecutionPolicy Bypass -File perf-stick.ps1 -Out stick.txt
+```
+
+最后一行说明是哪一方限制了频率。
 
 ## 预设
 

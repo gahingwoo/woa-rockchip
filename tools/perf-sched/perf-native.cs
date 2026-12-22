@@ -21,7 +21,7 @@ public static unsafe class RkPerf
     [DllImport("ntdll.dll")] static extern int NtQuerySystemInformation(int cls, byte* buf, int len, out int ret);
     [DllImport("powrprof.dll")] static extern int CallNtPowerInformation(int level, IntPtr i, int il, byte* o, int ol);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
 
     public class Cpu { public int Index, Efficiency, Scheduling, Cache; public bool Parked; }
 
@@ -244,10 +244,11 @@ public static unsafe class RkPerf
         return r;
     }
 
-    // After idleMs of sleep: MHz of the first 5 chunks, final MHz, ms to 95 % of final
+    // After idleMs of sleep: MHz of the first 5 chunks, final MHz, ms to 95 % of final,
+    // MHz Windows reports at the end
     public static double[] Ramp(int cpu, int idleMs, int runMs)
     {
-        double[] r = new double[3];
+        double[] r = new double[4];
         Run(cpu, delegate()
         {
             ChainMhz(10);
@@ -261,6 +262,7 @@ public static unsafe class RkPerf
                 at.Add(ms);
                 m.Add(ChainMhz(400));
             }
+            r[3] = Reported()[cpu][1];
             double fin = Pct(m.GetRange(m.Count * 3 / 4, m.Count - m.Count * 3 / 4), 0.5);
             r[0] = Pct(m.GetRange(0, 5), 0.5);
             r[1] = fin;
@@ -437,6 +439,70 @@ public static unsafe class RkPerf
             }
         });
     }
+    // ---- is the firmware's poll timer alive ------------------------------------
+    // On the RK3588 the firmware answers Windows' clock requests from a timer
+    // interrupt taken at EL3, every 500 us while requests come and every 2 ms
+    // otherwise.  Each one is a short gap in a thread that only reads the time.
+    // One such thread per core; the gaps of all cores are searched for pairs
+    // exactly one period apart.  Returns pairs/s for 500 us, 1 ms and 2 ms, less
+    // the pairs found at an unrelated distance; and gaps/s.
+    public static double[] Ticks(int ms)
+    {
+        int n = Environment.ProcessorCount;
+        long f = Stopwatch.Frequency, start = Stopwatch.GetTimestamp() + f / 20, end = start + f * ms / 1000;
+        long[][] at = new long[n][];
+        int[] cnt = new int[n];
+        Thread[] t = new Thread[n];
+        for (int i = 0; i < n; i++)
+        {
+            int c = i;
+            at[c] = new long[200000];
+            t[c] = Go(c, delegate()
+            {
+                SetThreadPriority(GetCurrentThread(), 15);
+                long[] a = at[c];
+                int k = 0;
+                long prev = Stopwatch.GetTimestamp(), min = f / 1000000;
+                while (prev < end)
+                {
+                    long x = Stopwatch.GetTimestamp();
+                    if (x - prev > min && prev > start && k < a.Length) a[k++] = x;
+                    prev = x;
+                }
+                cnt[c] = k;
+            });
+        }
+        foreach (Thread x in t) x.Join();
+        List<long> l = new List<long>();
+        for (int i = 0; i < n; i++) for (int k = 0; k < cnt[i]; k++) l.Add(at[i][k]);
+        l.Sort();
+        double[] r = new double[4];
+        int[] us = new int[] { 500, 1000, 2000 };
+        for (int i = 0; i < 3; i++) r[i] = Math.Max(0, Pairs(l, us[i]) - (Pairs(l, us[i] - 83) + Pairs(l, us[i] + 83)) / 2.0) * 1000 / ms;
+        r[3] = l.Count * 1000.0 / ms;
+        return r;
+    }
+    static int Pairs(List<long> l, int us)
+    {
+        long d = Stopwatch.Frequency * us / 1000000, tol = Stopwatch.Frequency * 3 / 1000000;
+        int j = 0, n = 0;
+        for (int i = 0; i < l.Count; i++)
+        {
+            while (j < l.Count && l[j] < l[i] + d - tol) j++;
+            if (j < l.Count && l[j] <= l[i] + d + tol) n++;
+        }
+        return n;
+    }
+
+    // ---- a window in front, also when started from a task --------------------
+    [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, UIntPtr x);
+    public static void Front(IntPtr h)
+    {
+        // Windows lets a process that has just had input take the foreground
+        keybd_event(0x12, 0, 0, UIntPtr.Zero); keybd_event(0x12, 0, 2, UIntPtr.Zero);
+        SetForegroundWindow(h);
+    }
+
     public static void LoadStop() { stop = true; if (load != null) load.Join(); load = null; }
 
     // ---- time taken away from a top-priority thread --------------------------

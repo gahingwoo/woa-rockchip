@@ -2,13 +2,14 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Three scripts for RK3588, RK3576 and RK356x boards under Windows on Arm.
+Four scripts for RK3588, RK3576 and RK356x boards under Windows on Arm.
 Copy the whole folder to the board and use an administrator PowerShell.
 
 | script | what it does |
 |---|---|
 | `perf-info.ps1` | shows the cores, the power plan's CPU values, and the load, DPC and interrupt share per core. Changes nothing |
 | `perf-bench.ps1` | measures clocks, the time from idle to full clock, where threads run, memory, disk and temperature. Takes about two minutes and changes no setting |
+| `perf-stick.ps1` | checks in 90 seconds whether the big cores' clock gets stuck, and whether Windows or the firmware holds it. Changes nothing |
 | `perf-preset.ps1` | sets the active power plan to `performance`, `balanced` or `quiet`, or puts the old values back |
 
 ## Before and after
@@ -24,6 +25,20 @@ powershell -ExecutionPolicy Bypass -File perf-preset.ps1 -Restore
 Run it twice without a change first, to see how much the numbers move by
 themselves. For the placement of a program in front, run
 `perf-bench.ps1 -Foreground` on the desktop, not over SSH.
+
+## Big cores stuck at a low clock
+
+TaishanPi 4M: with "CPU Frequency Scaling" on, the clocks can stop following
+the load until the next restart. `perf-bench.ps1` says so in
+`clock.stuck_at_start` and `clock.stuck_at_end`; its other numbers are then
+not worth comparing. To see why, restart and run in an administrator
+PowerShell:
+
+```
+powershell -ExecutionPolicy Bypass -File perf-stick.ps1 -Out stick.txt
+```
+
+The last line names the side that holds the clock.
 
 ## Presets
 

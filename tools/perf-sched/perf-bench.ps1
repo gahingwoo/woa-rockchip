@@ -56,6 +56,12 @@ function Median($v) { $s = @($v | Sort-Object); $s[[int][Math]::Floor(($s.Count 
 function Line($name, $value) { '{0,-24} {1}' -f $name, $value }
 # the best of three short runs
 function Bw($cores, $op) { N ((1..3 | ForEach-Object { [RkPerf]::Bandwidth($cores, $op, 400) } | Measure-Object -Maximum).Maximum) }
+# The numbers of a run with a stuck clock say nothing about anything else
+function Test-Stuck($c) {
+    $max = [RkPerf]::Reported()[$c][0]
+    $m = [RkPerf]::CoreMhz($c, 600)
+    if ($m -lt .75 * $max) { 'YES: {0} of {1} MHz, restart before you compare (perf-stick.ps1 shows why)' -f (N $m '0'), $max } else { 'no' }
+}
 function N($v, $fmt = '0.0') { ([double]$v).ToString($fmt, $inv) }
 
 $cpus = [RkPerf]::Cpus()
@@ -92,7 +98,7 @@ function Show-Placement($tag, $form) {
         $w = New-Object Windows.Forms.Form
         $w.Text = 'perf-bench'; $w.TopMost = $true; $w.Width = 420; $w.Height = 120
         $w.Show(); $w.Activate()
-        [void][RkPerf]::SetForegroundWindow($w.Handle)
+        [RkPerf]::Front($w.Handle)
         for ($i = 0; $i -lt 10; $i++) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
         Line 'fg.window_in_front' ([RkPerf]::GetForegroundWindow() -eq $w.Handle)
         Show-Placement 'fg' $w
@@ -102,6 +108,7 @@ function Show-Placement($tag, $form) {
 
     Get-CpuSettingLines
     Line 'temp.start' (Get-Temps)
+    Line 'clock.stuck_at_start' (Test-Stuck $B)
 
     Format-Cores 'clock.single_mhz' ($cpus | ForEach-Object { [RkPerf]::CoreMhz($_.Index, 600) })
 
@@ -168,6 +175,8 @@ function Show-Placement($tag, $form) {
             Format-Share 'disk8' $d
         } finally { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
     }
+
+    Line 'clock.stuck_at_end' (Test-Stuck $B)
 
     # Last, because it heats the board
     Line 'temp.before_load' (Get-Temps)

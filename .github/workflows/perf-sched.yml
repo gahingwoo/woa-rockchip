@@ -33,6 +33,17 @@ jobs:
           $c
           if ($c.Count -ne 3) { throw "compare printed $($c.Count) lines" }
           if (Test-Path $env:TEMP\rk-perf-bench.tmp) { throw 'test file left behind' }
+      - name: perf-stick
+        shell: powershell
+        run: |
+          tools\perf-sched\perf-stick.ps1 -Rounds 4 -Out s.txt
+          $t = (Get-Content s.txt) -join "`n"
+          if ($t -notmatch 'verdict\s+not stuck') { throw 'this machine has a fixed clock: nothing can be stuck' }
+          if ($t -match 'poll\.end\s+ticking') { throw 'found firmware ticks on a virtual machine' }
+          if (Test-Path $env:TEMP\rk-perf-stick.etl) { throw 'trace file left behind' }
+          # the events it reads, as this Windows defines them
+          (Get-WinEvent -ListProvider Microsoft-Windows-Kernel-Processor-Power).Events |
+            Where-Object { $_.Id -in 9, 10, 111 } | ForEach-Object { "id $($_.Id) v$($_.Version)"; $_.Template }
       - name: Presets and restore
         shell: powershell
         run: |
