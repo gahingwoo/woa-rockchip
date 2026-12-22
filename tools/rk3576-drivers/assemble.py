@@ -81,21 +81,27 @@ def covers(r, build):
 
 def gaps(rows):
     """Per driver limited to builds N and later: the builds that neither it
-    nor a stand-in (a row with :<dir>) covers, as (row, lo, hi)."""
+    nor a stand-in (a row with :<dir>) covers on a board, as (row, lo, hi,
+    boards). A stand-in counts only on the boards it is for: dwc_eqos10 is
+    not on the TaishanPi 4M, which has no Ethernet on Windows 10."""
     out = []
     for r in rows:
         # Only a driver for the newest Windows is missing anywhere: one for
         # older builds only (a workaround) is not, above its range.
         if r['of'] or tuple(r['builds']) == (0, BUILD_MAX) or r['builds'][1] != BUILD_MAX:
             continue
-        spans = sorted(tuple(x['builds']) for x in rows if x is r or x['of'] == r['dir'])
-        at = OLDEST_BUILD
-        for lo, hi in spans:
-            if lo > at:
-                out.append((r, at, lo - 1))
-            at = max(at, hi + 1)
-        if at <= BUILD_MAX:
-            out.append((r, at, BUILD_MAX))
+        found = {}
+        for b in r['default'] + r['optional']:
+            spans = sorted(tuple(x['builds']) for x in rows
+                           if x is r or (x['of'] == r['dir'] and b in x['default'] + x['optional']))
+            at = OLDEST_BUILD
+            for lo, hi in spans:
+                if lo > at:
+                    found.setdefault((at, lo - 1), []).append(b)
+                at = max(at, hi + 1)
+            if at <= BUILD_MAX:
+                found.setdefault((at, BUILD_MAX), []).append(b)
+        out += [(r, lo, hi, on) for (lo, hi), on in found.items()]
     return out
 
 
@@ -356,12 +362,12 @@ def main():
                             f.write(r['dir'] + '\n')
     missing = gaps(rows)
     with open(os.path.join(bd, 'skipped.txt'), 'w', newline='\r\n') as f:
-        for r, lo, hi in missing:
-            f.write(f"{r['dir']}\t{lo}\t{hi}\t{','.join(r['default'] + r['optional'])}\t{r['what']}\n")
+        for r, lo, hi, on in missing:
+            f.write(f"{r['dir']}\t{lo}\t{hi}\t{','.join(on)}\t{r['what']}\n")
     with open(os.path.join(bd, 'win10-skipped.txt'), 'w', newline='\r\n') as f:
-        for r, lo, hi in missing:
+        for r, lo, hi, on in missing:
             if lo <= WIN10_BUILD <= hi:
-                f.write(f"{r['dir']}\t{','.join(r['default'] + r['optional'])}\t{r['what']}\n")
+                f.write(f"{r['dir']}\t{','.join(on)}\t{r['what']}\n")
 
     sources = {}
     for s in a.source:

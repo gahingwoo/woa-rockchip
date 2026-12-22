@@ -40,7 +40,7 @@ TSPI1M = ('dwcsdhc', 'dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', '
 # audio drivers in place of ours that share their IDs with the RK3576.
 TSPI4M = ('dwcsdhc', 'wp-dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', 'gt9271',
           'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323', 'rkohci', 'rtw8852bewifi', 'rtkbtusb', 'maliwddm', 'rknpumcdm',
-          'rknpu-kmdf', 'rk3xsaradc', 'rkled', 'rk3xhdmirx', 'vdpu383', 'rkusbcpd')
+          'rknpu-kmdf', 'rk3xsaradc', 'rkled', 'rk3xhdmirx', 'vdpu383', 'rkusbcpd', 'rkcp0d20-ehci')
 # Any other RK3588 board: the SoC's own blocks only. None of worproject's
 # drivers and none for an ID theirs bind (their users keep those).
 RK3588 = ('maliwddm', 'vdpu383', 'rknpumcdm', 'rknpu-kmdf')
@@ -278,15 +278,17 @@ class Assemble(unittest.TestCase):
                 if b in ('tspi3m', 'cm5io'):
                     self.assertIn(['bcmwlwdi', '19041', '21999'], by)
                     self.assertIn(['bcmwlwifi', '22000', '99999'], by)
-            # Only the TaishanPi 1M's USB 2.0 port goes without, before 24H2
-            # (worproject's patched usbehci, which this package does not ship).
-            # The TaishanPi 4M's Wi-Fi has no Windows 10 build; its NPU is
-            # rknpu (KMDF) before 24H2, so nothing is skipped there.
+            # The USB 2.0 ports of the TaishanPi 1M and 4M go without before
+            # 24H2 (worproject's patched usbehci, which this package does not
+            # ship). The 4M's Ethernet and Wi-Fi have no Windows 10 build;
+            # its NPU is rknpu (KMDF) before 24H2, nothing is skipped there.
             self.assertEqual(lines(os.path.join(bd, 'win10-skipped.txt')),
-                             ['rkcp0d20-ehci\ttspi1m\tUSB 2.0 Type-A port of the TaishanPi 1M (EHCI, inbox usbehci, INF only)',
+                             ['dwc_eqos\ttspi4m\tEthernet (GMAC)',
+                              'rkcp0d20-ehci\ttspi1m,tspi4m\tUSB 2.0 ports of the TaishanPi 1M and 4M (EHCI, inbox usbehci, INF only)',
                               'rtw8852bewifi\ttspi4m\tWi-Fi of the TaishanPi 4M (RTL8852BE PCIe, WiFiCx)'])
             self.assertEqual([l.split('\t')[:4] for l in lines(os.path.join(bd, 'skipped.txt'))],
-                             [['rkcp0d20-ehci', '19041', '26099', 'tspi1m'],
+                             [['dwc_eqos', '19041', '21999', 'tspi4m'],
+                              ['rkcp0d20-ehci', '19041', '26099', 'tspi1m,tspi4m'],
                               ['rtw8852bewifi', '19041', '21999', 'tspi4m']])
 
     def test_os_column(self):
@@ -325,10 +327,13 @@ class Assemble(unittest.TestCase):
             self.assertIn('rk3xspi\ttspi3m,cm5io,rock4d\tSPI', sk)
             sk = [l.split('\t') for l in lines(os.path.join(bd, 'skipped.txt'))]
             self.assertIn(['rk3xspi', '19041', '21999', 'tspi3m,cm5io,rock4d', 'SPI'], sk)
-            # rkled: 26100-, rkled2 covers 22000-26099, Windows 10 has neither
-            self.assertIn(['rkled', '19041', '21999', 'tspi3m,cm5io,rock4d,tspi1m,tspi4m', 'Board LEDs'], sk)
+            # rkled: 26100-, rkled2 covers 22000-26099 on the RK3576 boards
+            # only, Windows 10 has neither
+            self.assertIn(['rkled', '19041', '21999', 'tspi3m,cm5io,rock4d', 'Board LEDs'], sk)
+            self.assertIn(['rkled', '19041', '26099', 'tspi1m,tspi4m', 'Board LEDs'], sk)
             self.assertFalse([x for x in sk if x[0] == 'rkled' and x[1] != '19041'])
-            self.assertFalse([x for x in sk if x[0] in ('rkled2', 'rk3xspi10', 'dwc_eqos', 'dwc_eqos10')])
+            self.assertFalse([x for x in sk if x[0] in ('rkled2', 'rk3xspi10', 'dwc_eqos10')])
+            self.assertEqual([x[3] for x in sk if x[0] == 'dwc_eqos'], ['tspi4m'])
             by = [l.split('\t') for l in lines(os.path.join(bd, 'rock4d-builds.txt'))]
             self.assertIn(['rkled', '26100', '99999'], by)
             self.assertIn(['rkled2', '22000', '26099'], by)
@@ -413,6 +418,42 @@ class Assemble(unittest.TestCase):
             r, _ = run(top, *make_inputs(top, skip_gpu_file='malivk.json'))
             self.assertNotEqual(r.returncode, 0)
             self.assertIn('maliwddm: maliwddm.inf lists malivk.json', r.stdout)
+
+    def test_check_ids(self):
+        # The gaps of 2026-12-22: a driver missing from a board's list, an
+        # INF without the board's ID, an INF that starts at a later build.
+        inf = ('[Manufacturer]\r\n%P% = Std,NTARM64.10.0...16299,NTARM64.10.0...%d\r\n'
+               '[Std.NTARM64.10.0...16299]\r\n%%A%% = A_Inst,ACPI\\RKCP0001 ; the block\r\n'
+               '[Std.NTARM64.10.0...%d]\r\n%%A%% = A_Inst,ACPI\\%s\r\n').replace('%P%', '%%P%%')
+        table = 'b1,b2  ACPI\\RKCP0001  19041-  one\n'
+
+        def problems(lists, floor=22000, new_id='RKCP0001', builds=(0, 99999), table=table):
+            with tempfile.TemporaryDirectory() as top:
+                touch(os.path.join(top, 'drivers', 'one', 'one.inf'), (inf % (floor, floor, new_id)).encode('utf-16'))
+                m = {'boards': ['b1', 'b2'], 'drivers': [{'dir': 'one', 'default': lists, 'builds': list(builds), 'infs': ['one.inf']}]}
+                touch(os.path.join(top, 'manifest.json'), json.dumps(m).encode())
+                t = os.path.join(top, 'ids.tsv')
+                touch(t, table.encode())
+                r = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'check_ids.py'), top, t], capture_output=True, text=True)
+                self.assertEqual(r.returncode != 0, '::error::' in r.stdout, r.stderr)
+                return r.stdout
+        self.assertNotIn('::error::', problems(['b1', 'b2']))
+        out = problems(['b1'])
+        self.assertIn('b2, build 26300: ACPI\\RKCP0001 should be taken by one, the package has nothing', out)
+        self.assertNotIn('b1, build', out)
+        # Windows takes the newest models section only
+        out = problems(['b1', 'b2'], floor=26100, new_id='RKCP0002')
+        self.assertIn('b1, build 26100', out)
+        self.assertNotIn('b1, build 22631', out)
+        self.assertIn('b1, build 19045', problems(['b1', 'b2'], builds=(22000, 99999)))
+        self.assertIn('b2: one is on its list, but', problems(['b1', 'b2'], table=table.replace('b1,b2', 'b1')))
+
+    def test_board_ids_table(self):
+        # board-ids.tsv names only boards and drivers of drivers.tsv.
+        dirs = {r[0] for r in table_rows()}
+        rows = [l.split() for l in lines(os.path.join(HERE, 'board-ids.tsv')) if not l.startswith('#')]
+        self.assertFalse([r for r in rows if len(r) != 4])
+        self.assertFalse([d for r in rows for d in r[3].split(',') if d not in dirs])
 
     def test_null_inf_names_amzn0001(self):
         with open(os.path.join(HERE, '..', '..', 'drivers', 'null', 'rk3576-null.inf'), encoding='ascii') as f:

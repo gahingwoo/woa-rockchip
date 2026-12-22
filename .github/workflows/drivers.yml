@@ -30,11 +30,13 @@ name: Driver package
 #
 # The package version (VERSION.txt, manifest.json): a release tag's name
 # (0.6.1) on a run for that tag, the "version" input of a manual run when
-# given, ci-<commit> otherwise. A release takes the zip of its tag's run.
+# given, <version>-dryrun on a rel-<version> branch, ci-<commit> otherwise.
+# A release takes the zip of its tag's run (release.yml).
 
 on:
   push:
-    branches: [main]
+    # rel-0.9.0 and the like: release.yml's dry run takes the package.
+    branches: [main, 'rel-[0-9]*']
     # Release tags (0.6.1). Path filters do not apply to tag pushes.
     tags: ['[0-9]+.[0-9]+.[0-9]+*']
     paths:
@@ -173,11 +175,14 @@ jobs:
         run: |
           set -euo pipefail
           # A release tag's name, the manual run's version input, or
-          # ci-<this commit>. 0.6.0 went out as ci-6c25afc.
+          # ci-<this commit>. 0.6.0 went out as ci-6c25afc. A push to
+          # rel-0.9.0 is 0.9.0-dryrun (release.yml).
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             version="$GITHUB_REF_NAME"
           elif [ -n "${IN_VERSION:-}" ]; then
             version="$IN_VERSION"
+          elif [[ "$GITHUB_REF_NAME" == rel-[0-9]* ]]; then
+            version="${GITHUB_REF_NAME#rel-}-dryrun"
           else
             version="ci-${GITHUB_SHA::7}"
           fi
@@ -205,6 +210,7 @@ jobs:
             --driver-file rtkbtusb=drivers/bluetooth/rtkbtusb/install-firmware.ps1 \
             --readme tools/rk3576-drivers/README.md \
             --readme tools/rk3576-drivers/README.zh-CN.md \
+            --readme LICENSE --readme THIRD_PARTY.md \
             --woa in/woa --gpu "$gpuin" --npu in/npu/rknpu-windows-arm64.zip \
             --npumcdm in/npumcdm --wp in/wp \
             --version "$version" \
@@ -270,14 +276,14 @@ jobs:
           # TaishanPi 4M (RK3588), Windows 11 24H2 and later: eMMC, GPIO,
           # I2C, DMA, Ethernet, the GT9271 touch, rkohci, HDMI IN, the RTL8852BE
           # Wi-Fi, the G610 (maliwddm), the video decoders (vdpu383), the USB-C
-          # port (rkusbcpd), the NPU (rknpu or rknpumcdm by build) and worproject's SD
+          # port (rkusbcpd), the USB 2.0 hosts (rkcp0d20-ehci), the NPU (rknpu or rknpumcdm by build) and worproject's SD
           # and audio drivers; none of ours that clash with those (dwcmshc,
           # rk3xspi, rk3xi2sbus, csaudiork3x, es8323) and no RK3576-only one.
           t4 = sorted(d['dir'] for d in m['drivers'] if 'tspi4m' in d['default'])
           assert t4 == sorted(['dwcsdhc', 'wp-dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', 'gt9271',
                                'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323', 'rkohci', 'rtw8852bewifi', 'rtkbtusb',
                                'maliwddm', 'rknpumcdm', 'rknpu-kmdf', 'rk3xsaradc', 'rkled', 'rk3xhdmirx',
-                               'vdpu383', 'rkusbcpd']), t4
+                               'vdpu383', 'rkusbcpd', 'rkcp0d20-ehci']), t4
           assert not [d['dir'] for d in m['drivers'] if 'tspi4m' in d['optional']]
           # Any other RK3588 board: GPU, video decoders, NPU, nothing that
           # depends on the board's wiring or that worproject has too.
@@ -305,7 +311,7 @@ jobs:
           got = sorted(os.listdir('drivers/rkcp0d20-ehci'))
           assert got == ['rkcp0d20-ehci.cat', 'rkcp0d20-ehci.inf'], got
           m_ehci = [d for d in m['drivers'] if d['dir'] == 'rkcp0d20-ehci'][0]
-          assert m_ehci['builds'] == [26100, 99999] and m_ehci['default'] == ['tspi1m'], m_ehci
+          assert m_ehci['builds'] == [26100, 99999] and m_ehci['default'] == ['tspi1m', 'tspi4m'], m_ehci
           # bcmwlwdi.inf installs bwlsdflt.sys below NDIS: both signed in the
           # folder, nothing of the WiFiCx build (bcmwlsdio) next to them. The
           # firmware script is in the folder too (Maskrom Studio stages only
@@ -332,6 +338,9 @@ jobs:
           assert '  drivers/bcmwlwifi/install-firmware.ps1\n' in sums
           print('manifest and board lists agree')
           PY
+          # every device each board's firmware publishes has one driver on its list
+          python3 -I "$GITHUB_WORKSPACE/tools/rk3576-drivers/check_ids.py" . "$GITHUB_WORKSPACE/tools/rk3576-drivers/board-ids.tsv"
+          test -s LICENSE && test -s THIRD_PARTY.md
 
       - uses: actions/upload-artifact@v4
         with:
@@ -475,6 +484,10 @@ jobs:
             foreach ($d in 'dwcmshc', 'rk3xspi', 'rk3xi2sbus', 'csaudiork3x', 'es8323', 'rknpu', 'malivop', 'rk3576-null') {
               if ($o | Where-Object { $_ -like "${d}: would stage *" }) { $o | Out-Host; throw "tspi4m $($case[0]): $d planned" }
             }
+            # USB 2.0 hosts: rkcp0d20-ehci from 26100, named as skipped before it
+            $stage = [bool]($o | Where-Object { $_ -like 'rkcp0d20-ehci: would stage *ACPI\RKCP0D20*' })
+            $skip = [bool]($o | Where-Object { $_ -like 'Skipped rkcp0d20-ehci*' })
+            if ($stage -ne $case[1] -or $skip -eq $case[1]) { $o | Out-Host; throw "tspi4m $($case[0]): rkcp0d20-ehci staged $stage, skipped $skip" }
             # NPU: rknpumcdm (MCDM) from 26100, rknpu (KMDF, rknpu-kmdf)
             # below it; both bind RKCP3588, so exactly one, and nothing skipped
             $mcdm = [bool]($o | Where-Object { $_ -like 'rknpumcdm: would stage *ACPI\RKCP3588*' })

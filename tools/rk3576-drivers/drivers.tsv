@@ -67,7 +67,9 @@ csaudiork3x  all,tspi1m     -         woa    Audio: HDMI and codec endpoints
 es8323       all            -         woa    Audio: ES8388 codec
 rk809codec   tspi1m         -         woa    Audio: RK809 codec, speaker (TaishanPi 1M)
 rk3576-null  all,tspi1m     -         woa    No-driver devices (RK806, pin controller, RTC, UART2, PCIe DBI), named
-rkcp0d20-ehci tspi1m       -         woa    26100-  USB 2.0 Type-A port of the TaishanPi 1M (EHCI, inbox usbehci, INF only)
+# The firmware hides PNP0D20 from Windows, so the inbox usbehci.inf does not
+# match: without this row the EHCI ports, and rkohci's behind them, are dead.
+rkcp0d20-ehci tspi1m,tspi4m -       woa    26100-  USB 2.0 ports of the TaishanPi 1M and 4M (EHCI, inbox usbehci, INF only)
 rkohci       tspi4m         -         woa    USB 1.1 devices on the TaishanPi 4M USB 2.0 ports (OHCI)
 rtw8852bewifi tspi4m        -         woa    22000-  Wi-Fi of the TaishanPi 4M (RTL8852BE PCIe, WiFiCx)
 rtkbtusb     tspi4m         -         woa    Bluetooth of the TaishanPi 4M (RTL8852BE USB: the patch loader below the inbox BthUsb)
