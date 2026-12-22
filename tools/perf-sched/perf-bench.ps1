@@ -54,6 +54,8 @@ if ($Compare) {
 
 function Median($v) { $s = @($v | Sort-Object); $s[[int][Math]::Floor(($s.Count - 1) / 2)] }
 function Line($name, $value) { '{0,-24} {1}' -f $name, $value }
+# the best of three short runs
+function Bw($cores, $op) { N ((1..3 | ForEach-Object { [RkPerf]::Bandwidth($cores, $op, 400) } | Measure-Object -Maximum).Maximum) }
 function N($v, $fmt = '0.0') { ([double]$v).ToString($fmt, $inv) }
 
 $cpus = [RkPerf]::Cpus()
@@ -115,9 +117,9 @@ function Show-Placement($tag, $form) {
 
     Show-Placement 'place' $null
 
-    Line 'mem.big1_GBs' ('read={0} write={1} copy={2}' -f (N ([RkPerf]::Bandwidth(@($B), 0, 700))), (N ([RkPerf]::Bandwidth(@($B), 1, 700))), (N ([RkPerf]::Bandwidth(@($B), 2, 700))))
-    if ($two) { Line 'mem.little1_GBs' ('read={0} write={1} copy={2}' -f (N ([RkPerf]::Bandwidth(@($L), 0, 700))), (N ([RkPerf]::Bandwidth(@($L), 1, 700))), (N ([RkPerf]::Bandwidth(@($L), 2, 700)))) }
-    Line 'mem.all_big_GBs' ('read={0} write={1} copy={2}' -f (N ([RkPerf]::Bandwidth($big, 0, 1000))), (N ([RkPerf]::Bandwidth($big, 1, 1000))), (N ([RkPerf]::Bandwidth($big, 2, 1000))))
+    Line 'mem.big1_GBs' ('read={0} write={1} copy={2}' -f (Bw @($B) 0), (Bw @($B) 1), (Bw @($B) 2))
+    if ($two) { Line 'mem.little1_GBs' ('read={0} write={1} copy={2}' -f (Bw @($L) 0), (Bw @($L) 1), (Bw @($L) 2)) }
+    Line 'mem.all_big_GBs' ('read={0} write={1} copy={2}' -f (Bw $big 0), (Bw $big 1), (Bw $big 2))
     Line 'mem.big1_latency_ns' ('32K={0} 256K={1} 1536K={2} 64M={3}' -f (N ([RkPerf]::Latency($B, 32KB, 300))), (N ([RkPerf]::Latency($B, 256KB, 300))), (N ([RkPerf]::Latency($B, 1536KB, 300))), (N ([RkPerf]::Latency($B, 64MB, 500))))
 
     # The same big core with the little cores idle, then with one little core

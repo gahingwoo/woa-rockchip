@@ -20,6 +20,13 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: What powercfg shows
+        shell: powershell
+        run: |
+          powercfg /aliases
+          powercfg /qh SCHEME_CURRENT SUB_PROCESSOR
+          $k = 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerSettings\54533251-82be-4824-96c1-47b60b740d00'
+          Get-ChildItem $k | ForEach-Object { $_.PSChildName + ' ' + ((Get-ChildItem $_.PSPath -Recurse | ForEach-Object { $_.PSChildName }) -join ' ') } | Select-Object -First 12
       - name: perf-info
         shell: powershell
         run: tools\perf-sched\perf-info.ps1 -Seconds 3
