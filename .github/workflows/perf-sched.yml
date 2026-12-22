@@ -49,7 +49,7 @@ jobs:
           & $s performance
           $p = Plan
           if ($p -notmatch 'PROCTHROTTLEMIN\s+100\b' -or $p -notmatch 'CPMINCORES1\s+100\b' -or $p -notmatch '\bSCHEDPOLICY\s+2\b') { throw 'performance not applied' }
-          if ((powercfg /qh SCHEME_CURRENT SUB_PROCESSOR CPMINCORES1) -notmatch 'AC .*0x00000064') { throw 'powercfg does not see it' }
+          if (-not ((powercfg /qh SCHEME_CURRENT SUB_PROCESSOR CPMINCORES1) -match 'AC .*0x00000064')) { throw 'powercfg does not see it' }
           & $s quiet
           $q = Plan
           if ($q -notmatch 'PROCTHROTTLEMAX\s+78\b') { throw 'quiet not applied' }
