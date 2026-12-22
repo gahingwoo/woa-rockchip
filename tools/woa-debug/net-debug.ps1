@@ -1,6 +1,16 @@
 # net-debug.ps1 - one-shot Ethernet diagnostics for the installed Windows on CM5-IO.
 # Run from an ADMIN prompt:  <stick>:\woa-debug\net-debug.cmd
 # Everything goes to <stick>:\woa-debug\net-out\<timestamp>\ on the stick.
+#
+# The static-IP test runs only when it gets a free address of your network, and
+# the addresses to ping (in quotes, separated by commas):
+#   net-debug.cmd -TestAddress <free address> -PingTarget "<router>,<other>"
+
+param(
+    [string]$TestAddress,
+    [string]$PingTarget,
+    [int]$PrefixLength = 24
+)
 
 $ErrorActionPreference = 'Continue'
 $stick = Split-Path -Qualifier $PSScriptRoot
@@ -56,15 +66,20 @@ Get-NetIPAddress -InterfaceAlias $name -AddressFamily IPv4 | Format-Table IPAddr
 Stats 'after-dhcp'
 
 Step 'static-IP test: does anything answer ARP?'
-# Linux on this board gets 192.168.2.x on this port. Borrow .250 briefly, then go back to DHCP.
-New-NetIPAddress -InterfaceAlias $name -IPAddress 192.168.2.250 -PrefixLength 24 -ErrorAction SilentlyContinue | Out-Null
-Start-Sleep 3
-foreach ($t in '192.168.2.1','192.168.2.254') { ping -n 3 -w 1000 $t }
-arp -a -N 192.168.2.250 | Tee-Object (Join-Path $out 'arp.txt')
-Get-NetNeighbor -InterfaceAlias $name | Format-Table IPAddress,LinkLayerAddress,State | Out-File (Join-Path $out 'neighbors.txt')
-Stats 'after-static'
-Remove-NetIPAddress -InterfaceAlias $name -IPAddress 192.168.2.250 -Confirm:$false -ErrorAction SilentlyContinue
-Set-NetIPInterface -InterfaceAlias $name -Dhcp Enabled
+if ($TestAddress) {
+    # Borrow the address briefly, then go back to DHCP.
+    New-NetIPAddress -InterfaceAlias $name -IPAddress $TestAddress -PrefixLength $PrefixLength -ErrorAction SilentlyContinue | Out-Null
+    Start-Sleep 3
+    # powershell -File hands over "a,b" as one string.
+    foreach ($t in ($PingTarget -split ',' | Where-Object { $_ })) { ping -n 3 -w 1000 $t }
+    arp -a -N $TestAddress | Tee-Object (Join-Path $out 'arp.txt')
+    Get-NetNeighbor -InterfaceAlias $name | Format-Table IPAddress,LinkLayerAddress,State | Out-File (Join-Path $out 'neighbors.txt')
+    Stats 'after-static'
+    Remove-NetIPAddress -InterfaceAlias $name -IPAddress $TestAddress -Confirm:$false -ErrorAction SilentlyContinue
+    Set-NetIPInterface -InterfaceAlias $name -Dhcp Enabled
+} else {
+    Write-Host 'skipped: give -TestAddress (a free address of your network) and -PingTarget (its router) to run it'
+}
 
 Step 'stop tracing'
 pktmon counters | Tee-Object (Join-Path $out 'pktmon-counters.txt')
