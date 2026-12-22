@@ -60,6 +60,7 @@ The ROCK 4D runs Windows from its NVMe drive.
 | Ethernet | dwc_eqos | board-tested | board-tested | board-tested | |
 | GPIO, I2C, SPI, DMA | rk3xgpio, rk3xi2c, rk3xspi, pl330dma | board-tested | board-tested | not tried | drivers start |
 | 40-pin header for apps | rk3xuart, inbox rhproxy | board-tested | board-tested | board-tested | off by default in firmware; [40-pin header](docs/pin40.md) |
+| 40-pin PWM for apps | [rkpwm](drivers/pwm/rkpwm) | CI only | CI only | CI only | off by default; needs firmware with "40-pin PWM" |
 | Display, framebuffer | inbox BasicDisplay | board-tested | board-tested | board-tested | one mode |
 | Display, GPU | [wddm-mali](https://github.com/gahingwoo/wddm-mali) | board-tested | board-tested | board-tested | |
 | Touch (DSI screen) | gt9271 | n/a | board-tested | n/a | |

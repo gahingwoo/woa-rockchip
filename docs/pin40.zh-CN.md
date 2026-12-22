@@ -2,8 +2,13 @@
 
 [English](pin40.md) | 简体中文
 
-把 40 针排针上的 UART 变成 COM 口，并让应用程序通过 `Windows.Devices.Gpio`、`.I2c`、`.Spi`
-使用排针上的 GPIO、I2C 和 SPI（即树莓派 Windows IoT 的做法）。状态：各板都仅 CI；先按[测试计划](#测试计划)跑。
+把 40 针排针上的 UART 变成 COM 口，并让应用程序通过 `Windows.Devices.Gpio`、`.I2c`、`.Spi`、`.Pwm`
+使用排针上的 GPIO、I2C、SPI 和 PWM。TaishanPi 4M 没有 40 针排针。
+
+| | TaishanPi 3M、CM5-IO、ROCK 4D | TaishanPi 1M |
+|---|---|---|
+| UART、GPIO、I2C、SPI | 板测 | 仅 CI |
+| PWM | 仅 CI | 仅 CI |
 
 ## 需要什么
 
@@ -11,22 +16,19 @@
 |---|---|---|
 | 设置项 "40-pin UART (experimental)" | edk2-rk3576 | 默认关闭。把排针上 UART 的 TX/RX 引脚切到 UART，给这些 UART 提供 24 MHz 时钟，并安装一个 SSDT，每个 UART 一个 `RKCP3006` 设备 |
 | 设置项 "40-pin GPIO/I2C/SPI for apps (experimental)" | edk2-rk3576 | 默认关闭。把排针上的 I2C 和 SPI 引脚切到这些总线，并安装一个带 `\_SB.RHPX`（`MSFT8000`）的 SSDT |
-| [rk3xuart](../drivers/serial/rk3xuart) | 本仓库 | UART 的 SerCx2 驱动。新加的 |
+| 设置项 "40-pin PWM (experimental)" | 同上 | 默认关闭。把 PWM 引脚切到 PWM，并安装一个 SSDT，每个引脚一个 `RKCP3007` 设备 |
+| [rk3xuart](../drivers/serial/rk3xuart) | 本仓库 | UART 的 SerCx2 驱动 |
+| [rkpwm](../drivers/pwm/rkpwm) | 本仓库 | PWM 引脚的驱动 |
 | rk3xgpio、rk3xi2c、[rk3xspi](../drivers/spi/rk3xspi) | 本仓库 | RhProxy 交给应用的控制器。已经随其他驱动一起安装 |
 | `rhproxy.sys` | Windows | 系统自带。微软的文档说 Windows IoT 和 Windows 企业版（15063 起）都有；请先确认（见下文） |
 
-两个选项都在 Setup 的 ACPI / Device Tree 页，下次启动生效。需要 ACPI 模式（默认就是）。对使用设备树的
+这些选项都在 Setup 的 ACPI / Device Tree 页（TaishanPi 1M：40-pin header 页），下次启动生效。需要 ACPI 模式（默认就是）。对使用设备树的
 Linux 没有任何作用。
 
-各板子的固件支持（edk2-rk3576 0.5.0 或更新）：
+UART 和 GPIO/I2C/SPI 需要 edk2-rk3576 0.5.0 或更新。PWM 以及 TaishanPi 1M 上的所有选项需要带这些选项的固件，
+目前的正式版都还没有。
 
-| 板子 | 状态 |
-|---|---|
-| JLCLab (LCKFB) TaishanPi 3M | 两个选项都有 |
-| CM5-IO | 两个选项都有，还没在板上试过 |
-| ROCK 4D | 两个选项都有，还没在板上试过 |
-
-调试串口（UART0）在任何板子上都不会成为排针 UART，rk3xuart 遇到它也会拒绝启动。
+调试串口（UART0，TaishanPi 1M 上是 UART2）不会成为排针 UART，rk3xuart 遇到它也会拒绝启动。
 
 ## 为什么要自己写 UART 驱动
 
@@ -36,7 +38,8 @@ Linux 没有任何作用。
 
 排针引脚号是板子上的编号。"Windows 引脚" 是应用传给 `GpioController.OpenPin` 的编号：按固件列出的顺序
 从 0 开始编号（顺序编号；排针的引脚分布在四个 GPIO 控制器上，不能直接用 SoC 编号）。UART 引脚排在最后，
-只在 "40-pin UART" 关闭时才作为 GPIO 出现，所以切换 UART 不会改变其他引脚的编号。表里没有的引脚是
+只在 "40-pin UART" 关闭时才作为 GPIO 出现，所以切换 UART 不会改变其他引脚的编号。
+打开 "40-pin PWM" 后，PWM 引脚从列表里消失，排在它们后面的引脚编号前移。表里没有的引脚是
 电源、地、未连接，或者板上已经占用。
 
 排针信号都是 3.3 V。固件不改变 GPIO 引脚的方向、电平和上下拉；无论应用选择哪种驱动模式，引脚都保持
@@ -116,12 +119,45 @@ Linux 没有任何作用。
 | 7 | 33 | GPIO1_C2 | | 16 | 18（UART 关闭时） | GPIO2_B7 |
 | 8 | 35 | GPIO1_D2 | | | | |
 
+### TaishanPi 1M
+
+来自立创的 IO 分配表和主线 `rk3568-pinctrl.dtsi`。调试串口（UART2）在单独的接口上。
+
+| 用途 | 排针引脚 | SoC | Windows 中的名字 |
+|---|---|---|---|
+| UART3（M1） | TX 8，RX 10 | GPIO3_B7，GPIO3_C0 | 端口 `UART3` 和一个 COM 名 |
+| I2C2（M0） | SDA 3，SCL 5 | GPIO0_B6，GPIO0_B5 | `I2C2`（默认 I2C 总线） |
+| I2C3（M1） | SDA 27，SCL 28 | GPIO3_B6，GPIO3_B5 | `I2C3` |
+| SPI3（M1） | MOSI 19，MISO 21，SCLK 23，CS0 24 | GPIO4_C3、C5、C2、C6 | `SPI3`，片选 0 |
+
+| Windows 引脚 | 排针引脚 | SoC | | Windows 引脚 | 排针引脚 | SoC |
+|---|---|---|---|---|---|---|
+| 0 | 7 | GPIO1_A4 | | 10 | 36 | GPIO3_C3 |
+| 1 | 11 | GPIO3_A1 | | 11 | 37 | GPIO0_B7 |
+| 2 | 13 | GPIO3_A2 | | 12 | 38 | GPIO3_B3 |
+| 3 | 15 | GPIO3_A3 | | 13 | 40 | GPIO3_B4 |
+| 4 | 16 | GPIO3_A4 | | 14 | 12（PWM 关闭时） | GPIO3_C4 |
+| 5 | 18 | GPIO3_A5 | | 15 | 32（PWM 关闭时） | GPIO3_C5 |
+| 6 | 22 | GPIO3_A6 | | 16 | 33（PWM 关闭时） | GPIO3_B1 |
+| 7 | 26 | GPIO3_A7 | | 17 | 35（PWM 关闭时） | GPIO3_B2 |
+| 8 | 29 | GPIO3_B0 | | 18 | 8（UART 关闭时） | GPIO3_B7 |
+| 9 | 31 | GPIO3_C2 | | 19 | 10（UART 关闭时） | GPIO3_C0 |
+
+### PWM 引脚
+
+打开 "40-pin PWM" 后可用。风扇和背光的输出不在其中。
+
+| 板子 | 排针引脚：Windows 中的名字 |
+|---|---|
+| TaishanPi 3M | 12：`PWM1_CH1`，29：`PWM1_CH0`，35：`PWM1_CH5` |
+| CM5-IO | 16：`PWM2_CH1`（红色 LED），18：`PWM2_CH0`（绿色 LED） |
+| ROCK 4D | 13：`PWM1_CH0`，33：`PWM1_CH2`，35：`PWM1_CH3`，38：`PWM1_CH4` |
+| TaishanPi 1M | 12：`PWM14`，32：`PWM15`，33：`PWM8`，35：`PWM9` |
+
 ## 安装
 
-1. 在固件 Setup 的 ACPI / Device Tree 页打开 "40-pin UART"、"40-pin GPIO/I2C/SPI for apps"，或两个都开。
-   保存并重启。
-2. 用 CI 产物（`rk3576-woa-uart-arm64`，或 WinPE 工作流放到介质上的签名包）安装 rk3xuart，方法和其他
-   测试签名驱动一样（[INSTALL.zh-CN.md](INSTALL.zh-CN.md)）：`pnputil /add-driver rk3xuart.inf`（只暂存），然后重启。
+1. 在固件 Setup 里打开需要的选项。保存并重启。
+2. [驱动包](drivers.zh-CN.md)里有 rk3xuart 和 rkpwm。只装一个：`pnputil /add-driver rk3xuart.inf /install`。
 3. 确认系统里有 rhproxy：`reg query HKLM\SYSTEM\CurrentControlSet\Services\rhproxy` 和
    `dir C:\Windows\INF\rhproxy.inf`。之后设备管理器的系统设备下应该出现已启动的
    "Resource Hub proxy device"。问题代码 51 表示它用到的某个控制器（GPIO、I2C 或 SPI）没有启动。
@@ -149,6 +185,13 @@ powershell -ExecutionPolicy Bypass -File gpio-blink.ps1 -Pin 1 -Count 10
 powershell -ExecutionPolicy Bypass -File i2c-scan.ps1 -Bus I2C7
 ```
 
+PWM：先列出引脚，再输出 1 kHz、25%、10 秒。脚本结束时输出关闭。
+
+```
+powershell -ExecutionPolicy Bypass -File pwm.ps1
+powershell -ExecutionPolicy Bypass -File pwm.ps1 -Name PWM1_CH1 -Hz 1000 -Duty 25 -Seconds 10
+```
+
 微软的 GpioTestTool、I2cTestTool、SpiTestTool 和 MinComm（Windows-iotcore-samples 的 `BusTools`）
 也可以用同样的名字。
 
@@ -161,21 +204,16 @@ powershell -ExecutionPolicy Bypass -File i2c-scan.ps1 -Bus I2C7
   可以读回，但不驱动任何东西；CTS 和 DSR 读出来是有效。
 - 没有 DMA：UART 用中断驱动，64 字节 FIFO，驱动里有 4 KiB 接收缓冲。排针上常用的速率够用。
 - SPI：只支持 8 位帧，模式 0 到 3，3.1 kHz 到 50 MHz（rk3xspi）。
-- 没有运行时引脚复用：引脚功能在开机时由两个设置项决定。打开 "40-pin GPIO/I2C/SPI for apps" 后，
+- PWM：最高 2.4 MHz，占空比步进 41.7 ns，每个引脚同一时间只能由一个程序驱动。
+- 没有运行时引脚复用：引脚功能在开机时由设置项决定。打开 "40-pin GPIO/I2C/SPI for apps" 后，
   I2C 和 SPI 引脚是总线，不是 GPIO。
 
-## 测试计划
+## 测试
 
-以上都还没有在硬件上跑过。按这个顺序，一次一块板子（先 TaishanPi 3M：它的固件支持在 `main` 上）：
+一根跳线就够；PWM 用示波器，或 LED 加电阻。
 
-1. 两个选项都关：启动，确认什么都没变（设备管理器；固件日志里没有 `Pin40:` 行）。
-2. 打开 "40-pin UART"：固件日志有 `Pin40: 2 UART(s)` 和 `AcpiPlatform: 40-pin UART on`。Windows 里出现
-   `RKCP3006` 设备，装上 rk3xuart 后启动。`serialtest list` 显示 `UART4`、`UART8` 接口和它们的 COM 名。
-   用跳线把 TX 接到 RX，`serialtest UART4 --sweep` 通过；然后接电脑上的 USB 串口适配器，115200 双向收发。
-3. 打开 "40-pin GPIO/I2C/SPI for apps"：`\_SB.RHPX` 启动（有没有 rhproxy？没有的话记下是哪个版本的
-   Windows）。`gpio-blink.ps1 -List` 显示 19 个引脚（UART 选项打开时 15 个）。接在排针 7 脚上的 LED 或
-   万用表跟随 `gpio-blink.ps1 -Pin 0` 变化。`i2c-scan.ps1 -Bus I2C7` 找到接在 3/5 脚上的已知 I2C 设备。
-   SPI1 上把 MOSI 接到 MISO，用 SpiTestTool 做回环。
-4. 两个都开：GPIO 列表里没有 8、10、37、40 脚，UART 正常。
-5. 然后测 CM5-IO（在它的分支上）和 ROCK 4D，步骤相同；在 CM5-IO 上确认两个选项都打开时 8/10 脚上的调试串口
-   照常工作。
+1. UART：TX 接 RX，`serialtest UART3 --sweep`（换成你板子上的端口名）。
+2. GPIO：`gpio-blink.ps1 -List`，再运行 `gpio-blink.ps1 -Pin 0`，引脚上接 LED 或万用表。
+3. I2C：接一个 3.3 V 的 I2C 设备，`i2c-scan.ps1 -Bus I2C2`。
+4. SPI：MOSI 接 MISO，用 SpiTestTool 做回环。
+5. PWM：`pwm.ps1 -Name <名字> -Hz 1000 -Duty 25`；脚本结束后引脚回到低电平。
