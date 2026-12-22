@@ -102,6 +102,8 @@ jobs:
             # binds ACPI\RKCP3006, which only the firmware's "40-pin UART"
             # option publishes: nothing to bind on a board without it
             'drivers/serial/rk3xuart/rk3xuart.vcxproj',
+            # the same for ACPI\RKCP3007 and the "40-pin PWM" option
+            'drivers/pwm/rkpwm/rkpwm.vcxproj',
             # bind ACPI\RKCP806B, RKCP1ED0 and RKCP2416, which the firmware
             # publishes only with "Power button (RK806)", "Board LEDs for the
             # OS" on, or on the ROCK 4D (its EEPROM): nothing to bind elsewhere
