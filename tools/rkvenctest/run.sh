@@ -1,7 +1,7 @@
 #!/bin/sh
 # Host test of the RK3588 H.264 encoder register builder
-# (drivers/video/rkvenc/lib) and of the rate control (../mft). Needs gcc; curl for the captured register
-# images, ffmpeg for the streams.
+# (drivers/video/rkvenc/lib) and of the rate control (tools/rkvencmft).
+# Needs gcc; curl for the captured register images, ffmpeg for the streams.
 #   run.sh [BUILD_DIR]
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -19,7 +19,7 @@ gcc -std=c99 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -Wall
     -o "$B/rkvenctest" "$HERE/main.c" "$LIB/vepu580_h264.c"
 
 gcc -std=c99 -D_GNU_SOURCE -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror \
-    -o "$B/ratetest" "$HERE/ratetest.c" "$LIB/../mft/ratecontrol.c" -lm
+    -o "$B/ratetest" "$HERE/ratetest.c" "$HERE/../rkvencmft/ratecontrol.c" -lm
 "$B/ratetest"
 
 # Register images of eight picture sizes, captured from Rockchip's encoder

@@ -1,0 +1,140 @@
+/*
+ * simdevice.cpp - an encoder without hardware, for the tests
+ *
+ * It returns the pictures it is given uncompressed (H.264 I_PCM), so that a
+ * decoder must give back exactly what went in, and it holds the caller to
+ * the driver's rules: a P picture only after another one of the same
+ * stream, and so on. Pictures asked for as P pictures are intra pictures
+ * here too. RKVENC_SIM_FAIL=n in the environment fails the n-th encode
+ * the way a hung encoder does.
+ *
+ * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+ * SPDX-License-Identifier: MIT
+ */
+
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include "device.h"
+
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <vector>
+
+#include "../mftenctest/graystream.h"
+
+struct Sim {
+    std::map<unsigned int, std::vector<unsigned char>> buffers;
+    unsigned int next = 0, encodes = 0, pictures = 0, fail = 0;
+    bool have = false;
+    unsigned int width = 0, height = 0, profile = 0, level = 0;
+};
+
+HRESULT RkDevice::Open()
+{
+    char text[16] = "";
+    Sim *s;
+
+    Close();
+    s = new Sim;
+    if (GetEnvironmentVariableA("RKVENC_SIM_FAIL", text, sizeof(text)))
+        s->fail = (unsigned int)atoi(text);
+    impl_ = s;
+    return S_OK;
+}
+
+void RkDevice::Close()
+{
+    delete static_cast<Sim *>(impl_);
+    impl_ = nullptr;
+}
+
+HRESULT RkDevice::Alloc(unsigned int size, RkBuffer *b)
+{
+    Sim *s = static_cast<Sim *>(impl_);
+    unsigned int handle;
+
+    if (!s)
+        return E_HANDLE;
+    if (!size || size > 64u << 20 || s->buffers.size() > 8)
+        return E_INVALIDARG;
+    handle = ++s->next;
+    std::vector<unsigned char> &v = s->buffers[handle];
+    v.resize((size + 4095) & ~4095u);
+    b->handle = handle;
+    b->size = (unsigned int)v.size();
+    b->data = v.data();
+    return S_OK;
+}
+
+void RkDevice::Free(RkBuffer *b)
+{
+    Sim *s = static_cast<Sim *>(impl_);
+
+    if (s)
+        s->buffers.erase(b->handle);
+    *b = RkBuffer();
+}
+
+HRESULT RkDevice::Headers(const RKVENC_HEADERS_IN &in, RKVENC_HEADERS_OUT *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (!impl_)
+        return E_HANDLE;
+    out->header_bytes = gray_headers(in.width, in.height, in.profile_idc, in.level_idc ? in.level_idc : 40,
+                                     out->headers, sizeof(out->headers));
+    return S_OK;
+}
+
+HRESULT RkDevice::Encode(const RKVENC_ENCODE_IN &in, RKVENC_ENCODE_OUT *out)
+{
+    Sim *s = static_cast<Sim *>(impl_);
+    bool idr = (in.flags & RKVENC_FLAG_IDR) != 0;
+
+    memset(out, 0, sizeof(*out));
+    if (!s)
+        return E_HANDLE;
+    auto src = s->buffers.find(in.source), bs = s->buffers.find(in.bitstream);
+
+    out->result = RKVENC_BAD_PARAMETERS;
+    if (src == s->buffers.end() || bs == s->buffers.end() || src == bs || in.width < 64 || in.width > 4096 ||
+        in.height < 64 || in.height > 4096 || (in.width & 1) || (in.height & 1) || in.stride < in.width ||
+        (in.stride & 15) || (unsigned long long)in.stride * in.height * 3 / 2 > src->second.size() || in.qp > 51 ||
+        (in.flags & ~RKVENC_FLAG_ALL) || (idr && (in.flags & RKVENC_FLAG_REDO)) ||
+        (in.qp_range && (in.qp_range > 15 || in.qp_min > in.qp || in.qp > in.qp_max || in.qp_max > 51 ||
+                         !in.target_bits)))
+        return S_OK;
+    if (!idr && (!s->have || s->width != in.width || s->height != in.height || s->profile != in.profile_idc ||
+                 s->level != in.level_idc)) {
+        out->result = RKVENC_NEED_IDR;
+        return S_OK;
+    }
+    Sleep(1);
+    if (++s->encodes == s->fail) {
+        s->have = false;
+        out->result = RKVENC_TIMEOUT;
+        return S_OK;
+    }
+    if (!(in.flags & RKVENC_FLAG_REDO))
+        s->pictures++;
+    out->slice_bytes = pcm_picture(in.width, in.height, s->pictures, src->second.data(), in.stride,
+                                   bs->second.data(), (unsigned int)bs->second.size());
+    if (!out->slice_bytes) {
+        s->have = false;
+        out->result = RKVENC_HW_ERROR;
+        return S_OK;
+    }
+    s->have = true;
+    s->width = in.width;
+    s->height = in.height;
+    s->profile = in.profile_idc;
+    s->level = in.level_idc;
+    out->result = RKVENC_OK;
+    out->idr = idr;
+    out->qp_sum = in.qp * ((in.width + 15) / 16) * ((in.height + 15) / 16);
+    out->elapsed_us = 1000;
+    if (idr)
+        out->header_bytes = gray_headers(in.width, in.height, in.profile_idc, in.level_idc ? in.level_idc : 40,
+                                         out->headers, sizeof(out->headers));
+    return S_OK;
+}

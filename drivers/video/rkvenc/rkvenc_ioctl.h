@@ -10,7 +10,7 @@
  * reconstructed picture and counts the pictures.
  *
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
- * SPDX-License-Identifier: GPL-2.0-only
+ * SPDX-License-Identifier: GPL-2.0-only OR MIT
  */
 
 #ifndef RKVENC_IOCTL_H
@@ -25,6 +25,8 @@
 #define IOCTL_RKVENC_ALLOC     CTL_CODE(RKVENC_DEVICE_TYPE, 0x801, METHOD_BUFFERED, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
 #define IOCTL_RKVENC_FREE      CTL_CODE(RKVENC_DEVICE_TYPE, 0x802, METHOD_BUFFERED, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
 #define IOCTL_RKVENC_ENCODE    CTL_CODE(RKVENC_DEVICE_TYPE, 0x803, METHOD_BUFFERED, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
+
+#define IOCTL_RKVENC_HEADERS   CTL_CODE(RKVENC_DEVICE_TYPE, 0x804, METHOD_BUFFERED, FILE_READ_ACCESS)
 
 typedef struct RKVENC_INFO {
     unsigned int interface_version;
@@ -91,6 +93,16 @@ typedef struct RKVENC_ENCODE_IN {
 #define RKVENC_NEED_IDR         6       /* no last picture of this size, profile and level */
 
 #define RKVENC_HEADER_BYTES     64
+
+/* The SPS and PPS that such pictures get, before one is encoded. */
+typedef struct RKVENC_HEADERS_IN {
+    unsigned int width, height, profile_idc, level_idc;     /* as in RKVENC_ENCODE_IN */
+} RKVENC_HEADERS_IN;
+
+typedef struct RKVENC_HEADERS_OUT {
+    unsigned int header_bytes;          /* 0: not a stream the encoder makes */
+    unsigned char headers[RKVENC_HEADER_BYTES];
+} RKVENC_HEADERS_OUT;
 
 typedef struct RKVENC_ENCODE_OUT {
     unsigned int result;

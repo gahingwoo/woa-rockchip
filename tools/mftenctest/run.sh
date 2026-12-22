@@ -1,5 +1,6 @@
 #!/bin/sh
-# Host test of the grey stream: ffmpeg must decode it to samples of 128.
+# Host test of the grey stream, which ffmpeg must decode to samples of 128,
+# and of the uncompressed one, which must come back as it went in.
 #   run.sh [BUILD_DIR]
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -19,4 +20,11 @@ n = int(sys.argv[2]) * int(sys.argv[3]) * 3 // 2 * 3
 assert len(d) == n and d == b"\x80" * n, (len(d), n)
 PY
     echo "$1x$2 profile $3: three grey pictures"
+done
+for c in "320 180 100" "66 98 66" "64 64 77"; do
+    set -- $c
+    "$B/graytest" "$1" "$2" "$3" "$B/pcm.h264" "$B/pcm.nv12"
+    ffmpeg -nostdin -v error -xerror -err_detect explode -y -i "$B/pcm.h264" -pix_fmt nv12 -f rawvideo "$B/pcm.dec"
+    cmp "$B/pcm.nv12" "$B/pcm.dec"
+    echo "$1x$2 profile $3: three uncompressed pictures"
 done

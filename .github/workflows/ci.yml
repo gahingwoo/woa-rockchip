@@ -159,6 +159,118 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+  rkvencmft:
+    name: H.264 encoder MFT (Windows on ARM)
+    # The runner has no such encoder, so the MFT is also built over a
+    # stand-in that returns the pictures uncompressed (simdevice.cpp). It is
+    # registered, driven by our tool, by ffmpeg and by the MP4 writer, and
+    # removed. rkvencmft-streams decodes what came out.
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build
+        shell: pwsh
+        run: |
+          foreach ($a in @('rkvencmft'), @('rkvencmft', '/p:Simulate=true'), @('rkvencmft-tool')) {
+            msbuild "tools\rkvencmft\$($a[0]).vcxproj" /p:Configuration=Release /p:Platform=ARM64 /m /nologo /v:minimal @($a | Select-Object -Skip 1)
+            if ($LASTEXITCODE -ne 0) { throw "msbuild failed for $a" }
+          }
+          New-Item -ItemType Directory -Force C:\mft | Out-Null
+          Copy-Item tools\rkvencmft\ARM64\ReleaseSim\rkvencmft.dll, tools\rkvencmft\ARM64\Release\rkvencmft-tool.exe C:\mft
+      - name: Without the driver the real one steps aside
+        shell: pwsh
+        run: |
+          $d = 'tools\rkvencmft\ARM64\Release'
+          & "$d\rkvencmft-tool.exe" register; if ($LASTEXITCODE) { throw 'register' }
+          & "$d\rkvencmft-tool.exe" list
+          & "$d\rkvencmft-tool.exe" record C:\mft\none.mp4; if ($LASTEXITCODE) { throw 'the MP4 writer stumbles over the encoder' }
+          & "$d\rkvencmft-tool.exe" unregister; if ($LASTEXITCODE) { throw 'unregister' }
+      - name: Register, use, unregister
+        shell: pwsh
+        working-directory: C:\mft
+        run: |
+          function Run { & .\rkvencmft-tool.exe @args | Out-Host; if ($LASTEXITCODE -ne 0) { throw "rkvencmft-tool $args`: exit $LASTEXITCODE" } }
+          $clsid = 'HKLM:\SOFTWARE\Classes\CLSID\{FF41F06F-51EC-49A6-AEA7-8B8142A3A809}'
+          Run register
+          if (-not (Test-Path $clsid)) { throw 'not registered' }
+          Run log on
+          Run list
+          Run test
+          Run encode a.h264 --size 320x180 --count 45 --gop 20 --save-source a.nv12
+          Run encode b.h264 --size 322x182 --count 30 --profile 66 --cbr --low-latency --save-source b.nv12
+          # the encoder hangs once: the picture is encoded again as an IDR picture
+          $env:RKVENC_SIM_FAIL = 5
+          Run encode c.h264 --size 320x180 --count 30 --profile 77 --save-source c.nv12
+          $env:RKVENC_SIM_FAIL = ''
+          Run record out.mp4
+      - name: ffmpeg
+        shell: pwsh
+        working-directory: C:\mft
+        run: |
+          $u = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-winarm64-gpl.zip'
+          try { Invoke-WebRequest $u -OutFile ff.zip -MaximumRetryCount 3 } catch { Write-Host "::warning::no ffmpeg: $_"; exit 0 }
+          tar -xf ff.zip; $ff = (Get-ChildItem -Recurse ffmpeg.exe | Select-Object -First 1).FullName
+          & $ff -hide_banner -v error -y -f lavfi -i testsrc2=s=320x180:r=30 -frames:v 60 -pix_fmt nv12 -f rawvideo d.nv12
+          & $ff -hide_banner -v verbose -y -f rawvideo -pix_fmt nv12 -s 320x180 -r 30 -i d.nv12 -c:v h264_mf -hw_encoding 1 -b:v 2M d.h264 2>&1 | Tee-Object ff.txt | Out-Host
+          if ($LASTEXITCODE) { throw 'ffmpeg h264_mf' }
+          if (-not (Select-String ff.txt -Pattern 'Rockchip' -Quiet)) { throw 'ffmpeg took another encoder' }
+      # Which registry entry, if any, puts an encoder without Microsoft's
+      # certificate first. Printed, not required.
+      - name: Preferred encoder
+        shell: pwsh
+        working-directory: C:\mft
+        run: |
+          foreach ($k in 'HKLM:\SOFTWARE\Classes\MediaFoundation\Transforms\Preferred', 'HKLM:\SOFTWARE\Microsoft\Windows Media Foundation\Transforms\Preferred') {
+            Write-Host "== $k"
+            $had = Test-Path $k
+            if ($had) { Get-ItemProperty $k | Format-List | Out-Host } else { New-Item $k -Force | Out-Null }
+            $n = '{34363248-0000-0010-8000-00AA00389B71}'
+            $old = (Get-ItemProperty $k -ErrorAction SilentlyContinue).$n
+            Set-ItemProperty $k $n '{FF41F06F-51EC-49A6-AEA7-8B8142A3A809}'
+            & .\rkvencmft-tool.exe list | Out-Host
+            & .\rkvencmft-tool.exe record pref.mp4 | Out-Host
+            if ($old) { Set-ItemProperty $k $n $old } else { Remove-ItemProperty $k $n }
+            if (-not $had) { Remove-Item $k }
+          }
+          $global:LASTEXITCODE = 0
+      - name: Unregister
+        shell: pwsh
+        working-directory: C:\mft
+        run: |
+          & .\rkvencmft-tool.exe log show
+          & .\rkvencmft-tool.exe unregister; if ($LASTEXITCODE) { throw 'unregister' }
+          foreach ($d in 'HKLM:\SOFTWARE\Classes\CLSID\{FF41F06F-51EC-49A6-AEA7-8B8142A3A809}', 'C:\Program Files\rkvencmft', 'C:\ProgramData\rkvencmft') { if (Test-Path $d) { throw "$d is still there" } }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rkvencmft-runner-streams
+          path: |
+            C:\mft\*.h264
+            C:\mft\*.nv12
+            C:\mft\*.mp4
+          retention-days: 7
+          if-no-files-found: warn
+
+  rkvencmft-streams:
+    name: What the encoder MFT returned, decoded
+    needs: rkvencmft
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rkvencmft-runner-streams
+      - run: command -v ffmpeg || { sudo apt-get update; sudo apt-get install -y --no-install-recommends ffmpeg; }
+      - run: |
+          ls -l
+          for f in a b c d; do
+            [ -f $f.h264 ] || { [ $f = d ] && continue; exit 1; }
+            ffmpeg -nostdin -v error -xerror -err_detect explode -y -i $f.h264 -fps_mode passthrough -pix_fmt nv12 -f rawvideo $f.dec
+            cmp $f.nv12 $f.dec
+            echo "$f: every picture came back as it went in"
+          done
+
   harness:
     name: vdpu383 builder and parser (Linux, gcc)
     # The register builder (drivers/video/vdpu383/lib) and the test tool's
@@ -1717,10 +1829,10 @@ jobs:
           path: C:\rk3xhdmirx-pkg
 
   rkvenc-package:
-    name: rkvenc package, test-signed (RK3588 video encoder, test driver)
+    name: rkvenc package, test-signed (RK3588 video encoder)
     # For a board session on the TaishanPi 4M: rkvenc test-signed with a
-    # certificate made for this run, signer.cer and the test tool. Not in
-    # install.cmd or the release package.
+    # certificate made for this run, signer.cer, the test tool and the
+    # encoder for Media Foundation. Not in install.cmd or the release package.
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
@@ -1737,6 +1849,11 @@ jobs:
           msbuild tools\rkvencrun\rkvencrun.vcxproj /p:Configuration=Release /p:Platform=ARM64 `
                   /p:WindowsTargetPlatformVersion=$env:WDK_VERSION /m /nologo /v:minimal
           if ($LASTEXITCODE -ne 0) { throw 'msbuild failed for rkvencrun' }
+          foreach ($p in 'rkvencmft', 'rkvencmft-tool') {
+            msbuild "tools\rkvencmft\$p.vcxproj" /p:Configuration=Release /p:Platform=ARM64 `
+                    /p:WindowsTargetPlatformVersion=$env:WDK_VERSION /m /nologo /v:minimal
+            if ($LASTEXITCODE -ne 0) { throw "msbuild failed for $p" }
+          }
 
           $pkg = 'C:\rkvenc-pkg'
           New-Item -ItemType Directory -Force -Path $pkg | Out-Null
@@ -1765,8 +1882,9 @@ jobs:
             if ($sig.Status -eq 'NotSigned') { throw "$($sig.Path) came out unsigned" }
           }
           # after signing: the catalog covers the driver only
-          Copy-Item tools\rkvencrun\ARM64\Release\rkvencrun.exe, drivers\video\rkvenc\README.md $pkg
-          foreach ($f in 'rkvenc.inf', 'rkvenc.sys', 'rkvenc.cat', 'signer.cer', 'rkvencrun.exe') {
+          Copy-Item tools\rkvencrun\ARM64\Release\rkvencrun.exe, drivers\video\rkvenc\README.md, `
+            tools\rkvencmft\ARM64\Release\rkvencmft.dll, tools\rkvencmft\ARM64\Release\rkvencmft-tool.exe $pkg
+          foreach ($f in 'rkvenc.inf', 'rkvenc.sys', 'rkvenc.cat', 'signer.cer', 'rkvencrun.exe', 'rkvencmft.dll', 'rkvencmft-tool.exe') {
             if (-not (Test-Path (Join-Path $pkg $f))) { throw "rkvenc package: $f missing" }
           }
           $global:LASTEXITCODE = 0

@@ -56,7 +56,7 @@
 
   <ItemGroup>
     <ClCompile Include="main.c" />
-    <ClCompile Include="..\..\drivers\video\rkvenc\mft\ratecontrol.c" />
+    <ClCompile Include="..\rkvencmft\ratecontrol.c" />
   </ItemGroup>
 
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

@@ -1,13 +1,15 @@
 # Hardware video encode on Windows: design
 
-Work in progress. Apps cannot encode with the hardware today. What exists
-is for board tests:
+Work in progress. No release contains it. What exists is for board
+tests:
 
 - [rkvenc](../drivers/video/rkvenc), a driver that encodes H.264 on the
   RK3588, and [rkvencrun](../tools/rkvencrun), which runs it. Not in the
   release package. On the TaishanPi 4M it encoded 120 intra pictures without
   an error: 1080p in 3.7 ms each, 44.8 dB luma PSNR at QP 26. P pictures and
   bit rate control have not run on a board yet.
+- [rkvencmft](../tools/rkvencmft), the encoder for Media Foundation on top of
+  that driver. Tested in CI without the hardware, not on a board yet.
 - "Video encoder (experimental)" in the TaishanPi 4M's firmware setup, off
   by default.
 - [mftenctest](../tools/mftenctest), an encoder without hardware that shows
@@ -23,8 +25,9 @@ our own KMDF driver, `rkvenc`. RK3588 first, then RK3576, then RK3566.
 | App | What it uses | Reached by this design |
 |---|---|---|
 | Edge, Chrome | Hardware MFTs. The newer D3D12 encoder is on for Intel and NVIDIA GPUs only ([Chrome](https://developer.chrome.com/blog/d3d12-video-encoding)) | Only when started with a switch that weakens its sandbox, see "Edge" |
-| Teams | Not documented by Microsoft. It runs in WebView2, so probably the same MFTs | Probably |
-| Camera, Clipchamp and other Media Foundation apps | Probably the encoder MFT that Windows offers | Probably |
+| Teams | Not documented by Microsoft. It runs in WebView2, so probably the same MFTs | Probably not, for the reason that Edge does not |
+| Camera, Clipchamp and other Media Foundation apps | Probably the encoder MFT that Windows puts first | Not known: that may be Microsoft's software encoder |
+| ffmpeg | `h264_mf` with `-hw_encoding 1` | Yes |
 | OBS 33.0.3 | NVENC, AMF, Quick Sync, x264 | No. It needs the open [pull request 11993](https://github.com/obsproject/obs-studio/pull/11993) (hardware MFTs on Windows on Arm) or a plugin |
 
 The other routes:
@@ -111,6 +114,7 @@ User mode sends what to encode, never registers or addresses
 
 - `GET_INFO`: interface version, state and counters.
 - `ALLOC`, `FREE`: source and bitstream buffers, mapped into the caller.
+- `HEADERS`: the SPS and PPS of a stream, before its first picture.
 - `ENCODE`: source and output handle, size, profile, level, IDR or P, QP and
   its range, bit target. Returns the slice, its bytes and average QP, and for
   an IDR picture the SPS and PPS.
@@ -164,7 +168,7 @@ project sets it for your browser. Close every Edge window first, or the switch i
 
 ## Rate control
 
-1. [ratecontrol.c](../drivers/video/rkvenc/mft/ratecontrol.c), used by the
+1. [ratecontrol.c](../tools/rkvencmft/ratecontrol.c), used by the
    MFT and rkvencrun, picks a QP and a bit target for each picture: constant
    or variable bit rate with a leaky bucket, or fixed QP. It corrects them
    from the bytes and average QP of the last pictures. A picture that comes
@@ -181,7 +185,7 @@ project sets it for your browser. Close every Edge window first, or the switch i
 | E0 | Register builder, host test, test driver, firmware option, MFT without hardware. Done | nothing |
 | E1 | Intra pictures on an RK3588 board, decoded by ffmpeg. Done | a board session |
 | E2 | P pictures, rate control, several streams. Written, needs a board test | E1 |
-| E3 | The MFT: ffmpeg, OBS and Media Foundation apps record H.264 | E2 |
+| E3 | The MFT: ffmpeg and Media Foundation apps record H.264. Written, needs a board test | E2 |
 | E4 | HEVC, zero-copy from GPU textures, the second core, RK3576, RK3566 | E3 |
 
 E2 comes before the MFT because intra pictures alone need several times the

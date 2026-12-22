@@ -29,6 +29,11 @@ unsigned int gray_headers(unsigned int width, unsigned int height, unsigned int 
 unsigned int gray_picture(unsigned int width, unsigned int height, unsigned int n,
                           unsigned char *out, unsigned int size);
 
+/* The same with the samples of an NV12 picture, uncompressed (I_PCM); chroma
+ * right after stride * height bytes. For the headers of gray_headers(). */
+unsigned int pcm_picture(unsigned int width, unsigned int height, unsigned int n, const unsigned char *nv12,
+                         unsigned int stride, unsigned char *out, unsigned int size);
+
 #ifdef __cplusplus
 }
 #endif

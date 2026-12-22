@@ -18,7 +18,7 @@
 
 #include "../../drivers/video/rkvenc/rkvenc_ioctl.h"
 #include "../../drivers/video/rkvenc/lib/vepu580_h264.h"
-#include "../../drivers/video/rkvenc/mft/ratecontrol.h"
+#include "../rkvencmft/ratecontrol.h"
 
 static HANDLE dev;
 

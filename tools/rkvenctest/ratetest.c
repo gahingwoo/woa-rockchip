@@ -1,6 +1,6 @@
 /*
- * ratetest.c - the rate control of drivers/video/rkvenc/mft against a
- * simulated encoder: bits follow a scene's complexity and the QP with an
+ * ratetest.c - the rate control of tools/rkvencmft against a simulated
+ * encoder: bits follow a scene's complexity and the QP with an
  * exponent of its own and noise, and the rows move the QP by up to 2.
  *
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../../drivers/video/rkvenc/mft/ratecontrol.h"
+#include "../rkvencmft/ratecontrol.h"
 
 static unsigned int seed;
 

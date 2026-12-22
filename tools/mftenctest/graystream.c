@@ -133,6 +133,19 @@ unsigned int gray_headers(unsigned int width, unsigned int height, unsigned int 
     return b.n <= size ? b.n : 0;
 }
 
+static void slice(Bits *b, unsigned int n)
+{
+    begin(b, 0x65);
+    ue(b, 0);                                   /* first_mb_in_slice */
+    ue(b, 7);                                   /* I, the whole picture */
+    ue(b, 0);
+    put(b, 4, 0);                               /* frame_num */
+    ue(b, n & 1);                               /* idr_pic_id */
+    put(b, 4, 0);                               /* pic_order_cnt_lsb */
+    put(b, 2, 0);
+    ue(b, 0);                                   /* slice_qp_delta */
+}
+
 unsigned int gray_picture(unsigned int width, unsigned int height, unsigned int n,
                           unsigned char *out, unsigned int size)
 {
@@ -141,17 +154,39 @@ unsigned int gray_picture(unsigned int width, unsigned int height, unsigned int 
 
     b.out = out;
     b.size = size;
-    begin(&b, 0x65);
-    ue(&b, 0);                                  /* first_mb_in_slice */
-    ue(&b, 7);                                  /* I, the whole picture */
-    ue(&b, 0);
-    put(&b, 4, 0);                              /* frame_num */
-    ue(&b, n & 1);                              /* idr_pic_id */
-    put(&b, 4, 0);                              /* pic_order_cnt_lsb */
-    put(&b, 2, 0);
-    ue(&b, 0);                                  /* slice_qp_delta */
+    slice(&b, n);
     while (mbs--)
         put(&b, 8, 0x27);                       /* I_16x16_2_0_0, chroma DC, QP + 0, no coefficients */
+    end(&b);
+    return b.n <= size ? b.n : 0;
+}
+
+unsigned int pcm_picture(unsigned int width, unsigned int height, unsigned int n, const unsigned char *nv12,
+                         unsigned int stride, unsigned char *out, unsigned int size)
+{
+    unsigned int mbw = (width + 15) / 16, mbh = (height + 15) / 16, mx, my, x, y, c;
+    const unsigned char *chroma = nv12 + (unsigned long long)stride * height;
+    Bits b = { 0 };
+
+    b.out = out;
+    b.size = size;
+    slice(&b, n);
+    for (my = 0; my < mbh; my++)
+        for (mx = 0; mx < mbw; mx++) {
+            ue(&b, 25);                         /* I_PCM */
+            while (b.count)
+                put(&b, 1, 0);
+            /* past the right and bottom edge: the last sample again */
+            for (y = 16 * my; y < 16 * my + 16; y++)
+                for (x = 16 * mx; x < 16 * mx + 16; x++)
+                    put(&b, 8, nv12[(unsigned long long)stride * (y < height ? y : height - 1) +
+                                    (x < width ? x : width - 1)]);
+            for (c = 0; c < 2; c++)
+                for (y = 8 * my; y < 8 * my + 8; y++)
+                    for (x = 8 * mx; x < 8 * mx + 8; x++)
+                        put(&b, 8, chroma[(unsigned long long)stride * (y < height / 2 ? y : height / 2 - 1) +
+                                          2 * (x < width / 2 ? x : width / 2 - 1) + c]);
+        }
     end(&b);
     return b.n <= size ? b.n : 0;
 }

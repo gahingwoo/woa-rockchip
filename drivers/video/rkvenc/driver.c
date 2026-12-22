@@ -816,6 +816,31 @@ VencLevel(_In_ ULONG Width, _In_ ULONG Height)
     return mbs <= 8192 ? 40 : mbs <= 22080 ? 50 : mbs <= 36864 ? 51 : 60;
 }
 
+static BOOLEAN
+VencStreamOk(_In_ ULONG Profile, _In_ ULONG Level)
+{
+    return (Profile == V580_PROFILE_BASELINE || Profile == V580_PROFILE_MAIN || Profile == V580_PROFILE_HIGH) &&
+           (!Level || (Level >= 10 && Level <= 62));
+}
+
+/* High profile: the settings the captures were made with that
+ * tools/rkvenctest compares against. Level 0: from the size. */
+static VOID
+VencStream(_Out_ V580_H264Stream *S, _In_ ULONG Width, _In_ ULONG Height, _In_ ULONG Profile, _In_ ULONG Level)
+{
+    RtlZeroMemory(S, sizeof(*S));       /* compared with RtlEqualMemory */
+    S->width = Width;
+    S->height = Height;
+    S->profile_idc = (UCHAR)Profile;
+    S->level_idc = Level ? (UCHAR)Level : VencLevel(Width, Height);
+    S->cabac = Profile != V580_PROFILE_BASELINE;
+    S->transform_8x8 = Profile == V580_PROFILE_HIGH;
+    S->pic_init_qp = 26;
+    S->chroma_qp_offset = -6;
+    S->log2_max_frame_num = 16;
+    S->log2_max_poc_lsb = 16;
+}
+
 /* The working buffers for this picture size. RunGate held. */
 static NTSTATUS
 VencWorking(_In_ PVENC_DEVICE D, _Inout_ PVENC_ALLOC *A, _In_ ULONG Bytes)
@@ -843,7 +868,6 @@ VencEncode(_In_ PVENC_DEVICE D, _In_ WDFFILEOBJECT Fo, _In_ const RKVENC_ENCODE_
     V580_Result built;
 
     RtlZeroMemory(Out, sizeof(*Out));
-    RtlZeroMemory(&s, sizeof(s));       /* compared with RtlEqualMemory below */
     RtlZeroMemory(&p, sizeof(p));
 
     /* 1. What was asked for, against the caller's buffers. */
@@ -859,15 +883,13 @@ VencEncode(_In_ PVENC_DEVICE D, _In_ WDFFILEOBJECT Fo, _In_ const RKVENC_ENCODE_
     Out->result = RKVENC_BAD_PARAMETERS;
     recon = v580_h264_recon_size(In->width, In->height);        /* 0: a size the core does not take */
     thumb = v580_h264_thumb_size(In->width, In->height);
-    if (!recon || !thumb || In->stride < In->width || In->stride > 0x8000 || (In->stride & 15) ||
-        (In->profile_idc != V580_PROFILE_BASELINE && In->profile_idc != V580_PROFILE_MAIN &&
-         In->profile_idc != V580_PROFILE_HIGH)) {
+    if (!recon || !thumb || In->stride < In->width || In->stride > 0x8000 || (In->stride & 15)) {
         Out->detail = V580_BAD_SIZE;
         return;
     }
     redo = (In->flags & RKVENC_FLAG_REDO) != 0;
     if ((In->flags & ~(ULONG)RKVENC_FLAG_ALL) || (redo && (In->flags & RKVENC_FLAG_IDR)) ||
-        (In->level_idc && (In->level_idc < 10 || In->level_idc > 62))) {
+        !VencStreamOk(In->profile_idc, In->level_idc)) {
         Out->detail = V580_BAD_STREAM;
         return;
     }
@@ -881,18 +903,8 @@ VencEncode(_In_ PVENC_DEVICE D, _In_ WDFFILEOBJECT Fo, _In_ const RKVENC_ENCODE_
         return;
     }
 
-    /* 2. The stream. High profile: the settings the captures were made
-     * with that tools/rkvenctest compares against. */
-    s.width = In->width;
-    s.height = In->height;
-    s.profile_idc = (UCHAR)In->profile_idc;
-    s.level_idc = In->level_idc ? (UCHAR)In->level_idc : VencLevel(In->width, In->height);
-    s.cabac = In->profile_idc != V580_PROFILE_BASELINE;
-    s.transform_8x8 = In->profile_idc == V580_PROFILE_HIGH;
-    s.pic_init_qp = 26;
-    s.chroma_qp_offset = -6;
-    s.log2_max_frame_num = 16;
-    s.log2_max_poc_lsb = 16;
+    /* 2. The stream */
+    VencStream(&s, In->width, In->height, In->profile_idc, In->level_idc);
 
     /* 3. IDR or P, and where the reconstruction goes. */
     if (!(In->flags & RKVENC_FLAG_IDR) && (!f->HaveLast || !RtlEqualMemory(&s, &f->Stream, sizeof(s)))) {
@@ -1093,6 +1105,26 @@ VencEvtIoDeviceControl(_In_ WDFQUEUE Queue, _In_ WDFREQUEST Request, _In_ size_t
         o->stopped = d->Stopped;
         o->pages = d->Pages;
         info = sizeof(*o);
+        break;
+    }
+    case IOCTL_RKVENC_HEADERS: {
+        RKVENC_HEADERS_IN *in, copy;
+        RKVENC_HEADERS_OUT *out;
+        V580_H264Stream s;
+
+        status = WdfRequestRetrieveInputBuffer(Request, sizeof(*in), (PVOID *)&in, NULL);
+        if (!NT_SUCCESS(status))
+            break;
+        copy = *in;                     /* in and out are one buffer */
+        status = WdfRequestRetrieveOutputBuffer(Request, sizeof(*out), (PVOID *)&out, NULL);
+        if (!NT_SUCCESS(status))
+            break;
+        RtlZeroMemory(out, sizeof(*out));
+        if (VencStreamOk(copy.profile_idc, copy.level_idc)) {
+            VencStream(&s, copy.width, copy.height, copy.profile_idc, copy.level_idc);
+            out->header_bytes = v580_h264_write_headers(&s, out->headers, sizeof(out->headers));
+        }
+        info = sizeof(*out);
         break;
     }
     case IOCTL_RKVENC_ENCODE: {
