@@ -7,91 +7,7 @@
  * SPDX-License-Identifier: GPL-2.0-only
  */
 
-#include "vepu580_h264.h"
-
-typedef unsigned int u32;
-typedef unsigned long long u64;
-
-/* Control */
-#define DTRNS_MAP               0x0030
-#define DTRNS_CFG               0x0034
-#define FUNC_EN                 0x0054
-/* Frame: addresses */
-#define ADR_SRC0                0x0280
-#define ADR_SRC1                0x0284
-#define RFPW_H_ADDR             0x028C      /* reconstruction: compression headers */
-#define RFPW_B_ADDR             0x0290      /* reconstruction: compressed blocks */
-#define RFPR_H_ADDR             0x0294      /* the reference, as the two above */
-#define RFPR_B_ADDR             0x0298
-#define DSPW_ADDR               0x02A4
-#define DSPR_ADDR               0x02A8
-#define BSBT_ADDR               0x02B0      /* end of the bitstream buffer, bits 31:7 */
-#define BSBB_ADDR               0x02B4      /* its first byte */
-#define BSBR_ADDR               0x02B8      /* read pointer */
-#define ADR_BSBS                0x02BC      /* where writing starts */
-/* Frame: control */
-#define ENC_PIC                 0x0300
-#define ENC_RSL                 0x0310
-#define SRC_FILL                0x0314
-#define SRC_FMT                 0x0318
-#define SRC_STRD0               0x0334
-#define SRC_STRD1               0x0338
-#define RC_CFG                  0x0350
-#define RC_QP                   0x0354
-#define RC_TGT                  0x0358
-#define ME_RNGE                 0x0370
-#define ME_CFG                  0x0374
-#define ME_CACH                 0x0378
-#define RDO_CFG                 0x03A0
-#define IPRD_CSTS               0x03A4
-#define SYNT_NAL                0x03B0
-#define SYNT_SPS                0x03B4
-#define SYNT_PPS                0x03B8
-#define SYNT_SLI0               0x03BC
-#define SYNT_SLI1               0x03C0
-#define SLI_CFG                 0x03F0
-/* Rate control and chroma weights */
-#define RC_ADJ0                 0x1000
-#define RC_ADJ1                 0x1004
-#define RC_DTHD(n)              (0x1008 + 4 * (n))
-#define ROI_QTHD(n)             (0x1030 + 4 * (n))
-#define MADI_CFG                0x1040
-#define AQ_TTHD(n)              (0x1044 + 4 * (n))
-#define AQ_STEP(n)              (0x1054 + 4 * (n))
-#define MD_SAD_THD              0x1070
-#define MADI_THD                0x1074
-#define KLUT_OFST               0x1080
-#define KLUT_WGT(n)             (0x1084 + 4 * (n))
-#define KLUT_WGT_NUM            24
-/* Mode decision and motion search tuning */
-#define INTRA_CST_THD(n)        (0x1700 + 4 * (n))  /* two per size: 32, 16, 8 */
-#define INTRA_UL_CST_THD        0x1718
-#define INTRA_CST_WGT(n)        (0x171C + 4 * (n))
-#define RDO_QUANT               0x1730
-#define ATR_THD0                0x1740
-#define ATR_THD1                0x1744
-#define ATR_WGT16               0x1750
-#define ATR_WGT8                0x1754
-#define ATR_WGT4                0x1758
-#define CIME_SQI_CFG            0x1760
-#define CIME_SQI_THD            0x1764
-#define CIME_SQI_MULTI0         0x1768
-#define CIME_SQI_MULTI1         0x176C
-#define RIME_SQI_THD            0x1770
-#define RIME_SQI_MULTI          0x1774
-#define FME_SQI_THD0            0x1778
-#define FME_SQI_THD1            0x177C
-#define RDO_WGTA_QP(n)          (0x1900 + 4 * (n))
-#define RDO_SQI_CFG             0x2000
-#define RDO_INTRA_CIME_THD0     0x20CC
-#define RDO_INTRA_CIME_THD1     0x20D0
-#define RDO_INTRA_VAR_THD(n)    (0x20D4 + 4 * (n))
-#define RDO_INTRA_ATF_WGT(n)    (0x20E4 + 4 * (n))
-#define RDO_SKIP_CIME_THD0      0x211C
-#define RDO_SKIP_CIME_THD1      0x2120
-#define RDO_SKIP_VAR_THD(n)     (0x2124 + 4 * (n))
-#define RDO_SKIP_ATF_WGT(n)     (0x2134 + 4 * (n))
-#define SCALING                 0x2200
+#include "vepu580_priv.h"
 
 /*
  * The classes of the RFC, with the control class cut where the start
@@ -107,46 +23,7 @@ const V580_Range v580_ranges[V580_NUM_RANGES] = {
     { 0x2200, (V580_IMAGE_BYTES - 0x2200) / 4 },
 };
 
-static u32 align_up(u32 v, u32 a)
-{
-    return (v + a - 1) & ~(a - 1);
-}
-
-static u32 min_u(u32 a, u32 b)
-{
-    return a < b ? a : b;
-}
-
-static void put(V580_Image *im, u32 offset, u32 value)
-{
-    im->w[offset / 4] = value;
-}
-
-static u32 pack4(u32 a, u32 b, u32 c, u32 d)
-{
-    return (a & 0xFF) | (b & 0xFF) << 8 | (c & 0xFF) << 16 | (d & 0xFF) << 24;
-}
-
-static u32 pack2(u32 lo, u32 hi)
-{
-    return (lo & 0xFFF) | (hi & 0xFFF) << 16;
-}
-
-static void clear(V580_Image *im)
-{
-    u32 i;
-
-    for (i = 0; i < V580_IMAGE_WORDS; i++)
-        im->w[i] = 0;
-}
-
 /* --------------------------------------------------------------- sizes */
-
-static int size_ok(u32 width, u32 height)
-{
-    return width >= V580_MIN_SIDE && width <= V580_MAX_SIDE && !(width & 1) &&
-           height >= V580_MIN_SIDE && height <= V580_MAX_SIDE && !(height & 1);
-}
 
 /* The reconstruction is compressed in 64 pixel wide units and the core
  * needs 16 more lines than the picture has. */
@@ -202,11 +79,6 @@ static int stream_ok(const V580_H264Stream *s)
         return 0;
     return s->log2_max_frame_num >= 4 && s->log2_max_frame_num <= 16 &&
            s->log2_max_poc_lsb >= 4 && s->log2_max_poc_lsb <= 16;
-}
-
-static int buffer_ok(u32 address, u32 size, u32 align)
-{
-    return address && size && !(address & (align - 1)) && size - 1 <= 0xFFFFFFFFu - address;
 }
 
 static V580_Result check(const V580_H264Stream *s, const V580_H264Picture *p)
@@ -388,6 +260,32 @@ static const signed char aq_step[16] = {        /* 7 instead of 6 for P pictures
     -8, -7, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 8,
 };
 
+void v580_setup_chroma(V580_Image *im, u32 inter)
+{
+    const u32 *klut = &chroma_weight[inter ? 6 : 0];
+    u32 i;
+
+    put(im, KLUT_OFST, inter ? 3 : 0);
+    for (i = 0; i < KLUT_WGT_NUM; i += 2) {
+        const u32 *w = &klut[i / 2 * 3];
+
+        put(im, KLUT_WGT(i), (w[0] & 0x3FFFF) | (w[1] & 0x1FF) << 23);
+        put(im, KLUT_WGT(i + 1), w[1] >> 9 | w[2] << 14);
+    }
+}
+
+void v580_setup_aq(V580_Image *im, const signed char *step)
+{
+    u32 i;
+
+    for (i = 0; i < 4; i++) {
+        put(im, AQ_TTHD(i), pack4(aq_threshold[4 * i], aq_threshold[4 * i + 1],
+                                  aq_threshold[4 * i + 2], aq_threshold[4 * i + 3]));
+        put(im, AQ_STEP(i), pack4((u32)step[4 * i] & 0x3F, (u32)step[4 * i + 1] & 0x3F,
+                                  (u32)step[4 * i + 2] & 0x3F, (u32)step[4 * i + 3] & 0x3F));
+    }
+}
+
 /* 8x8 forward quantisation multipliers for QP % 6, by coefficient class. */
 static const unsigned short quant8[6][6] = {
     { 13107, 11428, 20972, 12222, 16777, 15481 },
@@ -414,8 +312,11 @@ static u32 quant8_class(u32 i, u32 j)
  * then their high bytes, two 16-bit entries to a word. Register images
  * captured on a board also have bit 8 set in the last group for QP % 6 of
  * 2 and 3, which the RFC does not. What it means is not known; the
- * captures are followed (tools/rkvenctest). RDO_CFG selects flat scaling,
- * so the core may not read this table at all.
+ * captures are followed (tools/rkvenctest). The core reads this table for
+ * the 8x8 transform although RDO_CFG selects flat scaling: Detlev Casanova
+ * measured that in his driver for the same core, and zeros needed fewer bits
+ * there (src/vkcodec in https://gitlab.freedesktop.org/detlev.c/mesa, branch
+ * detlev/rkvenc). Not tried here.
  */
 static void setup_scaling(V580_Image *im)
 {
@@ -445,30 +346,20 @@ static void setup_scaling(V580_Image *im)
 static void setup_tuning(const V580_H264Picture *p, V580_Image *im)
 {
     const u32 still = p->still_tuning, inter = p->ref != 0;
-    const u32 *klut = &chroma_weight[still && inter ? 6 : 0];
+    signed char step[16];
     u32 i;
 
     if (still)
         put(im, IPRD_CSTS, 9 | 63u << 16);
 
-    put(im, KLUT_OFST, still && inter ? 3 : 0);
-    for (i = 0; i < KLUT_WGT_NUM; i += 2) {
-        const u32 *w = &klut[i / 2 * 3];
-
-        put(im, KLUT_WGT(i), (w[0] & 0x3FFFF) | (w[1] & 0x1FF) << 23);
-        put(im, KLUT_WGT(i + 1), w[1] >> 9 | w[2] << 14);
-    }
+    v580_setup_chroma(im, still && inter);
 
     put(im, MADI_CFG, 25u << 16);
     put(im, MD_SAD_THD, pack4(4, 9, 15, 0));
     put(im, MADI_THD, pack4(4, 9, 15, 0));
-    for (i = 0; i < 4; i++) {
-        put(im, AQ_TTHD(i), pack4(aq_threshold[4 * i], aq_threshold[4 * i + 1],
-                                  aq_threshold[4 * i + 2], aq_threshold[4 * i + 3]));
-        put(im, AQ_STEP(i), pack4((u32)aq_step[4 * i] & 0x3F, (u32)aq_step[4 * i + 1] & 0x3F,
-                                  ((u32)aq_step[4 * i + 2] & 0x3F) + (i == 3 ? inter : 0),
-                                  (u32)aq_step[4 * i + 3] & 0x3F));
-    }
+    for (i = 0; i < 16; i++)
+        step[i] = (signed char)(aq_step[i] + (i == 14 ? (int)inter : 0));
+    v580_setup_aq(im, step);
 
     for (i = 0; i < 6; i += 2) {
         put(im, INTRA_CST_THD(i), pack2(1, 4));
@@ -527,15 +418,14 @@ static void setup_tuning(const V580_H264Picture *p, V580_Image *im)
 
 /* -------------------------------------------------------- rate control */
 
-static void setup_qp(const V580_H264Stream *s, const V580_H264Picture *p, V580_Image *im)
+void v580_setup_qp(V580_Image *im, const V580_Qp *q)
 {
-    static const signed char adjust[9] = { -2, -1, 0, 1, 2, 0, 0, 0, 1 };
-    u32 lo = p->qp_range ? p->qp_min : p->qp;
-    u32 hi = p->qp_range ? p->qp_max : p->qp;
-    u32 row_mbs = align_up(s->width, 16) / 16;
+    const signed char adjust[9] = { -2, -1, 0, 1, 2, 0, 0, 0, (signed char)q->last_adjust };
+    u32 lo = q->range ? q->min : q->qp;
+    u32 hi = q->range ? q->max : q->qp;
     u32 i;
 
-    put(im, RC_QP, (u32)p->qp_range << 16 | hi << 20 | lo << 26);
+    put(im, RC_QP, q->range << 16 | hi << 20 | lo << 26);
 
     /* The eight regions of interest are off, but their limits must still
      * hold the picture's; bit 30 of the last is qpmap_mode. */
@@ -544,24 +434,24 @@ static void setup_qp(const V580_H264Stream *s, const V580_H264Picture *p, V580_I
     put(im, ROI_QTHD(2), lo | hi << 6 | lo << 12 | hi << 18 | lo << 24);
     put(im, ROI_QTHD(3), hi | 1u << 30);
 
-    if (!p->qp_range)
+    if (!q->range)
         return;
 
     /* At the end of a row, how far the bits spent are from the target
      * picks one of the adjustments; the last thresholds are out of reach. */
     {
-        int row_bits = (int)((u64)p->mb_bits_x16 * row_mbs >> 4);
+        int row_bits = (int)((u64)q->block_bits_x16 * q->blocks_per_row >> 4);
         int step = 5 * row_bits / 16;
 
-        put(im, RC_CFG, 1 | (p->still_tuning ? 1u << 1 : 0) | row_mbs << 12);     /* bit 1: adaptive QP */
-        put(im, RC_TGT, p->mb_bits_x16);
+        put(im, RC_CFG, 1 | q->aq | q->blocks_per_row << 12);
+        put(im, RC_TGT, q->block_bits_x16);
         for (i = 0; i < 9; i++)
             im->w[(i < 5 ? RC_ADJ0 : RC_ADJ1) / 4] |=
                 ((u32)(int)adjust[i] & 0x1F) << (5 * (i < 5 ? i : i - 5));
-        put(im, RC_DTHD(0), (u32)(-4 * step));
+        put(im, RC_DTHD(0), (u32)-((int)q->outer * step));
         put(im, RC_DTHD(1), (u32)-step);
         put(im, RC_DTHD(2), (u32)step);
-        put(im, RC_DTHD(3), (u32)(4 * step));
+        put(im, RC_DTHD(3), (u32)((int)q->outer * step));
         for (i = 4; i < 9; i++)
             put(im, RC_DTHD(i), 0x7FFFFFFF);
     }
@@ -570,6 +460,7 @@ static void setup_qp(const V580_H264Stream *s, const V580_H264Picture *p, V580_I
 V580_Result v580_h264_build(const V580_H264Stream *s, const V580_H264Picture *p, V580_Image *image)
 {
     V580_Result r;
+    V580_Qp q;
 
     clear(image);
     r = check(s, p);
@@ -579,61 +470,20 @@ V580_Result v580_h264_build(const V580_H264Stream *s, const V580_H264Picture *p,
     setup_syntax(s, p, image);
     setup_motion(s, p, image);
     setup_tuning(p, image);
-    setup_qp(s, p, image);
+    q.qp = p->qp;
+    q.range = p->qp_range;
+    q.min = p->qp_min;
+    q.max = p->qp_max;
+    q.block_bits_x16 = p->mb_bits_x16;
+    q.blocks_per_row = align_up(s->width, 16) / 16;
+    q.outer = 4;
+    q.last_adjust = 1;
+    q.aq = p->still_tuning ? 1u << 1 : 0;
+    v580_setup_qp(image, &q);
     return V580_OK;
 }
 
 /* ------------------------------------------- SPS and PPS (ITU-T H.264) */
-
-typedef struct {
-    unsigned char *out;
-    u32 size, n;            /* n may pass size: then nothing fits */
-    u32 zeros;
-    u32 acc, bits;
-} Writer;
-
-static void raw_byte(Writer *w, u32 v)
-{
-    if (w->n < w->size)
-        w->out[w->n] = (unsigned char)v;
-    w->n++;
-}
-
-static void payload_byte(Writer *w, u32 v)
-{
-    if (w->zeros >= 2 && v <= 3) {
-        raw_byte(w, 3);     /* emulation prevention, 7.4.1 */
-        w->zeros = 0;
-    }
-    raw_byte(w, v);
-    w->zeros = v ? 0 : w->zeros + 1;
-}
-
-static void u(Writer *w, u32 count, u32 value)
-{
-    while (count--) {
-        w->acc = w->acc << 1 | (value >> count & 1);
-        if (++w->bits == 8) {
-            payload_byte(w, w->acc & 0xFF);
-            w->acc = w->bits = 0;
-        }
-    }
-}
-
-static void ue(Writer *w, u32 value)
-{
-    u32 len = 0;
-
-    while ((value + 1) >> (len + 1))
-        len++;
-    u(w, len, 0);
-    u(w, len + 1, value + 1);
-}
-
-static void se(Writer *w, int value)
-{
-    ue(w, value > 0 ? 2 * (u32)value - 1 : 2 * (u32)-value);
-}
 
 static void nal_begin(Writer *w, u32 header)
 {
@@ -643,13 +493,6 @@ static void nal_begin(Writer *w, u32 header)
     raw_byte(w, 1);
     raw_byte(w, header);
     w->zeros = w->acc = w->bits = 0;
-}
-
-static void nal_end(Writer *w)
-{
-    u(w, 1, 1);
-    while (w->bits)
-        u(w, 1, 0);
 }
 
 static void write_sps(const V580_H264Stream *s, Writer *w)

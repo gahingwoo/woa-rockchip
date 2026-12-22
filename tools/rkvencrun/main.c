@@ -4,7 +4,7 @@
  *
  *   rkvencrun info
  *   rkvencrun check                  the driver must refuse wrong requests
- *   rkvencrun encode OUT.h264 [options, see README.md]
+ *   rkvencrun encode OUT.h264 [options, see README.md]    OUT.h265 with --profile hevc
  *
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
  * SPDX-License-Identifier: GPL-2.0-only
@@ -17,7 +17,6 @@
 #include <string.h>
 
 #include "../../drivers/video/rkvenc/rkvenc_ioctl.h"
-#include "../../drivers/video/rkvenc/lib/vepu580_h264.h"
 #include "../rkvencmft/ratecontrol.h"
 
 static HANDLE dev;
@@ -272,7 +271,7 @@ static int options(int argc, char **argv, Options *o)
         if (!strcmp(a, "--qp"))
             o->qp = strtoul(v, NULL, 10);
         else if (!strcmp(a, "--profile"))
-            o->profile = strtoul(v, NULL, 10);
+            o->profile = !strcmp(v, "hevc") ? RKVENC_PROFILE_HEVC_MAIN : strtoul(v, NULL, 10);
         else if (!strcmp(a, "--count"))
             o->count = strtoul(v, NULL, 10);
         else if (!strcmp(a, "--fps"))
@@ -310,7 +309,7 @@ static int encode(int argc, char **argv)
     unsigned char *picture;
     unsigned long long total = 0, us = 0, type_bytes[2] = { 0, 0 };
     unsigned int us_min = 0xFFFFFFFFu, us_max = 0, type_count[2] = { 0, 0 }, redone = 0, n, stride, bytes, y;
-    unsigned int mbs;
+    double average;
     FILE *f = NULL, *source = NULL, *csv = NULL;
     int result = 1;
 
@@ -319,7 +318,6 @@ static int encode(int argc, char **argv)
         return 2;
     }
     stride = (o.w + 15) & ~15u;
-    mbs = stride / 16 * ((o.h + 15) / 16);
     bytes = stride * o.h * 3 / 2;
     picture = malloc(bytes);
     if (!picture || !alloc_buffer(bytes, &src) || !alloc_buffer(o.w * o.h * 3 / 2 + 0x10000, &bs))
@@ -390,6 +388,7 @@ static int encode(int argc, char **argv)
                        result_name(out.result), out.detail, out.irq, out.elapsed_us, out.reset);
                 goto done;
             }
+            average = (double)out.qp_sum / out.qp_blocks;
             us += out.elapsed_us;
             if (out.elapsed_us < us_min)
                 us_min = out.elapsed_us;
@@ -397,12 +396,12 @@ static int encode(int argc, char **argv)
                 us_max = out.elapsed_us;
             if (n < 3)
                 printf("picture %u: %s, %u bytes, QP %u, average %.2f, irq 0x%x, %u us, starts %02x %02x %02x %02x %02x\n",
-                       n, out.idr ? "IDR" : "P", out.slice_bytes, in.qp, (double)out.qp_sum / mbs, out.irq,
+                       n, out.idr ? "IDR" : "P", out.slice_bytes, in.qp, average, out.irq,
                        out.elapsed_us, slice[0], slice[1], slice[2], slice[3], slice[4]);
             if (csv)
-                fprintf(csv, "%u,%u,%u,%.2f,%u,%u,%u,%u\n", n, out.idr, in.qp, (double)out.qp_sum / mbs,
+                fprintf(csv, "%u,%u,%u,%.2f,%u,%u,%u,%u\n", n, out.idr, in.qp, average,
                         in.target_bits, 8 * out.slice_bytes, out.elapsed_us, redo);
-            if (!rk_rate_done(&rate, 8 * (out.header_bytes + out.slice_bytes), (double)out.qp_sum / mbs, &pic))
+            if (!rk_rate_done(&rate, 8 * (out.header_bytes + out.slice_bytes), average, &pic))
                 break;
             redo = 1;
             redone++;
@@ -440,7 +439,7 @@ int main(int argc, char **argv)
     if (!(argc == 2 && (!strcmp(argv[1], "info") || !strcmp(argv[1], "check"))) &&
         !(argc >= 3 && !strcmp(argv[1], "encode"))) {
         printf("rkvencrun info | check | encode OUT.h264 [--size WxH] [--count N] [--gop N] [--qp N]\n"
-               "          [--bitrate KBIT] [--vbr] [--low-latency] [--fps N] [--profile 66|77|100] [--still]\n"
+               "          [--bitrate KBIT] [--vbr] [--low-latency] [--fps N] [--profile 66|77|100|hevc] [--still]\n"
                "          [--scene N] [--noise N] [--in PICTURE.nv12] [--save-source SOURCE.nv12] [--log PICTURES.csv]\n");
         return 2;
     }

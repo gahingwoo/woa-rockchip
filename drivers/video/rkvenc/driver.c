@@ -42,6 +42,7 @@
 
 #include "rkvenc_ioctl.h"
 #include "lib/vepu580_h264.h"
+#include "lib/vepu580_hevc.h"
 #include "../../include/rk_devmem.h"
 
 DRIVER_INITIALIZE DriverEntry;
@@ -126,6 +127,14 @@ typedef struct _VENC_ALLOC {
     PVOID           UserVa;
 } VENC_ALLOC, *PVENC_ALLOC;
 
+typedef struct _VENC_STREAM {
+    BOOLEAN         Hevc;
+    union {
+        V580_H264Stream H264;
+        V580_HevcStream Hevc265;
+    } u;
+} VENC_STREAM;
+
 typedef struct _VENC_FILE {
     BOOLEAN         Counted;
     BOOLEAN         Closing;        /* AllocLock: no more buffers for this file */
@@ -135,12 +144,12 @@ typedef struct _VENC_FILE {
      * predicted from in the other. */
     struct {
         PVENC_ALLOC Recon, Thumb;
+        BOOLEAN     Idr;            /* what is in it */
     } Slot[2];
     ULONG           Last;
     BOOLEAN         HaveLast;       /* Slot[Last] holds a picture of Stream */
-    BOOLEAN         LastIdr;
     USHORT          FrameNum, IdrPicId;     /* of the last picture */
-    V580_H264Stream Stream;
+    VENC_STREAM     Stream;
 } VENC_FILE, *PVENC_FILE;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(VENC_FILE, GetFileContext)
@@ -187,7 +196,8 @@ typedef struct _VENC_DEVICE {
     ULONG           Files;
 
     V580_Image     *Image;          /* RunGate */
-    BOOLEAN         TriedP;
+    BOOLEAN         Tried[2][2];    /* H.264, HEVC; IDR, P: did not hang */
+    BOOLEAN         HevcBefore;     /* the last picture was HEVC */
 } VENC_DEVICE, *PVENC_DEVICE;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(VENC_DEVICE, GetContext)
@@ -264,7 +274,8 @@ VencLastTryHung(_In_ PVENC_DEVICE D)
 {
     static const PCWSTR unfinished[] = {
         L"D0Entry: first register read", L"D0Entry: IOMMU on", L"Encode: first picture, starting",
-        L"Encode: first P picture, starting",
+        L"Encode: first P picture, starting", L"Encode: first HEVC picture, starting",
+        L"Encode: first HEVC P picture, starting",
     };
     UNICODE_STRING n, v, u;
     WCHAR text[64];
@@ -807,38 +818,63 @@ VencStopCore(_In_ PVENC_DEVICE D)
     return result;
 }
 
-/* H.264 table A-1, by picture size only, when the caller names no level. */
+/* H.264 table A-1 or H.265 table A.8, by picture size only, when the caller
+ * names no level. */
 static UCHAR
-VencLevel(_In_ ULONG Width, _In_ ULONG Height)
+VencLevel(_In_ ULONG Width, _In_ ULONG Height, _In_ BOOLEAN Hevc)
 {
     ULONG mbs = ((Width + 15) / 16) * ((Height + 15) / 16);
 
+    if (Hevc)
+        return Width * Height <= 2228224 ? 41 : Width * Height <= 8912896 ? 51 : 61;
     return mbs <= 8192 ? 40 : mbs <= 22080 ? 50 : mbs <= 36864 ? 51 : 60;
 }
 
 static BOOLEAN
 VencStreamOk(_In_ ULONG Profile, _In_ ULONG Level)
 {
-    return (Profile == V580_PROFILE_BASELINE || Profile == V580_PROFILE_MAIN || Profile == V580_PROFILE_HIGH) &&
+    return (Profile == V580_PROFILE_BASELINE || Profile == V580_PROFILE_MAIN || Profile == V580_PROFILE_HIGH ||
+            Profile == RKVENC_PROFILE_HEVC_MAIN) &&
            (!Level || (Level >= 10 && Level <= 62));
 }
 
-/* High profile: the settings the captures were made with that
+/* H.264 high profile: the settings the captures were made with that
  * tools/rkvenctest compares against. Level 0: from the size. */
 static VOID
-VencStream(_Out_ V580_H264Stream *S, _In_ ULONG Width, _In_ ULONG Height, _In_ ULONG Profile, _In_ ULONG Level)
+VencStream(_Out_ VENC_STREAM *Stream, _In_ ULONG Width, _In_ ULONG Height, _In_ ULONG Profile, _In_ ULONG Level)
 {
-    RtlZeroMemory(S, sizeof(*S));       /* compared with RtlEqualMemory */
+    V580_H264Stream *S = &Stream->u.H264;
+
+    RtlZeroMemory(Stream, sizeof(*Stream));     /* compared with RtlEqualMemory */
+    if (Profile == RKVENC_PROFILE_HEVC_MAIN) {
+        V580_HevcStream *h = &Stream->u.Hevc265;
+
+        Stream->Hevc = TRUE;
+        h->width = Width;
+        h->height = Height;
+        h->level_idc = Level ? (UCHAR)Level : VencLevel(Width, Height, TRUE);
+        h->pic_init_qp = 26;
+        h->sao = 1;
+        h->tmvp = 1;
+        return;
+    }
     S->width = Width;
     S->height = Height;
     S->profile_idc = (UCHAR)Profile;
-    S->level_idc = Level ? (UCHAR)Level : VencLevel(Width, Height);
+    S->level_idc = Level ? (UCHAR)Level : VencLevel(Width, Height, FALSE);
     S->cabac = Profile != V580_PROFILE_BASELINE;
     S->transform_8x8 = Profile == V580_PROFILE_HIGH;
     S->pic_init_qp = 26;
     S->chroma_qp_offset = -6;
     S->log2_max_frame_num = 16;
     S->log2_max_poc_lsb = 16;
+}
+
+static ULONG
+VencHeaders(_In_ const VENC_STREAM *S, _Out_writes_bytes_(Size) UCHAR *Out, _In_ ULONG Size)
+{
+    return S->Hevc ? v580_hevc_write_headers(&S->u.Hevc265, Out, Size) :
+                     v580_h264_write_headers(&S->u.H264, Out, Size);
 }
 
 /* The working buffers for this picture size. RunGate held. */
@@ -851,24 +887,91 @@ VencWorking(_In_ PVENC_DEVICE D, _Inout_ PVENC_ALLOC *A, _In_ ULONG Bytes)
     return VencNewAlloc(D, Bytes, A);
 }
 
+/* The register file for one picture into Slot[Slot]; a P picture predicts
+ * from the other slot. RunGate held. */
+static V580_Result
+VencBuildH264(_In_ PVENC_DEVICE D, _In_ PVENC_FILE f, _In_ const VENC_STREAM *s, _In_ const RKVENC_ENCODE_IN *In,
+              _In_ PVENC_ALLOC src, _In_ PVENC_ALLOC bs, _In_ ULONG slot, _In_ BOOLEAN idr, _In_ USHORT frameNum,
+              _In_ USHORT idrPicId)
+{
+    V580_H264Picture p;
+
+    RtlZeroMemory(&p, sizeof(p));
+    p.luma = src->Iova;
+    p.chroma = src->Iova + In->stride * In->height;
+    p.luma_stride = p.chroma_stride = In->stride;
+    p.recon = f->Slot[slot].Recon->Iova;
+    p.thumb = f->Slot[slot].Thumb->Iova;
+    if (!idr) {
+        p.ref = f->Slot[slot ^ 1].Recon->Iova;
+        p.ref_thumb = f->Slot[slot ^ 1].Thumb->Iova;
+        p.frame_num = frameNum;
+        p.poc_lsb = (USHORT)(2 * frameNum);
+    }
+    p.bitstream = bs->Iova;
+    p.bitstream_size = (ULONG)bs->Size;
+    p.idr_pic_id = idrPicId;
+    p.src_range = 1;
+    p.still_tuning = (In->flags & RKVENC_FLAG_STILL) != 0;
+    p.qp = (UCHAR)In->qp;
+    if (In->qp_range) {
+        p.qp_range = (UCHAR)In->qp_range;
+        p.qp_min = (UCHAR)In->qp_min;
+        p.qp_max = (UCHAR)In->qp_max;
+        p.mb_bits_x16 = v580_h264_mb_bits_x16(In->width, In->height, In->target_bits);
+    }
+    return v580_h264_build(&s->u.H264, &p, D->Image);
+}
+
+static V580_Result
+VencBuildHevc(_In_ PVENC_DEVICE D, _In_ PVENC_FILE f, _In_ const VENC_STREAM *s, _In_ const RKVENC_ENCODE_IN *In,
+              _In_ PVENC_ALLOC src, _In_ PVENC_ALLOC bs, _In_ ULONG slot, _In_ BOOLEAN idr, _In_ USHORT frameNum)
+{
+    V580_HevcPicture p;
+
+    RtlZeroMemory(&p, sizeof(p));
+    p.luma = src->Iova;
+    p.chroma = src->Iova + In->stride * In->height;
+    p.luma_stride = p.chroma_stride = In->stride;
+    p.recon = f->Slot[slot].Recon->Iova;
+    p.thumb = f->Slot[slot].Thumb->Iova;
+    if (!idr) {
+        p.ref = f->Slot[slot ^ 1].Recon->Iova;
+        p.ref_thumb = f->Slot[slot ^ 1].Thumb->Iova;
+        p.ref_intra = f->Slot[slot ^ 1].Idr;
+        p.poc_lsb = frameNum;
+    }
+    p.bitstream = bs->Iova;
+    p.bitstream_size = (ULONG)bs->Size;
+    p.src_range = 1;
+    p.adaptive_qp = (In->flags & RKVENC_FLAG_STILL) != 0;
+    p.qp = (UCHAR)In->qp;
+    if (In->qp_range) {
+        p.qp_range = (UCHAR)In->qp_range;
+        p.qp_min = (UCHAR)In->qp_min;
+        p.qp_max = (UCHAR)In->qp_max;
+        p.ctu_bits_x16 = v580_hevc_ctu_bits_x16(In->width, In->height, In->target_bits);
+    }
+    return v580_hevc_build(&s->u.Hevc265, &p, D->Image);
+}
+
 /* The whole encode, RunGate held. Out is filled whatever happens. */
 static VOID
 VencEncode(_In_ PVENC_DEVICE D, _In_ WDFFILEOBJECT Fo, _In_ const RKVENC_ENCODE_IN *In, _Out_ RKVENC_ENCODE_OUT *Out)
 {
     PVENC_FILE f = GetFileContext(Fo);
-    V580_H264Stream s;
-    V580_H264Picture p;
+    const V580_Range *ranges = v580_ranges;
+    VENC_STREAM s;
     PVENC_ALLOC src, bs;
     LARGE_INTEGER t0, t1, freq, timeout;
-    ULONG r, i, recon, thumb, slot;
+    ULONG r, i, recon, thumb, slot, count = V580_NUM_RANGES;
     ULONG64 luma;
     USHORT frameNum, idrPicId;
-    BOOLEAN redo, idr, closing, first;
+    BOOLEAN redo, idr, closing, first, hevc = In->profile_idc == RKVENC_PROFILE_HEVC_MAIN;
     NTSTATUS wait;
     V580_Result built;
 
     RtlZeroMemory(Out, sizeof(*Out));
-    RtlZeroMemory(&p, sizeof(p));
 
     /* 1. What was asked for, against the caller's buffers. */
     WdfWaitLockAcquire(D->AllocLock, NULL);
@@ -881,8 +984,9 @@ VencEncode(_In_ PVENC_DEVICE D, _In_ WDFFILEOBJECT Fo, _In_ const RKVENC_ENCODE_
         return;
     }
     Out->result = RKVENC_BAD_PARAMETERS;
-    recon = v580_h264_recon_size(In->width, In->height);        /* 0: a size the core does not take */
-    thumb = v580_h264_thumb_size(In->width, In->height);
+    /* 0: a size the core does not take */
+    recon = hevc ? v580_hevc_recon_size(In->width, In->height) : v580_h264_recon_size(In->width, In->height);
+    thumb = hevc ? v580_hevc_thumb_size(In->width, In->height) : v580_h264_thumb_size(In->width, In->height);
     if (!recon || !thumb || In->stride < In->width || In->stride > 0x8000 || (In->stride & 15)) {
         Out->detail = V580_BAD_SIZE;
         return;
@@ -913,7 +1017,7 @@ VencEncode(_In_ PVENC_DEVICE D, _In_ WDFFILEOBJECT Fo, _In_ const RKVENC_ENCODE_
     }
     if (redo) {
         slot = f->Last;                 /* the other one is still what it was predicted from */
-        idr = f->LastIdr;
+        idr = f->Slot[slot].Idr;
         frameNum = f->FrameNum;
         idrPicId = f->IdrPicId;
     } else {
@@ -930,33 +1034,13 @@ VencEncode(_In_ PVENC_DEVICE D, _In_ WDFFILEOBJECT Fo, _In_ const RKVENC_ENCODE_
     }
 
     /* 4. The register file */
-    p.luma = src->Iova;
-    p.chroma = src->Iova + (ULONG)luma;
-    p.luma_stride = p.chroma_stride = In->stride;
-    p.recon = f->Slot[slot].Recon->Iova;
-    p.thumb = f->Slot[slot].Thumb->Iova;
-    if (!idr) {
-        p.ref = f->Slot[slot ^ 1].Recon->Iova;
-        p.ref_thumb = f->Slot[slot ^ 1].Thumb->Iova;
-        p.frame_num = frameNum;
-        p.poc_lsb = (USHORT)(2 * frameNum);
-    }
-    p.bitstream = bs->Iova;
-    p.bitstream_size = (ULONG)bs->Size;
-    p.idr_pic_id = idrPicId;
-    p.src_range = 1;
-    p.still_tuning = (In->flags & RKVENC_FLAG_STILL) != 0;
-    p.qp = (UCHAR)In->qp;
-    if (In->qp_range) {
-        p.qp_range = (UCHAR)In->qp_range;
-        p.qp_min = (UCHAR)In->qp_min;
-        p.qp_max = (UCHAR)In->qp_max;
-        p.mb_bits_x16 = v580_h264_mb_bits_x16(In->width, In->height, In->target_bits);
-    }
-    built = v580_h264_build(&s, &p, D->Image);
+    if (hevc)
+        built = VencBuildHevc(D, f, &s, In, src, bs, slot, idr, frameNum);
+    else
+        built = VencBuildH264(D, f, &s, In, src, bs, slot, idr, frameNum, idrPicId);
     Out->idr = idr;
     if (idr)
-        Out->header_bytes = v580_h264_write_headers(&s, Out->headers, sizeof(Out->headers));
+        Out->header_bytes = VencHeaders(&s, Out->headers, sizeof(Out->headers));
     if (built != V580_OK || (idr && !Out->header_bytes)) {
         Out->header_bytes = 0;
         Out->detail = built;
@@ -965,12 +1049,16 @@ VencEncode(_In_ PVENC_DEVICE D, _In_ WDFFILEOBJECT Fo, _In_ const RKVENC_ENCODE_
     f->HaveLast = FALSE;                /* until this one is there */
 
     /* 5. rkvenc_run() */
-    first = !D->Encodes++;
-    if (first)
-        VencCrumb(D, L"Encode: first picture, starting");
-    else if (!idr && !D->TriedP) {
-        D->TriedP = first = TRUE;
-        VencCrumb(D, L"Encode: first P picture, starting");
+    D->Encodes++;
+    first = !D->Tried[hevc][!idr];
+    if (first) {
+        D->Tried[hevc][!idr] = TRUE;
+        VencCrumb(D, hevc ? idr ? L"Encode: first HEVC picture, starting" : L"Encode: first HEVC P picture, starting" :
+                            idr ? L"Encode: first picture, starting" : L"Encode: first P picture, starting");
+    }
+    if (hevc) {
+        ranges = v580_hevc_ranges;
+        count = V580_HEVC_NUM_RANGES;
     }
     KeClearEvent(&D->RunDone);
     D->RunIrq = 0;
@@ -984,9 +1072,18 @@ VencEncode(_In_ PVENC_DEVICE D, _In_ WDFFILEOBJECT Fo, _In_ const RKVENC_ENCODE_
     Wr(D, V580_REG_INT_MSK, 0);
     Wr(D, V580_REG_INT_CLR, VENC_INT_ALL);
     Wr(D, V580_REG_ENC_WDG, VENC_WDG_100MS);
-    for (r = 0; r < V580_NUM_RANGES; r++)
-        for (i = 0; i < v580_ranges[r].words; i++)
-            Wr(D, v580_ranges[r].offset + 4 * i, D->Image->w[v580_ranges[r].offset / 4 + i]);
+    for (r = 0; r < count; r++)
+        for (i = 0; i < ranges[r].words; i++)
+            Wr(D, ranges[r].offset + 4 * i, D->Image->w[ranges[r].offset / 4 + i]);
+    /* H.264 after HEVC: nothing of the HEVC picture stays in the core. Its
+     * image does not cover these registers. */
+    if (!hevc && D->HevcBefore) {
+        const V580_Range *only = &v580_hevc_ranges[V580_HEVC_ONLY_RANGE];
+
+        for (i = 0; i < only->words; i++)
+            Wr(D, only->offset + 4 * i, 0);
+    }
+    D->HevcBefore = hevc;
     __dsb(_ARM64_BARRIER_SY);           /* the picture is in memory before the core reads it */
 
     InterlockedExchange(&D->RunPending, 1);
@@ -1006,6 +1103,8 @@ VencEncode(_In_ PVENC_DEVICE D, _In_ WDFFILEOBJECT Fo, _In_ const RKVENC_ENCODE_
     Out->irq = D->RunIrq;
     Out->slice_bytes = Rd(D, V580_REG_ST_BS_LGTH);
     Out->qp_sum = Rd(D, V580_REG_ST_QP_SUM);
+    Out->qp_blocks = hevc ? v580_hevc_qp_blocks(In->width, In->height) :
+                            ((In->width + 15) / 16) * ((In->height + 15) / 16);
     if (D->RunMmuFaults) {
         Out->result = RKVENC_MMU_FAULT;
         Out->detail = D->RunFaultAddr;
@@ -1021,7 +1120,7 @@ VencEncode(_In_ PVENC_DEVICE D, _In_ WDFFILEOBJECT Fo, _In_ const RKVENC_ENCODE_
     if (Out->result == RKVENC_OK) {
         f->Stream = s;
         f->Last = slot;
-        f->LastIdr = idr;
+        f->Slot[slot].Idr = idr;
         f->FrameNum = frameNum;
         f->IdrPicId = idrPicId;
         f->HaveLast = TRUE;
@@ -1110,7 +1209,7 @@ VencEvtIoDeviceControl(_In_ WDFQUEUE Queue, _In_ WDFREQUEST Request, _In_ size_t
     case IOCTL_RKVENC_HEADERS: {
         RKVENC_HEADERS_IN *in, copy;
         RKVENC_HEADERS_OUT *out;
-        V580_H264Stream s;
+        VENC_STREAM s;
 
         status = WdfRequestRetrieveInputBuffer(Request, sizeof(*in), (PVOID *)&in, NULL);
         if (!NT_SUCCESS(status))
@@ -1122,7 +1221,7 @@ VencEvtIoDeviceControl(_In_ WDFQUEUE Queue, _In_ WDFREQUEST Request, _In_ size_t
         RtlZeroMemory(out, sizeof(*out));
         if (VencStreamOk(copy.profile_idc, copy.level_idc)) {
             VencStream(&s, copy.width, copy.height, copy.profile_idc, copy.level_idc);
-            out->header_bytes = v580_h264_write_headers(&s, out->headers, sizeof(out->headers));
+            out->header_bytes = VencHeaders(&s, out->headers, sizeof(out->headers));
         }
         info = sizeof(*out);
         break;
