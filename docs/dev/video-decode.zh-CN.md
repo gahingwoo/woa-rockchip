@@ -47,8 +47,10 @@ mainline、MPP 和厂商内核说法不一致的值，两种写法都保留了�
 
 ## 编码：只定范围
 
+当前的设计（先做 RK3588）见 [VIDEO-ENCODE.md](../VIDEO-ENCODE.md)（英文）。
+
 - 模块：两个 `rkv-encoder-rk3576-core`（VEPU510；厂商 dtsi 里在 0x27A00000 和 0x27A10000，各有 IOMMU，共用一个 CCU），负责 H.264 和 HEVC；一个 JPEG 编码器（`rkv-jpeg-encoder-v1`，0x27910800，与 JPEG 解码器共用 IOMMU）。没有 Hantro VEPU。
-- 资料：mainline 没有驱动也没有设备树节点。厂商内核的 `drivers/video/rockchip/mpp/mpp_rkvenc2.c`，以及 MPP 的 `hal_h264e_vepu510.c` / `hal_h265e_vepu510.c`（Apache-2.0 OR MIT）。码率控制在 MPP 用户态。
+- 资料：mainline 没有驱动也没有设备树节点。厂商内核的 `drivers/video/rockchip/mpp/mpp_rkvenc2.c`，以及 MPP 的 `hal_h264e_vepu510.c` / `hal_h265e_vepu510.c`（仅 Apache-2.0，不能复制进 GPL-2.0 代码）。码率控制在 MPP 用户态。
 - Windows 路径：D3D11 没有视频编码 DDI，编码器以硬件 MFT（`MFT_ENUM_FLAG_HARDWARE`）的形式提供给应用（相机、Teams、Game Bar），也就是方案 (b)。
 - 工作量：固件 1 周；试验台（移植 MPP 的 VEPU510 H.264 HAL，NV12 进，Annex B 出，和 Linux 上的 MPP 对比）4 到 6 周；带码率控制的硬件 MFT 再 4 到 6 周。V4 之前不做。
 

@@ -1,0 +1,62 @@
+;
+; rkvenc.inf - RK3588 video encoder (rkvenc0, VEPU580), test driver
+;
+; Target: Windows on ARM64. Binds ACPI\RKCP0580, which edk2-rk3588 publishes
+; only when "Video encoder (experimental)" is on in setup. For
+; tools\rkvencrun (\\.\RKVENC, administrators only); programs cannot use it.
+;
+; Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+; SPDX-License-Identifier: GPL-2.0-only
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider    = %ProviderName%
+DriverVer   = ; set by stampinf during build
+CatalogFile = rkvenc.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+rkvenc.sys = 1
+
+[Manufacturer]
+%ProviderName% = Standard,NTARM64.10.0...16299
+
+[Standard.NTARM64.10.0...16299]
+%RKVENC.DeviceDesc% = RKVENC_Inst,ACPI\RKCP0580
+
+[RKVENC_Inst.NT]
+CopyFiles = RKVENC_CopyFiles
+
+[RKVENC_CopyFiles]
+rkvenc.sys
+
+[RKVENC_Inst.NT.Services]
+AddService = rkvenc,0x00000002,RKVENC_Service
+
+[RKVENC_Service]
+DisplayName   = %RKVENC.SvcDesc%
+ServiceType   = 1 ; SERVICE_KERNEL_DRIVER
+StartType     = 3 ; SERVICE_DEMAND_START
+ErrorControl  = 1 ; SERVICE_ERROR_NORMAL
+ServiceBinary = %13%\rkvenc.sys
+
+[RKVENC_Inst.NT.Wdf]
+KmdfService = rkvenc, RKVENC_wdfsect
+
+[RKVENC_wdfsect]
+KmdfLibraryVersion = 1.31
+
+[Strings]
+ProviderName      = "woa-rk3576"
+DiskName          = "RK3588 Video Encoder Installation Disk"
+RKVENC.DeviceDesc = "Rockchip RK3588 Video Encoder (VEPU580, test driver)"
+RKVENC.SvcDesc    = "Rockchip RK3588 Video Encoder test driver"

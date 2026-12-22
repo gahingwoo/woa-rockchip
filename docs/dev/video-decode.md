@@ -84,14 +84,16 @@ plan below stays the way to a scheduled decode node.
 
 ## Encode: scope only
 
+The current design, RK3588 first, is in [VIDEO-ENCODE.md](../VIDEO-ENCODE.md).
+
 - Blocks: two `rkv-encoder-rk3576-core` (VEPU510; vendor dtsi 0x27A00000
   and 0x27A10000, own IOMMUs, shared CCU) for H.264 and HEVC, and a JPEG
   encoder (`rkv-jpeg-encoder-v1`, 0x27910800, IOMMU shared with the JPEG
   decoder). No Hantro VEPU.
 - Sources: no mainline driver or DT node. Vendor kernel
   `drivers/video/rockchip/mpp/mpp_rkvenc2.c` and MPP's
-  `hal_h264e_vepu510.c` / `hal_h265e_vepu510.c` (Apache-2.0 OR MIT). Rate
-  control is in MPP user space.
+  `hal_h264e_vepu510.c` / `hal_h265e_vepu510.c` (Apache-2.0 only, so not to
+  be copied into GPL-2.0 code). Rate control is in MPP user space.
 - Windows path: D3D11 has no video-encode DDI, so encoders reach apps
   (Camera, Teams, Game Bar) as hardware MFTs (`MFT_ENUM_FLAG_HARDWARE`):
   option (b) after all.
