@@ -137,8 +137,10 @@ BOOLEAN dsp_interrupt(
 
     BOOLEAN handled = FALSE;
 
-    if (fdoCtx->dspInterruptCallback) {
-        handled = (BOOLEAN)fdoCtx->dspInterruptCallback(fdoCtx->dspInterruptContext);
+    // read once: ADSPUnregisterInterrupt clears it
+    PADSP_INTERRUPT_CALLBACK callback = *(PADSP_INTERRUPT_CALLBACK volatile *)&fdoCtx->dspInterruptCallback;
+    if (callback) {
+        handled = (BOOLEAN)callback(fdoCtx->dspInterruptContext);
     }
 
     return handled;
@@ -153,8 +155,9 @@ VOID dsp_dpc(
     WDFDEVICE Device = WdfInterruptGetDevice(Interrupt);
     PFDO_CONTEXT fdoCtx = Fdo_GetContext(Device);
 
-    if (fdoCtx->dspDPCCallback) {
-        fdoCtx->dspDPCCallback(fdoCtx->dspInterruptContext);
+    PADSP_DPC_CALLBACK callback = *(PADSP_DPC_CALLBACK volatile *)&fdoCtx->dspDPCCallback;
+    if (callback) {
+        callback(fdoCtx->dspInterruptContext);
     }
 }
 
@@ -258,6 +261,9 @@ Fdo_EvtDevicePrepareHardware(
         NTSTATUS status2 = GetRKTplg(Device, &rkTplg);
         if (NT_SUCCESS(status2) && rkTplg.magic == RKTPLG_MAGIC) {
             fdoCtx->rkTplg = ExAllocatePoolZero(NonPagedPool, rkTplg.length, RKI2SBUS_POOL_TAG);
+            if (!fdoCtx->rkTplg) {
+                return STATUS_INSUFFICIENT_RESOURCES;
+            }
             RtlCopyMemory(fdoCtx->rkTplg, &rkTplg, rkTplg.length);
             fdoCtx->rkTplgSz = rkTplg.length;
         }
@@ -283,11 +289,16 @@ Fdo_EvtDeviceReleaseHardware(
     RKI2SBusPrint(DEBUG_LEVEL_INFO, DBG_INIT,
         "%s\n", __func__);
 
-    if (fdoCtx->rkTplg)
+    if (fdoCtx->rkTplg) {
         ExFreePoolWithTag(fdoCtx->rkTplg, RKI2SBUS_POOL_TAG);
+        fdoCtx->rkTplg = NULL;
+        fdoCtx->rkTplgSz = 0;
+    }
 
-    if (fdoCtx->m_MMIO.Base.Base)
+    if (fdoCtx->m_MMIO.Base.Base) {
         MmUnmapIoSpace(fdoCtx->m_MMIO.Base.Base, fdoCtx->m_MMIO.Len);
+        fdoCtx->m_MMIO.Base.Base = NULL;
+    }
 
     return STATUS_SUCCESS;
 }
