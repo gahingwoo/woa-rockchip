@@ -672,7 +672,7 @@ static void TestPhy(void)
     CHECK(F.PmaInResetAccess == 0);
     CHECK((F.R[UDPHY_PMA][0x288 / 4] & 0xFF) == 0xFF);
     CHECK((F.R[UDPHY_VOGRF][0] & 0x3FF) == 0x04B);
-    CHECK((F.R[UDPHY_USBGRF][0x1c / 4] & 0xFFFF) == 0x1100);
+    CHECK((F.R[UDPHY_USBGRF][0x1c / 4] & 0xFFFF) == 0x1189);
     CHECK(F.R[UDPHY_PMA][0x38C / 4] & 8);
     CHECK(UdphyReadMap(&POps, &r, &dp) && dp && r.DpLanes == 4 && !r.AuxInvert);
 
@@ -681,14 +681,17 @@ static void TestPhy(void)
     CHECK(UdphyApply(&POps, &m, 1, 1) == 0);
     CHECK((F.R[UDPHY_PMA][0x288 / 4] & 0xFF) == 0x33);
     CHECK((F.R[UDPHY_VOGRF][0] & 0x3FF) == 0x304);
-    CHECK((F.R[UDPHY_USBGRF][0x1c / 4] & 0xFFFF) == 0x0188);
+    CHECK((F.R[UDPHY_USBGRF][0x1c / 4] & 0xFFFF) == 0x1100);
     CHECK(UdphyReadMap(&POps, &r, &dp) && dp && r.DpLanes == 2 && r.AuxInvert && r.Usb);
     CHECK(UdphyUsb3Enabled(&POps));
 
     /* USB3 not allowed (setup option off): u3 port stays disabled */
     CHECK(UdphyApply(&POps, &m, 0, 0) == 0);
-    CHECK((F.R[UDPHY_USBGRF][0x1c / 4] & 0xFFFF) == 0x1100);
+    CHECK((F.R[UDPHY_USBGRF][0x1c / 4] & 0xFFFF) == 0x1189);
     CHECK((F.R[UDPHY_PMA][0x288 / 4] & 0x0F) == 0);
+    CHECK(!UdphyUsb3Enabled(&POps));
+    F.R[UDPHY_USBGRF][0x1c / 4] = 0x0188;   /* firmware that writes mainline's value */
+    CHECK(!UdphyUsb3Enabled(&POps));
 
     /* DP on a PHY that has the mapping already: lanes only, no reset */
     F.R[UDPHY_CRU][0xA08 / 4] = 0;

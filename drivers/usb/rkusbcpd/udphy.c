@@ -38,10 +38,18 @@
 #define PHYGRF_LOW_PWRN         13
 #define PHYGRF_RX_LFPS          14
 
-/* USB_GRF usb3otg0_cfg (0x001c, bits 15:0): 0x1100 disabled, 0x0188 enabled */
+/*
+ * USB_GRF_USB3OTG0_CON1. 0x1100 (the reset value) is the port enabled:
+ * phy-rockchip-usbdp.c's u3_port_disable() writes the "enable" value of
+ * usb3otg0_cfg, 0x0188, to disable it. 0x0188 also sets the number of U3
+ * ports to 0, which usbxhci.sys refuses (live dump 0x144, 0x1029), so this
+ * writes 0x1189 as the firmware does (edk2-rk3588 UsbDpPhyDxe.c): port
+ * counted, disabled by bit 0, UTMI clock (bit 7) and PhyStatus 0 (bits 3:2).
+ */
 #define USBGRF_U3OTG0           0x001c
-#define U3OTG_DISABLE           0x1100u
-#define U3OTG_ENABLE            0x0188u
+#define U3OTG_DISABLE           0x1189u
+#define U3OTG_ENABLE            0x1100u
+#define U3OTG_PIPE_CLK_UTMI     (1u << 7)   /* set in both disabled values */
 
 /* CRU soft resets of PHY0 (UsbDpPhyDxe.c usbdp_phy[0]) */
 #define RST_INIT                0xA08, 8
@@ -150,7 +158,7 @@ int UdphyReadMap(const UDPHY_OPS *o, UDP_TYPEC_MAP *Map, int *DpOn)
 
 int UdphyUsb3Enabled(const UDPHY_OPS *o)
 {
-    return (Rd(o, UDPHY_USBGRF, USBGRF_U3OTG0) & 0xFFFFu) != U3OTG_DISABLE;
+    return (Rd(o, UDPHY_USBGRF, USBGRF_U3OTG0) & U3OTG_PIPE_CLK_UTMI) == 0;
 }
 
 static void U3Port(const UDPHY_OPS *o, int Disable)
