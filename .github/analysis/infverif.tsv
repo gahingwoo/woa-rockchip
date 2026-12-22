@@ -28,6 +28,7 @@ rk806pwrkey.inf	v k u h w
 rk809codec.inf	v k u h w
 rkcp0d20-ehci.inf	v k u h w
 rkeeprom.inf	v k u h w
+rkehci.inf	v k u h w
 rkled.inf	v k u h w
 rkohci.inf	v k u h w
 rkusbcpd.inf	v k u h w

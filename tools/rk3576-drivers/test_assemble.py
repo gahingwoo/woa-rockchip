@@ -152,7 +152,10 @@ class Assemble(unittest.TestCase):
             self.assertEqual(m['boards'], ['tspi3m', 'cm5io', 'rock4d', 'tspi1m', 'tspi4m', 'rk3588'])
             self.assertEqual(sorted(d['dir'] for d in m['drivers'] if 'tspi4m' in d['default']), sorted(TSPI4M))
             # the experimental video encoder: only with /optional, on no other board
-            self.assertEqual([d['dir'] for d in m['drivers'] if 'tspi4m' in d['optional']], ['rkvenc'])
+            self.assertEqual(sorted(d['dir'] for d in m['drivers'] if 'tspi4m' in d['optional']), ['rkehci', 'rkvenc'])
+            # our EHCI driver: on request, and never from 24H2 on
+            self.assertEqual([(d['default'], d['optional'], d['builds']) for d in m['drivers'] if d['dir'] == 'rkehci'],
+                             [([], ['tspi1m', 'tspi4m'], [19041, 26099])])
             self.assertEqual([(d['default'], d['optional']) for d in m['drivers'] if d['dir'] == 'rkvenc'], [([], ['tspi4m'])])
             for n in sorted(os.listdir(os.path.join(root, 'boards'))):
                 self.assertEqual('rkvenc' in [l.split('\t')[0] for l in lines(os.path.join(root, 'boards', n))],
@@ -170,7 +173,7 @@ class Assemble(unittest.TestCase):
             self.assertIn('rknpu-kmdf', lines(os.path.join(root, 'boards', 'tspi4m.txt')))
             self.assertEqual(sorted(os.listdir(os.path.join(root, 'drivers', 'rknpu-kmdf'))), ['rknpu.cat', 'rknpu.inf', 'rknpu.sys'])
             self.assertEqual(sorted(d['dir'] for d in m['drivers'] if 'tspi1m' in d['default']), sorted(TSPI1M))
-            self.assertFalse([d['dir'] for d in m['drivers'] if 'tspi1m' in d['optional']])
+            self.assertEqual([d['dir'] for d in m['drivers'] if 'tspi1m' in d['optional']], ['rkehci'])
             by = [l.split('\t') for l in lines(os.path.join(root, 'boards', 'tspi1m-builds.txt'))]
             self.assertIn(['rkcp0d20-ehci', '26100', '99999'], by)
             self.assertIn(['bcmwlwifi', '22000', '99999'], by)

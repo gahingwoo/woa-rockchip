@@ -47,7 +47,8 @@ has the untested build of `main`).
   unchanged (`wp-dwcmshc`, `wp-rk3xi2sbus`, `wp-csaudiork3x`, `wp-es8323`):
   ours of the same name drive the RK3576 blocks. Also the Recovery key
   (`rk3xsaradc`, as the power button) and the status LED (`rkled`). Only with
-  `/optional`: the experimental [video encoder](../../docs/video-encoder.md)
+  `/optional`: our own USB 2.0 driver for the TaishanPi 1M and 4M before 24H2
+  (`rkehci`, experimental) and the experimental [video encoder](../../docs/video-encoder.md)
   (`rkvenc`), which stays off until `encoder.ps1 -On`.
 - Any other RK3588 or RK3588S board (`rk3588`): the GPU, the video decoders,
   the NPU and the USB 2.0 ports, see [below](#any-other-rk3588-board).

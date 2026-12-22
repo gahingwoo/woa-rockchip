@@ -290,7 +290,11 @@ jobs:
                                'maliwddm', 'rknpumcdm', 'rknpu-kmdf', 'rk3xsaradc', 'rkled', 'rk3xhdmirx',
                                'vdpu383', 'rkusbcpd', 'rkcp0d20-ehci']), t4
           # the experimental video encoder comes only with /optional
-          assert [d['dir'] for d in m['drivers'] if 'tspi4m' in d['optional']] == ['rkvenc']
+          assert sorted(d['dir'] for d in m['drivers'] if 'tspi4m' in d['optional']) == ['rkehci', 'rkvenc']
+          # and so does our EHCI driver, before 24H2 only
+          assert [d['dir'] for d in m['drivers'] if 'tspi1m' in d['optional']] == ['rkehci']
+          assert [d['builds'] for d in m['drivers'] if d['dir'] == 'rkehci'] == [[19041, 26099]]
+          assert sorted(os.listdir('drivers/rkehci')) == ['rkehci.cat', 'rkehci.inf', 'rkehci.sys'], os.listdir('drivers/rkehci')
           assert sorted(os.listdir('drivers/rkvenc')) == ['encoder.ps1', 'rkvenc.cat', 'rkvenc.inf', 'rkvenc.sys', 'rkvencmft-tool.exe', 'rkvencmft.dll']
           # Any other RK3588 board: GPU, video decoders, NPU, USB 2.0 hosts,
           # nothing that depends on the board's wiring (check_ids.py below).
@@ -507,6 +511,16 @@ jobs:
                              @('rtkbtusb', 'drivers\rtkbtusb\install-firmware.ps1'))) {
               if (-not ($o | Where-Object { $_ -like "$($d[0]): would run $($d[1]) *" })) { $o | Out-Host; throw "tspi4m $($case[0]): no firmware step for $($d[0])" }
             }
+          }
+          # rkehci, our USB 2.0 driver: with -Optional only, before 24H2 only.
+          foreach ($case in @(@('tspi1m', 19045, $true, $true), @('tspi1m', 22631, $true, $true), @('tspi1m', 26100, $true, $false),
+                              @('tspi4m', 22631, $true, $true), @('tspi4m', 26300, $true, $false), @('tspi1m', 22631, $false, $false))) {
+            $a = @('-Board', $case[0], '-Plan', '-Build', $case[1])
+            if ($case[2]) { $a += '-Optional' }
+            $o = & powershell -NoProfile -ExecutionPolicy Bypass -File pkg\rk3576-drivers\install-online.ps1 @a
+            if ($LASTEXITCODE -ne 0) { $o | Out-Host; throw "$($case[0]) plan for $($case[1]): exit $LASTEXITCODE" }
+            $stage = [bool]($o | Where-Object { $_ -like 'rkehci: would stage *ACPI\RKCP0D20*' })
+            if ($stage -ne $case[3]) { $o | Out-Host; throw "$($case[0]) $($case[1]) optional $($case[2]): rkehci staged $stage" }
           }
           # The experimental video encoder: with -Optional only.
           foreach ($opt in $false, $true) {

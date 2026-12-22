@@ -30,7 +30,7 @@ Maskrom Studio 按所选的板子安装它。从[最新正式版](https://github
   以及 NPU：24H2 之前是 `rknpu-kmdf`（rknpu，KMDF），24H2 起是 `rknpumcdm`（MCDM）；两者都绑定 RKCP3588，所以按版本只装一个。SD 卡和音频用 worproject v0.2 正式版里的 RK3588 版本，未经改动
   （`wp-dwcmshc`、`wp-rk3xi2sbus`、`wp-csaudiork3x`、`wp-es8323`）：我们的同名驱动面向 RK3576。
   另有 Recovery 键（`rk3xsaradc`，作电源键）和状态 LED（`rkled`）。
-  只有加 `/optional` 才装的：实验性的[视频编码器](../../docs/video-encoder.zh-CN.md)（`rkvenc`），运行 `encoder.ps1 -On` 之前保持关闭。
+  只有加 `/optional` 才装的：TaishanPi 1M 和 4M 在 24H2 之前用的自研 USB 2.0 驱动（`rkehci`，实验性），以及实验性的[视频编码器](../../docs/video-encoder.zh-CN.md)（`rkvenc`），运行 `encoder.ps1 -On` 之前保持关闭。
 - 其他任何 RK3588 或 RK3588S 板子（`rk3588`）：GPU、视频解码、NPU 和 USB 2.0 口，见[下文](#其他-rk3588-板子)。
 
 Windows 10（19041 到 19045）和 Windows 11 各装适合自己版本号的驱动：Windows 10 上以太网用

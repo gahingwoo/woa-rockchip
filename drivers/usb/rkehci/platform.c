@@ -25,7 +25,8 @@
  * before the controller is touched and set back to 0 after 30 seconds, or
  * at a clean stop. At 3, that is after three starts that all ended in a
  * crash or a hang, the driver refuses to start, so that a bad driver cannot
- * keep a board from booting. Set it to 0 to try again.
+ * keep a board from booting. Set it to 0 to try again. (Shutting Windows
+ * down within the 30 seconds counts as well.)
  *
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
  * SPDX-License-Identifier: GPL-2.0-only
