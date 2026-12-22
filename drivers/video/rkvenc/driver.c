@@ -1,21 +1,21 @@
 /*
- * driver.c - RK3588 video encoder core (rkvenc0, VEPU580), test driver
+ * driver.c - RK3588 video encoder core (rkvenc0, VEPU580)
  *
  * A KMDF function driver for ACPI\RKCP0580, which edk2-rk3588 publishes
  * (Venc.asl) only when "Video encoder (experimental)" is on in setup. The
  * firmware has powered PD_VENC0 and set the clocks; this driver touches
  * neither and has no power management of its own.
  *
- * It encodes one H.264 intra picture at a time for tools/rkvencrun. The
- * caller names two buffers by handle and says what to encode
- * (rkvenc_ioctl.h); it never gives an address or a register value. The
- * register file is built here, by lib/vepu580_h264.c, from sizes checked
- * against the buffers.
+ * It encodes H.264 I and P pictures, one at a time. Each open handle is a
+ * stream of its own. The caller names two buffers by handle and says what
+ * to encode (rkvenc_ioctl.h); it never gives an address or a register
+ * value. The register file is built here, by lib/vepu580_h264.c, from sizes
+ * checked against the buffers. Rate control is the caller's business.
  *
  * Memory: the core has an IOMMU of its own (two instances, the
  * "rockchip,rk3568-iommu" entry format), and it runs only with translation
- * on and this driver's page tables, which hold the caller's two buffers and
- * the driver's two working buffers and nothing else. If translation does
+ * on and this driver's page tables, which hold the callers' buffers and the
+ * driver's working buffers and nothing else. If translation does
  * not come on, nothing is encoded: there is no fallback to physical
  * addresses. The tables, the IOMMU sequences and the buffer handling are
  * those of the video decoder driver (../vdpu383/driver.c), which follow
@@ -26,7 +26,8 @@
  * 2026-11-10 (GPL-2.0), rkvenc.c:
  * https://lore.kernel.org/all/20261110-rkvenc-v1-0-ea8b47122d8c@gmail.com/
  *
- * Only administrators and SYSTEM can open the device, one handle at a time.
+ * Only administrators and SYSTEM can open the device, unless UserAccess is
+ * set (VencEvtDeviceAdd).
  *
  * Copyright (c) 2026 Arun Iyengar <aiyengar1990@gmail.com> (start and
  * error sequences)
@@ -110,7 +111,9 @@ EVT_WDF_FILE_CLEANUP VencEvtFileCleanup;
 #define FAULTS_PER_RUN          32
 
 #define VENC_MAX_ALLOC          (64u * 1024 * 1024)
-#define VENC_MAX_PER_FILE       (256u * 1024 * 1024)
+#define VENC_MAX_PER_FILE       (128u * 1024 * 1024)
+#define VENC_MAX_TOTAL          (512u * 1024 * 1024)
+#define VENC_MAX_FILES          8
 
 typedef struct _VENC_ALLOC {
     LIST_ENTRY      Link;
@@ -126,6 +129,18 @@ typedef struct _VENC_ALLOC {
 typedef struct _VENC_FILE {
     BOOLEAN         Counted;
     BOOLEAN         Closing;        /* AllocLock: no more buffers for this file */
+
+    /* The stream, all under RunGate. Two reconstructions, each with its
+     * downscaled copy: the last picture is in Slot[Last], the one it was
+     * predicted from in the other. */
+    struct {
+        PVENC_ALLOC Recon, Thumb;
+    } Slot[2];
+    ULONG           Last;
+    BOOLEAN         HaveLast;       /* Slot[Last] holds a picture of Stream */
+    BOOLEAN         LastIdr;
+    USHORT          FrameNum, IdrPicId;     /* of the last picture */
+    V580_H264Stream Stream;
 } VENC_FILE, *PVENC_FILE;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(VENC_FILE, GetFileContext)
@@ -166,14 +181,13 @@ typedef struct _VENC_DEVICE {
      * the core. An event, because an encode writes the registry and needs
      * PASSIVE_LEVEL. Taken before AllocLock and MmuLock. */
     KEVENT          RunGate;
-    WDFWAITLOCK     AllocLock;      /* Allocs, NextHandle, UserOpen */
+    WDFWAITLOCK     AllocLock;      /* Allocs, NextHandle, Files */
     LIST_ENTRY      Allocs;
     ULONG           NextHandle;
-    BOOLEAN         UserOpen;
+    ULONG           Files;
 
-    /* the core's reconstruction and its downscaled copy (RunGate) */
-    PVENC_ALLOC     Recon, Thumb;
-    V580_Image     *Image;
+    V580_Image     *Image;          /* RunGate */
+    BOOLEAN         TriedP;
 } VENC_DEVICE, *PVENC_DEVICE;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(VENC_DEVICE, GetContext)
@@ -250,6 +264,7 @@ VencLastTryHung(_In_ PVENC_DEVICE D)
 {
     static const PCWSTR unfinished[] = {
         L"D0Entry: first register read", L"D0Entry: IOMMU on", L"Encode: first picture, starting",
+        L"Encode: first P picture, starting",
     };
     UNICODE_STRING n, v, u;
     WCHAR text[64];
@@ -538,7 +553,7 @@ VencIoctlAlloc(_In_ PVENC_DEVICE D, _In_ WDFREQUEST Request, _Out_ ULONG_PTR *In
     RKVENC_ALLOC_OUT *out;
     PVENC_ALLOC a;
     PLIST_ENTRY e;
-    SIZE_T held = 0;
+    SIZE_T held = 0, total = 0;
     ULONG size;
     NTSTATUS status;
 
@@ -573,11 +588,16 @@ VencIoctlAlloc(_In_ PVENC_DEVICE D, _In_ WDFREQUEST Request, _Out_ ULONG_PTR *In
     a->Owner = fo;
 
     WdfWaitLockAcquire(D->AllocLock, NULL);
-    for (e = D->Allocs.Flink; e != &D->Allocs; e = e->Flink)
-        held += CONTAINING_RECORD(e, VENC_ALLOC, Link)->Size;
+    for (e = D->Allocs.Flink; e != &D->Allocs; e = e->Flink) {
+        PVENC_ALLOC b = CONTAINING_RECORD(e, VENC_ALLOC, Link);
+
+        total += b->Size;
+        if (b->Owner == fo)
+            held += b->Size;
+    }
     if (GetFileContext(fo)->Closing)
         status = STATUS_CANCELLED;
-    else if (held + a->Size > VENC_MAX_PER_FILE)
+    else if (held + a->Size > VENC_MAX_PER_FILE || total + a->Size > VENC_MAX_TOTAL)
         status = STATUS_QUOTA_EXCEEDED;
     else {
         a->Handle = ++D->NextHandle;
@@ -787,7 +807,7 @@ VencStopCore(_In_ PVENC_DEVICE D)
     return result;
 }
 
-/* H.264 table A-1, picture size only: enough for a single picture. */
+/* H.264 table A-1, by picture size only, when the caller names no level. */
 static UCHAR
 VencLevel(_In_ ULONG Width, _In_ ULONG Height)
 {
@@ -810,80 +830,136 @@ VencWorking(_In_ PVENC_DEVICE D, _Inout_ PVENC_ALLOC *A, _In_ ULONG Bytes)
 static VOID
 VencEncode(_In_ PVENC_DEVICE D, _In_ WDFFILEOBJECT Fo, _In_ const RKVENC_ENCODE_IN *In, _Out_ RKVENC_ENCODE_OUT *Out)
 {
+    PVENC_FILE f = GetFileContext(Fo);
     V580_H264Stream s;
-    V580_H264Intra p;
+    V580_H264Picture p;
     PVENC_ALLOC src, bs;
     LARGE_INTEGER t0, t1, freq, timeout;
-    ULONG r, i, recon, thumb;
+    ULONG r, i, recon, thumb, slot;
     ULONG64 luma;
+    USHORT frameNum, idrPicId;
+    BOOLEAN redo, idr, closing, first;
     NTSTATUS wait;
     V580_Result built;
 
     RtlZeroMemory(Out, sizeof(*Out));
-    RtlZeroMemory(&s, sizeof(s));
+    RtlZeroMemory(&s, sizeof(s));       /* compared with RtlEqualMemory below */
     RtlZeroMemory(&p, sizeof(p));
-    if (!D->InterruptsConnected || !D->MmuLive || D->Stopped) {
+
+    /* 1. What was asked for, against the caller's buffers. */
+    WdfWaitLockAcquire(D->AllocLock, NULL);
+    closing = f->Closing;               /* its buffers are gone, take no new ones */
+    src = VencFind(D, Fo, In->source);
+    bs = VencFind(D, Fo, In->bitstream);
+    WdfWaitLockRelease(D->AllocLock);   /* RunGate keeps them */
+    if (closing || !D->InterruptsConnected || !D->MmuLive || D->Stopped) {
         Out->result = RKVENC_NOT_READY;
         return;
     }
-
-    /* 1. What was asked for, against the caller's buffers. */
     Out->result = RKVENC_BAD_PARAMETERS;
     recon = v580_h264_recon_size(In->width, In->height);        /* 0: a size the core does not take */
     thumb = v580_h264_thumb_size(In->width, In->height);
-    if (!recon || !thumb || In->stride < In->width || In->stride > 0x8000 || (In->stride & 15) || In->qp > 51 ||
-        In->idr_pic_id > 0xFFFF ||
+    if (!recon || !thumb || In->stride < In->width || In->stride > 0x8000 || (In->stride & 15) ||
         (In->profile_idc != V580_PROFILE_BASELINE && In->profile_idc != V580_PROFILE_MAIN &&
          In->profile_idc != V580_PROFILE_HIGH)) {
         Out->detail = V580_BAD_SIZE;
         return;
     }
-    WdfWaitLockAcquire(D->AllocLock, NULL);
-    src = VencFind(D, Fo, In->source);
-    bs = VencFind(D, Fo, In->bitstream);
-    WdfWaitLockRelease(D->AllocLock);   /* RunGate keeps them */
+    redo = (In->flags & RKVENC_FLAG_REDO) != 0;
+    if ((In->flags & ~(ULONG)RKVENC_FLAG_ALL) || (redo && (In->flags & RKVENC_FLAG_IDR)) ||
+        (In->level_idc && (In->level_idc < 10 || In->level_idc > 62))) {
+        Out->detail = V580_BAD_STREAM;
+        return;
+    }
+    if (In->qp > 51 || In->qp_range > 15 || In->qp_min > 51 || In->qp_max > 51) {
+        Out->detail = V580_BAD_QP;
+        return;
+    }
     luma = (ULONG64)In->stride * In->height;
     if (!src || !bs || src == bs || luma + luma / 2 > src->Size) {
         Out->detail = V580_BAD_BUFFER;
         return;
     }
-    if (!NT_SUCCESS(VencWorking(D, &D->Recon, recon)) || !NT_SUCCESS(VencWorking(D, &D->Thumb, thumb))) {
-        Out->detail = V580_BAD_BUFFER;
-        return;
-    }
 
-    /* 2. The register file. High profile: the settings the captures were
-     * made with that tools/rkvenctest compares against. */
+    /* 2. The stream. High profile: the settings the captures were made
+     * with that tools/rkvenctest compares against. */
     s.width = In->width;
     s.height = In->height;
     s.profile_idc = (UCHAR)In->profile_idc;
-    s.level_idc = VencLevel(In->width, In->height);
+    s.level_idc = In->level_idc ? (UCHAR)In->level_idc : VencLevel(In->width, In->height);
     s.cabac = In->profile_idc != V580_PROFILE_BASELINE;
     s.transform_8x8 = In->profile_idc == V580_PROFILE_HIGH;
     s.pic_init_qp = 26;
     s.chroma_qp_offset = -6;
     s.log2_max_frame_num = 16;
     s.log2_max_poc_lsb = 16;
-    p.luma = src->Iova;
-    p.chroma = src->Iova + (ULONG)luma;
-    p.luma_stride = p.chroma_stride = In->stride;
-    p.recon = D->Recon->Iova;
-    p.thumb = D->Thumb->Iova;
-    p.bitstream = bs->Iova;
-    p.bitstream_size = (ULONG)bs->Size;
-    p.idr_pic_id = (USHORT)In->idr_pic_id;
-    p.src_range = 1;
-    p.qp = (UCHAR)In->qp;
-    built = v580_h264_build_idr(&s, &p, D->Image);
-    Out->header_bytes = v580_h264_write_headers(&s, Out->headers, sizeof(Out->headers));
-    if (built != V580_OK || !Out->header_bytes) {
-        Out->detail = built;
+
+    /* 3. IDR or P, and where the reconstruction goes. */
+    if (!(In->flags & RKVENC_FLAG_IDR) && (!f->HaveLast || !RtlEqualMemory(&s, &f->Stream, sizeof(s)))) {
+        Out->result = RKVENC_NEED_IDR;
+        return;
+    }
+    if (redo) {
+        slot = f->Last;                 /* the other one is still what it was predicted from */
+        idr = f->LastIdr;
+        frameNum = f->FrameNum;
+        idrPicId = f->IdrPicId;
+    } else {
+        slot = f->Last ^ 1;
+        idr = (In->flags & RKVENC_FLAG_IDR) != 0;
+        frameNum = idr ? 0 : (USHORT)(f->FrameNum + 1);
+        idrPicId = idr ? (USHORT)(f->IdrPicId + 1) : f->IdrPicId;
+    }
+    if (!NT_SUCCESS(VencWorking(D, &f->Slot[slot].Recon, recon)) ||
+        !NT_SUCCESS(VencWorking(D, &f->Slot[slot].Thumb, thumb))) {
+        f->HaveLast = FALSE;
+        Out->detail = V580_BAD_BUFFER;
         return;
     }
 
-    /* 3. rkvenc_run() */
-    if (!D->Encodes++)
+    /* 4. The register file */
+    p.luma = src->Iova;
+    p.chroma = src->Iova + (ULONG)luma;
+    p.luma_stride = p.chroma_stride = In->stride;
+    p.recon = f->Slot[slot].Recon->Iova;
+    p.thumb = f->Slot[slot].Thumb->Iova;
+    if (!idr) {
+        p.ref = f->Slot[slot ^ 1].Recon->Iova;
+        p.ref_thumb = f->Slot[slot ^ 1].Thumb->Iova;
+        p.frame_num = frameNum;
+        p.poc_lsb = (USHORT)(2 * frameNum);
+    }
+    p.bitstream = bs->Iova;
+    p.bitstream_size = (ULONG)bs->Size;
+    p.idr_pic_id = idrPicId;
+    p.src_range = 1;
+    p.still_tuning = (In->flags & RKVENC_FLAG_STILL) != 0;
+    p.qp = (UCHAR)In->qp;
+    if (In->qp_range) {
+        p.qp_range = (UCHAR)In->qp_range;
+        p.qp_min = (UCHAR)In->qp_min;
+        p.qp_max = (UCHAR)In->qp_max;
+        p.mb_bits_x16 = v580_h264_mb_bits_x16(In->width, In->height, In->target_bits);
+    }
+    built = v580_h264_build(&s, &p, D->Image);
+    Out->idr = idr;
+    if (idr)
+        Out->header_bytes = v580_h264_write_headers(&s, Out->headers, sizeof(Out->headers));
+    if (built != V580_OK || (idr && !Out->header_bytes)) {
+        Out->header_bytes = 0;
+        Out->detail = built;
+        return;                         /* the last picture is untouched */
+    }
+    f->HaveLast = FALSE;                /* until this one is there */
+
+    /* 5. rkvenc_run() */
+    first = !D->Encodes++;
+    if (first)
         VencCrumb(D, L"Encode: first picture, starting");
+    else if (!idr && !D->TriedP) {
+        D->TriedP = first = TRUE;
+        VencCrumb(D, L"Encode: first P picture, starting");
+    }
     KeClearEvent(&D->RunDone);
     D->RunIrq = 0;
     D->RunFaultAddr = 0;
@@ -913,7 +989,7 @@ VencEncode(_In_ PVENC_DEVICE D, _In_ WDFFILEOBJECT Fo, _In_ const RKVENC_ENCODE_
         wait = STATUS_SUCCESS;
     __dsb(_ARM64_BARRIER_SY);
 
-    /* 4. What happened */
+    /* 6. What happened */
     Out->elapsed_us = (ULONG)((t1.QuadPart - t0.QuadPart) * 1000000 / freq.QuadPart);
     Out->irq = D->RunIrq;
     Out->slice_bytes = Rd(D, V580_REG_ST_BS_LGTH);
@@ -930,13 +1006,21 @@ VencEncode(_In_ PVENC_DEVICE D, _In_ WDFFILEOBJECT Fo, _In_ const RKVENC_ENCODE_
     } else {
         Out->result = RKVENC_OK;
     }
-    if (Out->result != RKVENC_OK) {
+    if (Out->result == RKVENC_OK) {
+        f->Stream = s;
+        f->Last = slot;
+        f->LastIdr = idr;
+        f->FrameNum = frameNum;
+        f->IdrPicId = idrPicId;
+        f->HaveLast = TRUE;
+    } else {
         Out->slice_bytes = 0;
+        Out->header_bytes = 0;
         D->Failures++;
         Out->reset = VencStopCore(D);
         KeFlushQueuedDpcs();            /* a late DPC must not complete the next encode */
     }
-    if (D->Encodes == 1 || Out->result != RKVENC_OK) {
+    if (first || Out->result != RKVENC_OK) {
         VencFact(D, L"LastResult", Out->result);
         VencFact(D, L"LastIrq", Out->irq);
         VencFact(D, L"LastDetail", Out->detail);
@@ -1043,10 +1127,12 @@ VencEvtFileCreate(_In_ WDFDEVICE Device, _In_ WDFREQUEST Request, _In_ WDFFILEOB
     NTSTATUS status = STATUS_SUCCESS;
 
     WdfWaitLockAcquire(d->AllocLock, NULL);
-    if (d->UserOpen)
-        status = STATUS_SHARING_VIOLATION;
-    else
-        d->UserOpen = f->Counted = TRUE;
+    if (d->Files >= VENC_MAX_FILES)
+        status = STATUS_TOO_MANY_SESSIONS;
+    else {
+        d->Files++;
+        f->Counted = TRUE;
+    }
     WdfWaitLockRelease(d->AllocLock);
     WdfRequestComplete(Request, status);
 }
@@ -1056,9 +1142,9 @@ VencEvtFileCleanup(_In_ WDFFILEOBJECT FileObject)
 {
     PVENC_DEVICE d = GetContext(WdfFileObjectGetDevice(FileObject));
     PVENC_FILE f = GetFileContext(FileObject);
-    PVENC_ALLOC recon, thumb;
     LIST_ENTRY mine;
     PLIST_ENTRY e, next;
+    ULONG i;
 
     if (!f->Counted)
         return;
@@ -1076,18 +1162,19 @@ VencEvtFileCleanup(_In_ WDFFILEOBJECT FileObject)
         }
     }
     WdfWaitLockRelease(d->AllocLock);
-    recon = d->Recon;
-    thumb = d->Thumb;
-    d->Recon = d->Thumb = NULL;
-    GateLeave(d);
+    GateLeave(d);                       /* Closing: no encode touches the slots from here on */
 
     while (!IsListEmpty(&mine))
         VencFreeAlloc(d, CONTAINING_RECORD(RemoveHeadList(&mine), VENC_ALLOC, Link));
-    VencFreeAlloc(d, recon);
-    VencFreeAlloc(d, thumb);
+    for (i = 0; i < ARRAYSIZE(f->Slot); i++) {
+        VencFreeAlloc(d, f->Slot[i].Recon);
+        VencFreeAlloc(d, f->Slot[i].Thumb);
+        f->Slot[i].Recon = f->Slot[i].Thumb = NULL;
+    }
 
     WdfWaitLockAcquire(d->AllocLock, NULL);
-    d->UserOpen = f->Counted = FALSE;
+    d->Files--;
+    f->Counted = FALSE;
     WdfWaitLockRelease(d->AllocLock);
 }
 
@@ -1216,6 +1303,19 @@ VencEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit)
     DECLARE_CONST_UNICODE_STRING(name, L"\\Device\\RKVENC");
     DECLARE_CONST_UNICODE_STRING(link, RKVENC_DOS_NAME);
     DECLARE_CONST_UNICODE_STRING(sddl, L"D:P(A;;GA;;;SY)(A;;GA;;;BA)");
+    /*
+     * UserAccess in the device's hardware key, 0 when it is not there:
+     *   1  programs that run as a normal user may encode
+     *   2  so may packaged apps and sandboxed processes: restricted code
+     *      (RC), all application packages (AC), low integrity
+     */
+    DECLARE_CONST_UNICODE_STRING(sddl_users, L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;WD)");
+    DECLARE_CONST_UNICODE_STRING(sddl_low,
+        L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;WD)(A;;GRGW;;;RC)(A;;GRGW;;;AC)S:(ML;;NW;;;LW)");
+    DECLARE_CONST_UNICODE_STRING(accessName, L"UserAccess");
+    PCUNICODE_STRING access = &sddl;
+    ULONG userAccess = 0;
+    WDFKEY key;
     WDF_PNPPOWER_EVENT_CALLBACKS pnp;
     WDF_FILEOBJECT_CONFIG file;
     WDF_OBJECT_ATTRIBUTES attr;
@@ -1227,6 +1327,16 @@ VencEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit)
     ULONG i;
 
     UNREFERENCED_PARAMETER(Driver);
+    if (NT_SUCCESS(WdfFdoInitOpenRegistryKey(DeviceInit, PLUGPLAY_REGKEY_DEVICE, KEY_READ, WDF_NO_OBJECT_ATTRIBUTES,
+                                             &key))) {
+        if (!NT_SUCCESS(WdfRegistryQueryULong(key, &accessName, &userAccess)))
+            userAccess = 0;
+        WdfRegistryClose(key);
+    }
+    if (userAccess == 1)
+        access = &sddl_users;
+    else if (userAccess == 2)
+        access = &sddl_low;
     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pnp);
     pnp.EvtDevicePrepareHardware = VencEvtPrepareHardware;
     pnp.EvtDeviceReleaseHardware = VencEvtReleaseHardware;
@@ -1241,7 +1351,7 @@ VencEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit)
     WdfDeviceInitSetIoInCallerContextCallback(DeviceInit, VencEvtIoInCallerContext);
     status = WdfDeviceInitAssignName(DeviceInit, &name);
     if (NT_SUCCESS(status))
-        status = WdfDeviceInitAssignSDDLString(DeviceInit, &sddl);
+        status = WdfDeviceInitAssignSDDLString(DeviceInit, access);
     if (!NT_SUCCESS(status))
         return status;
 

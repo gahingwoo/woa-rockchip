@@ -1,5 +1,5 @@
 /*
- * vepu580_h264.h - one H.264 intra picture -> RK3588 VEPU580 (RKVENC v2)
+ * vepu580_h264.h - one H.264 I or P picture -> RK3588 VEPU580 (RKVENC v2)
  * register image, and the SPS and PPS that go in front of it
  *
  * Used by ../driver.c; the plan is in docs/VIDEO-ENCODE.md. The RK3588 has
@@ -98,7 +98,7 @@ typedef struct {
 } V580_H264Stream;
 
 /*
- * One IDR picture. All addresses are what the core's IOMMU translates. The
+ * One IDR or P picture. All addresses are what the core's IOMMU translates. The
  * TRM asks for 4 KiB alignment of the reconstruction, 1 KiB of the downscaled
  * copy and 128 bytes of the bitstream; the builder takes 4 KiB for all three,
  * and 16 bytes for the source planes, for which the TRM names no value.
@@ -112,8 +112,21 @@ typedef struct {
     unsigned int bitstream_size;
     unsigned int header_bytes;              /* already used at its start (SPS and PPS) */
 
+    /*
+     * 0: an IDR picture. Otherwise a P picture that predicts from ref, the
+     * reconstruction of the picture before it, and ref_thumb, its copy.
+     */
+    unsigned int   ref, ref_thumb;
+    unsigned short frame_num, poc_lsb;      /* 0 for an IDR picture */
     unsigned short idr_pic_id;              /* differs between two IDR pictures in a row */
     unsigned char  src_range;               /* 0: clip the source to 16..235 (240), 1: take 0..255 as it is */
+
+    /*
+     * 0: the tuning for moving scenes, which the RFC measured 7 to 11%
+     * smaller at the same quality, without adaptive QP. 1: the one for still
+     * scenes, which the register captures were made with.
+     */
+    unsigned char  still_tuning;
 
     unsigned char  qp;
     /*
@@ -124,7 +137,7 @@ typedef struct {
      */
     unsigned char  qp_range, qp_min, qp_max;
     unsigned int   mb_bits_x16;
-} V580_H264Intra;
+} V580_H264Picture;
 
 typedef enum {
     V580_OK = 0,
@@ -132,7 +145,8 @@ typedef enum {
     V580_BAD_STREAM,        /* profile, level, entropy coding, QP offset, counters */
     V580_BAD_SOURCE,        /* stride too small or too large, or no address */
     V580_BAD_BUFFER,        /* missing, misaligned, past 4 GiB or too small */
-    V580_BAD_QP
+    V580_BAD_QP,
+    V580_BAD_REFERENCE      /* one of the two missing, or the picture's own buffer */
 } V580_Result;
 
 /* ----------------------------------------------------------- functions */
@@ -145,9 +159,8 @@ unsigned int v580_h264_thumb_size(unsigned int width, unsigned int height);
 unsigned int v580_h264_mb_bits_x16(unsigned int width, unsigned int height,
                                    unsigned long long picture_bits);
 
-/* Fill the image for one IDR picture. On an error the image is all 0. */
-V580_Result v580_h264_build_idr(const V580_H264Stream *s, const V580_H264Intra *p,
-                                V580_Image *image);
+/* Fill the image for one picture. On an error the image is all 0. */
+V580_Result v580_h264_build(const V580_H264Stream *s, const V580_H264Picture *p, V580_Image *image);
 
 /*
  * Write the SPS and the PPS, each with a four byte start code. Returns the

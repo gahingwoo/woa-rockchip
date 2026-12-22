@@ -57,9 +57,9 @@ static V580_H264Stream stream_of(unsigned int width, unsigned int height)
     return s;
 }
 
-static V580_H264Intra picture_of(const V580_H264Stream *s)
+static V580_H264Picture picture_of(const V580_H264Stream *s)
 {
-    V580_H264Intra p;
+    V580_H264Picture p;
 
     memset(&p, 0, sizeof(p));
     p.luma_stride = p.chroma_stride = (s->width + 15) & ~15u;
@@ -78,17 +78,17 @@ static V580_H264Intra picture_of(const V580_H264Stream *s)
 static void test_limits(void)
 {
     V580_H264Stream s = stream_of(1920, 1080), t;
-    V580_H264Intra p = picture_of(&s), q;
+    V580_H264Picture p = picture_of(&s), q;
     unsigned int i;
 
 #define REJECT(result, change) do {                                             \
         t = s; q = p; change;                                                   \
-        CHECK(v580_h264_build_idr(&t, &q, &im) == (result), "%s", #change);     \
+        CHECK(v580_h264_build(&t, &q, &im) == (result), "%s", #change);     \
         for (i = 0; i < V580_IMAGE_WORDS && !im.w[i]; i++) { }                  \
         CHECK(i == V580_IMAGE_WORDS, "image not empty after %s", #change);      \
     } while (0)
 
-    CHECK(v580_h264_build_idr(&s, &p, &im) == V580_OK, "1080p refused");
+    CHECK(v580_h264_build(&s, &p, &im) == V580_OK, "1080p refused");
     REJECT(V580_BAD_SIZE, t.width = 62);
     REJECT(V580_BAD_SIZE, t.width = 4098);
     REJECT(V580_BAD_SIZE, t.height = 1079);
@@ -111,20 +111,36 @@ static void test_limits(void)
     REJECT(V580_BAD_QP, (q.qp_range = 2, q.qp_min = 30, q.qp_max = 51, q.mb_bits_x16 = 100));
     REJECT(V580_BAD_QP, (q.qp_range = 16, q.qp_max = 51, q.mb_bits_x16 = 100));
 
+    /* P pictures */
+    p.ref = 0x50000000;
+    p.ref_thumb = 0x60000000;
+    p.frame_num = 0xFFFF;
+    p.poc_lsb = 0xFFFE;
+    CHECK(v580_h264_build(&s, &p, &im) == V580_OK, "P picture refused");
+    REJECT(V580_BAD_REFERENCE, q.ref = 0);
+    REJECT(V580_BAD_REFERENCE, q.ref_thumb = 0);
+    REJECT(V580_BAD_REFERENCE, q.ref = q.recon);
+    REJECT(V580_BAD_REFERENCE, q.ref_thumb = q.thumb);
+    REJECT(V580_BAD_REFERENCE, q.ref += 64);
+    REJECT(V580_BAD_REFERENCE, q.ref = q.ref_thumb = 0);                /* a counter in an IDR picture */
+    REJECT(V580_BAD_STREAM, t.log2_max_frame_num = 15);
+    REJECT(V580_BAD_STREAM, t.log2_max_poc_lsb = 15);
+    p = picture_of(&s);
+
     /* The last byte of the address space may be used, not one more. */
     q = p;
     q.bitstream = 0u - q.bitstream_size;
-    CHECK(v580_h264_build_idr(&s, &q, &im) == V580_OK, "buffer up to 4 GiB refused");
+    CHECK(v580_h264_build(&s, &q, &im) == V580_OK, "buffer up to 4 GiB refused");
     CHECK(reg(0x2B0) == 0xFFFFFF80u, "BSBT %#x", reg(0x2B0));
 }
 
 static void test_addresses(void)
 {
     V580_H264Stream s = stream_of(1920, 1080);
-    V580_H264Intra p = picture_of(&s);
+    V580_H264Picture p = picture_of(&s), q;
     unsigned int r, i, covered;
 
-    CHECK(v580_h264_build_idr(&s, &p, &im) == V580_OK, "refused");
+    CHECK(v580_h264_build(&s, &p, &im) == V580_OK, "refused");
     CHECK(reg(0x280) == p.luma && reg(0x284) == p.chroma && !reg(0x288), "source");
     /* 1920 x (1088 + 16) / 64 = 33120, to 8 KiB */
     CHECK(reg(0x28C) == p.recon && reg(0x290) == p.recon + 40960, "reconstruction");
@@ -132,6 +148,16 @@ static void test_addresses(void)
     CHECK(v580_h264_thumb_size(1920, 1080) == 139264, "thumb size %u",
           v580_h264_thumb_size(1920, 1080));
     CHECK(!reg(0x294) && !reg(0x298) && !reg(0x2A8), "an IDR picture names a reference");
+    q = p;
+    q.ref = 0x50000000;
+    q.ref_thumb = 0x60000000;
+    q.frame_num = 3;
+    q.poc_lsb = 6;
+    CHECK(v580_h264_build(&s, &q, &im) == V580_OK, "P picture refused");
+    CHECK(reg(0x294) == q.ref && reg(0x298) == q.ref + 40960 && reg(0x2A8) == q.ref_thumb &&
+          reg(0x28C) == q.recon && reg(0x2A4) == q.thumb, "reference addresses");
+    CHECK(reg(0x3BC) == 3u << 16 && reg(0x3C0) == (6u << 16 | 0xFFFF) && reg(0x3B0) == 6, "P slice header");
+    CHECK(v580_h264_build(&s, &p, &im) == V580_OK, "refused");
     CHECK(reg(0x2A4) == p.thumb, "thumb");
     CHECK(reg(0x2B4) == p.bitstream && reg(0x2B8) == p.bitstream &&
           reg(0x2BC) == p.bitstream + 40 && reg(0x2B0) == p.bitstream + 0x1FFF80, "bitstream");
@@ -145,7 +171,7 @@ static void test_addresses(void)
             unsigned int body = mbs * 96, thumb = (w8 + 8) / 8 * ((h8 + 2) / 2) * 64;
 
             p = picture_of(&s);
-            if (v580_h264_build_idr(&s, &p, &im) != V580_OK ||
+            if (v580_h264_build(&s, &p, &im) != V580_OK ||
                 reg(0x290) - reg(0x28C) < (mbs + 15) / 16 * 16 || (reg(0x290) & 4095) ||
                 v580_h264_recon_size(s.width, s.height) - (reg(0x290) - reg(0x28C)) < body ||
                 v580_h264_thumb_size(s.width, s.height) < thumb)
@@ -153,7 +179,7 @@ static void test_addresses(void)
         }
     s = stream_of(1920, 1080);
     p = picture_of(&s);
-    CHECK(v580_h264_build_idr(&s, &p, &im) == V580_OK, "refused");
+    CHECK(v580_h264_build(&s, &p, &im) == V580_OK, "refused");
 
     /* v580_ranges cover every word that is set, in order, without overlap,
      * and no register of the start sequence. */
@@ -172,7 +198,7 @@ static void test_addresses(void)
 static void test_baseline(void)
 {
     V580_H264Stream s = stream_of(1918, 1078);
-    V580_H264Intra p = picture_of(&s);
+    V580_H264Picture p = picture_of(&s);
 
     s.profile_idc = V580_PROFILE_BASELINE;
     s.cabac = s.transform_8x8 = 0;
@@ -180,7 +206,7 @@ static void test_baseline(void)
     p.luma_stride = 2048;
     p.chroma_stride = 1984;
     p.idr_pic_id = 0xABCD;
-    CHECK(v580_h264_build_idr(&s, &p, &im) == V580_OK, "refused");
+    CHECK(v580_h264_build(&s, &p, &im) == V580_OK, "refused");
     CHECK(reg(0x334) == 2048 && reg(0x338) == 1984, "strides");
     CHECK(reg(0x310) == (239 | 135u << 16), "ENC_RSL %#x", reg(0x310));
     CHECK(reg(0x314) == (2 | 10u << 16), "SRC_EXT %#x", reg(0x314));
@@ -189,14 +215,14 @@ static void test_baseline(void)
     CHECK((reg(0x3A0) & 15) == (1u << 3 | 1u << 1), "RDO_CFG %#x", reg(0x3A0));
     CHECK(reg(0x3C0) == 0xABCD, "idr_pic_id");
     s.level_idc = 30;
-    CHECK(v580_h264_build_idr(&s, &p, &im) == V580_OK, "refused");
+    CHECK(v580_h264_build(&s, &p, &im) == V580_OK, "refused");
     CHECK((reg(0x3A0) & 15) == (1u << 3 | 1u << 1 | 1), "sub-block limit at level 3");
 }
 
 static void test_rate(void)
 {
     V580_H264Stream s = stream_of(1280, 720);
-    V580_H264Intra p = picture_of(&s);
+    V580_H264Picture p = picture_of(&s);
 
     CHECK(v580_h264_mb_bits_x16(1280, 720, 1024000) == 4551, "1024000 / 3600 * 16");
     CHECK(v580_h264_mb_bits_x16(1280, 720, 1ull << 39) == 0x50000, "cap");
@@ -204,7 +230,7 @@ static void test_rate(void)
 
     /* Fixed QP: rate control off, both limits at the QP. */
     p.qp = 30;
-    CHECK(v580_h264_build_idr(&s, &p, &im) == V580_OK, "refused");
+    CHECK(v580_h264_build(&s, &p, &im) == V580_OK, "refused");
     CHECK(reg(0x350) == 0 && reg(0x354) == (30u << 20 | 30u << 26), "fixed QP");
     CHECK((reg(0x300) >> 8 & 63) == 30, "picture QP");
     CHECK(reg(0x103C) == (30u | 1u << 30), "ROI limit");
@@ -224,11 +250,11 @@ static const char *left_out(unsigned int offset)
     return NULL;
 }
 
-static void compare(unsigned int width, unsigned int height, unsigned int qp, unsigned int ebit,
+static void compare(unsigned int width, unsigned int height, int inter, unsigned int qp, unsigned int ebit,
                     const unsigned int *want, const unsigned char *known)
 {
     V580_H264Stream s = stream_of(width, height);
-    V580_H264Intra p = picture_of(&s);
+    V580_H264Picture p = picture_of(&s);
     unsigned int i, same = 0, bad = 0;
 
     p.qp = (unsigned char)qp;
@@ -237,7 +263,14 @@ static void compare(unsigned int width, unsigned int height, unsigned int qp, un
     p.qp_max = 51;
     p.mb_bits_x16 = ebit;
     p.src_range = 0;        /* the captured 2023 build leaves it 0 */
-    CHECK(v580_h264_build_idr(&s, &p, &im) == V580_OK, "%ux%u refused", width, height);
+    p.still_tuning = 1;
+    if (inter) {            /* the picture after the IDR picture */
+        p.ref = 0x50000000;
+        p.ref_thumb = 0x60000000;
+        p.frame_num = 1;
+        p.poc_lsb = 2;
+    }
+    CHECK(v580_h264_build(&s, &p, &im) == V580_OK, "%ux%u refused", width, height);
     for (i = 0; i < 0x4000 / 4; i++) {
         unsigned int got = i < V580_IMAGE_WORDS ? im.w[i] : 0;
 
@@ -254,19 +287,20 @@ static void compare(unsigned int width, unsigned int height, unsigned int qp, un
         CHECK(got == want[i], "%ux%u: %#06x = %#010x, captured %#010x",
               width, height, i * 4, got, want[i]);
     }
-    printf("capture %4ux%-4u qp %u: %u registers equal, %u different\n",
-           width, height, qp, same, bad);
+    printf("capture %4ux%-4u %c qp %u: %u registers equal, %u different\n",
+           width, height, inter ? 'P' : 'I', qp, same, bad);
 }
 
 /* Reads just the shape run.sh pins by hash, not Rust. */
 static void test_captures(const char *path)
 {
-    static unsigned int base[0x4000 / 4], want[0x4000 / 4];
+    static unsigned int base[2][0x4000 / 4], want[0x4000 / 4];
     static unsigned char known[0x4000 / 4];
     FILE *f = fopen(path, "r");
     char line[4096];
     unsigned int width = 0, height = 0, qp = 0, ebit = 0, offset, value, captures = 0;
-    enum { NOWHERE, BASE, HEAD, IDR, REST } at = NOWHERE;
+    int inter = 0;              /* the second picture of a capture */
+    enum { NOWHERE, BASE, HEAD, PICTURE } at = NOWHERE;
 
     if (!f) {
         perror(path);
@@ -275,38 +309,40 @@ static void test_captures(const char *path)
     while (fgets(line, sizeof(line), f)) {
         const char *c = line;
 
-        if (strstr(line, "const IDR_1280X720")) {
+        if (strstr(line, "const IDR_1280X720") || strstr(line, "const P_1280X720")) {
             at = BASE;
-        } else if (strstr(line, "const P_1280X720")) {
-            at = NOWHERE;
+            inter = strstr(line, "const P_") != NULL;
         } else if (strstr(line, "Capture {") && !strstr(line, "struct")) {
             at = HEAD;
-            memcpy(want, base, sizeof(want));
+            inter = 0;
         } else if (at == HEAD) {
             sscanf(line, " width: %u", &width);
             sscanf(line, " height: %u", &height);
             sscanf(line, " qp: %u", &qp);
             sscanf(line, " ctu_ebit: %u", &ebit);
-            if (strstr(line, "&["))
-                at = IDR;
+            if (strstr(line, "&[")) {
+                at = PICTURE;
+                memcpy(want, base[inter], sizeof(want));
+            }
         }
-        if (at != BASE && at != IDR)
+        if (at != BASE && at != PICTURE)
             continue;
         while ((c = strstr(c, "(0x")) != NULL) {
             if (sscanf(c, "(%x, %x)", &offset, &value) == 2 && offset < 0x4000) {
-                (at == BASE ? base : want)[offset / 4] = value;
+                (at == BASE ? base[inter] : want)[offset / 4] = value;
                 known[offset / 4] = 1;
             }
             c++;
         }
-        if (at == IDR && strchr(line, ']')) {
-            compare(width, height, qp, ebit, want, known);
+        if (at == PICTURE && strchr(line, ']')) {
+            compare(width, height, inter, qp, ebit, want, known);
             captures++;
-            at = REST;
+            at = HEAD;
+            inter = 1;
         }
     }
     fclose(f);
-    CHECK(captures == 8, "%u captures in %s, expected 8", captures, path);
+    CHECK(captures == 16, "%u captured pictures in %s, expected 16", captures, path);
 }
 
 /* ------------------------------------------------------------- streams */
@@ -355,31 +391,11 @@ static unsigned int chroma_at(unsigned int x, unsigned int y, unsigned int cr)
     return 16 + (7 * x + (cr ? 11 : 2) * y) % 225;
 }
 
-/*
- * An IDR access unit whose slice header says what the register image tells
- * the core to write, and whose macroblocks are raw samples (CAVLC, I_PCM).
- * A decoder that returns exactly these samples has read the SPS, the PPS
- * and the header the same way.
- */
-static void write_stream(const char *dir, const char *name, V580_H264Stream s)
+/* Start code, NAL header and slice header, as the register image tells the
+ * core to write them. */
+static void write_slice_header(void)
 {
-    V580_H264Intra p = picture_of(&s);
-    unsigned int mbw = (s.width + 15) / 16, mbh = (s.height + 15) / 16, mx, my, x, y, i;
-    char path[512];
-    FILE *f;
-
-    s.cabac = 0;
-    p.idr_pic_id = 7;
-    CHECK(v580_h264_build_idr(&s, &p, &im) == V580_OK, "%s refused", name);
-    count = v580_h264_write_headers(&s, bytes, 64);
-    CHECK(count > 0, "%s: no headers", name);
-    CHECK(v580_h264_write_headers(&s, bytes, count - 1) == 0, "%s: short buffer", name);
-    CHECK(v580_h264_write_headers(&s, bytes, count) == count, "%s: exact buffer", name);
-
-    snprintf(path, sizeof(path), "%s/%s.headers.h264", dir, name);
-    f = fopen(path, "wb");
-    if (!f || fwrite(bytes, 1, count, f) != count || fclose(f))
-        exit(2);
+    unsigned int idr = (reg(0x3B0) >> 2 & 31) == 5;
 
     bytes[count++] = 0;
     bytes[count++] = 0;
@@ -390,16 +406,54 @@ static void write_stream(const char *dir, const char *name, V580_H264Stream s)
     put_ue((reg(0x3BC) & 3) + 5);                       /* slice_type, whole picture */
     put_ue(reg(0x3BC) >> 2 & 0xFF);                     /* pic_parameter_set_id */
     put_bits((reg(0x3B4) & 15) + 4, reg(0x3BC) >> 16);  /* frame_num */
-    put_ue(reg(0x3C0) & 0xFFFF);                        /* idr_pic_id */
+    if (idr)
+        put_ue(reg(0x3C0) & 0xFFFF);                    /* idr_pic_id */
     put_bits((reg(0x3B4) >> 5 & 15) + 4, reg(0x3C0) >> 16); /* pic_order_cnt_lsb */
-    put_bits(1, reg(0x3C8) & 1);                        /* no_output_of_prior_pics */
-    put_bits(1, reg(0x3C8) >> 1 & 1);                   /* long_term_reference */
+    if (idr) {
+        put_bits(1, reg(0x3C8) & 1);                    /* no_output_of_prior_pics */
+        put_bits(1, reg(0x3C8) >> 1 & 1);               /* long_term_reference */
+    } else {
+        put_bits(1, reg(0x3BC) >> 11 & 1);              /* num_ref_idx_active_override */
+        put_bits(1, reg(0x3C4) >> 2 & 1);               /* ref_pic_list_modification */
+        put_bits(1, reg(0x3C8) >> 2 & 1);               /* adaptive_ref_pic_marking */
+    }
     put_ue(0);                                          /* slice_qp_delta 0 */
     if (reg(0x3B8) >> 24 & 1) {
         put_ue(reg(0x3C4) >> 11 & 3);                   /* disable_deblocking_filter_idc */
         put_ue(0);
         put_ue(0);
     }
+}
+
+/*
+ * An IDR access unit whose slice header says what the register image tells
+ * the core to write, and whose macroblocks are raw samples (CAVLC, I_PCM).
+ * A decoder that returns exactly these samples has read the SPS, the PPS
+ * and the header the same way. Then two P pictures of skipped macroblocks,
+ * which repeat it; a wrong frame_num or reference would show.
+ */
+static void write_stream(const char *dir, const char *name, V580_H264Stream s)
+{
+    V580_H264Picture p = picture_of(&s);
+    unsigned int mbw = (s.width + 15) / 16, mbh = (s.height + 15) / 16, mx, my, x, y, i, n;
+    char path[512];
+    FILE *f;
+
+    s.cabac = 0;
+    p.qp = s.pic_init_qp;
+    p.idr_pic_id = 7;
+    CHECK(v580_h264_build(&s, &p, &im) == V580_OK, "%s refused", name);
+    count = v580_h264_write_headers(&s, bytes, 64);
+    CHECK(count > 0, "%s: no headers", name);
+    CHECK(v580_h264_write_headers(&s, bytes, count - 1) == 0, "%s: short buffer", name);
+    CHECK(v580_h264_write_headers(&s, bytes, count) == count, "%s: exact buffer", name);
+
+    snprintf(path, sizeof(path), "%s/%s.headers.h264", dir, name);
+    f = fopen(path, "wb");
+    if (!f || fwrite(bytes, 1, count, f) != count || fclose(f))
+        exit(2);
+
+    write_slice_header();
     for (my = 0; my < mbh; my++)
         for (mx = 0; mx < mbw; mx++) {
             put_ue(25);                                 /* I_PCM */
@@ -416,6 +470,18 @@ static void write_stream(const char *dir, const char *name, V580_H264Stream s)
     put_bits(1, 1);
     while (nbits)
         put_bits(1, 0);
+    for (i = 1; i <= 2; i++) {
+        p.ref = 0x50000000;
+        p.ref_thumb = 0x60000000;
+        p.frame_num = (unsigned short)i;
+        p.poc_lsb = (unsigned short)(2 * i);
+        CHECK(v580_h264_build(&s, &p, &im) == V580_OK, "%s: P picture refused", name);
+        write_slice_header();
+        put_ue(mbw * mbh);                              /* mb_skip_run */
+        put_bits(1, 1);
+        while (nbits)
+            put_bits(1, 0);
+    }
     snprintf(path, sizeof(path), "%s/%s.h264", dir, name);
     f = fopen(path, "wb");
     if (!f || fwrite(bytes, 1, count, f) != count || fclose(f))
@@ -425,13 +491,15 @@ static void write_stream(const char *dir, const char *name, V580_H264Stream s)
     f = fopen(path, "wb");
     if (!f)
         exit(2);
-    for (y = 0; y < s.height; y++)
-        for (x = 0; x < s.width; x++)
-            fputc((int)luma_at(x, y), f);
-    for (i = 0; i < 2; i++)
-        for (y = 0; y < s.height / 2; y++)
-            for (x = 0; x < s.width / 2; x++)
-                fputc((int)chroma_at(x, y, i), f);
+    for (n = 0; n < 3; n++) {
+        for (y = 0; y < s.height; y++)
+            for (x = 0; x < s.width; x++)
+                fputc((int)luma_at(x, y), f);
+        for (i = 0; i < 2; i++)
+            for (y = 0; y < s.height / 2; y++)
+                for (x = 0; x < s.width / 2; x++)
+                    fputc((int)chroma_at(x, y, i), f);
+    }
     if (fclose(f))
         exit(2);
 }

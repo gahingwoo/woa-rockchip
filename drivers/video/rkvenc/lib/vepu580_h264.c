@@ -21,7 +21,10 @@ typedef unsigned long long u64;
 #define ADR_SRC1                0x0284
 #define RFPW_H_ADDR             0x028C      /* reconstruction: compression headers */
 #define RFPW_B_ADDR             0x0290      /* reconstruction: compressed blocks */
+#define RFPR_H_ADDR             0x0294      /* the reference, as the two above */
+#define RFPR_B_ADDR             0x0298
 #define DSPW_ADDR               0x02A4
+#define DSPR_ADDR               0x02A8
 #define BSBT_ADDR               0x02B0      /* end of the bitstream buffer, bits 31:7 */
 #define BSBB_ADDR               0x02B4      /* its first byte */
 #define BSBR_ADDR               0x02B8      /* read pointer */
@@ -57,10 +60,12 @@ typedef unsigned long long u64;
 #define AQ_STEP(n)              (0x1054 + 4 * (n))
 #define MD_SAD_THD              0x1070
 #define MADI_THD                0x1074
+#define KLUT_OFST               0x1080
 #define KLUT_WGT(n)             (0x1084 + 4 * (n))
 #define KLUT_WGT_NUM            24
 /* Mode decision and motion search tuning */
 #define INTRA_CST_THD(n)        (0x1700 + 4 * (n))  /* two per size: 32, 16, 8 */
+#define INTRA_UL_CST_THD        0x1718
 #define INTRA_CST_WGT(n)        (0x171C + 4 * (n))
 #define RDO_QUANT               0x1730
 #define ATR_THD0                0x1740
@@ -204,7 +209,7 @@ static int buffer_ok(u32 address, u32 size, u32 align)
     return address && size && !(address & (align - 1)) && size - 1 <= 0xFFFFFFFFu - address;
 }
 
-static V580_Result check(const V580_H264Stream *s, const V580_H264Intra *p)
+static V580_Result check(const V580_H264Stream *s, const V580_H264Picture *p)
 {
     if (!size_ok(s->width, s->height))
         return V580_BAD_SIZE;
@@ -220,6 +225,16 @@ static V580_Result check(const V580_H264Stream *s, const V580_H264Intra *p)
         !buffer_ok(p->bitstream, p->bitstream_size, 4096) ||
         p->bitstream_size < 4096 || p->header_bytes > p->bitstream_size - 4096)
         return V580_BAD_BUFFER;
+    if (p->ref || p->ref_thumb) {
+        if (!buffer_ok(p->ref, v580_h264_recon_size(s->width, s->height), 4096) ||
+            !buffer_ok(p->ref_thumb, v580_h264_thumb_size(s->width, s->height), 4096) ||
+            p->ref == p->recon || p->ref_thumb == p->thumb)
+            return V580_BAD_REFERENCE;
+        if (p->frame_num >> s->log2_max_frame_num || p->poc_lsb >> s->log2_max_poc_lsb)
+            return V580_BAD_STREAM;
+    } else if (p->frame_num || p->poc_lsb) {
+        return V580_BAD_REFERENCE;
+    }
     if (p->qp > 51)
         return V580_BAD_QP;
     if (p->qp_range &&
@@ -231,7 +246,7 @@ static V580_Result check(const V580_H264Stream *s, const V580_H264Intra *p)
 
 /* ------------------------------------------------------ picture set-up */
 
-static void setup_picture(const V580_H264Stream *s, const V580_H264Intra *p, V580_Image *im)
+static void setup_picture(const V580_H264Stream *s, const V580_H264Picture *p, V580_Image *im)
 {
     u32 wa = align_up(s->width, 16), ha = align_up(s->height, 16);
 
@@ -252,6 +267,11 @@ static void setup_picture(const V580_H264Stream *s, const V580_H264Intra *p, V58
     put(im, RFPW_H_ADDR, p->recon);
     put(im, RFPW_B_ADDR, p->recon + recon_header_size(s->width, s->height));
     put(im, DSPW_ADDR, p->thumb);
+    if (p->ref) {
+        put(im, RFPR_H_ADDR, p->ref);
+        put(im, RFPR_B_ADDR, p->ref + recon_header_size(s->width, s->height));
+        put(im, DSPR_ADDR, p->ref_thumb);
+    }
 
     put(im, BSBB_ADDR, p->bitstream);
     /* The TRM calls this the first address past the buffer, in steps of 128
@@ -267,23 +287,26 @@ static void setup_picture(const V580_H264Stream *s, const V580_H264Intra *p, V58
 
 /* The core writes the slice's start code, NAL header and slice header
  * from these. v580_h264_write_headers() has to describe the same stream. */
-static void setup_syntax(const V580_H264Stream *s, const V580_H264Intra *p, V580_Image *im)
+static void setup_syntax(const V580_H264Stream *s, const V580_H264Picture *p, V580_Image *im)
 {
     u32 chroma = (u32)(int)s->chroma_qp_offset & 0x1F;
     u32 rdo;
 
     /* H.264, used as a reference, start code in front of the slice */
     put(im, ENC_PIC, 1u << 2 | 1u << 4 | (u32)p->qp << 8);
-    put(im, SYNT_NAL, 3 | 5u << 2);                     /* nal_ref_idc 3, IDR slice */
+    if (p->ref)
+        put(im, SYNT_NAL, 2 | 1u << 2);                 /* nal_ref_idc 2, non-IDR slice */
+    else
+        put(im, SYNT_NAL, 3 | 5u << 2);                 /* nal_ref_idc 3, IDR slice */
     put(im, SYNT_SPS, (u32)(s->log2_max_frame_num - 4) | 1u << 4 |
                       (u32)(s->log2_max_poc_lsb - 4) << 5);
     put(im, SYNT_PPS, (s->cabac ? 1u : 0) | (s->transform_8x8 ? 1u << 1 : 0) |
                       (u32)s->pic_init_qp << 7 | chroma << 13 | chroma << 18 |
                       1u << 24);                        /* deblocking control present */
-    put(im, SYNT_SLI0, 2);                              /* I slice, PPS 0, frame_num 0 */
-    put(im, SYNT_SLI1, p->idr_pic_id);                  /* pic_order_cnt_lsb 0 */
+    put(im, SYNT_SLI0, (p->ref ? 0 : 2) | (u32)p->frame_num << 16);     /* P or I slice, PPS 0 */
+    put(im, SYNT_SLI1, (p->ref ? 0xFFFF : p->idr_pic_id) | (u32)p->poc_lsb << 16);
 
-    rdo = 1u << 1 | 1u << 4 | 1u << 13 | 1u << 15 | 1u << 19;
+    rdo = 1u << 1 | 1u << 4 | 1u << 13 | 1u << 15 | (p->still_tuning ? 1u << 19 : 0);
     if (s->profile_idc == V580_PROFILE_BASELINE) {
         rdo |= 1u << 3;                                 /* CAVLC level limits */
         if (s->level_idc <= 30)
@@ -298,7 +321,7 @@ static void setup_syntax(const V580_H264Stream *s, const V580_H264Intra *p, V580
  * An intra picture searches nothing, but the vendor library and the RFC
  * program the search window and its cache for every picture.
  */
-static void setup_motion(const V580_H264Stream *s, V580_Image *im)
+static void setup_motion(const V580_H264Stream *s, const V580_H264Picture *p, V580_Image *im)
 {
     const u32 cache_max = 2464;
     u32 width_mbs = align_up(s->width, 16) / 16;
@@ -314,7 +337,7 @@ static void setup_motion(const V580_H264Stream *s, V580_Image *im)
         range_y = ctu_h / 128 * 4;
 
     put(im, ME_RNGE, range_x | range_y << 4 | 7u << 8 | 5u << 11);
-    put(im, ME_CFG, mv_limit << 16 | 2u << 18);
+    put(im, ME_CFG, (p->ref ? 5 | 5u << 8 : 0) | mv_limit << 16 | 2u << 18);
 
     /* Split the search cache between whole rows and the current window. */
     px = 4 * range_x;
@@ -338,27 +361,30 @@ static void setup_motion(const V580_H264Stream *s, V580_Image *im)
 
 /* -------------------------------------------------------------- tuning */
 
-/* RDO lambda, times 2^(1/3) per QP; QP 0 is the first entry. */
-static const u32 lambda_qp[52] = {
-    14, 18, 22, 28, 36, 45, 57, 72, 91, 115, 145, 182, 230, 290, 365, 460,
+/* RDO lambda, times 2^(1/3) per QP. QP 0 is the second entry with the still
+ * tuning, as in the captures, and the first otherwise: 3 to 4% smaller. */
+static const u32 lambda_qp[53] = {
+    11, 14, 18, 22, 28, 36, 45, 57, 72, 91, 115, 145, 182, 230, 290, 365, 460,
     580, 731, 921, 1161, 1462, 1843, 2322, 2925, 3686, 4644, 5851, 7372,
     9289, 11703, 14745, 18578, 23407, 29491, 37156, 46814, 58982, 74313,
     93628, 117964, 148626, 187257, 235929, 297252, 374514, 471859, 594505,
     749029, 943718, 1189010, 1498059, 1887436,
 };
 
-/* Chroma distortion weights, 16 * 2^(k/3), three to a pair of registers. */
-static const u32 chroma_weight[KLUT_WGT_NUM / 2 * 3] = {
+/* Chroma distortion weights, 16 * 2^(k/3), three to a pair of registers. P
+ * pictures of the still tuning start six further. */
+static const u32 chroma_weight[KLUT_WGT_NUM / 2 * 3 + 6] = {
     16, 20, 25, 32, 40, 50, 64, 80, 101, 128, 161, 203, 256, 322, 406, 512,
     645, 812, 1024, 1290, 1625, 2048, 2580, 3250, 4096, 5160, 6501, 8192,
-    10321, 13003, 16384, 20642, 26007, 32768, 41285, 52015,
+    10321, 13003, 16384, 20642, 26007, 32768, 41285, 52015, 65535, 82570,
+    104030, 131070, 165141, 208896,
 };
 
 static const unsigned char aq_threshold[16] = {
     0, 0, 0, 0, 3, 3, 5, 5, 8, 8, 8, 15, 15, 20, 25, 35,
 };
 
-static const signed char aq_step[16] = {
+static const signed char aq_step[16] = {        /* 7 instead of 6 for P pictures */
     -8, -7, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 8,
 };
 
@@ -410,20 +436,24 @@ static void setup_scaling(V580_Image *im)
 }
 
 /*
- * The default tuning of an intra picture: the RFC's patch 2, which is MPP's
- * set for still scenes. Its patch 6 changes to the set for moving scenes
- * and measures 7 to 11% fewer bits; that is for the board to confirm, and
- * the captures can only check this one. The first skip weight is 16 as in
- * the captures and in patch 6 (20 in patch 2).
+ * Mode decision and motion search. Rockchip's library has two sets and
+ * chooses per picture. The one for still scenes (the RFC's patch 2) prefers
+ * intra and skipped blocks and no motion; the captures check it. The one
+ * for moving scenes (its patch 6) is neutral. The first skip weight is 16 in
+ * both, as in the captures (20 in patch 2).
  */
-static void setup_tuning(V580_Image *im)
+static void setup_tuning(const V580_H264Picture *p, V580_Image *im)
 {
+    const u32 still = p->still_tuning, inter = p->ref != 0;
+    const u32 *klut = &chroma_weight[still && inter ? 6 : 0];
     u32 i;
 
-    put(im, IPRD_CSTS, 9 | 63u << 16);
+    if (still)
+        put(im, IPRD_CSTS, 9 | 63u << 16);
 
+    put(im, KLUT_OFST, still && inter ? 3 : 0);
     for (i = 0; i < KLUT_WGT_NUM; i += 2) {
-        const u32 *w = &chroma_weight[i / 2 * 3];
+        const u32 *w = &klut[i / 2 * 3];
 
         put(im, KLUT_WGT(i), (w[0] & 0x3FFFF) | (w[1] & 0x1FF) << 23);
         put(im, KLUT_WGT(i + 1), w[1] >> 9 | w[2] << 14);
@@ -436,40 +466,50 @@ static void setup_tuning(V580_Image *im)
         put(im, AQ_TTHD(i), pack4(aq_threshold[4 * i], aq_threshold[4 * i + 1],
                                   aq_threshold[4 * i + 2], aq_threshold[4 * i + 3]));
         put(im, AQ_STEP(i), pack4((u32)aq_step[4 * i] & 0x3F, (u32)aq_step[4 * i + 1] & 0x3F,
-                                  (u32)aq_step[4 * i + 2] & 0x3F, (u32)aq_step[4 * i + 3] & 0x3F));
+                                  ((u32)aq_step[4 * i + 2] & 0x3F) + (i == 3 ? inter : 0),
+                                  (u32)aq_step[4 * i + 3] & 0x3F));
     }
 
     for (i = 0; i < 6; i += 2) {
         put(im, INTRA_CST_THD(i), pack2(1, 4));
         put(im, INTRA_CST_THD(i + 1), pack2(9, 36));
     }
+    put(im, INTRA_UL_CST_THD, still ? 0 : 2501);
     put(im, INTRA_CST_WGT(0), pack4(48, 60, 40, 48));
     put(im, INTRA_CST_WGT(1), pack4(48, 60, 40, 48));
     put(im, INTRA_CST_WGT(2), pack4(48, 60, 40, 48));
     put(im, INTRA_CST_WGT(3), pack4(36, 42, 28, 32));
 
-    /* Quantiser rounding: 683/1024 for intra blocks, 171/1024 for inter. */
-    put(im, RDO_QUANT, 683 | 171u << 10);
+    /* Quantiser rounding, 1/1024: intra blocks, then inter blocks. */
+    put(im, RDO_QUANT, (inter ? 583 : 683) | (still ? 171u : 341u) << 10);
 
-    put(im, ATR_THD0, pack2(1, 4));
-    put(im, ATR_THD1, 36 | 45u << 16);
-    put(im, ATR_WGT16, pack4(16, 16, 16, 0));
-    put(im, ATR_WGT8, pack4(22, 21, 20, 0));
-    put(im, ATR_WGT4, pack4(20, 18, 16, 0));
+    if (inter) {
+        put(im, ATR_THD0, pack2(4, 16));
+        put(im, ATR_THD1, 81 | (still ? 45u : 51u) << 16);
+        put(im, ATR_WGT16, still ? pack4(22, 19, 16, 0) : pack4(20, 20, 20, 0));
+        put(im, ATR_WGT8, still ? pack4(22, 19, 18, 0) : pack4(20, 20, 20, 0));
+        put(im, ATR_WGT4, still ? pack4(22, 19, 16, 0) : pack4(20, 20, 20, 0));
+    } else {
+        put(im, ATR_THD0, pack2(1, 4));
+        put(im, ATR_THD1, 36 | (still ? 45u : 51u) << 16);
+        put(im, ATR_WGT16, pack4(16, 16, 16, 0));
+        put(im, ATR_WGT8, pack4(22, 21, 20, 0));
+        put(im, ATR_WGT4, pack4(20, 18, 16, 0));
+    }
 
-    put(im, CIME_SQI_CFG, 1u << 1 | 1u << 2 | 3u << 8);
+    put(im, CIME_SQI_CFG, 1u << 1 | (still ? 1u << 2 : 0) | 3u << 8);
     put(im, CIME_SQI_THD, 32 | 80u << 10 | 128u << 20);
-    put(im, CIME_SQI_MULTI0, 4 | 7u << 16);
-    put(im, CIME_SQI_MULTI1, 20 | 20u << 16);
-    put(im, RIME_SQI_THD, 50 | 3u << 16 | 8u << 24);
-    put(im, RIME_SQI_MULTI, 4 | 16u << 10 | 64u << 20);
-    put(im, FME_SQI_THD0, 2);
-    put(im, FME_SQI_THD1, 1u << 16);
+    put(im, CIME_SQI_MULTI0, still ? 4 | 7u << 16 : 4 | 4u << 16);
+    put(im, CIME_SQI_MULTI1, still ? 20 | 20u << 16 : 4 | 4u << 16);
+    put(im, RIME_SQI_THD, (still ? 50 : 0) | 3u << 16 | 8u << 24);
+    put(im, RIME_SQI_MULTI, still ? 4 | 16u << 10 | 64u << 20 : 4 | 4u << 10 | 4u << 20);
+    put(im, FME_SQI_THD0, still ? 2 : 0);
+    put(im, FME_SQI_THD1, (still ? 1u : 8u) << 16);
 
     for (i = 0; i < 52; i++)
-        put(im, RDO_WGTA_QP(i), lambda_qp[i]);
+        put(im, RDO_WGTA_QP(i), lambda_qp[i + (still ? 1 : 0)]);
 
-    put(im, RDO_SQI_CFG, 1);
+    put(im, RDO_SQI_CFG, still);
     put(im, RDO_INTRA_CIME_THD0, pack2(28, 44));
     put(im, RDO_INTRA_CIME_THD1, pack2(72, 0));
     put(im, RDO_SKIP_CIME_THD0, pack2(10, 8));
@@ -478,18 +518,16 @@ static void setup_tuning(V580_Image *im)
         put(im, RDO_INTRA_VAR_THD(i), i < 2 ? pack2(25, 64) : pack2(70, 100));
         put(im, RDO_SKIP_VAR_THD(i), i < 2 ? pack2(25, 40) : pack2(70, 100));
         put(im, RDO_SKIP_ATF_WGT(i), pack4(16, 16, 16, i ? 0 : 16));
+        put(im, RDO_INTRA_ATF_WGT(i), still && i < 3 ? pack4(22 - i, 21 - i, 20 - i, 0) :
+                                                       pack4(16, 16, 16, 0));
     }
-    put(im, RDO_INTRA_ATF_WGT(0), pack4(22, 21, 20, 0));
-    put(im, RDO_INTRA_ATF_WGT(1), pack4(21, 20, 19, 0));
-    put(im, RDO_INTRA_ATF_WGT(2), pack4(20, 19, 18, 0));
-    put(im, RDO_INTRA_ATF_WGT(3), pack4(16, 16, 16, 0));
 
     setup_scaling(im);
 }
 
 /* -------------------------------------------------------- rate control */
 
-static void setup_qp(const V580_H264Stream *s, const V580_H264Intra *p, V580_Image *im)
+static void setup_qp(const V580_H264Stream *s, const V580_H264Picture *p, V580_Image *im)
 {
     static const signed char adjust[9] = { -2, -1, 0, 1, 2, 0, 0, 0, 1 };
     u32 lo = p->qp_range ? p->qp_min : p->qp;
@@ -515,7 +553,7 @@ static void setup_qp(const V580_H264Stream *s, const V580_H264Intra *p, V580_Ima
         int row_bits = (int)((u64)p->mb_bits_x16 * row_mbs >> 4);
         int step = 5 * row_bits / 16;
 
-        put(im, RC_CFG, 3 | row_mbs << 12);
+        put(im, RC_CFG, 1 | (p->still_tuning ? 1u << 1 : 0) | row_mbs << 12);     /* bit 1: adaptive QP */
         put(im, RC_TGT, p->mb_bits_x16);
         for (i = 0; i < 9; i++)
             im->w[(i < 5 ? RC_ADJ0 : RC_ADJ1) / 4] |=
@@ -529,8 +567,7 @@ static void setup_qp(const V580_H264Stream *s, const V580_H264Intra *p, V580_Ima
     }
 }
 
-V580_Result v580_h264_build_idr(const V580_H264Stream *s, const V580_H264Intra *p,
-                                V580_Image *image)
+V580_Result v580_h264_build(const V580_H264Stream *s, const V580_H264Picture *p, V580_Image *image)
 {
     V580_Result r;
 
@@ -540,8 +577,8 @@ V580_Result v580_h264_build_idr(const V580_H264Stream *s, const V580_H264Intra *
         return r;
     setup_picture(s, p, image);
     setup_syntax(s, p, image);
-    setup_motion(s, image);
-    setup_tuning(image);
+    setup_motion(s, p, image);
+    setup_tuning(p, image);
     setup_qp(s, p, image);
     return V580_OK;
 }

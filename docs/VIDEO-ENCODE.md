@@ -3,9 +3,11 @@
 Work in progress. Apps cannot encode with the hardware today. What exists
 is for board tests:
 
-- [rkvenc](../drivers/video/rkvenc), a test driver that encodes single
-  H.264 intra pictures on the RK3588, and [rkvencrun](../tools/rkvencrun),
-  which runs it. Not in the release package, not run on a board yet.
+- [rkvenc](../drivers/video/rkvenc), a driver that encodes H.264 on the
+  RK3588, and [rkvencrun](../tools/rkvencrun), which runs it. Not in the
+  release package. On the TaishanPi 4M it encoded 120 intra pictures without
+  an error: 1080p in 3.7 ms each, 44.8 dB luma PSNR at QP 26. P pictures and
+  bit rate control have not run on a board yet.
 - "Video encoder (experimental)" in the TaishanPi 4M's firmware setup, off
   by default.
 - [mftenctest](../tools/mftenctest), an encoder without hardware that shows
@@ -20,7 +22,7 @@ our own KMDF driver, `rkvenc`. RK3588 first, then RK3576, then RK3566.
 
 | App | What it uses | Reached by this design |
 |---|---|---|
-| Edge, Chrome | Hardware MFTs. The newer D3D12 encoder is on for Intel and NVIDIA GPUs only ([Chrome](https://developer.chrome.com/blog/d3d12-video-encoding)) | Yes, once the sandboxed GPU process can reach the driver |
+| Edge, Chrome | Hardware MFTs. The newer D3D12 encoder is on for Intel and NVIDIA GPUs only ([Chrome](https://developer.chrome.com/blog/d3d12-video-encoding)) | Only when started with a switch that weakens its sandbox, see "Edge" |
 | Teams | Not documented by Microsoft. It runs in WebView2, so probably the same MFTs | Probably |
 | Camera, Clipchamp and other Media Foundation apps | Probably the encoder MFT that Windows offers | Probably |
 | OBS 33.0.3 | NVENC, AMF, Quick Sync, x264 | No. It needs the open [pull request 11993](https://github.com/obsproject/obs-studio/pull/11993) (hardware MFTs on Windows on Arm) or a plugin |
@@ -52,7 +54,8 @@ What is described well enough to program:
 - VEPU580: yes. The public RK3588 TRM V1.0 part 1, 5.5.28 to 5.6.8, lists
   the start, frame and rate control registers and the buffer sizes. It does
   not describe the tuning and scaling tables (0x1700, 0x2000, 0x2200),
-  whose values come from the RFC below.
+  whose values come from the RFC below. The version register reads
+  0x50603312 on a TaishanPi 4M; the TRM gives 0x5060030B.
 - VEPU510: no manual. A GPL-2.0
   [RFC for the RK3576](https://lore.kernel.org/all/20260722073417.2064667-1-gahing@gahingwoo.com/)
   encodes intra pictures on a ROCK 4D; its P pictures hang the core.
@@ -103,21 +106,23 @@ clear, then a CRU reset, which also clears the IOMMU.
 
 ## Kernel interface
 
-User mode sends what to encode, never registers or addresses.
+User mode sends what to encode, never registers or addresses
+([rkvenc_ioctl.h](../drivers/video/rkvenc/rkvenc_ioctl.h)).
 
-- `GET_INFO`: chip, codecs, limits, interface version.
-- `OPEN_STREAM`: size, profile, level, entropy coding. The driver allocates
-  reconstruction and downscaled buffers and picks one of the two cores.
+- `GET_INFO`: interface version, state and counters.
 - `ALLOC`, `FREE`: source and bitstream buffers, mapped into the caller.
-- `ENCODE`: source and output handle, picture type, QP and its range, bit
-  target. Returns bytes written, average QP and status.
+- `ENCODE`: source and output handle, size, profile, level, IDR or P, QP and
+  its range, bit target. Returns the slice, its bytes and average QP, and for
+  an IDR picture the SPS and PPS.
 
-Each stream has its own IOMMU directory, as decoder sessions do. The driver
-checks every field again before it calls the builder.
+Each open handle is one stream. The driver keeps the last reconstruction and
+the picture counters, so a wrong P picture cannot be asked for: without a
+last picture of the same size and profile it answers `NEED_IDR`. The last
+picture can be encoded once more at another QP (`REDO`), which the rate
+control uses for scene changes.
 
-Chromium's GPU process cannot open a device of ours. The decoder solves this
-with an escape through the display driver (wddm-mali
-`docs/CHROMIUM-VIDEO.md`); the encoder needs the same path.
+All streams share one IOMMU directory. That is safe because every address the
+core gets comes from the driver. One core is used; the second is for later.
 
 ## Registration
 
@@ -141,17 +146,29 @@ Chromium's sources, read in December 2026, set these conditions:
   Arm has this rule in force.
 - It then activates the encoder. If that fails, it lists no H.264 profile.
 
-A DLL with our own certificate is therefore expected to be refused, without
-an entry in its log. `edge-encode.ps1` checks this on the board. Our
-Direct3D driver is loaded before the sandbox closes. If the test confirms
-the cause, the encoder has to be in memory by then too, for example as part
-of that driver, or carry Microsoft's signature.
+`edge-encode.ps1` confirmed this with Edge 159 on the TaishanPi 4M. By
+default the DLL is refused, and Windows logs that it is not signed by
+Microsoft (CodeIntegrity event 3033). With `--allow-third-party-modules` all
+six configurations encode through it: baseline, main and high, quality and
+real time.
+
+So Edge and Chrome use a hardware encoder of ours only if you start them
+with that switch:
+
+    msedge.exe --allow-third-party-modules
+
+Security cost: any DLL, not only Microsoft's, can then load into the
+browser's sandboxed processes, for example one from a tool that hooks into
+every program. Use it for a test, not for everyday browsing. Nothing in this
+project sets it for your browser. Close every Edge window first, or the switch is ignored.
 
 ## Rate control
 
-1. The MFT picks a QP and a bit target for each picture: constant bit rate
-   with a leaky bucket, plus fixed QP. It corrects them from the bytes and
-   average QP of the last picture.
+1. [ratecontrol.c](../drivers/video/rkvenc/mft/ratecontrol.c), used by the
+   MFT and rkvencrun, picks a QP and a bit target for each picture: constant
+   or variable bit rate with a leaky bucket, or fixed QP. It corrects them
+   from the bytes and average QP of the last pictures. A picture that comes
+   out far too large, a scene change, is encoded a second time.
 2. Inside a picture the core moves the QP after each macroblock row, within
    the given range. The builder already programs this.
 3. No B pictures and no lookahead. Apps can force an IDR picture and change
@@ -162,22 +179,20 @@ of that driver, or carry Microsoft's signature.
 | | Result | Needs |
 |---|---|---|
 | E0 | Register builder, host test, test driver, firmware option, MFT without hardware. Done | nothing |
-| E1 | One 1080p intra picture on an RK3588 board, decoded by ffmpeg on a PC | a board session |
-| E2 | P pictures, both cores, rate control, error recovery | E1 |
-| E3 | The MFT: Camera and a Media Foundation test program record H.264 | E2 |
-| E4 | Edge through the display driver, and a DLL that its GPU process loads | E3, change in wddm-mali |
-| E5 | HEVC, zero-copy from GPU textures, RK3576, RK3566 | E3 |
+| E1 | Intra pictures on an RK3588 board, decoded by ffmpeg. Done | a board session |
+| E2 | P pictures, rate control, several streams. Written, needs a board test | E1 |
+| E3 | The MFT: ffmpeg, OBS and Media Foundation apps record H.264 | E2 |
+| E4 | HEVC, zero-copy from GPU textures, the second core, RK3576, RK3566 | E3 |
 
-The steps for E1 are in the [driver's README](../drivers/video/rkvenc/README.md).
-The first run also decides the `src_range`
-setting, and later runs compare the two tuning sets of the RFC.
+E2 comes before the MFT because intra pictures alone need several times the
+bit rate that apps ask for. The board test for E2 also compares the two
+tuning sets of the RFC.
 
 ## Effort
 
 - E2 is medium. The RFC did it on this core; the RK3576 shows it can stall.
-- E3 is the largest part. There is no code of ours to start from, and
-  Media Foundation's rules for asynchronous encoders are strict.
-- E4 is medium: the decoder's proxy with other messages.
+- E3 is the largest part. Media Foundation's rules for asynchronous encoders
+  are strict.
 
 Board time decides the schedule, so there are no dates here.
 
@@ -186,8 +201,9 @@ Board time decides the schedule, so there are no dates here.
 - P pictures hang the RK3576 core for a reason not yet known.
   Casanova's driver supports that core and is the place to compare.
 - An encoder MFT without Microsoft's merit certificate may be ranked last or
-  skipped by some apps. `mftenctest` answers this before E3 is written.
-- Edge does not load `mftenctest` on the TaishanPi 4M. See "Edge" above.
+  skipped by some apps. On the TaishanPi 4M the MP4 writer picked
+  Microsoft's software encoder over `mftenctest`.
+- Browsers use the encoder only with an unsafe switch. See "Edge" above.
 - The tuning values are undocumented; wrong ones probably
   cost quality, not function.
 - System-memory input copies every picture. 1080p60 is about 190 MB/s,
@@ -203,8 +219,9 @@ tools/rkvenctest/run.sh
 
 It downloads register images that others
 [captured from Rockchip's library on an RK3588](https://github.com/jeff-hykin/rockchip-h264-rust)
-at eight sizes and compares them with the builder's: 1118 registers each,
-all equal. Addresses, start registers and the two-core register 0x304 are
-left out. The captures cover High profile with row rate control only. The
+at eight sizes, an I and a P picture each, and compares them with the
+builder's: 1118 registers each, all equal. Addresses, start registers and the
+two-core register 0x304 are left out. The captures cover High profile with row rate control only. The
 SPS, PPS and slice header fields are checked by decoding small streams with
-ffmpeg. CI runs it on every push.
+ffmpeg. The rate control runs against a simulated encoder. CI runs it on
+every push.

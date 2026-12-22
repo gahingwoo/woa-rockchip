@@ -1,10 +1,13 @@
 /*
- * rkvenc_ioctl.h - the interface of rkvenc.sys, used by tools/rkvencrun
+ * rkvenc_ioctl.h - the interface of rkvenc.sys
  *
  * A caller names buffers by handle and says what to encode. It never sees
  * or gives an address, and cannot read or write a register: the driver
  * builds the register file itself (lib/vepu580_h264.c). Include after
  * <windows.h> or <ntddk.h>.
+ *
+ * Each open handle is one H.264 stream. The driver keeps its last
+ * reconstructed picture and counts the pictures.
  *
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
  * SPDX-License-Identifier: GPL-2.0-only
@@ -15,7 +18,7 @@
 
 #define RKVENC_DOS_NAME             L"\\DosDevices\\RKVENC"
 #define RKVENC_USER_PATH            L"\\\\.\\RKVENC"
-#define RKVENC_INTERFACE_VERSION    1u
+#define RKVENC_INTERFACE_VERSION    2u
 
 #define RKVENC_DEVICE_TYPE          0x8580u
 #define IOCTL_RKVENC_GET_INFO  CTL_CODE(RKVENC_DEVICE_TYPE, 0x800, METHOD_BUFFERED, FILE_READ_ACCESS)
@@ -25,7 +28,7 @@
 
 typedef struct RKVENC_INFO {
     unsigned int interface_version;
-    unsigned int hw_version;            /* register 0; the TRM gives 0x5060030B */
+    unsigned int hw_version;            /* register 0; 0x50603312 on the RK3588 */
     unsigned int iommu;                 /* 1: translation is on. 0: nothing can be encoded */
     unsigned int mmu_status[2];
     unsigned int interrupts;            /* encoder interrupts seen */
@@ -53,15 +56,30 @@ typedef struct RKVENC_FREE_IN {
     unsigned int handle;
 } RKVENC_FREE_IN;
 
-/* One H.264 IDR picture at a fixed QP. */
+/* flags */
+#define RKVENC_FLAG_IDR     0x1         /* an IDR picture; without it a P picture */
+#define RKVENC_FLAG_REDO    0x2         /* the last picture again, in its place, e.g. at another QP */
+#define RKVENC_FLAG_STILL   0x4         /* tuned for still scenes, with adaptive QP */
+#define RKVENC_FLAG_ALL     0x7
+
+/* One H.264 picture. */
 typedef struct RKVENC_ENCODE_IN {
+    unsigned int flags;
     unsigned int source;                /* handle: NV12, chroma right after stride * height bytes */
     unsigned int bitstream;             /* handle */
     unsigned int width, height;         /* 64 to 4096, even */
     unsigned int stride;                /* bytes, a multiple of 16 */
-    unsigned int qp;                    /* 0 to 51 */
     unsigned int profile_idc;           /* 66, 77 or 100 */
-    unsigned int idr_pic_id;            /* differs between pictures in a row */
+    unsigned int level_idc;             /* 10 * level, 0: from the picture size */
+    unsigned int qp;                    /* 0 to 51 */
+    /*
+     * 0: every macroblock uses qp. Otherwise the core moves the QP row by
+     * row, by up to qp_range (1 to 15) within qp_min to qp_max, to come
+     * close to target_bits for the picture.
+     */
+    unsigned int qp_range;
+    unsigned int qp_min, qp_max;
+    unsigned int target_bits;
 } RKVENC_ENCODE_IN;
 
 #define RKVENC_OK               0
@@ -70,6 +88,7 @@ typedef struct RKVENC_ENCODE_IN {
 #define RKVENC_HW_ERROR         3       /* irq says which */
 #define RKVENC_TIMEOUT          4
 #define RKVENC_MMU_FAULT        5       /* detail: IO address */
+#define RKVENC_NEED_IDR         6       /* no last picture of this size, profile and level */
 
 #define RKVENC_HEADER_BYTES     64
 
@@ -81,7 +100,8 @@ typedef struct RKVENC_ENCODE_OUT {
     unsigned int qp_sum;                /* over all macroblocks */
     unsigned int elapsed_us;            /* start to completion */
     unsigned int reset;                 /* after a failure: 0 reset, else the firmware's answer */
-    unsigned int header_bytes;
+    unsigned int idr;                   /* 1: this is an IDR picture */
+    unsigned int header_bytes;          /* 0 for a P picture */
     unsigned char headers[RKVENC_HEADER_BYTES];     /* SPS and PPS, to go in front of the slice */
 } RKVENC_ENCODE_OUT;
 

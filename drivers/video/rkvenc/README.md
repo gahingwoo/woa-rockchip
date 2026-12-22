@@ -1,8 +1,8 @@
 # rkvenc: RK3588 video encoder, test driver
 
-Work in progress. Encodes single H.264 intra pictures on the first encoder
-core (VEPU580) for [rkvencrun](../../../tools/rkvencrun). Apps cannot use
-it, and it is not in the release package. The plan is in
+Work in progress. Encodes H.264 I and P pictures on the first encoder core
+(VEPU580) for [rkvencrun](../../../tools/rkvencrun). It is not in the
+release package. The plan is in
 [VIDEO-ENCODE.md](../../../docs/VIDEO-ENCODE.md).
 
 ## Use
@@ -21,6 +21,22 @@ it, and it is not in the release package. The plan is in
 To remove it, find its `oem*.inf` with `pnputil /enum-drivers`, run
 `pnputil /delete-driver oemNN.inf /uninstall`, and turn the option off.
 
+## Who may use it
+
+Only administrators and SYSTEM, until `UserAccess` is set in the device's
+registry key:
+
+    reg add "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP0580\0\Device Parameters" /v UserAccess /t REG_DWORD /d 1 /f
+
+| Value | Who |
+|---|---|
+| 0 or absent | administrators and SYSTEM |
+| 1 | every program |
+| 2 | packaged apps and sandboxed processes too |
+
+It takes effect when the device is restarted
+(`pnputil /restart-device "ACPI\RKCP0580\0"`).
+
 ## If something goes wrong
 
 The driver notes each step in the registry before it takes it, so this also
@@ -29,8 +45,8 @@ works after a crash:
     reg query "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP0580\0\Device Parameters"
 
 `LastStep` is the last step begun and `Version` the version register
-(0x5060030B expected). After a hang or crash in its start or its first
-encode the driver does not touch the hardware again (`NotStarted` is 1, code
+(0x50603312 on the RK3588). After a hang or crash in its start, its first
+encode or its first P picture the driver does not touch the hardware again (`NotStarted` is 1, code
 10 in Device Manager). To try once more, delete `LastStep` and restart the
 device. If Windows still does not start, turn the option off in firmware
 setup.
@@ -40,9 +56,10 @@ says STOPPED and nothing is encoded until a restart.
 
 ## Safety
 
-- Only administrators and SYSTEM can open `\\.\RKVENC`, one handle at a time.
+- At most eight handles are open at a time. Each is a stream of its own and
+  cannot name another's buffers. One may hold 128 MiB, all together 512 MiB.
 - A caller names buffers by handle. It never gives an address or a register.
-- The core runs only behind its IOMMU and reaches four buffers of the
+- The core runs only behind its IOMMU and reaches only buffers of the
   driver. Without the IOMMU nothing is encoded.
 
 ## Sources
