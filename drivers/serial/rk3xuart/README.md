@@ -8,7 +8,7 @@ edk2-rk3576 declares only when its "40-pin UART (experimental)" setup option
 is on (`Uart40.asl`, SSDT `RKUART40`). Which UARTs that is, per board, and
 how to use them: [docs/pin40.md](../../../docs/pin40.md).
 
-**Compiled in CI only. Not run on hardware.**
+Board-tested on the CM5-IO, TaishanPi 3M and ROCK 4D.
 
 ## Why not serial.sys
 

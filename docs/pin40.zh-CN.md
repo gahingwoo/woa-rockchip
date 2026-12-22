@@ -3,7 +3,7 @@
 [English](pin40.md) | 简体中文
 
 把 40 针排针上的 UART 变成 COM 口，并让应用程序通过 `Windows.Devices.Gpio`、`.I2c`、`.Spi`
-使用排针上的 GPIO、I2C 和 SPI（即树莓派 Windows IoT 的做法）。状态：各板都仅 CI；先按[测试计划](#测试计划)跑。
+使用排针上的 GPIO、I2C 和 SPI（即树莓派 Windows IoT 的做法）。三块 RK3576 板子都板测过；怎样检查一块板见[测试计划](#测试计划)。
 
 ## 需要什么
 
@@ -23,8 +23,8 @@ Linux 没有任何作用。
 | 板子 | 状态 |
 |---|---|
 | JLCLab (LCKFB) TaishanPi 3M | 两个选项都有 |
-| CM5-IO | 两个选项都有，还没在板上试过 |
-| ROCK 4D | 两个选项都有，还没在板上试过 |
+| CM5-IO | 两个选项都有 |
+| ROCK 4D | 两个选项都有 |
 
 调试串口（UART0）在任何板子上都不会成为排针 UART，rk3xuart 遇到它也会拒绝启动。
 

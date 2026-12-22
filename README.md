@@ -100,8 +100,8 @@ quartz64_uefi v2.3-tspi1m.4 on the TaishanPi 1M and edk2-rk3588
 v1.1-tspi4m.1 (a pre-release) on the TaishanPi 4M.
 
 The [`ci`](https://github.com/gahingwoo/woa-rockchip/releases/tag/ci)
-pre-release holds the WinPE image of the latest successful build of `main`
-(`woa-rk3576-winpe-ci-<sha>.img.xz`). Every successful build replaces it and
+pre-release holds the WinPE image (`woa-rk3576-winpe-ci-<sha>.img.xz`), the
+driver package and the tools of the latest successful build of `main`. Every successful build replaces it and
 it is untested as a whole. Use a tagged release unless you need a change
 that is only on `main`. Maskrom Studio's CI tier uses it.
 

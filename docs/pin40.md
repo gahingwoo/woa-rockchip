@@ -4,8 +4,8 @@ English | [简体中文](pin40.zh-CN.md)
 
 The 40-pin header's UARTs as COM ports, and its GPIO pins, I2C buses and
 SPI bus for applications (`Windows.Devices.Gpio`, `.I2c`, `.Spi`, the
-Raspberry Pi Windows IoT model). Status: CI only on every board; the
-[test plan](#test-plan) is what runs first.
+Raspberry Pi Windows IoT model). Board-tested on
+all three RK3576 boards; the [test plan](#test-plan) says how to check one.
 
 ## What it takes
 
@@ -26,8 +26,8 @@ Firmware support per board, edk2-rk3576 0.5.0 or later:
 | Board | Status |
 |---|---|
 | JLCLab (LCKFB) TaishanPi 3M | both options |
-| CM5-IO | both options, not tried on the board |
-| ROCK 4D | both options, not tried on the board |
+| CM5-IO | both options |
+| ROCK 4D | both options |
 
 The debug console UART (UART0) is never one of the header UARTs here, on
 any board, and rk3xuart refuses to start on it.

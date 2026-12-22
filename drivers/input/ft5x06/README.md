@@ -31,4 +31,4 @@ Log lines (`DbgPrintEx`, IHV driver component) start with `ft5x06:`.
 
 ## Status
 
-Not board-tested.
+Works on the TaishanPi 1M's 3.1in screen.

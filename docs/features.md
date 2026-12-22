@@ -22,8 +22,7 @@ What each feature needs under Windows 11 23H2. Status per board is in the
 Without a GPU driver, the inbox BasicDisplay scans out the firmware's
 framebuffer: one mode, no hot-plug, drawn on the CPU.
 
-With [wddm-mali](https://github.com/gahingwoo/wddm-mali) (TaishanPi
-3M, ROCK 4D) the desktop is drawn on the Mali-G52, the DSI screen can be turned to
+With [wddm-mali](https://github.com/gahingwoo/wddm-mali) the desktop is drawn on the Mali-G52, the DSI screen can be turned to
 landscape and has a brightness slider, and HDMI hot-plug and HDMI audio
 work (DSI on the TaishanPi 3M only). Its settings are in that repository.
 
@@ -42,7 +41,7 @@ points. The firmware declares the controller (`\_SB.I2C0.TCH0`,
 - ROCK 4D: headphones, microphone and HDMI audio work with the same
   drivers. Its jack has no detect switch; detection through rk3xsaradc is
   not tried yet (see below).
-- CM5-IO HDMI audio is declared by the firmware, not tried.
+- CM5-IO: HDMI audio works, with wddm-mali.
 
 Details: [audio](dev/audio.md).
 
@@ -66,7 +65,7 @@ streams, and work on the ROCK 4D too. Needs *Video Decoder (VDPU383)* enabled in
 setup (on by default since 0.5.0). With wddm-mali, Edge, Chrome and mpv decode H.264, HEVC,
 VP9 and AV1 on it: [video decode](dev/video-decode.md).
 
-## Buttons on the TaishanPi 3M (CI only)
+## Buttons on the TaishanPi 3M
 
 The board has RECOVERY and RESET, and nothing on the PMIC's power-on line.
 
@@ -86,18 +85,18 @@ shows `DiagKeysArmed 1`, and `DiagHidReports` grows after a press. If the ADC
 device causes trouble, turn the setup option off; the firmware then leaves
 the ADC alone.
 
-## ADC keys and headphone jack on other boards (CI only)
+## ADC keys and headphone jack on other boards
 
-[rk3xsaradc](../drivers/adc/rk3xsaradc) binds `ACPI\RKCP0ADC` (ROCK 4D:
-firmware 0.5.0; CM5-IO: a firmware branch). Their Maskrom keys become HID buttons
+[rk3xsaradc](../drivers/adc/rk3xsaradc) binds `ACPI\RKCP0ADC` (ROCK 4D
+and CM5-IO). Their Maskrom keys become HID buttons
 on vendor page 0xFF00, which Windows ignores by itself. The ROCK 4D's
 headphone jack has no detect switch; it is read on ADC channel 3 and drives
 the Headphones endpoint through es8323. `tools/adctest` reads any channel.
 
 ## NPU
 
-[woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu) (TaishanPi 3M,
-ROCK 4D).
+[woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu) works on all three
+boards.
 
 ## Load and temperatures
 
@@ -106,7 +105,8 @@ a tray icon with the hottest temperature, a popup, and a desktop widget with
 CPU per cluster, GPU (use, temperature, clock), NPU per core and the thermal
 zones. Without maliwddm the GPU rows say "Mali driver not installed".
 
-Install the RK3576 tools (CI artifact `rk3576-tools-arm64`): unpack it and
+Install the tools zip of the
+[latest release](https://github.com/gahingwoo/woa-rockchip/releases/latest): unpack it and
 run `install.cmd`. It puts rk-monitor, `rknputest` and the `charsiu`
 command (on the machine Path) into `%ProgramFiles%\RK3576`, starts rk-monitor at every logon with the widget
 on, and registers the GPU and NPU performance counters again after every

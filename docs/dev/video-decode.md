@@ -45,12 +45,12 @@ HEVC (mainline `rkvdec-vdpu383-hevc.c`), then VP9 and AV1 (MPP only).
 |---|---|---|---|
 | V1 | firmware powers PD_VDEC and declares `ACPI\RKCP0383`; Windows binds `vdpu383.sys`; registers readable | edk2-rk3576, `drivers/video/vdpu383` | board-tested (TaishanPi 3M) |
 | V2 | `vdpu383test` decodes stored H.264 and matches the reference MD5 | `tools/vdpu383test`, `drivers/video/vdpu383/lib` | board-tested: six conformance streams match FFmpeg, 0 hardware errors |
-| V3a | `ID3D11VideoDevice` with H.264 for the processes named in `UmdVideo`, decoding in the player's process through vdpu383's `UserAccess` interface | wddm-mali `video-decode`, woa-rockchip `vdpu383-d3d11va` | branch |
-| V3b | decode through maliwddm with the decoder's IOMMU on; replaces V3a | wddm-mali `c2-decode-via-kmd`, woa-rockchip `c2-decode-via-kmd` | CI only: every call an escape to maliwddm, made in a vdpu383.sys session (driver README, "Sessions"); zero copy (imports) board-tested 2026-11-26 |
-| V4 | Edge YouTube (avc1) and Movies & TV play 1080p in hardware | wddm-mali | not started |
+| V3a | `ID3D11VideoDevice` with H.264 for the processes named in `UmdVideo`, decoding in the player's process through vdpu383's `UserAccess` interface | wddm-mali | replaced by V3b |
+| V3b | decode through maliwddm with the decoder's IOMMU on; replaces V3a | wddm-mali, `drivers/video/vdpu383` | on `main`: every call an escape to maliwddm, made in a vdpu383.sys session (driver README, "Sessions"); zero copy (imports) board-tested 2026-11-26 |
+| V4 | Edge YouTube (avc1) and Movies & TV play 1080p in hardware | wddm-mali | Edge, Chrome and mpv board-tested; Movies & TV not recorded |
 
 Other codecs in the bring-up driver (details and counts in its README):
-HEVC Main and VP9 board-tested with `vdpu383test`, AV1 CI only. DXVA does
+HEVC Main and VP9 board-tested with `vdpu383test`, AV1 through wddm-mali. DXVA does
 not carry the HEVC SPS short-term reference picture sets the decoder reads
 from a table, so the HEVC builder (`lib/vdpu383_hevc.c`, from MPP's VDPU383
 HEVC HAL) rebuilds that table from DXVA and checks it.

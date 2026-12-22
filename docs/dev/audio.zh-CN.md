@@ -8,7 +8,7 @@
 |---|---|---|---|---|
 | 耳机孔和耳机孔麦克风（ES8388） | JLCLab (LCKFB) TaishanPi 3M | `PcdAnalogAudioPreset`（这块板子上为 TRUE） | rk3xi2sbus、csaudiork3x 1.0.0.135 或更新、es8323、pl330dma | 板测 |
 | HDMI 输出，48 kHz 立体声 | TaishanPi 3M | `PcdHdmiAudioPreset`（TRUE） | 同上，另加负责 HDMI 的 wddm-mali | 板测 |
-| HDMI 输出 | CM5-IO | `PcdHdmiAudioPreset`（TRUE） | 同上 | 仅 CI |
+| HDMI 输出 | CM5-IO | `PcdHdmiAudioPreset`（TRUE） | 同上 | 板测 |
 | ES8388：CN3 排针（OUT2 在测试点上），LIN2/RIN2 差分麦克风焊盘 | CM5-IO | edk2-rk3576 0.5.0 | 同上，es8323 中断可选 | 仅 CI |
 | ES8388：耳机孔，LIN1 麦克风 | ROCK 4D | edk2-rk3576 0.5.0 | 同上 | 板测（插拔检测没试过） |
 | HDMI 输出 | ROCK 4D | edk2-rk3576 0.5.0 | 同上，另加负责 HDMI 的 wddm-mali | 板测 |
@@ -138,7 +138,7 @@ ROCK 4D 的 J18 没有检测开关。它的麦克风触点从 VCCA3V3_CODEC 经 
 
 （固件：与 `BOARD_CODEC_NO_HPDET` 并列的 `BOARD_CODEC_HPDET_SARADC`。）es8323 在 `\Callback\Rk3xSaradcJack` 上注册，先询问当前状态，之后像处理 GPIO 边沿一样处理每次变化：控制功放，并把 `CSAudioEndpointJackState` 发给 csaudiork3x。SARADC 驱动还没应答或没安装时，端点保持插入状态。它在其他 `Jack*` 值旁边写入 `JackSaradc`（跟随 rk3xsaradc 时为 1）和 `JackSaradcStates`。`JackDetect` 设为 0 同样会关掉它。仅 CI。
 
-## TaishanPi 1M（RK3566）：I2S/TDM 和 RK809（仅 CI）
+## TaishanPi 1M（RK3566）：I2S/TDM 和 RK809
 
 RK3566 没有 SAI。它的 I2S1（`rockchip,rk3568-i2s-tdm`，0xFE410000）就是这些驱动原本面向的 RK3588 I2S/TDM，所以 csaudiork3x 在上面跑原来的 16 位 I2S 路径。codec 是 RK809 PMIC 自带的。
 

@@ -6,7 +6,7 @@ RK3576 DesignWare APB UART 的 SerCx2 控制器驱动，用于板子 40 针排�
 **`ACPI\RKCP3006`**，edk2-rk3576 只有在设置项 "40-pin UART (experimental)" 打开时才声明这个设备
 （`Uart40.asl`，SSDT `RKUART40`）。每块板子是哪几个 UART、怎么用：[docs/pin40.zh-CN.md](../../../docs/pin40.zh-CN.md)。
 
-**只在 CI 里编译过，没有在硬件上跑过。**
+在 CM5-IO、TaishanPi 3M 和 ROCK 4D 上板测过。
 
 ## 为什么不用 serial.sys
 

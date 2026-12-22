@@ -1,15 +1,14 @@
-# vdpu383: RK3576 video decoder, bring-up
+# vdpu383: RK3576 video decoder
 
 English | [简体中文](README.zh-CN.md)
 
 A KMDF driver for the RK3576 H.264/HEVC/VP9/AV1 decoder (RKVDEC, VDPU383 in
 Rockchip's naming), plus a test program that parses streams, builds the
 decoder's register file and checks the output against reference MD5s.
-Applications do not see this driver directly. The decoder Edge will use is
-planned as a VIDEO_DECODE node inside the display driver
-([wddm-mali](https://github.com/gahingwoo/wddm-mali)); the register
-builder in [lib](lib) is plain C (no KMDF, WDM or C library calls, no
-allocation, no floating point) so it can move there unchanged.
+Applications do not see this driver directly: Edge, Chrome and mpv decode
+through the D3D11 driver of [wddm-mali](https://github.com/gahingwoo/wddm-mali),
+which passes the work on to it. The register builder in [lib](lib) is plain C
+(no KMDF, WDM or C library calls, no allocation, no floating point).
 
 The device `ACPI\RKCP0383` exists only when *Video Decoder (VDPU383)* is
 enabled in the firmware setup (on by default since edk2-rk3576 0.5.0; see
@@ -20,7 +19,7 @@ enabled in the firmware setup (on by default since edk2-rk3576 0.5.0; see
 | H.264 | board-tested (JLCLab (LCKFB) TaishanPi 3M): six conformance streams bit exact, 0 hardware errors |
 | HEVC Main | board-tested: 60/75 MATCH with contiguous buffers (`Iommu` 0), 14 large streams failed to allocate there; not yet re-run on the IOMMU path |
 | VP9 profile 0/2 | board-tested: 215/216; the failure (vp90-2-trac3849) is fixed in the builder, not re-run |
-| AV1 Main | CI only (parser and builder on Linux with `--null`) |
+| AV1 Main | board-tested in Edge, Chrome and mpv through wddm-mali |
 | IOMMU buffers (`Iommu` 1, default) | board-tested with H.264 and VP9 |
 
 History: `git log -- drivers/video/vdpu383 tools/vdpu383test`.

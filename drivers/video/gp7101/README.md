@@ -38,4 +38,4 @@ Log lines (`DbgPrintEx`, IHV driver component) start with `gp7101:`.
 
 ## Status
 
-Not board-tested.
+Works on the TaishanPi 1M's 3.1in screen.

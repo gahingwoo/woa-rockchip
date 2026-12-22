@@ -2,7 +2,7 @@
 
 [English](INSTALL.md) | 简体中文
 
-用本仓库的 WinPE U 盘，把 Windows 11 23H2 装到 ArmSoM CM5-IO 或 JLCLab (LCKFB) TaishanPi 3M 的 eMMC 上。两块板都板测过。Radxa ROCK 4D 没有 eMMC，Windows 装在 NVMe 上，见[它的说明](#radxa-rock-4d)。新板子请从 [edk2-rk3576](https://github.com/gahingwoo/edk2-rk3576/blob/main/README.zh-CN.md) 开始。[Maskrom Studio](https://github.com/gahingwoo/maskrom-studio) 可以在电脑上通过 USB 完成同样的安装（仅 CI）。
+用本仓库的 WinPE U 盘，把 Windows 11 23H2 装到 ArmSoM CM5-IO 或 JLCLab (LCKFB) TaishanPi 3M 的 eMMC 上。两块板都板测过。Radxa ROCK 4D 没有 eMMC，Windows 装在 NVMe 上，见[它的说明](#radxa-rock-4d)。新板子请从 [edk2-rk3576](https://github.com/gahingwoo/edk2-rk3576/blob/main/README.zh-CN.md) 开始。[Maskrom Studio](https://github.com/gahingwoo/maskrom-studio) 可以在电脑上通过 USB 完成同样的安装。
 
 ## 用哪个版本
 
@@ -10,8 +10,8 @@ RK3576 是 ARMv8.0。Windows 11 24H2 及以后的版本需要 ARMv8.1 原子指�
 
 | 目标 | 版本号 | |
 |---|---|---|
-| Windows 10 ARM64 22H2 | 19045 | 应该能用，没试过 |
-| Windows 11 23H2 | 22631 | 可用，这里测试的就是它 |
+| Windows 10 ARM64 22H2 | 19045 | 能用；在 CM5-IO 和 TaishanPi 3M 上测试过 |
+| Windows 11 23H2 | 22631 | 可用，测试得最多 |
 | Windows 11 24H2 及以后 | 26100+ | 启动不了 |
 
 `dism /Get-ImageInfo` 可以查看映像的版本号。安装脚本会拒绝 25999 以上的版本。

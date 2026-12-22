@@ -1,11 +1,11 @@
-# vdpu383：RK3576 视频解码器，初始调试
+# vdpu383：RK3576 视频解码器
 
 [English](README.md) | 简体中文
 
 RK3576 H.264/HEVC/VP9/AV1 解码器（RKVDEC，Rockchip 的叫法是 VDPU383）的 KMDF 驱动，外加一个测试程序：
-它解析码流、生成解码器的寄存器文件，并把输出和参考 MD5 对比。应用程序不会直接用到这个驱动。Edge 将来要用的解码器
-计划作为显示驱动（[wddm-mali](https://github.com/gahingwoo/wddm-mali)）里的 VIDEO_DECODE 节点；
-[lib](lib) 里的寄存器生成代码是纯 C（不调用 KMDF、WDM 或 C 库，不分配内存，不用浮点），可以原样搬过去。
+它解析码流、生成解码器的寄存器文件，并把输出和参考 MD5 对比。应用程序不会直接用到这个驱动：Edge、Chrome 和 mpv 通过
+[wddm-mali](https://github.com/gahingwoo/wddm-mali) 的 D3D11 驱动解码，再由它把工作交给本驱动。
+[lib](lib) 里的寄存器生成代码是纯 C（不调用 KMDF、WDM 或 C 库，不分配内存，不用浮点）。
 
 只有在固件设置里打开 *Video Decoder (VDPU383)*（edk2-rk3576 从 0.5.0 起默认打开，见[硬件功能](../../../docs/features.zh-CN.md#视频解码器)）后，
 `ACPI\RKCP0383` 这个设备才存在。
@@ -15,7 +15,7 @@ RK3576 H.264/HEVC/VP9/AV1 解码器（RKVDEC，Rockchip 的叫法是 VDPU383）�
 | H.264 | 已上板（JLCLab (LCKFB) TaishanPi 3M）：六个一致性码流逐位一致，硬件错误为 0 |
 | HEVC Main | 已上板：用连续缓冲区（`Iommu` 0）60/75 MATCH，14 个大码流分配失败；还没在 IOMMU 路径上重跑 |
 | VP9 profile 0/2 | 已上板：215/216；失败的那个（vp90-2-trac3849）已在生成代码里修正，尚未重跑 |
-| AV1 Main | 仅 CI（解析器和生成代码在 Linux 上用 `--null` 跑） |
+| AV1 Main | 已上板：通过 wddm-mali 在 Edge、Chrome 和 mpv 里 |
 | IOMMU 缓冲区（`Iommu` 1，默认） | 已上板，跑过 H.264 和 VP9 |
 
 历史记录：`git log -- drivers/video/vdpu383 tools/vdpu383test`。

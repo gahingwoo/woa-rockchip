@@ -8,7 +8,7 @@ boards. The Radxa ROCK 4D has no eMMC and runs Windows from NVMe; see
 [its notes](#radxa-rock-4d). New boards start at
 [edk2-rk3576](https://github.com/gahingwoo/edk2-rk3576#from-a-new-board-to-windows-or-linux).
 [Maskrom Studio](https://github.com/gahingwoo/maskrom-studio) does the same
-install from a PC over USB (CI only).
+install from a PC over USB.
 
 ## Which Windows
 
@@ -17,8 +17,8 @@ run on it.
 
 | Target | Build | |
 |---|---|---|
-| Windows 10 ARM64 22H2 | 19045 | should work, not tried |
-| Windows 11 23H2 | 22631 | works; the one tested here |
+| Windows 10 ARM64 22H2 | 19045 | runs; tested on the CM5-IO and the TaishanPi 3M |
+| Windows 11 23H2 | 22631 | works; the one tested most |
 | Windows 11 24H2 and later | 26100+ | cannot boot |
 
 `dism /Get-ImageInfo` shows an image's build. The deploy script refuses

@@ -36,7 +36,7 @@ TaishanPi 4M（RK3588）上的 Windows 11，装在 eMMC 上，从 0.8.0 正式�
 | GPU | [wddm-mali](https://github.com/gahingwoo/wddm-mali)（Mali-G610） | 板测 | |
 | 显示：DSI 屏、HDMI0、HDMI1 | wddm-mali | 板测 | 两个 HDMI 口都支持热插拔；屏幕和 HDMI 默认组成扩展桌面，触摸留在屏幕上。0.8.0 之后的驱动包：接了第二个显示器时屏幕也能旋转，屏幕支持复制模式（注册表 `HdmiDuplicate` 1） |
 | USB-C DisplayPort | wddm-mali | 板测 | 默认关闭（注册表 `UsbcDp` 1，[设置](https://github.com/gahingwoo/wddm-mali/blob/main/docs/SETTINGS.md)）；开机前插好转接器。热插拔：`UsbcDp` 2，配合 [rkusbcpd](../dev/usbc-pd.zh-CN.md) 和比 v1.1-tspi4m.1 更新的固件 |
-| NPU，24H2 及更新版本 | [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu) rknpumcdm | 板测 | 任务管理器里能看到 |
+| NPU，24H2 及更新版本 | [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu) rknpumcdm | 板测 | 任务管理器里能看到。固件比 v1.1-tspi4m.1 新时最高 1 GHz，否则 750 MHz；0.8.0 的驱动包固定 750 MHz |
 | NPU，23H2 | woa-rockchip-npu rknpu（KMDF） | 未试 | 同一个驱动在这块板的 26H2 上跑过 |
 | HDMI 音频、耳机口 | worproject rk3xi2sbus、csaudiork3x、es8323 | 板测 | |
 | Recovery 键 | rk3xsaradc | 板测 | 电源键（System Power Down） |
