@@ -160,6 +160,8 @@ extern const unsigned char FakeStaIp[4];
 
 /* The AP sends a deauthentication. */
 void FakeApDeauth(fake_chip *F, unsigned Reason);
+/* A station behind the AP sends an ordinary data frame of any ethertype. */
+void FakeApFrame(fake_chip *F, unsigned Type, const unsigned char *Body, unsigned Len);
 
 extern const bwl_bus_ops FakeOps;
 
