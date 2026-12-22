@@ -29,7 +29,8 @@ performance, balanced or quiet.
 
 .PARAMETER Set
 One or more NAME=VALUE pairs on top of the current values, for experiments,
-for example -Set PROCTHROTTLEMIN=100. Names as in "powercfg /aliases".
+for example -Set PROCTHROTTLEMIN=100. The names are the ones this script
+shows without parameters.
 
 .PARAMETER Restore
 Puts the saved values back and deletes the backup.
@@ -50,6 +51,8 @@ $presets = @{
     performance = @{
         PROCTHROTTLEMIN = 100; PROCTHROTTLEMIN1 = 100; PROCTHROTTLEMAX = 100; PROCTHROTTLEMAX1 = 100
         CPMINCORES = 100; CPMINCORES1 = 100
+        HETEROCLASS1INITIALPERF = 100               # a woken big core starts at full clock
+        HETEROCLASS0FLOORPERF = 100                 # little cores (and the RK3588's L3) stay up with it
         SCHEDPOLICY = 2; SHORTSCHEDPOLICY = 2       # prefer performant processors
         SYSCOOLPOL = 1                              # active: fan first
     }
@@ -58,6 +61,7 @@ $presets = @{
         PERFINCTHRESHOLD = 30; PERFINCTHRESHOLD1 = 30
         PERFDECTHRESHOLD = 10; PERFDECTHRESHOLD1 = 10
         PERFINCTIME = 1; PERFINCTIME1 = 1
+        HETEROCLASS1INITIALPERF = 100
     }
     quiet = @{
         PROCTHROTTLEMIN = 5; PROCTHROTTLEMIN1 = 5
@@ -81,8 +85,8 @@ if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
 function Write-Settings([Guid]$scheme, $values, $aliases) {
     $bad = @()
     foreach ($n in $values.Keys) {
-        $e = [RkPerf]::WriteCpuSetting($scheme, $aliases[$n], [uint32]$values[$n])
-        if ($e -ne 0 -or [RkPerf]::ReadCpuSetting($scheme, $aliases[$n]) -ne $values[$n]) { $bad += "$n (error $e)" }
+        $e = [RkPerf]::WriteCpuSetting($scheme, [Guid]$aliases[$n], [uint32]$values[$n])
+        if ($e -ne 0 -or [RkPerf]::ReadCpuSetting($scheme, [Guid]$aliases[$n]) -ne $values[$n]) { $bad += "$n (error $e)" }
     }
     # makes Windows read the changed plan
     if ([RkPerf]::ActiveScheme() -eq $scheme) {
@@ -107,13 +111,13 @@ $scheme = [RkPerf]::ActiveScheme()
 if ($backup -and [Guid]$backup.scheme -ne $scheme) {
     throw "Plan $($backup.scheme) still has a preset. Run -Restore first, then apply it to the plan that is active now."
 }
-$aliases = Get-CpuAliases
+$aliases = $CpuSettings
 
 $want = @{}
 if ($Preset) { $want = $presets[$Preset] } else {
     foreach ($s in ($Set | ForEach-Object { $_ -split ',' })) {
         if ($s -notmatch '^(\w+)=(\d+)$') { throw "Not NAME=VALUE: $s" }
-        if ($CpuSettings -notcontains $Matches[1]) { throw "Unknown setting $($Matches[1]). Known: $($CpuSettings -join ' ')" }
+        if (-not $CpuSettings.Contains($Matches[1])) { throw "Unknown setting $($Matches[1]). Known: $($CpuSettings.Keys -join ' ')" }
         $want[$Matches[1].ToUpper()] = [int]$Matches[2]
     }
 }
@@ -121,10 +125,9 @@ if ($Preset) { $want = $presets[$Preset] } else {
 # Save the old values of everything this script can touch, before any change
 if (-not $backup) {
     $vals = [ordered]@{}
-    foreach ($n in $CpuSettings) {
-        if (-not $aliases.ContainsKey($n)) { continue }
+    foreach ($n in $CpuSettings.Keys) {
         $x = [RkPerf]::ReadCpuSetting($scheme, $aliases[$n])
-        if ($x -ge 0) { $vals[$n] = @{ guid = "$($aliases[$n])"; value = $x } }
+        if ($x -ge 0) { $vals[$n] = @{ guid = $aliases[$n]; value = $x } }
     }
     $backup = [pscustomobject]@{ scheme = "$scheme"; time = (Get-Date -Format s); preset = ''; values = [pscustomobject]$vals }
     [void](New-Item -ItemType Directory -Force (Split-Path $file))

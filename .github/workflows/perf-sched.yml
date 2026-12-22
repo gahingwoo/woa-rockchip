@@ -20,13 +20,6 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: What powercfg shows
-        shell: powershell
-        run: |
-          powercfg /aliases
-          powercfg /qh SCHEME_CURRENT SUB_PROCESSOR
-          $k = 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerSettings\54533251-82be-4824-96c1-47b60b740d00'
-          Get-ChildItem $k | ForEach-Object { $_.PSChildName + ' ' + ((Get-ChildItem $_.PSPath -Recurse | ForEach-Object { $_.PSChildName }) -join ' ') } | Select-Object -First 12
       - name: perf-info
         shell: powershell
         run: tools\perf-sched\perf-info.ps1 -Seconds 3
@@ -48,9 +41,15 @@ jobs:
           function Plan { @(& $s | Where-Object { $_ -like 'plan.*' }) -join "`n" }
           & $s
           $before = Plan
-          if ($before -notmatch 'PROCTHROTTLEMIN\s+\d') { throw 'no settings read' }
+          if ($before -match 'n/a') { throw 'a setting was not read' }
+          # against powercfg's own reading of a hidden setting
+          powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES1 10
+          if ((Plan) -notmatch 'CPMINCORES1\s+10\b') { throw 'not what powercfg wrote' }
+          $before = Plan
           & $s performance
-          if ((Plan) -notmatch 'PROCTHROTTLEMIN\s+100\b') { throw 'performance not applied' }
+          $p = Plan
+          if ($p -notmatch 'PROCTHROTTLEMIN\s+100\b' -or $p -notmatch 'CPMINCORES1\s+100\b' -or $p -notmatch '\bSCHEDPOLICY\s+2\b') { throw 'performance not applied' }
+          if ((powercfg /qh SCHEME_CURRENT SUB_PROCESSOR CPMINCORES1) -notmatch 'AC .*0x00000064') { throw 'powercfg does not see it' }
           & $s quiet
           $q = Plan
           if ($q -notmatch 'PROCTHROTTLEMAX\s+78\b') { throw 'quiet not applied' }
@@ -62,3 +61,8 @@ jobs:
           $after = Plan
           if ($after -ne $before) { throw "not restored:`n$before`n---`n$after" }
           if (Test-Path $b) { throw 'backup left behind' }
+      - name: Windows' own values in the Balanced plan, for reference
+        shell: powershell
+        run: |
+          powercfg /setactive SCHEME_BALANCED
+          tools\perf-sched\perf-preset.ps1
