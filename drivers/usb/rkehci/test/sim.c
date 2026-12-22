@@ -185,6 +185,11 @@ static int transact(EU32 ch, EU32 caps, EU32 pid, EU8 *data, unsigned want, unsi
     CHECK(toggle == e->toggle);
     n = want < e->mps ? want : e->mps;
     if (e->in) {
+        /* A device that streams full packets does not know how much is wanted. */
+        if (e->full && want < e->mps) {
+            e->halted = 1;
+            return BABBLE;
+        }
         if (e->type == EHCI_TYPE_INTERRUPT && !e->short_at) {
             if (n > 8)
                 n = 8;

@@ -50,6 +50,7 @@ typedef struct {
     unsigned pending;           /* interrupt IN: reports waiting, 8 bytes each */
     unsigned last_uframe;       /* interrupt: when it was served last */
     unsigned max_gap;
+    int      full;              /* IN: only ever sends full packets */
     int      overshoot;         /* IN: send one byte more than asked for */
     /* default pipe */
     EU8      setup[8];

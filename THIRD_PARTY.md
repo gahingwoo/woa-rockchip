@@ -78,7 +78,7 @@ GPL-2.0-only. Its register values and firmware file layouts follow Linux
 `rtw89_regs.h` and `rtwfw.h`.
 
 `drivers/usb/rkehci` (the EHCI driver) is written here, under GPL-2.0-only,
-on the model of `rkohci`. `drivers/sunxi_ehci` of
+on the model of `rkohci`. The `sunxi_ehci` driver of
 [BigfootACA/windows-sunxi](https://github.com/BigfootACA/windows-sunxi) at
 commit `e75c696` (GPL-2.0-or-later, no copyright lines in the files) was read
 for the pitfalls it met on hardware; no code from it is used. The interrupt

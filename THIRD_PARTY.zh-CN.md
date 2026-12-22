@@ -58,7 +58,7 @@
 参照 Linux `rtw89`（Copyright Realtek Corporation，GPL-2.0 OR BSD-3-Clause），在 `rtw89_regs.h` 和 `rtwfw.h` 中注明。
 
 `drivers/usb/rkehci`（EHCI 驱动）是在这里编写的，GPL-2.0-only，以 `rkohci` 为样板。
-[BigfootACA/windows-sunxi](https://github.com/BigfootACA/windows-sunxi) 提交 `e75c696` 的 `drivers/sunxi_ehci`
+[BigfootACA/windows-sunxi](https://github.com/BigfootACA/windows-sunxi) 提交 `e75c696` 的 `sunxi_ehci` 驱动
 （GPL-2.0-or-later，文件里没有版权行）只用来了解它在硬件上遇到的问题，没有使用其代码。
 中断端点的排布和 stall 的判断参照 Linux 的 `ehci-hcd`（GPL-2.0）。
 

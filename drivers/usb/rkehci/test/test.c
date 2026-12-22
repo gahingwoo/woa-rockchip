@@ -599,10 +599,11 @@ static void test_odd_packets(unsigned seed)
     e = sim_add_ep(5, 1, 1, EHCI_TYPE_INTERRUPT, EHCI_SPEED_HIGH, 48);
     e->short_at = 1u << 30;     /* streams full packets */
     e->pending = 1u << 30;
+    e->full = 1;
     p = open_pipe(e, 1);
-    submit(p, NULL, buffer, 40000, 1);
+    submit(p, NULL, buffer, 40032, 1);  /* 834 packets */
     wait_for(p, 1000);
-    CHECK(xfer[p].result == EhciOk && xfer[p].bytes == 40000 && same(buffer, 1, 0, 40000));
+    CHECK(xfer[p].result == EhciOk && xfer[p].bytes == 40032 && same(buffer, 1, 0, 40032));
 
     /* full speed bulk through a translator */
     e = sim_add_ep(6, 2, 1, EHCI_TYPE_BULK, EHCI_SPEED_FULL, 64);
