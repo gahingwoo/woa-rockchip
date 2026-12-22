@@ -37,6 +37,10 @@ jobs:
         run: bash .github/scripts/check-links.sh
       - name: dwcmshc sdport miniport (IRQL, request ownership)
         run: python3 .github/scripts/check-sdport-miniport.py
+      - name: Release scripts (shellcheck, made-up files)
+        run: |
+          shellcheck -S warning .github/scripts/make-release.sh .github/scripts/find-run.sh .github/scripts/test-make-release.sh
+          .github/scripts/test-make-release.sh
 
   hcd:
     name: bcm4345bt patchram walker (Linux, gcc)
