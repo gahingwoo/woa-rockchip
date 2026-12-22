@@ -204,6 +204,11 @@ jobs:
           $env:RKVENC_SIM_FAIL = 5
           Run encode c.h264 --size 320x180 --count 30 --profile 77 --save-source c.nv12
           $env:RKVENC_SIM_FAIL = ''
+          # planar pictures: the source is saved as NV12, so the streams job
+          # sees whether U and V end up where they belong
+          Run encode e.h264 --size 322x182 --count 20 --input iyuv --2d --save-source e.nv12
+          Run encode f.h264 --size 336x182 --count 20 --input yv12 --2d --save-source f.nv12
+          Run encode g.h264 --size 320x180 --count 20 --input i420 --2d --save-source g.nv12
           Run record out.mp4
       - name: ffmpeg
         shell: pwsh
@@ -219,6 +224,15 @@ jobs:
           # the option our guide names for high profile
           & $ff -hide_banner -v verbose -y -f rawvideo -pix_fmt nv12 -s 320x180 -r 30 -i d.nv12 -c:v h264_mf -hw_encoding 1 -profile:v 100 -b:v 2M high.h264 2>&1 | Out-File ff2.txt
           if ($LASTEXITCODE -or -not (Select-String ff2.txt -Pattern 'MF_MT_MPEG2_PROFILE=100' -Quiet)) { Get-Content ff2.txt; throw 'ffmpeg: no high profile' }
+          # yuv420p, what most files decode to: ffmpeg does not convert it
+          & $ff -hide_banner -v error -y -f rawvideo -pix_fmt nv12 -s 320x180 -r 30 -i d.nv12 -pix_fmt yuv420p -f rawvideo h.yuv
+          Copy-Item d.nv12 h.nv12
+          & $ff -hide_banner -v verbose -y -f rawvideo -pix_fmt yuv420p -s 320x180 -r 30 -i h.yuv -c:v h264_mf -hw_encoding 1 -b:v 2M h.h264 2>&1 | Out-File ff3.txt
+          if ($LASTEXITCODE -or -not (Select-String ff3.txt -Pattern 'Rockchip' -Quiet) -or -not (Select-String ff3.txt -Pattern 'Video: h264.* yuv420p' -Quiet)) { Get-Content ff3.txt; throw 'ffmpeg: yuv420p' }
+          # the command of docs/video-encoder.md
+          & $ff -hide_banner -v error -y -f lavfi -i testsrc2=s=320x180:r=30 -frames:v 60 -c:v libx264 -pix_fmt yuv420p in.mp4
+          & $ff -hide_banner -v verbose -y -i in.mp4 -c:v h264_mf -hw_encoding 1 -profile:v 100 -b:v 6M guide.mp4 2>&1 | Out-File ff4.txt
+          if ($LASTEXITCODE -or -not (Select-String ff4.txt -Pattern 'Rockchip' -Quiet)) { Get-Content ff4.txt; throw 'ffmpeg: the command of the guide' }
       - name: Unregister
         shell: pwsh
         working-directory: C:\mft
@@ -248,8 +262,9 @@ jobs:
       - run: command -v ffmpeg || { sudo apt-get update; sudo apt-get install -y --no-install-recommends ffmpeg; }
       - run: |
           ls -l
-          for f in a b c d; do
-            [ -f $f.h264 ] || { [ $f = d ] && continue; exit 1; }
+          for f in a b c d e f g h; do
+            # d and h are ffmpeg's: missing when it could not be downloaded
+            [ -f $f.h264 ] || case $f in d|h) continue;; *) exit 1;; esac
             ffmpeg -nostdin -v error -xerror -err_detect explode -y -i $f.h264 -fps_mode passthrough -pix_fmt nv12 -f rawvideo $f.dec
             cmp $f.nv12 $f.dec
             echo "$f: every picture came back as it went in"

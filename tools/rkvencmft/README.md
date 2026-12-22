@@ -41,7 +41,8 @@ what it asks for, `log show` prints it, `log off` ends it.
 
 ## What it does
 
-- Baseline, main and high profile, 64x64 to 4096x4096, NV12 in system memory.
+- Baseline, main and high profile, 64x64 to 4096x4096, NV12, I420
+  (IYUV) and YV12 in system memory; NV12 costs the least.
   No B pictures, no 10 bit, no interlace, no textures yet.
 - Constant, variable and peak limited bit rate (an easy picture takes less;
   nothing is padded), or a fixed quality or QP. The

@@ -27,9 +27,9 @@
 | OBS 33.0.3 | 不能，它没有 Media Foundation 编码器，需要 [PR 11993](https://github.com/obsproject/obs-studio/pull/11993) 或插件 |
 | Edge、Chrome | 只有加一个不安全的开关才行，见下文 |
 
-用 ffmpeg 时一定要加 `-pix_fmt nv12`：编码器只收 NV12，其他格式 ffmpeg 会报错停下。也请指定 profile，否则它用 baseline，同样画质需要更高码率：
+用 ffmpeg 时请指定 profile，否则它用 baseline，同样画质需要更高码率：
 
-    ffmpeg -i in.mp4 -pix_fmt nv12 -c:v h264_mf -hw_encoding 1 -profile:v 100 -b:v 6M out.mp4
+    ffmpeg -i in.mp4 -c:v h264_mf -hw_encoding 1 -profile:v 100 -b:v 6M out.mp4
 
 ffmpeg 编码 1080p 约每秒 250 帧。编码器不支持 B 帧和 HEVC。
 

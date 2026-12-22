@@ -30,11 +30,10 @@ allow Store apps too.
 | OBS 33.0.3 | no, it has no Media Foundation encoder. It needs [pull request 11993](https://github.com/obsproject/obs-studio/pull/11993) or a plugin |
 | Edge, Chrome | only with an unsafe switch, see below |
 
-With ffmpeg, always give `-pix_fmt nv12`: the encoder takes only NV12, and
-ffmpeg stops with an error on other input. Name the profile too; without it
-ffmpeg takes baseline, which needs more bits for the same picture:
+With ffmpeg, name the profile; without it ffmpeg takes baseline, which needs
+more bits for the same picture:
 
-    ffmpeg -i in.mp4 -pix_fmt nv12 -c:v h264_mf -hw_encoding 1 -profile:v 100 -b:v 6M out.mp4
+    ffmpeg -i in.mp4 -c:v h264_mf -hw_encoding 1 -profile:v 100 -b:v 6M out.mp4
 
 ffmpeg encoded 1080p at about 250 pictures a second. The encoder has no B
 pictures and no HEVC.

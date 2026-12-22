@@ -6,7 +6,8 @@
  *   rkvencmft-tool list              the H.264 encoders Media Foundation returns, in its order
  *   rkvencmft-tool test              the MFT's rules, with short recordings
  *   rkvencmft-tool encode OUT.h264 [--size WxH] [--count N] [--fps N] [--bitrate KBIT] [--gop N]
- *                  [--profile 66|77|100] [--quality N] [--cbr] [--low-latency] [--save-source OUT.nv12]
+ *                  [--profile 66|77|100] [--quality N] [--cbr] [--low-latency]
+ *                  [--input nv12|iyuv|i420|yv12] [--2d] [--save-source OUT.nv12]
  *   rkvencmft-tool record OUT.mp4    let the MP4 writer of Windows choose the encoder
  *   rkvencmft-tool log on|off|show   what programs ask of the encoder
  *
@@ -291,6 +292,16 @@ static int List()
 
 /* ------------------------------------------------------------ encoding */
 
+static const struct {
+    const wchar_t *name;
+    const GUID *id;
+} g_inputs[] = {        /* in the order the encoder offers them */
+    { L"nv12", &MFVideoFormat_NV12 },
+    { L"iyuv", &MFVideoFormat_IYUV },
+    { L"i420", &MFVideoFormat_I420 },
+    { L"yv12", &MFVideoFormat_YV12 },
+};
+
 struct Options {
     UINT32 width = 1280, height = 720, count = 60, fps = 30, kbit = 4000, gop = 0, profile = 100, quality = 0;
     bool cbr = false, low_latency = false;
@@ -298,6 +309,7 @@ struct Options {
     /* the tests: at this picture, 0 is never */
     UINT32 force_key = 0, flush = 0, restart = 0, stop = 0;
     bool two_d = false;                 /* every other picture in a 2D buffer with a pitch of its own */
+    const GUID *input = &MFVideoFormat_NV12;
 };
 
 struct Result {
@@ -342,33 +354,52 @@ static LONGLONG Time(const Options &o, UINT32 n)
     return 10000000LL * n / o.fps;
 }
 
+/* The NV12 picture p in the input format of o, without gaps */
+static void Store(const Options &o, const std::vector<BYTE> &p, BYTE *to)
+{
+    const size_t luma = (size_t)o.width * o.height, chroma = luma / 4;
+    BYTE *u = to + luma, *v = u + chroma;
+
+    if (*o.input == MFVideoFormat_NV12) {
+        memcpy(to, p.data(), p.size());
+        return;
+    }
+    if (*o.input == MFVideoFormat_YV12)
+        std::swap(u, v);
+    memcpy(to, p.data(), luma);
+    for (size_t i = 0; i < chroma; i++) {
+        u[i] = p[luma + 2 * i];
+        v[i] = p[luma + 2 * i + 1];
+    }
+}
+
 static HRESULT MakeSample(const Options &o, UINT32 n, const std::vector<BYTE> &p, IMFSample **out)
 {
     ComPtr<IMFMediaBuffer> buffer;
     ComPtr<IMF2DBuffer> two;
     ComPtr<IMFSample> sample;
     BYTE *to = nullptr;
-    LONG pitch = 0;
     HRESULT hr;
 
     if (o.two_d && (n & 1)) {
-        hr = MFCreate2DMediaBuffer(o.width, o.height, MFVideoFormat_NV12.Data1, FALSE, &buffer);
+        std::vector<BYTE> packed(p.size());
+
+        /* Media Foundation lays the planes out, so this does not share a mistake with the encoder */
+        Store(o, p, packed.data());
+        hr = MFCreate2DMediaBuffer(o.width, o.height, o.input->Data1, FALSE, &buffer);
         if (SUCCEEDED(hr))
             hr = buffer.As(&two);
         if (SUCCEEDED(hr))
-            hr = two->Lock2D(&to, &pitch);
+            hr = two->ContiguousCopyFrom(packed.data(), (DWORD)packed.size());
         if (FAILED(hr))
             return hr;
-        for (UINT32 r = 0; r < o.height * 3 / 2; r++)
-            memcpy(to + (size_t)r * pitch, p.data() + (size_t)r * o.width, o.width);
-        two->Unlock2D();
     } else {
         hr = MFCreateMemoryBuffer((DWORD)p.size(), &buffer);
         if (SUCCEEDED(hr))
             hr = buffer->Lock(&to, nullptr, nullptr);
         if (FAILED(hr))
             return hr;
-        memcpy(to, p.data(), p.size());
+        Store(o, p, to);
         buffer->Unlock();
         buffer->SetCurrentLength((DWORD)p.size());
     }
@@ -468,7 +499,7 @@ static int Encode(const Options &o, Result *r)
     TRY(SetCodec(api.Get(), CODECAPI_AVEncMPVGOPSize, o.gop));
     TRY(SetCodec(api.Get(), CODECAPI_AVLowLatencyMode, o.low_latency, VT_BOOL));
     TRY(MakeType(o, MFVideoFormat_H264, &out));
-    TRY(MakeType(o, MFVideoFormat_NV12, &in));
+    TRY(MakeType(o, *o.input, &in));
     TRY(mft->SetOutputType(0, out.Get(), 0));
     TRY(mft->SetInputType(0, in.Get(), 0));
     TRY(mft.As(&events));
@@ -603,8 +634,19 @@ static int EncodeCommand(int argc, wchar_t **argv)
             o.low_latency = true;
             continue;
         }
+        if (a == L"--2d") {
+            o.two_d = true;
+            continue;
+        }
         i++;
-        if (a == L"--count")
+        if (a == L"--input") {
+            o.input = nullptr;
+            for (const auto &f : g_inputs)
+                if (!wcscmp(v, f.name))
+                    o.input = f.id;
+            if (!o.input)
+                break;
+        } else if (a == L"--count")
             o.count = wcstoul(v, nullptr, 10);
         else if (a == L"--fps")
             o.fps = wcstoul(v, nullptr, 10);
@@ -695,6 +737,25 @@ static int Test()
               blob[7] == MFGetAttributeUINT32(current.Get(), MF_MT_MPEG2_LEVEL, 0));
         printf("     level %u for 320x180 at 30 pictures a second, 4 Mbit/s\n", blob[7]);
     }
+    Check("offers NV12 first, then IYUV, I420 and YV12", [&] {
+        ComPtr<IMFMediaType> t;
+        DWORD i = 0;
+
+        for (const auto &f : g_inputs) {
+            GUID sub = GUID_NULL;
+
+            if (FAILED(mft->GetInputAvailableType(0, i++, t.ReleaseAndGetAddressOf())) ||
+                FAILED(t->GetGUID(MF_MT_SUBTYPE, &sub)) || sub != *f.id || FAILED(mft->SetInputType(0, t.Get(), 0)))
+                return false;
+        }
+        return mft->GetInputAvailableType(0, i, t.ReleaseAndGetAddressOf()) == MF_E_NO_MORE_TYPES;
+    }());
+    Check("refuses YUY2", [&] {
+        ComPtr<IMFMediaType> t;
+
+        return SUCCEEDED(MakeType(o, MFVideoFormat_YUY2, &t)) &&
+               mft->SetInputType(0, t.Get(), 0) == MF_E_INVALIDMEDIATYPE;
+    }());
     TRY(mft->SetInputType(0, in.Get(), 0));
     Check("no picture before the stream starts", [&] {
         ComPtr<IMFSample> s;
@@ -757,6 +818,13 @@ static int Test()
     o.height = 182;
     o.profile = 66;
     Check("322x182 baseline", !Encode(o, &r) && r.taken == 40);
+    for (const auto &f : g_inputs) {
+        char what[40];
+
+        snprintf(what, sizeof(what), "322x182 from %ls", f.name);
+        o.input = f.id;
+        Check(what, !Encode(o, &r) && r.taken == 40);
+    }
     printf("%s\n", g_bad ? "FAIL" : "PASS: every check");
     return g_bad != 0;
 }
@@ -831,7 +899,8 @@ int wmain(int argc, wchar_t **argv)
         !(command == L"record" && argc == 3)) {
         printf("rkvencmft-tool register | unregister | list | test | record OUT.mp4 | log on|off|show\n"
                "rkvencmft-tool encode OUT.h264 [--size WxH] [--count N] [--fps N] [--bitrate KBIT] [--gop N]\n"
-               "               [--profile 66|77|100] [--quality N] [--cbr] [--low-latency] [--save-source OUT.nv12]\n");
+               "               [--profile 66|77|100] [--quality N] [--cbr] [--low-latency]\n"
+               "               [--input nv12|iyuv|i420|yv12] [--2d] [--save-source OUT.nv12]\n");
         return 2;
     }
     hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);

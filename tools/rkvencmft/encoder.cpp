@@ -1,9 +1,9 @@
 /*
  * encoder.cpp - rkvencmft.dll, the RK3588's H.264 encoder for Media Foundation
  *
- * An asynchronous hardware MFT: NV12 pictures in system memory in, H.264
- * out. ProcessInput copies the picture into a buffer of the driver and
- * returns; a thread per encoder picks the QP (ratecontrol.c), has
+ * An asynchronous hardware MFT: NV12, I420 or YV12 pictures in system memory
+ * in, H.264 out. ProcessInput copies the picture into a buffer of the driver,
+ * which is NV12, and returns; a thread per encoder picks the QP (ratecontrol.c), has
  * rkvenc.sys encode the picture and hands the result out. Two or three
  * pictures are in flight, in their order; there are no B pictures.
  *
@@ -35,6 +35,9 @@
 #include <cstdio>
 #include <deque>
 #include <new>
+#if defined(_M_ARM64) || defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 #include "device.h"
 #include "ratecontrol.h"
@@ -172,6 +175,42 @@ static bool FromVariant(const VARIANT *v, ULONGLONG *value)
         return true;
     default:
         return false;
+    }
+}
+
+/* What the encoder takes, in the order it offers them. The planar ones are
+ * for programs that do not convert, such as ffmpeg. */
+struct InputFormat {
+    const GUID *id;
+    const char *name;
+    bool planar, v_first;
+};
+
+static const InputFormat g_inputs[] = {
+    { &MFVideoFormat_NV12, "NV12", false, false },
+    { &MFVideoFormat_IYUV, "IYUV", true, false },
+    { &MFVideoFormat_I420, "I420", true, false },
+    { &MFVideoFormat_YV12, "YV12", true, true },
+};
+static const DWORD kInputs = sizeof(g_inputs) / sizeof(g_inputs[0]);
+
+/* One line of U and one of V to a line of UV. to is write combined. */
+static void Interleave(const BYTE *u, const BYTE *v, unsigned char *to, UINT32 n)
+{
+    UINT32 x = 0;
+
+#if defined(_M_ARM64) || defined(__aarch64__)
+    for (; x + 16 <= n; x += 16) {
+        uint8x16x2_t uv;
+
+        uv.val[0] = vld1q_u8(u + x);
+        uv.val[1] = vld1q_u8(v + x);
+        vst2q_u8(to + 2 * (size_t)x, uv);
+    }
+#endif
+    for (; x < n; x++) {
+        to[2 * (size_t)x] = u[x];
+        to[2 * (size_t)x + 1] = v[x];
     }
 }
 
@@ -354,9 +393,9 @@ public:
             return MF_E_INVALIDSTREAMNUMBER;
         if (!output_)
             return MF_E_TRANSFORM_TYPE_NOT_SET;
-        if (index)
+        if (index >= kInputs)
             return MF_E_NO_MORE_TYPES;
-        return MakeType(MFVideoFormat_NV12, type);
+        return MakeType(*g_inputs[index].id, type);
     }
     STDMETHODIMP GetOutputAvailableType(DWORD id, DWORD index, IMFMediaType **type) override
     {
@@ -480,6 +519,7 @@ public:
     {
         Lock l(&cs_);
         UINT32 w = 0, h = 0;
+        DWORD f = 0;
 
         if (id)
             return MF_E_INVALIDSTREAMNUMBER;
@@ -492,14 +532,17 @@ public:
         if (shutdown_)
             return MF_E_SHUTDOWN;
         (void)MFGetAttributeSize(type, MF_MT_FRAME_SIZE, &w, &h);
-        if (!Is(type, MFVideoFormat_NV12) || w != width_ || h != height_) {
-            Log("SetInputType: refused (NV12 %d, %ux%u, output %ux%u)", Is(type, MFVideoFormat_NV12), w, h, width_,
-                height_);
+        while (f < kInputs && !Is(type, *g_inputs[f].id))
+            f++;
+        if (f == kInputs || w != width_ || h != height_) {
+            Log("SetInputType: refused (%s %ux%u, output %ux%u)", f == kInputs ? "another format" : g_inputs[f].name, w,
+                h, width_, height_);
             return MF_E_INVALIDMEDIATYPE;
         }
-        Log("SetInputType: NV12 %ux%u%s", w, h, flags & MFT_SET_TYPE_TEST_ONLY ? " (test only)" : "");
+        Log("SetInputType: %s %ux%u%s", g_inputs[f].name, w, h, flags & MFT_SET_TYPE_TEST_ONLY ? " (test only)" : "");
         if (!(flags & MFT_SET_TYPE_TEST_ONLY)) {
             input_ = type;
+            format_ = &g_inputs[f];
             source_stride_ = (INT32)MFGetAttributeUINT32(type, MF_MT_DEFAULT_STRIDE, w);
         }
         return S_OK;
@@ -987,19 +1030,30 @@ private:
             (void)events_->QueueEvent(e.Get());
     }
 
-    static HRESULT CopyPlanes(const BYTE *from, LONG pitch, ULONGLONG lines, const Job &j, ULONGLONG length,
-                              unsigned char *to)
+    /* A planar picture: the chroma planes have half the pitch and half the
+     * lines of the luma, one after the other. */
+    static HRESULT CopyPlanes(const InputFormat &f, const BYTE *from, LONG pitch, ULONGLONG lines, const Job &j,
+                              ULONGLONG length, unsigned char *to)
     {
         const BYTE *chroma = from + (ULONGLONG)pitch * lines;
+        const LONG half = pitch / 2;
+        const ULONGLONG second = (ULONGLONG)half * (lines / 2);
+        const BYTE *u = f.v_first ? chroma + second : chroma, *v = f.v_first ? chroma : chroma + second;
+        const ULONGLONG chroma_bytes = f.planar ? second + (ULONGLONG)half * (j.height / 2 - 1) + j.width / 2 :
+                                                  (ULONGLONG)pitch * (j.height / 2 - 1) + j.width;
 
-        if (pitch < (LONG)j.width || lines < j.height ||
-            (ULONGLONG)pitch * lines + (ULONGLONG)pitch * (j.height / 2 - 1) + j.width > length)
+        if (f.planar && ((pitch & 1) || (lines & 1)))
+            return MF_E_INVALIDMEDIATYPE;
+        if (pitch < (LONG)j.width || lines < j.height || (ULONGLONG)pitch * lines + chroma_bytes > length)
             return MF_E_BUFFERTOOSMALL;
         for (UINT32 y = 0; y < j.height; y++)
             memcpy(to + (size_t)y * j.stride, from + (size_t)y * pitch, j.width);
         to += (size_t)j.stride * j.height;
         for (UINT32 y = 0; y < j.height / 2; y++)
-            memcpy(to + (size_t)y * j.stride, chroma + (size_t)y * pitch, j.width);
+            if (f.planar)
+                Interleave(u + (size_t)y * half, v + (size_t)y * half, to + (size_t)y * j.stride, j.width / 2);
+            else
+                memcpy(to + (size_t)y * j.stride, chroma + (size_t)y * pitch, j.width);
         return S_OK;
     }
 
@@ -1023,7 +1077,7 @@ private:
 
             if (lines < j.height || lines > j.height + 64)
                 lines = j.height;
-            hr = pitch > 0 ? CopyPlanes(p, pitch, lines, j, length - (ULONGLONG)(p - start), to) :
+            hr = pitch > 0 ? CopyPlanes(*format_, p, pitch, lines, j, length - (ULONGLONG)(p - start), to) :
                              MF_E_INVALIDMEDIATYPE;
             (void)two->Unlock2D();
             return hr;
@@ -1040,7 +1094,7 @@ private:
                 pitch = (LONG)j.width;
             if ((ULONGLONG)pitch * aligned * 3 / 2 == length)
                 lines = aligned;
-            hr = CopyPlanes(p, pitch, lines, j, length, to);
+            hr = CopyPlanes(*format_, p, pitch, lines, j, length, to);
         }
         (void)buffer->Unlock();
         return hr;
@@ -1208,6 +1262,7 @@ private:
     ULONGLONG value_[kSettings] = {};
     bool set_[kSettings] = {};
     UINT32 width_ = 0, height_ = 0, num_ = 0, den_ = 0, profile_ = 0, level_ = 0, type_bitrate_ = 0;
+    const InputFormat *format_ = &g_inputs[0];
     INT32 source_stride_ = 0;
     double fps_ = 30;
     UINT32 rate_serial_ = 0, generation_ = 0;
@@ -1316,7 +1371,7 @@ STDAPI DllUnregisterServer()
 
 STDAPI DllRegisterServer()
 {
-    MFT_REGISTER_TYPE_INFO in = { MFMediaType_Video, MFVideoFormat_NV12 };
+    MFT_REGISTER_TYPE_INFO in[kInputs];
     MFT_REGISTER_TYPE_INFO out = { MFMediaType_Video, MFVideoFormat_H264 };
     ComPtr<IMFAttributes> a;
     wchar_t path[MAX_PATH], name[] = RKM_NAME;
@@ -1325,6 +1380,10 @@ STDAPI DllRegisterServer()
 
     if (!n || n >= MAX_PATH)
         return E_FAIL;
+    for (DWORD i = 0; i < kInputs; i++) {
+        in[i].guidMajorType = MFMediaType_Video;
+        in[i].guidSubtype = *g_inputs[i].id;
+    }
     hr = SetText(CLASS_KEY, nullptr, RKM_NAME);
     if (SUCCEEDED(hr))
         hr = SetText(CLASS_KEY L"\\InprocServer32", nullptr, path);
@@ -1337,8 +1396,8 @@ STDAPI DllRegisterServer()
     if (SUCCEEDED(hr))
         hr = a->SetString(MFT_ENUM_HARDWARE_VENDOR_ID_Attribute, RKM_VENDOR);
     if (SUCCEEDED(hr))
-        hr = MFTRegister(CLSID_RkVideoEncoder, MFT_CATEGORY_VIDEO_ENCODER, name, MFT_ENUM_FLAG_HARDWARE, 1, &in, 1,
-                         &out, a.Get());
+        hr = MFTRegister(CLSID_RkVideoEncoder, MFT_CATEGORY_VIDEO_ENCODER, name, MFT_ENUM_FLAG_HARDWARE, kInputs, in,
+                         1, &out, a.Get());
     if (FAILED(hr))
         (void)DllUnregisterServer();
     return hr;
