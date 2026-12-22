@@ -139,6 +139,19 @@ BwlWlanInit(bwl_dev *Dev, const char *Country)
     if (r) {
         return r;
     }
+    if (w->AltMac) {
+        /* diagnostics: an address the AP has no state for */
+        u8 m[6];
+
+        BwlMemCpy(m, w->Mac, 6);
+        m[0] = (u8)((m[0] | 2u) & ~1u);
+        m[5] = (u8)(m[5] ^ 1u);
+        r = SetVarData(Dev, "cur_etheraddr", m, 6);
+        if (r) {
+            return r;
+        }
+        BwlMemCpy(w->Mac, m, 6);
+    }
 
     /* the firmware's feature list; "idsup" is its own supplicant */
     BwlMemSet(cap, 0, (u32)sizeof(cap));
@@ -208,6 +221,204 @@ BwlWlanInit(bwl_dev *Dev, const char *Country)
     return BWL_OK;
 }
 
+/* ------------------------------------------------------------ the join log (bwl.h) */
+
+/* A C sample is taken this long after a message to the AP: the first
+ * shows whether it was acknowledged at once, the second what became of it. */
+#define HS_SOON_US  20000u
+#define HS_LATE_US  300000u
+
+static bwl_hs_rec *
+HsRec(bwl_dev *Dev, u8 What, u8 Sub)
+{
+    bwl_hs_log *l = &Dev->Wlan.Hs;
+    bwl_hs_rec *r;
+
+    if (!Dev->Wlan.HsLog) {
+        return NULL;
+    }
+    l->Magic = BWL_HS_MAGIC;
+    l->RecSize = (u32)sizeof(l->Rec[0]);
+    l->Slots = BWL_HS_SLOTS;
+    r = &l->Rec[l->Seq % BWL_HS_SLOTS];
+    BwlMemSet(r, 0, (u32)sizeof(*r));
+    l->Seq++;
+    r->Us = Dev->Ops->now_us ? Dev->Ops->now_us(Dev->Ctx) : 0;
+    r->What = What;
+    r->Sub = Sub;
+    return r;
+}
+
+static void
+HsNote(bwl_dev *Dev, u8 What, u8 Sub, u32 V0)
+{
+    bwl_hs_rec *r = HsRec(Dev, What, Sub);
+
+    if (r != NULL) {
+        r->V[0] = V0;
+    }
+}
+
+static u32
+HsCredit(const bwl_dev *Dev)
+{
+    return (u32)(u8)(Dev->TxMaxSeq - Dev->TxSeq) | ((u32)Dev->Wlan.FlowCtl << 8);
+}
+
+static u32
+HsVar(bwl_dev *Dev, const char *Name)
+{
+    u8 b[4];
+
+    BwlMemSet(b, 0, 4);
+    return BwlGetVar(Dev, Name, b, 4, NULL, NULL) == 0 ? BwlGetLe32(b) : 0xFFFFFFFFu;
+}
+
+/* The firmware's counters (wl_cnt version 10, bcmdhd's wl_cnt_ver_6_t
+ * order: 32-bit words after a 16-bit version and length). A command: not
+ * from the receive path. */
+static void
+HsCounters(bwl_dev *Dev, u8 Sub)
+{
+    static const u8 word[8] = { 0, 4, 106, 117, 76, 144, 113, 2 };
+    u8 *b = Dev->Wlan.HsCnt;
+    bwl_hs_rec *r;
+    u32 cs, i;
+    int rc;
+
+    if (!Dev->Wlan.HsLog) {
+        return;
+    }
+    BwlMemSet(b, 0, BWL_HS_CNT_MAX);
+    rc = BwlGetVar(Dev, "counters", b, BWL_HS_CNT_MAX, NULL, NULL);
+    cs = HsVar(Dev, "chanspec");
+    r = HsRec(Dev, 'C', Sub);
+    if (r == NULL) {
+        return;
+    }
+    r->Cs = (u16)cs;
+    if (rc != 0 || BwlGetLe16(b) != 10) {
+        r->Sub = (u8)(Sub | 0x80u);
+        r->V[0] = BwlGetLe16(b);
+        return;
+    }
+    for (i = 0; i < 8; i++) {
+        r->V[i] = BwlGetLe32(b + 4 + 4 * (u32)word[i]);
+    }
+}
+
+static void
+HsRadio(bwl_dev *Dev)
+{
+    u8 b[12], *s;
+    u32 v[7], i;
+    u16 cs;
+    bwl_hs_rec *r;
+
+    cs = (u16)HsVar(Dev, "chanspec");
+    BwlMemSet(b, 0, (u32)sizeof(b));
+    (void)BwlGetVar(Dev, "country", b, (u32)sizeof(b), NULL, NULL);
+    v[0] = BwlGetLe16(b);
+    v[1] = BwlGetLe32(b + 4);
+    /* per_chan_info takes the chanspec after its name */
+    s = BwlScratch(Dev);
+    BwlMemCpy(s, "per_chan_info", 14);
+    BwlPutLe32(s + 14, cs);
+    BwlMemSet(b, 0, 4);
+    v[2] = BwlDcmd(Dev, C_GET_VAR, 0, s, 18, b, 4, NULL, NULL, WLAN_TIMEOUT_MS) == 0 ? BwlGetLe32(b) : 0xFFFFFFFFu;
+    if (BwlGetInt(Dev, C_GET_PM, &v[3], NULL) != 0) {
+        v[3] = 0xFFFFFFFFu;
+    }
+    v[4] = HsVar(Dev, "mpc");
+    v[5] = HsVar(Dev, "roam_off");
+    BwlMemSet(b, 0, (u32)sizeof(b));
+    v[6] = BwlDcmd(Dev, C_GET_RSSI, 0, b, (u32)sizeof(b), b, (u32)sizeof(b), NULL, NULL, WLAN_TIMEOUT_MS) == 0
+               ? BwlGetLe32(b) : 0;
+    r = HsRec(Dev, 'I', 0);
+    if (r != NULL) {
+        r->Cs = cs;
+        for (i = 0; i < 7; i++) {
+            r->V[i] = v[i];
+        }
+    }
+}
+
+/*
+ * EAPOL-Key (IEEE 802.11 12.7.2) from the EAPOL header on: version, type,
+ * length, descriptor, key information (at 5), key length, replay counter
+ * (9), nonce (17), IV, RSC, reserved, MIC, key data length (97), key data.
+ */
+#define EK_INFO     5u
+#define EK_REPLAY   9u
+#define EK_NONCE    17u
+#define EK_KDLEN    97u
+#define EK_KD       99u
+
+void
+BwlHsEapol(bwl_dev *Dev, u8 What, const u8 *Eth, u32 Len)
+{
+    bwl_wlan *w = &Dev->Wlan;
+    bwl_hs_rec *r = HsRec(Dev, What, 0);
+    const u8 *e = Eth + 14, *rsn;
+    u32 kdl;
+
+    if (r == NULL) {
+        return;
+    }
+    if (Len >= 14 + EK_KD && e[1] == 3) {
+        kdl = BwlGetBe16(e + EK_KDLEN);
+        r->V[0] = BwlGetBe16(e + EK_INFO);
+        r->V[1] = BwlGetBe32(e + EK_REPLAY + 4);
+        r->V[2] = kdl;
+        if (What == 'R') {
+            r->V[3] = BwlMemCmp(w->HsNonce, e + EK_NONCE, 32) == 0 ? 1u : 0u;
+            BwlMemCpy(w->HsNonce, e + EK_NONCE, 32);
+        } else if (kdl == 0) {
+            r->V[3] = 2;
+        } else {
+            rsn = BwlFindIe(w->AssocReqIe, w->AssocReqIeLen, 48);
+            r->V[3] = (rsn != NULL && kdl == 2u + rsn[1] && Len >= 14 + EK_KD + kdl &&
+                      BwlMemCmp(rsn, e + EK_KD, kdl) == 0) ? 1u : 0u;
+        }
+    }
+    r->V[4] = HsCredit(Dev);
+    if (What == 'R') {
+        w->HsRxUs = r->Us;
+        return;
+    }
+    r->V[5] = r->Us - w->HsRxUs;
+    r->V[6] = w->TxQueued;
+    r->V[7] = w->TxNotReady;
+    if (w->Link < BWL_LINK_UP) {
+        w->HsTxUs = r->Us;
+        w->HsStage = 2;
+    }
+}
+
+/* From BwlWlanService: the samples that are due. */
+static void
+HsService(bwl_dev *Dev)
+{
+    bwl_wlan *w = &Dev->Wlan;
+    u32 gone;
+
+    if (!w->HsLog || w->HsStage == 0 || Dev->Ops->now_us == NULL) {
+        return;
+    }
+    gone = Dev->Ops->now_us(Dev->Ctx) - w->HsTxUs;
+    if (w->HsStage == 4) {
+        w->HsStage = 0;
+        HsCounters(Dev, 4);
+    } else if (w->HsStage == 2 && gone >= HS_SOON_US) {
+        w->HsStage = 3;
+        HsCounters(Dev, 2);
+    } else if (w->HsStage == 3 && gone >= HS_LATE_US) {
+        w->HsStage = 0;
+        HsCounters(Dev, 3);
+        HsRadio(Dev);
+    }
+}
+
 /* ------------------------------------------------------------ scan */
 
 int
@@ -241,6 +452,8 @@ BwlScanStart(bwl_dev *Dev)
     r = SetVarData(Dev, "escan", p, (u32)sizeof(p));
     if (r) {
         w->Scanning = 0;
+    } else {
+        HsNote(Dev, 'S', 0, (u32)w->Link);
     }
     return r;
 }
@@ -272,6 +485,7 @@ EscanEvent(bwl_dev *Dev, const bwl_event *E)
 
     if (E->Status != E_STATUS_PARTIAL) {
         if (w->Scanning) {
+            HsNote(Dev, 's', 0, E->Status);
             w->Scanning = 0;
             w->ScanStatus = E->Status;
             w->Events |= BWL_EV_SCAN_DONE;
@@ -367,6 +581,8 @@ BwlConnect(bwl_dev *Dev, const bwl_bss *Bss, const char *Passphrase)
     w->AssocListen = 0;
     w->Events &= ~(BWL_EV_ASSOC | BWL_EV_KEYED | BWL_EV_DISCONNECT);
     w->JoinFlags = 0;
+    w->HsStage = 0;
+    HsCounters(Dev, 0);
 
     Dev->Step = "join: clear keys";
     ClearKeys(Dev);
@@ -418,6 +634,15 @@ BwlConnect(bwl_dev *Dev, const bwl_bss *Bss, const char *Passphrase)
     BwlPutLe16(j + 48, BwlChanspec(w->IoType, Bss->Channel, Bss->Band));
     w->Link = BWL_LINK_CONNECTING;
     BwlMemCpy(w->Bssid, Bss->Bssid, 6);
+    {
+        bwl_hs_rec *h = HsRec(Dev, 'J', 0);
+
+        if (h != NULL) {
+            h->Cs = BwlGetLe16(j + 48);
+            h->V[0] = Bss->Channel;
+            h->V[1] = HsCredit(Dev);
+        }
+    }
     r = BwlDcmd(Dev, C_SET_SSID, 1, j, (u32)sizeof(j), NULL, 0, NULL, NULL, WLAN_TIMEOUT_MS);
     if (r) {
         w->Link = BWL_LINK_DOWN;
@@ -455,6 +680,7 @@ BwlSetKey(bwl_dev *Dev, int Pairwise, unsigned KeyIdx, const u8 *Key, u32 Len)
     if (r == 0) {
         r = SetVarInt(Dev, "wsec", WSEC_AES);
     }
+    HsNote(Dev, 'K', (u8)(Pairwise != 0), (u32)r);
     if (r == 0) {
         w->Keys++;
         if (Pairwise) {
@@ -475,6 +701,8 @@ BwlDisconnect(bwl_dev *Dev, u16 Reason)
         /* down first: the firmware's own E_LINK and E_DISASSOC for this
          * are not a drop to report */
         w->Link = BWL_LINK_DOWN;
+        w->HsStage = 0;
+        HsNote(Dev, 'D', 0, Reason);
         BwlMemSet(s, 0, (u32)sizeof(s));
         BwlPutLe32(s, Reason);
         BwlMemCpy(s + 4, w->Bssid, 6);
@@ -553,6 +781,19 @@ BwlWlanEvent(bwl_dev *Dev, const bwl_event *E)
 {
     bwl_wlan *w = &Dev->Wlan;
 
+    if (w->HsLog && E->Type != E_ESCAN_RESULT) {
+        bwl_hs_rec *h = HsRec(Dev, 'E', 0);
+
+        if (h != NULL) {
+            h->V[0] = E->Type;
+            h->V[1] = E->Status;
+            h->V[2] = E->Reason;
+            h->V[3] = E->Flags;
+        }
+        if (LinkDownEvent(E) && w->Link == BWL_LINK_ASSOCIATED) {
+            w->HsStage = 4;     /* the handshake failed: the counters now */
+        }
+    }
     switch (E->Type) {
     case E_ESCAN_RESULT:
         EscanEvent(Dev, E);
@@ -655,7 +896,10 @@ BwlWlanService(bwl_dev *Dev)
         w->ConnStatus = 0;
         w->Events |= BWL_EV_ASSOC | (w->FwSup ? BWL_EV_KEYED : 0u);
         w->JoinFlags = 0;
+        HsNote(Dev, 'A', 0, (u32)w->Link);
+        HsCounters(Dev, 1);
     }
+    HsService(Dev);
     return BWL_OK;
 }
 

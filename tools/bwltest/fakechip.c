@@ -555,6 +555,13 @@ const unsigned char FakeGatewayMac[6] = { 0x02, 0xAA, 0xBB, 0xCC, 0xDD, 0x01 };
 const unsigned char FakeGatewayIp[4] = { 192, 168, 7, 1 };
 const unsigned char FakeStaIp[4] = { 192, 168, 7, 50 };
 static const unsigned char sta_mac[6] = { 0x00, 0x90, 0x4c, 0xc5, 0x12, 0x38 };
+
+/* the station's address: the chip's, or the one the host set */
+static const unsigned char *
+station_mac(const fake_chip *F)
+{
+    return (F->AltMac[0] & 2) ? F->AltMac : sta_mac;
+}
 static const unsigned char rsn_psk[22] = {
     48, 20, 1, 0, 0x00, 0x0F, 0xAC, 4, 1, 0, 0x00, 0x0F, 0xAC, 4, 1, 0, 0x00, 0x0F, 0xAC, 2, 0, 0
 };
@@ -636,7 +643,7 @@ queue_data(fake_chip *F, const unsigned char *src, unsigned type, const unsigned
 
     memset(f, 0, 4 + 14);
     f[0] = BCDC_FLAG_VER(BCDC_PROTO_VER);
-    memcpy(f + 4, sta_mac, 6);
+    memcpy(f + 4, station_mac(F), 6);
     memcpy(f + 10, src, 6);
     put_be16(f + 16, type);
     memcpy(f + 18, body, blen);
@@ -804,7 +811,7 @@ host_data(fake_chip *F, const unsigned char *d, unsigned dlen)
     elen = dlen - 4;
     type = get_be16(eth + 12);
     F->DataFromHost++;
-    if (memcmp(eth + 6, sta_mac, 6) != 0) {
+    if (memcmp(eth + 6, station_mac(F), 6) != 0) {
         violation(F, "data frame not from the station's address", eth[6], eth[11]);
     }
     if (F->Assoc < 0) {
@@ -859,7 +866,22 @@ get_var(fake_chip *F, const char *name, unsigned char *out, unsigned dlen, int *
         memset(out, 0, dlen);
         memcpy(out, v, vl < dlen ? vl : dlen);
     } else if (strcmp(name, "cur_etheraddr") == 0) {
-        memcpy(out, sta_mac, 6);
+        memcpy(out, station_mac(F), 6);
+    } else if (strcmp(name, "counters") == 0) {
+        /* wl_cnt version 10; each word its own index, rxackucast counts EAPOL frames */
+        unsigned i;
+        F->CounterReads++;
+        if (dlen < 848) {
+            *status = -14;
+            return 1;
+        }
+        memset(out, 0, dlen);
+        put_le16(out, F->CounterVersion ? F->CounterVersion : 10);
+        put_le16(out + 2, 848);
+        for (i = 0; i < 211; i++) put_le32(out + 4 + 4 * i, i);
+        put_le32(out + 4 + 4 * 76, F->EapolFromHost);
+    } else if (strcmp(name, "chanspec") == 0) {
+        put_le32(out, 0xE02A);
     } else if (strcmp(name, "clmload_status") == 0) {
         int ok = !F->ClmBad && F->ExpectClm && F->ClmLen == F->ExpectClmLen &&
                  memcmp(F->Clm, F->ExpectClm, F->ClmLen) == 0;
@@ -926,6 +948,12 @@ set_var(fake_chip *F, const char *name, const unsigned char *v, unsigned vlen, i
         }
         memcpy(F->EventMask, v, sizeof(F->EventMask));
         F->EventMaskSet = 1;
+    } else if (strcmp(name, "cur_etheraddr") == 0) {
+        if (vlen != 6 || F->Up) {
+            *status = -1;
+            return 1;
+        }
+        memcpy(F->AltMac, v, 6);
     } else if (strcmp(name, "mpc") == 0) {
         F->Mpc = iv;
     } else if (strcmp(name, "roam_off") == 0) {
@@ -1042,6 +1070,8 @@ handle_tx_frame(fake_chip *F, const unsigned char *p, unsigned len)
         }
     } else if (!(flags & BCDC_DCMD_SET) && cmd == C_GET_RATE && dlen >= 4) {
         if (F->Assoc < 0) { err = 1; status = -17; } else put_le32(out, 130);  /* 65 Mbit/s */
+    } else if (!(flags & BCDC_DCMD_SET) && cmd == C_GET_PM && dlen >= 4) {
+        put_le32(out, F->Pm);
     } else if (!(flags & BCDC_DCMD_SET) && cmd == C_GET_RSSI && dlen >= 4) {
         if (F->Assoc < 0) { err = 1; status = -17; } else put_le32(out, (unsigned)-52);
     } else if ((flags & BCDC_DCMD_SET) && dlen >= 4 &&

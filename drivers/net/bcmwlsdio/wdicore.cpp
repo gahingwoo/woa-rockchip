@@ -264,6 +264,10 @@ PutRecords(_In_ PBWL_WIFI W)
     BwlPutULong(ctx, L"NetRxDrops", ctx->RxDrops);
     BwlNetPutCounters(ctx);
     BwlPutCounters(ctx);
+    if (w->HsLog && w->Hs.Seq != W->HsSeqPut) {
+        W->HsSeqPut = w->Hs.Seq;
+        BwlPutBinary(ctx, L"Hs5gData", &w->Hs, sizeof(w->Hs));
+    }
 }
 
 /* ---------------------------------------------------------------- scan */
@@ -732,6 +736,7 @@ TaskConnect(_In_ PBWL_WIFI W, _In_ BWL_REQ Request, _In_ const WDI_MESSAGE_HEADE
     RtlCopyMemory(W->ConnBssid, target.Bssid, 6);
     W->ConnFwSup = UseFwSup(W, &target);
     d->Wlan.RateKbps = 0;
+    d->Wlan.HsLog = (u8)(BwlGetULong(W->Ctx, L"Hs5gLog", 0) != 0);
     if (BwlConnect(d, &target, W->ConnFwSup ? W->Passphrase : NULL) != BWL_OK) {
         W->Conn.Active = FALSE;
         W->LastConnectStatus = (ULONG)STATUS_UNSUCCESSFUL;

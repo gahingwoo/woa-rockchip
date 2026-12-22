@@ -268,7 +268,25 @@ associated, 3 keys in), `ConnStatus`, `ConnEvent`, `DisconnectReason`,
 `LinkRateKbps`, `LinkRssi`, `RxData`, `RxEapol`, `TxData`, `TxEapol`,
 `FwKeys`, `FlowHold`, `NetTx*`, `NetRx*`, `ServiceErrors`. Settings:
 `PollMs`, `IdlePollMs`, `ConnectTimeoutMs`, `Country`, `FwSupplicant`,
-`Passphrase`, `FwSupSsid`, `WdiVersion`.
+`Passphrase`, `FwSupSsid`, `WdiVersion`, and two for diagnosis, both off
+by default (Windows 10 and 11): `Hs5gLog` (1: keep the join log, read at
+every connect, written to `Hs5gData`) and `Hs5gAltMac` (1: use a second,
+locally administered address, read when the device starts).
+
+### A network that does not finish joining
+
+As administrator, with Ethernet connected and the network saved in Windows:
+
+```powershell
+.\hs5g-log.ps1 -Network <saved network> -Attempts 3 -Out log.txt
+.\hs5g-log.ps1 -Off
+```
+
+`drivers/net/bcmwlsdio/hs5g-log.ps1` shows each join's events, EAPOL
+messages, channel, firmware counters and queue state, and one verdict. The
+log has no network name, address, nonce or key. `txchanrej` alone does not
+mean a frame was lost: on 5 GHz it also counts the messages of handshakes
+that succeed. Look at `rxackucast`.
 
 ## BAD_POOL_CALLER at device removal (0xC2/0x99): sdport, fixed by bwlsdflt
 

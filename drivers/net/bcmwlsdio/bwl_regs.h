@@ -271,6 +271,7 @@
 #define C_SET_SSID              26      /* join, with struct join params */
 #define C_SCAN                  50
 #define C_DISASSOC              52      /* struct scb_val */
+#define C_GET_PM                85
 #define C_SET_PM                86
 #define C_GET_RSSI              127     /* struct scb_val */
 #define C_GET_BANDLIST          140

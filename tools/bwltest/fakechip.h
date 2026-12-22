@@ -123,6 +123,8 @@ typedef struct fake_chip {
     int Eapol3Sent;
     unsigned char PairKey[16], GroupKey[16];
     unsigned GroupIdx, KeysSet, KeyErrors, KeysDeleted;
+    unsigned CounterReads, CounterVersion;  /* "counters": reads; the version it reports, 0 for 10 */
+    unsigned char AltMac[6];    /* the address the host set */
     /* counters */
     int HoldEscan;          /* test: keep escan results back until C_SCAN aborts it */
     int EscanPending;

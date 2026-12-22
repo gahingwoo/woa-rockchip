@@ -1251,6 +1251,164 @@ test_wlan(int model)
     FakeFree(&f);
 }
 
+/* A real EAPOL-Key message from the station: message 2 with Rsn, or 4. */
+static int
+send_eapol_key(bwl_dev *d, unsigned info, unsigned replay, const u8 *Rsn, unsigned RsnLen)
+{
+    unsigned char eth[200];
+
+    memset(eth, 0, sizeof(eth));
+    memcpy(eth, d->Wlan.Bssid, 6);
+    memcpy(eth + 6, d->Wlan.Mac, 6);
+    eth[12] = 0x88; eth[13] = 0x8E; eth[14] = 1; eth[15] = 3;
+    eth[14 + 5] = (unsigned char)(info >> 8); eth[14 + 6] = (unsigned char)info;
+    eth[14 + 16] = (unsigned char)replay;
+    memset(eth + 14 + 17, 0xA5, 32);                /* the nonce: must not reach the log */
+    eth[14 + 98] = (unsigned char)RsnLen;
+    memcpy(eth + 14 + 99, Rsn, RsnLen);
+    return BwlTxEth(d, eth, 14 + 99 + RsnLen, 0);
+}
+
+/* The number of What (and Sub, or any with -1) records since From; the last one's index. */
+static unsigned
+hs_count(const bwl_hs_log *l, unsigned From, int What, int Sub, unsigned *Last)
+{
+    unsigned i, n = 0;
+
+    for (i = From; i < l->Seq; i++) {
+        const bwl_hs_rec *r = &l->Rec[i % BWL_HS_SLOTS];
+        if (r->What == What && (Sub < 0 || r->Sub == Sub)) {
+            *Last = i % BWL_HS_SLOTS;
+            n++;
+        }
+    }
+    return n;
+}
+
+/* The join log (Hs5gLog) and the second address (Hs5gAltMac). */
+static void
+test_hslog(void)
+{
+    fake_chip f;
+    bwl_dev d;
+    u8 rsn[24];
+    unsigned i, k = 0, from, cmds;
+    int psk;
+    bwl_bss b;
+
+    printf("join log\n");
+    CHECK_EQ(sizeof(bwl_hs_rec), 40);
+    CHECK_EQ(sizeof(bwl_hs_log), 16 + 40 * BWL_HS_SLOTS);
+    memset(&seen, 0, sizeof(seen));
+    CHECK_EQ(start_fw(&f, &d, FAKE_4345), 0);
+    d.Wlan.Net = &test_net;
+    d.Wlan.AltMac = 1;
+    CHECK_EQ(BwlWlanInit(&d, NULL), 0);
+    CHECK_EQ(f.AltMac[0] & 3, 2);
+    CHECK(memcmp(f.AltMac, d.Wlan.Mac, 6) == 0);
+    CHECK_EQ(BwlScanStart(&d), 0);
+    CHECK_EQ(service_until(&d, BWL_EV_SCAN_DONE, 20), 0);
+    psk = find_seen("bwltest-psk");
+    CHECK(psk >= 0);
+    if (psk < 0) {
+        FakeFree(&f);
+        return;
+    }
+    b = seen.Bss[psk];
+
+    /* off: nothing written, no extra command */
+    d.Wlan.Events = 0;
+    CHECK_EQ(BwlConnect(&d, &b, NULL), 0);
+    CHECK_EQ(service_until(&d, BWL_EV_ASSOC, 20), 0);
+    CHECK_EQ(send_eapol(&d, 2), 0);
+    for (i = 0; i < 20; i++) CHECK(BwlService(&d) >= 0);
+    CHECK_EQ(d.Wlan.Hs.Seq, 0);
+    CHECK_EQ(f.CounterReads, 0);
+    CHECK_EQ(BwlDisconnect(&d, 3), 0);
+    for (i = 0; i < 3; i++) CHECK(BwlService(&d) >= 0);
+
+    /* on: a handshake the AP ends after message 2 */
+    d.Wlan.HsLog = 1;
+    d.Wlan.Events = 0;
+    CHECK_EQ(BwlConnect(&d, &b, NULL), 0);
+    CHECK_EQ(service_until(&d, BWL_EV_ASSOC, 20), 0);
+    for (i = 0; i < 3; i++) CHECK(BwlService(&d) >= 0);
+    CHECK_EQ(d.Wlan.Hs.Magic, BWL_HS_MAGIC);
+    CHECK_EQ(hs_count(&d.Wlan.Hs, 0, 'C', 0, &k), 1);
+    CHECK_EQ(hs_count(&d.Wlan.Hs, 0, 'J', -1, &k), 1);
+    CHECK_EQ(d.Wlan.Hs.Rec[k].Cs, 0xD024);
+    CHECK_EQ(d.Wlan.Hs.Rec[k].V[0], 36);
+    CHECK_EQ(hs_count(&d.Wlan.Hs, 0, 'C', 1, &k), 1);
+    CHECK_EQ(d.Wlan.Hs.Rec[k].Cs, 0xE02A);
+    CHECK_EQ(d.Wlan.Hs.Rec[k].V[1], 4); CHECK_EQ(d.Wlan.Hs.Rec[k].V[2], 106);
+    CHECK_EQ(d.Wlan.Hs.Rec[k].V[3], 117); CHECK_EQ(d.Wlan.Hs.Rec[k].V[5], 144);
+    CHECK_EQ(d.Wlan.Hs.Rec[k].V[6], 113); CHECK_EQ(d.Wlan.Hs.Rec[k].V[7], 2);
+    CHECK_EQ(hs_count(&d.Wlan.Hs, 0, 'R', -1, &k), 1);
+    i = d.Wlan.Hs.Rec[k].V[4] & 0xFF;
+    CHECK(i > 0 && i < 128);
+    CHECK_EQ(BwlBuildRsnIe(rsn, sizeof(rsn)), 22);
+    CHECK_EQ(send_eapol_key(&d, 0x010A, 1, rsn, 22), 0);
+    CHECK_EQ(hs_count(&d.Wlan.Hs, 0, 'T', -1, &k), 1);
+    CHECK_EQ(d.Wlan.Hs.Rec[k].V[0], 0x010A);
+    CHECK_EQ(d.Wlan.Hs.Rec[k].V[1], 1);
+    CHECK_EQ(d.Wlan.Hs.Rec[k].V[2], 22);
+    CHECK_EQ(d.Wlan.Hs.Rec[k].V[3], 1);             /* the association's RSN element */
+    CHECK(BwlService(&d) >= 0);
+    CHECK_EQ(hs_count(&d.Wlan.Hs, 0, 'C', 2, &k), 0);   /* not before its time */
+    FakeOps.delay_us(&f, 25000);
+    CHECK(BwlService(&d) >= 0);
+    CHECK_EQ(hs_count(&d.Wlan.Hs, 0, 'C', 2, &k), 1);
+    FakeOps.delay_us(&f, 300000);
+    CHECK(BwlService(&d) >= 0);
+    CHECK_EQ(hs_count(&d.Wlan.Hs, 0, 'C', 3, &k), 1);
+    CHECK_EQ(hs_count(&d.Wlan.Hs, 0, 'I', -1, &k), 1);
+    CHECK_EQ(d.Wlan.Hs.Rec[k].V[3], 0);             /* PM off */
+    rsn[4] ^= 1;
+    CHECK_EQ(send_eapol_key(&d, 0x010A, 2, rsn, 22), 0);
+    CHECK_EQ(hs_count(&d.Wlan.Hs, 0, 'T', -1, &k), 2);
+    CHECK_EQ(d.Wlan.Hs.Rec[k].V[3], 0);             /* another element */
+    FakeApDeauth(&f, 2);
+    for (i = 0; i < 5; i++) CHECK(BwlService(&d) >= 0);
+    CHECK_EQ(hs_count(&d.Wlan.Hs, 0, 'C', 4, &k), 1);
+    CHECK(d.Wlan.Events & BWL_EV_DISCONNECT);
+    /* no nonce, address or name in it */
+    {
+        const u8 *p = (const u8 *)&d.Wlan.Hs;
+        for (i = 0; i + 11 <= sizeof(d.Wlan.Hs); i++) {
+            CHECK(memcmp(p + i, "\xA5\xA5\xA5\xA5", 4) != 0);
+            CHECK(memcmp(p + i, d.Wlan.Mac, 6) != 0 && memcmp(p + i, b.Bssid, 6) != 0);
+            CHECK(memcmp(p + i, "bwltest-psk", 11) != 0);
+        }
+    }
+
+    /* a firmware with other counters: marked, not misread */
+    from = d.Wlan.Hs.Seq;
+    f.CounterVersion = 30;
+    d.Wlan.Events = 0;
+    CHECK_EQ(BwlConnect(&d, &b, NULL), 0);
+    CHECK_EQ(hs_count(&d.Wlan.Hs, from, 'C', 0x80, &k), 1);
+    CHECK_EQ(d.Wlan.Hs.Rec[k].V[0], 30);
+    CHECK_EQ(service_until(&d, BWL_EV_ASSOC, 20), 0);
+    CHECK_EQ(send_eapol(&d, 2), 0);                 /* too short to be a key message: only noted */
+    CHECK_EQ(BwlSetKey(&d, 1, 0, (const u8 *)"0123456789abcdef", 16), 0);
+    CHECK_EQ(hs_count(&d.Wlan.Hs, from, 'K', 1, &k), 1);
+    CHECK_EQ(BwlDisconnect(&d, 3), 0);
+    CHECK_EQ(hs_count(&d.Wlan.Hs, from, 'D', -1, &k), 1);
+
+    /* the ring wraps */
+    cmds = d.Wlan.Hs.Seq;
+    for (i = 0; d.Wlan.Hs.Seq < 3 * BWL_HS_SLOTS && i < 200; i++) {
+        d.Wlan.Events = 0;
+        CHECK_EQ(BwlConnect(&d, &b, NULL), 0);
+        CHECK_EQ(service_until(&d, BWL_EV_ASSOC, 20), 0);
+        CHECK_EQ(BwlDisconnect(&d, 3), 0);
+        CHECK(BwlService(&d) >= 0);
+    }
+    CHECK(d.Wlan.Hs.Seq >= 3 * BWL_HS_SLOTS && d.Wlan.Hs.Seq > cmds);
+    CHECK_EQ(f.Violations, 0);
+    FakeFree(&f);
+}
+
 /*
  * A firmware that sends more than was asked for: every control reply
  * carries 4000 extra bytes and claims them in its length, and the console
@@ -1392,6 +1550,7 @@ main(int argc, char **argv)
         test_wlan_pure();
         test_wlan(FAKE_4345);
         test_wlan(FAKE_43752);
+        test_hslog();
         test_hostile_firmware();
         synthetic_files(&fw, &fwlen, &nv, &nvlen, &clm, &clmlen);
         printf("bring-up with synthetic files\n");

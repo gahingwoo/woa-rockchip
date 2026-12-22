@@ -66,6 +66,7 @@ $d | ForEach-Object { reg query "HKLM\SYSTEM\CurrentControlSet\Enum\$($_.Instanc
 | `files.c` | reading the firmware files |
 | `wificx.cpp` | stage 3: the WDI commands from WiFiCx, on the worker thread (aic8800usb's front end) |
 | `netadapter.c` | stage 3: the NetAdapterCx queues, native 802.11 frames, the TX and RX FIFOs |
+| `hs5g-log.ps1` | joins a network with the join log on and says where the handshake stopped ([wifi.md](../../../docs/dev/wifi.md#a-network-that-does-not-finish-joining)) |
 | `bwl*.c`, `bwl.h`, `bwl_regs.h` | the chip and protocol code, plain C with no Windows dependency; CI builds it into `tools/bwltest` and runs it against a simulated chip |
 
 The chip and protocol code follows OpenBSD's `bwfm` (ISC licence, Patrick

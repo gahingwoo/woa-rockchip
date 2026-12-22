@@ -62,6 +62,19 @@ BwlPutWString(_In_ PBWL_DEVICE_CONTEXT Ctx, _In_ PCWSTR Name, _In_ PCWSTR Value)
     }
 }
 
+VOID
+BwlPutBinary(_In_ PBWL_DEVICE_CONTEXT Ctx, _In_ PCWSTR Name, _In_reads_bytes_(Len) const VOID *Value, _In_ ULONG Len)
+{
+    WDFKEY key;
+    UNICODE_STRING n;
+
+    if (NT_SUCCESS(BwlOpenDeviceKey(Ctx, KEY_WRITE, &key))) {
+        RtlInitUnicodeString(&n, Name);
+        (VOID)WdfRegistryAssignValue(key, &n, REG_BINARY, Len, (PVOID)Value);
+        WdfRegistryClose(key);
+    }
+}
+
 /* ASCII to a registry string; control characters other than newline become '?'. */
 #define PUT_MAX 2048
 VOID
@@ -563,6 +576,7 @@ BwlNetworkUp(_In_ PBWL_DEVICE_CONTEXT Ctx)
     if (ok) {
         d->Wlan.Net = &BwlNetOps;
         (VOID)BwlGetAscii(Ctx, L"Country", country, sizeof(country));
+        d->Wlan.AltMac = (u8)(BwlGetULong(Ctx, L"Hs5gAltMac", 0) != 0);
         BwlCrumb(Ctx, "wlan: set-up");
         r = BwlWlanInit(d, country[0] ? country : NULL);
         BwlPutULong(Ctx, L"WlanInitResult", (ULONG)r);

@@ -106,6 +106,7 @@ Dispatch(bwl_dev *Dev, const bwl_frame *F, want *W)
                 Dev->Wlan.RxData++;
                 if (BwlGetBe16(p + 12) == ETHERTYPE_EAPOL) {
                     Dev->Wlan.RxEapol++;
+                    BwlHsEapol(Dev, 'R', p, plen);
                 }
                 if (Dev->Wlan.Net && Dev->Wlan.Net->rx_eth) {
                     Dev->Wlan.Net->rx_eth(Dev->Ctx, p, plen);
@@ -397,6 +398,7 @@ BwlTxEth(bwl_dev *Dev, const u8 *Eth, u32 Len, unsigned Prio)
     Dev->Wlan.TxData++;
     if (BwlGetBe16(Eth + 12) == ETHERTYPE_EAPOL) {
         Dev->Wlan.TxEapol++;
+        BwlHsEapol(Dev, 'T', Eth, Len);
     }
     return BWL_OK;
 }

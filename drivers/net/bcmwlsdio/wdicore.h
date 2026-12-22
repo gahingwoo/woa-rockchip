@@ -111,6 +111,7 @@ typedef struct _BWL_WIFI {
     USHORT Trace[BWL_WIFI_TRACE];
     ULONG TraceCount;
     ULONG LastRecordMs;
+    u32   HsSeqPut;                     /* the join log as last written to Hs5gData */
 
     PVOID Fe;                           /* the front end's own state */
 

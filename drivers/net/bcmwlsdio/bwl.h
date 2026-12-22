@@ -179,6 +179,50 @@ typedef struct bwl_net_ops {
 
 #define BWL_ASSOC_IE_MAX    512u
 
+/*
+ * The join log (off unless HsLog is set before a join): what happened
+ * between a join and its keys, so that one failed session shows where the
+ * handshake stopped. It holds no network name, address, nonce, MIC or key.
+ *
+ * What: J join (Cs the chanspec asked for), A association done, E firmware
+ * event, R / T an EAPOL frame from / to the firmware, C firmware counters,
+ * I the radio's state, S / s scan start / end, K key set, D our disconnect.
+ *
+ *   R  V: key information, replay counter, key data length, 1 if the nonce
+ *      is the previous message's, credit and flow
+ *   T  V: key information, replay counter, key data length, 1 if the key
+ *      data is the RSN element of the association request (2: no key
+ *      data), credit and flow, us since the last R, frames queued, times a
+ *      frame had to wait for the firmware
+ *   C  Sub: 0 before the join, 1 associated, 2 soon after a T, 3 later,
+ *      4 the link went down. V: txframe, txctl, txmulti, txfrmsnt,
+ *      rxackucast, txchanrej, txnoack, txretrans. Sub | 0x80: not read,
+ *      V: the counters' version (only 10 is known)
+ *   I  V: country (two letters, little endian), its revision,
+ *      per_chan_info, PM, mpc, roam_off, RSSI
+ *   E  V: type, status, reason, flags
+ *   K  Sub: 1 pairwise. V: the result
+ *   J  V: channel, credit and flow. S  V: the link state
+ * credit and flow: frames the firmware still takes, | its flow bits << 8.
+ *
+ * hs5g-log.ps1 reads it from Device Parameters (Hs5gData).
+ */
+#define BWL_HS_SLOTS        128u
+#define BWL_HS_MAGIC        0x31473548u     /* "H5G1" */
+#define BWL_HS_CNT_MAX      1600u
+typedef struct bwl_hs_rec {
+    u32  Us;                /* now_us */
+    u8   What, Sub;
+    u16  Cs;                /* C, I, J: a chanspec */
+    u32  V[8];
+} bwl_hs_rec;
+
+typedef struct bwl_hs_log {
+    u32  Magic, RecSize, Slots;
+    u32  Seq;               /* records ever written; the last is Rec[(Seq - 1) % Slots] */
+    bwl_hs_rec Rec[BWL_HS_SLOTS];
+} bwl_hs_log;
+
 typedef struct bwl_wlan {
     const bwl_net_ops *Net;     /* NULL: data frames dropped, scan results counted only */
     u8   Mac[6];
@@ -223,6 +267,16 @@ typedef struct bwl_wlan {
     u32  LastFwStatus;          /* the firmware's status for the last refused command */
     u32  JoinFlags;             /* bwl_wlan.c: the join's progress */
     u8   ScanBody[2048];        /* bwl_wlan.c: an escan record as a frame body */
+
+    /* diagnostics, off by default */
+    u8   AltMac;                /* set before BwlWlanInit: use a second, locally administered address */
+    u8   HsLog;                 /* set before BwlConnect: keep the join log */
+    u8   HsStage;               /* the next counter sample: 0 none, 2, 3, 4 as in a C record */
+    u32  HsRxUs, HsTxUs;        /* the last EAPOL frame each way */
+    u32  TxQueued, TxNotReady;  /* the front end's FIFO: its depth, and how often a frame had to wait */
+    u8   HsNonce[32];           /* the AP's last nonce, only to compare */
+    u8   HsCnt[BWL_HS_CNT_MAX];
+    bwl_hs_log Hs;
 } bwl_wlan;
 
 /*
@@ -555,6 +609,9 @@ int  BwlDisconnect(bwl_dev *Dev, u16 Reason);
 
 /* Rate and RSSI of the current link into Dev->Wlan. */
 int  BwlLinkInfo(bwl_dev *Dev);
+
+/* The join log: an EAPOL frame passed ('R' from the firmware, 'T' to it). */
+void BwlHsEapol(bwl_dev *Dev, u8 What, const u8 *Eth, u32 Len);
 
 /* The event handler (bwl_ctl.c calls it for every firmware event). */
 void BwlWlanEvent(bwl_dev *Dev, const bwl_event *E);

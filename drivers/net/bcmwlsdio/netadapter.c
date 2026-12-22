@@ -190,8 +190,13 @@ BwlNetTxPump(_In_ PBWL_DEVICE_CONTEXT Ctx)
 
         KeAcquireSpinLock(&Ctx->DataLock, &irql);
         frame = Ctx->TxQ != NULL ? BwlFrameqPeek(Ctx->TxQ, &len, &prio) : NULL;
+        Ctx->Bwl.Wlan.TxQueued = Ctx->TxQ != NULL ? BwlFrameqCount(Ctx->TxQ) : 0;
         KeReleaseSpinLock(&Ctx->DataLock, irql);
-        if (frame == NULL || !BwlTxReady(&Ctx->Bwl, prio)) {
+        if (frame == NULL) {
+            break;
+        }
+        if (!BwlTxReady(&Ctx->Bwl, prio)) {
+            Ctx->Bwl.Wlan.TxNotReady++;
             break;
         }
         /* only this thread pops, and a push never touches the oldest
