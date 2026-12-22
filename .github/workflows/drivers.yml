@@ -541,7 +541,7 @@ jobs:
 
   online-rk3588:
     name: install.cmd /online rk3588 and /uninstall, for real on Windows on ARM
-    # The runner has none of the devices and no test signing, so the plain
+    # The runner has none of the devices, so the plain
     # command must refuse and change nothing. With -SkipChecks the real
     # package goes in (certificates, GPU firmware, three drivers staged),
     # and /uninstall must leave the DriverStore, the certificate stores and
@@ -581,7 +581,13 @@ jobs:
           $rc = $LASTEXITCODE; $o | Out-Host
           if ($rc -ne 3) { throw "install.cmd /online rk3588 on the runner: exit $rc, want 3" }
           if (-not ($o | Where-Object { $_ -like '*no device ACPI\RKCP7410*' })) { throw 'no word about the missing GPU' }
-          if (-not ($o | Where-Object { $_ -like '*bcdedit /set testsigning on*' })) { throw 'no test signing command' }
+          # The runner image has test signing on (run 50925310646), so whether
+          # the command is offered has to match what the loader was told.
+          $opts = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control').SystemStartOptions
+          $on = $opts -match '(^|\s)TESTSIGNING(\s|$)'
+          Write-Host "SystemStartOptions: $opts"
+          $offered = [bool]($o | Where-Object { $_ -like '*bcdedit /set testsigning on*' })
+          if ($offered -eq $on) { throw "test signing is $on in SystemStartOptions, but the command was offered: $offered" }
           Same $before (Snap) 'the refused install'
           & cmd /c "$p\install.cmd /online rk3588x"; if ($LASTEXITCODE -ne 2) { throw 'an unknown board' }
           & cmd /c "$p\install.cmd C:\ rk3588"; if ($LASTEXITCODE -ne 2) { throw 'rk3588 offline should be refused' }
