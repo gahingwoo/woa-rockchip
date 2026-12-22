@@ -61,6 +61,7 @@ typedef struct {
     upd_u64 Now;
     int Vbus;
     int VbusCycles;
+    int Stuck;          /* the RX FIFO never reads empty */
     PARTNER *P;
     int Verbose;
 } SIM;
@@ -279,7 +280,7 @@ static int SimRead(void *c, upd_u8 r, upd_u8 *v)
     switch (r) {
     case 0x01: *v = 0x91; break;
     case 0x40: *v = Status0(); break;
-    case 0x41: *v = Pending() ? 0 : 0x20; break;
+    case 0x41: *v = Pending() || S.Stuck ? 0 : 0x20; break;
     case 0x3E: *v = S.IrqA; S.IrqA = 0; break;
     case 0x3F: case 0x42: *v = 0; break;
     case 0x43: *v = Pending() ? S.Rx[S.RxHead++ % sizeof(S.Rx)] : 0; break;
@@ -602,6 +603,21 @@ static void TestNoChip(void)
     CHECK(Port.State == RkPortOff);
 }
 
+/* A FIFO that never reads empty: the worker still gets its turn back. */
+static void TestStuckFifo(void)
+{
+    upd_u64 t0;
+
+    Fresh(T_SINK, 1, MODE_ADAPTER);
+    StartIdle();
+    (void)PollUntilAttached();
+    S.Stuck = 1;
+    t0 = S.Now;
+    for (int i = 0; i < 20; i++)
+        (void)RkPortPoll(&Port);
+    CHECK(S.Now - t0 < 120000000u);     /* it returned, within two minutes of the port's clock */
+}
+
 /* ---- the PHY against fake registers ---- */
 
 typedef struct {
@@ -703,6 +719,7 @@ int main(void)
     TestAdoptNoSoftReset();
     TestPartnerSoftAndHardReset();
     TestNoChip();
+    TestStuckFifo();
     TestPhy();
     if (fails) {
         printf("%d check(s) failed\n", fails);

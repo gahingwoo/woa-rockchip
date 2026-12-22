@@ -383,13 +383,17 @@ static int PdTxHardReset(PD_CTX *c)
     return 0;
 }
 
-/* The next message for us: GoodCRCs and repeated MessageIDs dropped. */
+/* The next message for us: GoodCRCs and repeated MessageIDs dropped. A FIFO
+ * that never reads empty (the chip gone from the bus, a partner that floods)
+ * is an error, so that the caller always gets its turn back. */
+#define RX_SKIP_MAX 64
+
 static PD_RX PdRxOne(PD_CTX *c, PD_MSG *m)
 {
     upd_u8 st1, head[3], rest[32];
-    upd_u32 i, id;
+    upd_u32 i, id, n;
 
-    for (;;) {
+    for (n = 0; n < RX_SKIP_MAX; n++) {
         if (!PollIrqA(c))
             return PdRxError;
         if (c->Dp->IrqA & IRQA_HARDRESET) {
@@ -417,6 +421,7 @@ static PD_RX PdRxOne(PD_CTX *c, PD_MSG *m)
         c->Dp->RxId = (signed char)id;
         return PdRxMsg;
     }
+    return PdRxError;
 }
 
 static void TakeStatus(PD_CTX *c, upd_u32 Status)
