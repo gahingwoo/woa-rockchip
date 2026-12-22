@@ -37,6 +37,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: make -C drivers/usb/rkehci/test run
+      - name: Broken copies of the core, each of which the test has to notice
+        run: make -C drivers/usb/rkehci/test mutants
 
   package:
     name: rkehci package, test-signed (EHCI on UCX, RK3566 and RK3588)
@@ -68,15 +70,11 @@ jobs:
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           $db = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\arm64\dumpbin.exe" | Select-Object -Last 1
           $asm = & $db.FullName /disasm $o.FullName
-          if (@($asm | Select-String -Pattern '\bldr\b').Count -lt 50) {
-            Write-Host '::warning::ehci_core.obj has no code to look at (link-time code generation)'
-            $s = Get-ChildItem drivers\usb\rkehci\ARM64\Release -Recurse -Filter rkehci.sys | Select-Object -First 1
-            $asm = & $db.FullName /disasm $s.FullName
-          } else {
-            $bad = @($asm | Select-String -Pattern '\b(ldxr|ldaxr|stxr|stlxr|ldxp|stxp|cas[a-z]*|swp[a-z]*|ldadd[a-z]*|ldset[a-z]*|ldclr[a-z]*|dc)\b')
-            if ($bad.Count) { $bad | Select-Object -First 10 | Out-Host; throw 'exclusive, atomic or cache instruction in ehci_core.obj' }
-            if (@($asm | Select-String -Pattern '\b(memset|memcpy)\b').Count) { throw 'ehci_core.obj calls memset or memcpy' }
-          }
+          if (@($asm | Select-String -Pattern '\bldr\b').Count -lt 50) { $asm | Select-Object -First 20 | Out-Host; throw 'ehci_core.obj has no code to look at' }
+          $bad = @($asm | Select-String -Pattern '\b(ld[a]?xr[bh]?|st[l]?xr[bh]?|ld[a]?xp|st[l]?xp|cas[a-z]*|swp[a-z]*|ldadd[a-z]*|ldset[a-z]*|ldclr[a-z]*|ldeor[a-z]*|dc)\b')
+          if ($bad.Count) { $bad | Select-Object -First 10 | Out-Host; throw 'exclusive, atomic or cache instruction in ehci_core.obj' }
+          $sym = @(& $db.FullName /symbols $o.FullName | Select-String -Pattern '\b(memset|memcpy|memmove|_Interlocked\w*|__aarch64\w*)\b')
+          if ($sym.Count) { $sym | Out-Host; throw 'ehci_core.obj calls a memory or interlocked routine' }
           Write-Host "$($asm.Count) lines checked"
       - name: Package, catalog, sign, verify
         shell: pwsh

@@ -24,6 +24,8 @@ static EU32 busy_qh, qh_copy[12];
 
 /* Split transactions of the periodic schedule: start split seen in this frame. */
 static unsigned split_frame[EHCI_PIPES];
+/* When the periodic schedule last fetched a queue head: it may keep it for a frame. */
+static unsigned fetched_at[EHCI_PIPES];
 
 #define OP(r) regs[(CAPLEN + (r)) / 4]
 
@@ -358,6 +360,7 @@ static void periodic(void)
         EU32 keep[12];
 
         CHECK((at & 6) == EHCI_LINK_QH && pipe >= 0 && ++steps <= EHCI_PIPES);
+        fetched_at[pipe] = sim_uframes;
         caps = rd(qh + EHCI_QH_CAPS);
         s = caps & 0xFF;
         c = caps >> 8 & 0xFF;
@@ -425,6 +428,8 @@ int sim_reachable(EU32 pipe)
 
     if (!running())
         return 0;
+    if (fetched_at[pipe] && sim_uframes - fetched_at[pipe] < 8)
+        return 1;
     if ((async_busy && busy_qh == qh) || in_ring(qh, async_at) ||
         in_ring(qh, DESC_PA + EHCI_OFF_HEAD))
         return 1;
@@ -624,6 +629,7 @@ void sim_reset(unsigned seed)
     memset(sim_bounce, 0x5A, sizeof(sim_bounce));
     memset(sim_eps, 0, sizeof(sim_eps));
     memset(split_frame, 0, sizeof(split_frame));
+    memset(fetched_at, 0, sizeof(fetched_at));
     attached = resetting = async_busy = 0;
     sim_no_doorbell = sim_wake = sim_ports_companion = 0;
     sim_ppc = 0;

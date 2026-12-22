@@ -74,7 +74,10 @@
 
   <ItemGroup>
     <ClCompile Include="driver.c" />
-    <ClCompile Include="ehci_core.c" />
+    <!-- Real code in the object file, for CI's look at its instructions. -->
+    <ClCompile Include="ehci_core.c">
+      <WholeProgramOptimization>false</WholeProgramOptimization>
+    </ClCompile>
     <ClCompile Include="platform.c" />
     <ClCompile Include="roothub.c" />
     <ClCompile Include="transfer.c" />

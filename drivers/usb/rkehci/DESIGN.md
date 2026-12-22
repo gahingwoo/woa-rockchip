@@ -36,7 +36,7 @@ way out: the controller would not see what is in the caches.
 | `platform.c` | settings, clock checks, start guard |
 | `roothub.c`, `usbdevice.c` | UCX callbacks |
 | `transfer.c` | requests, bounce memory, completion, cancel |
-| `test/` | the simulated controller and the tests: `make -C test run` |
+| `test/` | the simulated controller and the tests: `make -C test run`; `make -C test mutants` breaks the core on purpose and requires that the tests notice |
 
 ## Memory
 

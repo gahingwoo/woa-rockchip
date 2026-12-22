@@ -11,7 +11,10 @@ run: test
 	# the core as the kernel build sees it: no C library
 	$(CC) -std=c99 -ffreestanding -nostdinc -fno-builtin -Wall -Wextra -Werror -c ../ehci_core.c -o /dev/null
 
+mutants:
+	python3 mutants.py
+
 clean:
 	rm -f test
 
-.PHONY: run clean
+.PHONY: run mutants clean
