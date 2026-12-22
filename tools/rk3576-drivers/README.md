@@ -1,11 +1,12 @@
-# RK3576 Windows driver package
+# Rockchip Windows driver package
 
 English | [简体中文](README.zh-CN.md)
 
-Every Windows driver for the RK3576 boards in one zip,
-`rk3576-drivers-arm64-<version>.zip`, with one version and one install
-script. Maskrom Studio installs it for the chosen board. Get it from
-[release 0.7.0](https://github.com/gahingwoo/woa-rockchip/releases/tag/0.7.0)
+Every Windows driver for the RK3576 boards and the TaishanPi 1M and 4M in one
+zip, `rockchip-drivers-arm64-<version>.zip` (the same file also has its old
+name, `rk3576-drivers-arm64-<version>.zip`), with one version and one install
+script. Maskrom Studio installs it for the chosen board. Get it from the
+[latest release](https://github.com/gahingwoo/woa-rockchip/releases/latest)
 (the [`ci` pre-release](https://github.com/gahingwoo/woa-rockchip/releases/tag/ci)
 has the untested build of `main`).
 
@@ -13,7 +14,7 @@ has the untested build of `main`).
 
 `drivers.tsv` says which driver goes onto which board. In short:
 
-- All boards: eMMC, SD/SDIO, GPIO, I2C, DMA, Ethernet, SPI, video decoder
+- The RK3576 boards: eMMC, SD/SDIO, GPIO, I2C, DMA, Ethernet, SPI, video decoder
   (VDPU383), SARADC keys, 40-pin UART, LEDs, audio (SAI bus, ES8388 codec,
   HDMI and codec endpoints), the no-driver devices (`rk3576-null`: RK806,
   pin controller, RTC, UART2, PCIe DBI), GPU (maliwddm) and NPU (rknpu).
@@ -29,9 +30,14 @@ has the untested build of `main`).
   `bcmwlwdi` (WDI) on Windows 10, `bcmwlwifi` (WiFiCx) on Windows 11 up to
   23H2.
 - TaishanPi 3M and CM5-IO: Bluetooth (`bcm4345bt`).
+- JLCLab (LCKFB) TaishanPi 1M (RK3566, `tspi1m`): the same but SPI, the
+  40-pin UART, the video decoder and the NPU; its own touch screen (`ft5x06`),
+  backlight (`gp7101`) and codec (`rk809codec`), the power button, Wi-Fi and
+  Bluetooth (BCM43430), and on 24H2 and later the USB 2.0 port
+  (`rkcp0d20-ehci`).
 - JLCLab (LCKFB) TaishanPi 4M (RK3588, `tspi4m`), Windows 11: eMMC, GPIO,
-  I2C, DMA, Ethernet, the GT9271 touch screen, USB 1.1 devices on the USB
-  2.0 ports (`rkohci`), HDMI IN as a camera (`rk3xhdmirx`), the RTL8852BE
+  I2C, DMA, Ethernet, the GT9271 touch screen, the USB 2.0 ports on 24H2 and
+  later (`rkcp0d20-ehci`) and USB 1.1 devices on them (`rkohci`), HDMI IN as a camera (`rk3xhdmirx`), the RTL8852BE
   Wi-Fi (`rtw8852bewifi`), the video decoders (`vdpu383`), DisplayPort
   hot-plug on USB-C (`rkusbcpd`), the GPU
   (maliwddm, Mali-G610) and the NPU: `rknpu-kmdf` (rknpu, KMDF) below
@@ -162,6 +168,7 @@ Otherwise run it after the first boot, as administrator, then restart:
 
     powershell -ExecutionPolicy Bypass -File install-firmware.ps1 -Chip 43456   (TaishanPi 3M)
     powershell -ExecutionPolicy Bypass -File install-firmware.ps1 -Chip 43752   (CM5-IO)
+    powershell -ExecutionPolicy Bypass -File install-firmware.ps1 -Chip 43430   (TaishanPi 1M)
 
 TaishanPi 4M: `install.cmd` also runs `install-gpu-firmware.ps1`
 (`mali_csffw.bin`, the Mali-G610's firmware, into `System32\drivers`) and

@@ -18,7 +18,7 @@ on. Tested on Windows 11 IoT Enterprise 26H2 (26300).
 
 From the driver package of
 [release 0.8.0](https://github.com/gahingwoo/woa-rockchip/releases/tag/0.8.0)
-or later (`rk3576-drivers-arm64-<version>.zip`), as administrator, with a
+or later (`rockchip-drivers-arm64-<version>.zip`; 0.8.0: `rk3576-drivers-arm64-0.8.0.zip`), as administrator, with a
 network, then restart:
 
     install.cmd /online tspi4m
@@ -37,7 +37,7 @@ run here.
 | SD card | worproject dwcmshc | board-tested | ours refuses the RK3588 slot |
 | Ethernet | dwc_eqos | board-tested | |
 | USB 3 ports | inbox usbxhci | board-tested | |
-| USB 2.0 ports | inbox usbehci, rkohci | board-tested | rkohci: keyboards, mice and other USB 1.1 devices |
+| USB 2.0 ports | rkcp0d20-ehci (inbox usbehci), rkohci | board-tested | 24H2 and later. rkohci: keyboards, mice and other USB 1.1 devices. The 0.8.0 package lacks rkcp0d20-ehci: without it, and on 23H2, keyboards and mice work only in the lower blue USB port |
 | Wi-Fi | rtw8852bewifi | board-tested | RTL8852BE card in the M.2 E-key slot |
 | Touch (10.1in DSI screen) | gt9271 | board-tested | |
 | GPIO, I2C, DMA | rk3xgpio, rk3xi2c, pl330dma | board-tested | the touch and audio run on them |

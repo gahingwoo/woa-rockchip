@@ -62,7 +62,7 @@ The ROCK 4D runs Windows from its NVMe drive.
 | 40-pin header for apps | rk3xuart, inbox rhproxy | board-tested | board-tested | board-tested | off by default in firmware; [40-pin header](docs/pin40.md) |
 | Display, framebuffer | inbox BasicDisplay | board-tested | board-tested | board-tested | one mode |
 | Display, GPU | [wddm-mali](https://github.com/gahingwoo/wddm-mali) | board-tested | board-tested | board-tested | |
-| Touch (DSI screen) | gt9271 | board-tested | board-tested | n/a | |
+| Touch (DSI screen) | gt9271 | n/a | board-tested | n/a | |
 | Headphone jack, microphone | rk3xi2sbus, csaudiork3x, es8323 | n/a | board-tested | board-tested | ROCK 4D: jack detect (rk3xsaradc) not tried |
 | HDMI audio | the same | board-tested | board-tested | board-tested | with wddm-mali |
 | Bluetooth | bcm4345bt | board-tested | board-tested | none | no voice. CM5-IO: radio up, pairing not tried |
@@ -86,11 +86,16 @@ drivers and have their own tables.
 
 ## Releases
 
-[Release 0.8.0](https://github.com/gahingwoo/woa-rockchip/releases/tag/0.8.0)
-carries the WinPE image (`woa-rk3576-winpe-0.8.0.img.xz`), one driver
-package for all five boards (`rk3576-drivers-arm64-0.8.0.zip`, with
-`install.cmd`), the tools (`rk3576-tools-arm64-0.8.0.zip`) and
-`SHA256SUMS.txt`. Use it with firmware edk2-rk3576 0.6.2 on the RK3576 boards,
+The [latest release](https://github.com/gahingwoo/woa-rockchip/releases/latest)
+has the same files for all five boards:
+
+- `woa-rockchip-winpe-<version>.img.xz`: the WinPE image,
+- `rockchip-drivers-arm64-<version>.zip`: every driver, with `install.cmd`,
+- `rockchip-tools-arm64-<version>.zip`: rk-monitor and the NPU tools,
+- `SHA256SUMS.txt`.
+
+The files with `rk3576` in the name are the same files under the names used
+up to 0.8.0. Take either. Use them with firmware edk2-rk3576 0.6.2 on the RK3576 boards,
 quartz64_uefi v2.3-tspi1m.4 on the TaishanPi 1M and edk2-rk3588
 v1.1-tspi4m.1 (a pre-release) on the TaishanPi 4M.
 

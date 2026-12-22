@@ -3,7 +3,7 @@
 English | [简体中文](tspi1m-windows.zh-CN.md)
 
 Windows 11 on the TaishanPi 1M (RK3566, 2 GB RAM, 16 GB eMMC), installed to
-the eMMC from a WinPE stick. Not a release yet: this is the board-test path.
+the eMMC from a WinPE stick.
 
 ![Windows 11 on the TaishanPi 1M: Settings, About](../imgs/tspi1m-win11-about.png)
 
@@ -13,8 +13,8 @@ the eMMC from a WinPE stick. Not a release yet: this is the board-test path.
   [quartz64_uefi](https://github.com/gahingwoo/quartz64_uefi/releases)
   v2.3-tspi1m.4 or later (the touch screen needs .2, HDMI next to the
   screen needs .4).
-- The WinPE stick from this repository's `winpe.yml` (the `ci` release
-  image or a run's `winpe-arm64-22621-img`), with an NTFS or exFAT
+- The WinPE image `woa-rockchip-winpe-<version>.img.xz` from the
+  [latest release](https://github.com/gahingwoo/woa-rockchip/releases/latest) on a USB stick, with an NTFS or exFAT
   partition for the Windows image.
 - An official Windows 11 ARM64 image: 23H2 (22631) or 24H2 and later both
   work (22631 IoT Enterprise is tested). On 23H2 the USB-A port needs
@@ -68,7 +68,9 @@ Brightness, as administrator:
   `reg add HKLM\SOFTWARE\Policies\Microsoft\Windows\WcmSvc\GroupPolicy /v fMinimizeConnections /t REG_DWORD /d 0 /f`
 - Touch cannot wake the screen once it is off (Windows design). Set
   **Turn off display** to **Never**.
-- Display: Microsoft Basic Display only, no GPU driver. No screen rotation.
+- The WinPE stick has no GPU driver: the display is the Microsoft Basic
+  Display Adapter until the [driver package](#driver-package) is installed.
+  It brings [wddm-mali](https://github.com/gahingwoo/wddm-mali): D3D11, the DSI screen and HDMI as two displays.
 - No CPU frequency scaling (see above).
 
 ## Maintainer notes

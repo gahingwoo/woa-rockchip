@@ -1,16 +1,17 @@
-# RK3576 Windows 驱动包
+# Rockchip Windows 驱动包
 
 [English](README.md) | 简体中文
 
-RK3576 板子的全部 Windows 驱动打成一个 zip：`rk3576-drivers-arm64-<版本>.zip`，一个版本号，一个安装脚本。
-Maskrom Studio 按所选的板子安装它。从 [0.7.0 正式版](https://github.com/gahingwoo/woa-rockchip/releases/tag/0.7.0)下载
+RK3576 板子以及 TaishanPi 1M、4M 的全部 Windows 驱动打成一个 zip：`rockchip-drivers-arm64-<版本>.zip`
+（同一个文件也有旧名字 `rk3576-drivers-arm64-<版本>.zip`），一个版本号，一个安装脚本。
+Maskrom Studio 按所选的板子安装它。从[最新正式版](https://github.com/gahingwoo/woa-rockchip/releases/latest)下载
 （[`ci` 预发布版](https://github.com/gahingwoo/woa-rockchip/releases/tag/ci)里是 `main` 未经测试的构建）。
 
 ## 里面有什么
 
 哪个驱动装到哪块板子，由 `drivers.tsv` 决定。简单说：
 
-- 所有板子：eMMC、SD/SDIO、GPIO、I2C、DMA、以太网、SPI、视频解码（VDPU383）、SARADC 按键、
+- RK3576 板子：eMMC、SD/SDIO、GPIO、I2C、DMA、以太网、SPI、视频解码（VDPU383）、SARADC 按键、
   40-pin UART、LED、音频（SAI 总线、ES8388 codec、HDMI 和 codec 端点）、不需要驱动的设备
   （`rk3576-null`：RK806、引脚控制器、RTC、UART2、PCIe DBI）、GPU（maliwddm）和 NPU（rknpu）。
 - JLCLab (LCKFB) TaishanPi 3M：另有 GT9271 触摸屏和蓝牙。
@@ -22,8 +23,10 @@ Maskrom Studio 按所选的板子安装它。从 [0.7.0 正式版](https://githu
 - TaishanPi 3M 和 CM5-IO：Wi-Fi，带下层过滤驱动 `bwlsdflt.sys`：Windows 10 上是 `bcmwlwdi`（WDI），
   Windows 11（到 23H2）上是 `bcmwlwifi`（WiFiCx）。
 - TaishanPi 3M 和 CM5-IO：蓝牙（`bcm4345bt`）。
+- JLCLab (LCKFB) TaishanPi 1M（RK3566，`tspi1m`）：同上，但没有 SPI、40-pin UART、视频解码和 NPU；另有它自己的
+  触摸屏（`ft5x06`）、背光（`gp7101`）和 codec（`rk809codec`）、电源键、Wi-Fi 和蓝牙（BCM43430），24H2 起还有 USB 2.0 口（`rkcp0d20-ehci`）。
 - JLCLab (LCKFB) TaishanPi 4M（RK3588，`tspi4m`），Windows 11：eMMC、GPIO、I2C、DMA、以太网、GT9271 触摸屏、
-  USB 2.0 口上的 USB 1.1 设备（`rkohci`）、作为摄像头的 HDMI IN（`rk3xhdmirx`）、视频解码（`vdpu383`）、USB-C DisplayPort 热插拔（`rkusbcpd`）、RTL8852BE Wi-Fi（`rtw8852bewifi`）、GPU（maliwddm，Mali-G610），
+  24H2 起的 USB 2.0 口（`rkcp0d20-ehci`）和口上的 USB 1.1 设备（`rkohci`）、作为摄像头的 HDMI IN（`rk3xhdmirx`）、视频解码（`vdpu383`）、USB-C DisplayPort 热插拔（`rkusbcpd`）、RTL8852BE Wi-Fi（`rtw8852bewifi`）、GPU（maliwddm，Mali-G610），
   以及 NPU：24H2 之前是 `rknpu-kmdf`（rknpu，KMDF），24H2 起是 `rknpumcdm`（MCDM）；两者都绑定 RKCP3588，所以按版本只装一个。SD 卡和音频用 worproject v0.2 正式版里的 RK3588 版本，未经改动
   （`wp-dwcmshc`、`wp-rk3xi2sbus`、`wp-csaudiork3x`、`wp-es8323`）：我们的同名驱动面向 RK3576。
   另有 Recovery 键（`rk3xsaradc`，作电源键）和状态 LED（`rkled`）。
@@ -107,6 +110,7 @@ Broadcom 固件不允许再分发，所以不在驱动包里。`install-firmware
 
     powershell -ExecutionPolicy Bypass -File install-firmware.ps1 -Chip 43456   （TaishanPi 3M）
     powershell -ExecutionPolicy Bypass -File install-firmware.ps1 -Chip 43752   （CM5-IO）
+    powershell -ExecutionPolicy Bypass -File install-firmware.ps1 -Chip 43430   （TaishanPi 1M）
 
 TaishanPi 4M：`install.cmd` 还会运行 `install-gpu-firmware.ps1`（把 Mali-G610 的固件 `mali_csffw.bin` 放进
 `System32\drivers`）和 `drivers\rtw8852bewifi\install-firmware.ps1`（把 RTL8852B 的文件放进

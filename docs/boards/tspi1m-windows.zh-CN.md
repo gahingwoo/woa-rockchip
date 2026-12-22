@@ -3,7 +3,7 @@
 [English](tspi1m-windows.md) | 简体中文
 
 在泰山派 1M（RK3566，2 GB 内存，16 GB eMMC）上，从 WinPE U 盘把 Windows 11
-装到 eMMC。尚未发布，这是板测流程。
+装到 eMMC。
 
 ![泰山派 1M 上的 Windows 11：设置，关于](../imgs/tspi1m-win11-about.png)
 
@@ -12,8 +12,8 @@
 - eMMC 上已有 1M 的 UEFI 固件：
   [quartz64_uefi](https://github.com/gahingwoo/quartz64_uefi/releases)
   v2.3-tspi1m.4 或更新（触摸屏需要 .2 起，屏幕旁的 HDMI 需要 .4 起）。
-- 本仓库 `winpe.yml` 生成的 WinPE U 盘（`ci` 发布的镜像，或某次运行的
-  `winpe-arm64-22621-img`），另有一个 NTFS 或 exFAT 分区放 Windows 镜像。
+- 写入 U 盘的 WinPE 镜像 `woa-rockchip-winpe-<版本>.img.xz`
+  （来自[最新正式版](https://github.com/gahingwoo/woa-rockchip/releases/latest)），另有一个 NTFS 或 exFAT 分区放 Windows 镜像。
 - 官方 Windows 11 ARM64 镜像：23H2（22631）和 24H2 及以后都可以（已测
   22631 IoT 企业版）。23H2 上 USB-A 口需要 worproject 的
   usbehci_nointerlocked：用 `tools/woa-deploy/ehci-3rdparty.sh` 放到 U 盘上，
@@ -60,7 +60,8 @@ USB 2.0 Type-A 口。
   身份运行：
   `reg add HKLM\SOFTWARE\Policies\Microsoft\Windows\WcmSvc\GroupPolicy /v fMinimizeConnections /t REG_DWORD /d 0 /f`
 - 屏幕关闭后触摸无法唤醒（Windows 的设计）。把**关闭显示器**设为**从不**。
-- 显示：只有 Microsoft 基本显示驱动，没有 GPU 驱动。不能旋转屏幕。
+- WinPE U 盘里没有 GPU 驱动：装[驱动包](#驱动包)之前，显示用的是 Microsoft 基本显示适配器。
+  驱动包带有 [wddm-mali](https://github.com/gahingwoo/wddm-mali)：D3D11，DSI 屏和 HDMI 作为两个显示器。
 - 没有 CPU 调频（见上）。
 
 ## 维护说明

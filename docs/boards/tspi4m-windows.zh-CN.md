@@ -13,7 +13,7 @@ TaishanPi 4M（RK3588）上的 Windows 11，装在 eMMC 上，从 0.8.0 正式�
 
 ## 安装驱动
 
-用 [0.8.0 正式版](https://github.com/gahingwoo/woa-rockchip/releases/tag/0.8.0)或更新版本的驱动包（`rk3576-drivers-arm64-<版本>.zip`），在有网络时以管理员身份运行，然后重启：
+用 [0.8.0 正式版](https://github.com/gahingwoo/woa-rockchip/releases/tag/0.8.0)或更新版本的驱动包（`rockchip-drivers-arm64-<版本>.zip`；0.8.0 是 `rk3576-drivers-arm64-0.8.0.zip`），在有网络时以管理员身份运行，然后重启：
 
     install.cmd /online tspi4m
 
@@ -29,7 +29,7 @@ TaishanPi 4M（RK3588）上的 Windows 11，装在 eMMC 上，从 0.8.0 正式�
 | SD 卡 | worproject dwcmshc | 板测 | 我们的版本不接受 RK3588 的卡槽 |
 | 以太网 | dwc_eqos | 板测 | |
 | USB 3 口 | 自带 usbxhci | 板测 | |
-| USB 2.0 口 | 自带 usbehci、rkohci | 板测 | rkohci：键盘、鼠标等 USB 1.1 设备 |
+| USB 2.0 口 | rkcp0d20-ehci（自带 usbehci）、rkohci | 板测 | 24H2 及以上。rkohci：键盘、鼠标等 USB 1.1 设备。0.8.0 的驱动包漏了 rkcp0d20-ehci，没有它时以及在 23H2 上，键盘和鼠标只能用下面那个蓝色 USB 口 |
 | Wi-Fi | rtw8852bewifi | 板测 | M.2 E-key 槽里的 RTL8852BE 网卡 |
 | 触摸（10.1 寸 DSI 屏） | gt9271 | 板测 | |
 | GPIO、I2C、DMA | rk3xgpio、rk3xi2c、pl330dma | 板测 | 触摸和音频依赖它们 |
