@@ -1,0 +1,116 @@
+name: Release files
+
+# The files of a release, put together from the builds of the same commit:
+# the WinPE image (winpe.yml), the driver package (drivers.yml) and the
+# tools bundle (ci.yml). make-release.sh says which files and checks them.
+#
+#   a tag like 0.8.1        waits for the three workflows of that tag, then
+#                           makes a DRAFT release with the files. Nothing is
+#                           public until somebody publishes the draft by hand.
+#   a push to rel-0.8.1     a dry run: the same steps with version
+#                           0.8.1-dryrun, the result only as an artifact of
+#                           the run (3 days). No release and no tag. This
+#                           job's token cannot write to the repository.
+
+on:
+  push:
+    branches: ['rel-[0-9]*']
+    tags: ['[0-9]+.[0-9]+.[0-9]+*']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  files:
+    name: Put the files together
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    outputs:
+      version: ${{ steps.runs.outputs.version }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - name: Wait for the builds
+        id: runs
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version=$GITHUB_REF_NAME; sha=$GITHUB_SHA
+          else
+            version=${GITHUB_REF_NAME#rel-}-dryrun; sha=
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # the runs of this push appear a little after this one
+          sleep 90
+          for w in winpe drivers ci; do
+            read -r id head < <(.github/scripts/find-run.sh "$w.yml" "$GITHUB_REF_NAME" $sha) || exit 1
+            echo "$w.yml: run $id, commit $head" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "$w=$id" >> "$GITHUB_OUTPUT"
+            echo "${w}_sha=$head" >> "$GITHUB_OUTPUT"
+          done
+      - name: Download them
+        run: |
+          set -euo pipefail
+          get() { gh run download "$1" -R "$GITHUB_REPOSITORY" -n "$2" -D "in/$2"; }
+          get "${{ steps.runs.outputs.winpe }}" winpe-arm64-22621-img
+          get "${{ steps.runs.outputs.drivers }}" rk3576-drivers-arm64
+          get "${{ steps.runs.outputs.ci }}" rk3576-tools-arm64
+          (cd in/winpe-arm64-22621-img && sha256sum -c winpe.img.sha256)
+      - name: Release files
+        env:
+          SOURCE_SHA: ${{ steps.runs.outputs.ci_sha }}
+          CHECK_TOOLS_VERSION: ${{ github.ref_type == 'tag' && '1' || '0' }}
+        run: |
+          set -euo pipefail
+          .github/scripts/make-release.sh "${{ steps.runs.outputs.version }}" \
+            in/winpe-arm64-22621-img/winpe.img \
+            in/rk3576-drivers-arm64/rk3576-drivers-arm64.zip \
+            in/rk3576-tools-arm64 rel
+          { echo '```'; cat rel/SHA256SUMS.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: rel/
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+
+  draft:
+    name: Draft release
+    needs: files
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      V: ${{ needs.files.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: rel
+      - name: Make or refill the draft
+        run: |
+          set -euo pipefail
+          cd rel
+          sha256sum -c --strict SHA256SUMS.txt
+          state=$(gh release view "$V" -R "$GITHUB_REPOSITORY" --json isDraft -q .isDraft 2>/dev/null || echo none)
+          case $state in
+            none)
+              gh release create "$V" -R "$GITHUB_REPOSITORY" --verify-tag --draft \
+                --title "woa-rockchip $V" --notes "Release notes go here." ./* ;;
+            true)
+              gh release upload "$V" -R "$GITHUB_REPOSITORY" --clobber ./* ;;
+            *)
+              echo "::error::release $V is already published, not touching it"; exit 1 ;;
+          esac
+          echo "Draft release $V is ready: add the notes and publish it by hand." >> "$GITHUB_STEP_SUMMARY"
