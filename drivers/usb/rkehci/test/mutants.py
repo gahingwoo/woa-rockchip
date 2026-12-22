@@ -9,7 +9,7 @@ import os, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CORE = [os.path.join(HERE, '..', n) for n in ('ehci_core.c', 'ehci_iso.c')]
-FLAGS = ['-std=c11', '-O2', '-w', '-I', HERE]
+FLAGS = ['-std=gnu11', '-O2', '-w', '-I', HERE]
 
 # what breaks, the code, what it becomes
 MUTANTS = [

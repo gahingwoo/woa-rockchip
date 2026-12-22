@@ -98,8 +98,10 @@ SIM_EP *sim_add_ep(EU8 address, EU8 number, EU8 in, EU8 type, EU8 speed, EU16 mp
 {
     int i;
 
-    for (i = 0; sim_eps[i].used; i++)
+    for (i = 0; sim_eps[i].used; i++) {
         CHECK(i < 63);
+        CHECK(!address || sim_eps[i].address != address || sim_eps[i].number != number || sim_eps[i].in != in);
+    }
     memset(&sim_eps[i], 0, sizeof(sim_eps[i]));
     sim_eps[i].used = 1;
     sim_eps[i].address = address;

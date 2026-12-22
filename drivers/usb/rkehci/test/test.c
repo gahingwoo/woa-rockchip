@@ -7,6 +7,8 @@
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
  * SPDX-License-Identifier: GPL-2.0-only
  */
+#include <sys/wait.h>
+#include <unistd.h>
 #include "sim.h"
 
 static EHCI_CORE core;
@@ -1130,7 +1132,7 @@ static void test_iso_split(unsigned seed)
 
     iso_begin(seed);
     /* one direction at any size */
-    e[0] = iso_ep(6, 1, seed & 1, EHCI_SPEED_FULL, seed & 1 ? in[seed / 2 % 8] : out[seed / 2 % 8], 1, 3);
+    e[0] = iso_ep(4, 1, seed & 1, EHCI_SPEED_FULL, seed & 1 ? in[seed / 2 % 8] : out[seed / 2 % 8], 1, 3);
     e[0]->full_iso = seed >> 1 & 1;
     p[0] = iso_open(e[0], (EU8)(1 + seed / 5 % 3));
     CHECK(p[0] != EHCI_NONE);
@@ -1433,7 +1435,8 @@ static void test_iso_mixed(unsigned seed)
     CHECK(EhciCoreFrame(C) > 2048 && EhciCoreFrame(C) == sim_frame());
 }
 
-int main(void)
+/* With an argument, every test runs, each in a process of its own; without, the first failure ends it. */
+int main(int argc, char **argv)
 {
     static const struct {
         const char *name;
@@ -1463,13 +1466,31 @@ int main(void)
         { "iso with everything else", test_iso_mixed, 3 },
     };
     unsigned i, seed;
+    int failed = 0;
 
+    (void)argv;
     for (i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
         sim_test = tests[i].name;
+        if (argc > 1) {
+            int status = 1;
+            pid_t child = fork();
+
+            if (child > 0) {
+                waitpid(child, &status, 0);
+                if (status) {
+                    printf("FAILED  %s\n", tests[i].name);
+                    fflush(stdout);
+                    failed = 1;
+                }
+                continue;
+            }
+        }
         for (seed = 1; seed <= tests[i].seeds; seed++)
             tests[i].run(seed);
         printf("ok  %-26s %u seeds\n", tests[i].name, tests[i].seeds);
         fflush(stdout);
+        if (argc > 1)
+            _exit(0);
     }
-    return 0;
+    return failed;
 }
