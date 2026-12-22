@@ -508,7 +508,7 @@ jobs:
             $o = & powershell -NoProfile -ExecutionPolicy Bypass -File pkg\rk3576-drivers\install-online.ps1 -Board rk3588 -Plan -Build $case[0]
             if ($LASTEXITCODE -ne 0) { $o | Out-Host; throw "rk3588 plan for $($case[0]): exit $LASTEXITCODE" }
             $staged = @($o | Where-Object { $_ -match '^([\w-]+): would stage ' } | ForEach-Object { ($_ -split ':')[0] })
-            if ((@($staged | Sort-Object) -join ' ') -ne (@('maliwddm', 'vdpu383', 'rkohci') + @($case | Select-Object -Skip 1) | Sort-Object) -join ' ')) { $o | Out-Host; throw "rk3588 $($case[0]): staged $staged" }
+            if ((@($staged | Sort-Object) -join ' ') -ne ((@('maliwddm', 'vdpu383', 'rkohci') + @($case | Select-Object -Skip 1) | Sort-Object) -join ' ')) { $o | Out-Host; throw "rk3588 $($case[0]): staged $staged" }
             foreach ($d in @(@('maliwddm', 'RKCP7410'), @('vdpu383', 'RKCP0381'), @('vdpu383', 'RKCP0981'), @('rkohci', 'RKCP0D21'), @($case[1], 'RKCP3588'))) {
               if (-not ($o | Where-Object { $_ -like "$($d[0]): would stage *ACPI\$($d[1])*" })) { $o | Out-Host; throw "rk3588 $($case[0]): $($d[0]) not planned for ACPI\$($d[1])" }
             }
