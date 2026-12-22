@@ -8,7 +8,7 @@
 
 Windows 通过 ACPI 找到硬件。固件和它的 ACPI 表在
 [edk2-rk3576](https://github.com/gahingwoo/edk2-rk3576) 里（哪块板子上有哪些设备，见它的
-[ACPI 页面](https://edk2.gahingwoo.com/dev/acpi.zh-CN.html)）。本仓库放的是 Windows 没有自带驱动的那些控制器的驱动。
+[ACPI 页面](https://edk2-rk3576.gahingwoo.com/dev/acpi.zh-CN.html)）。本仓库放的是 Windows 没有自带驱动的那些控制器的驱动。
 Windows 没有这颗 SoC 的时钟、复位、电源域和引脚驱动，所以由固件把每个模块初始化一次，驱动只负责编程模块本身。
 
 | 外设 | `_HID` | 驱动 | 框架 |

@@ -24,7 +24,7 @@ RK3576 是 ARMv8.0。Windows 11 24H2 及以后的版本需要 ARMv8.1 原子指�
 
 - [edk2-rk3576](https://github.com/gahingwoo/edk2-rk3576/releases/latest) 的固件，**以完整映像**写到 eMMC
   （这样才会建立脚本要检查的固件分区）。用浏览器：[flash.gahingwoo.com](https://flash.gahingwoo.com/)，选
-  "UEFI firmware, whole image"。方法见 [edk2-rk3576 刷写固件](https://edk2.gahingwoo.com/flash.zh-CN.html)。
+  "UEFI firmware, whole image"。方法见 [edk2-rk3576 刷写固件](https://edk2-rk3576.gahingwoo.com/flash.zh-CN.html)。
 - 本仓库[最新正式版](https://github.com/gahingwoo/woa-rockchip/releases/latest)的 WinPE 映像（`woa-rockchip-winpe-<版本>.img.xz`），以及一个装得下它和 `install.wim` 的 U 盘。
 - Windows 11 23H2 ARM64 ISO 里的 `install.wim` 或 `install.esd`。
 - 一个 USB 键盘。TaishanPi 3M 还需要 HDMI 显示器或立创的 DSI 屏。

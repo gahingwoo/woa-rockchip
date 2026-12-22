@@ -3,7 +3,7 @@
 English | [简体中文](troubleshooting.zh-CN.md)
 
 Firmware problems (MaskROM, flashing, settings) are on edk2-rk3576's
-[troubleshooting](https://edk2.gahingwoo.com/troubleshooting.html). To
+[troubleshooting](https://edk2-rk3576.gahingwoo.com/troubleshooting.html). To
 collect data from Windows, see [debugging](dev/debugging.md).
 
 ## INACCESSIBLE_BOOT_DEVICE (0x7B)
