@@ -238,6 +238,7 @@ prefast	C6385	1	drivers/net/bcmwlsdio/driver.c	noise	the loop bound or the frame
 prefast	C6385	1	drivers/net/bcmwlsdio/wdicore.cpp	noise	the loop bound or the frame size keeps the index inside the buffer	while (i + 2 <= Len && i + 2 + Body[i + 1] <= Len) {
 prefast	C6385	1	drivers/net/dwc_eqos/rxqueue.cpp	noise	the loop bound or the frame size keeps the index inside the buffer	InterlockedPushEntrySList(&pool->freeList, &pool->buffers[i].entry);
 prefast	C6385	1	drivers/spi/rk3xspi/hw.c	noise	the loop bound or the frame size keeps the index inside the buffer	UCHAR b = (Tx != NULL) ? Tx[done + txi] : 0;
+prefast	C6385	1	drivers/usb/rkehci/driver.c	noise	the macro copies a string, not the whole array of its annotation	UCX_CONTROLLER_CONFIG_SET_ACPI_INFO(&ucxConfig, "RKCP", "0D20", "0");
 prefast	C6385	1	drivers/usb/rkohci/driver.c	noise	the macro copies a string, not the whole array of its annotation	UCX_CONTROLLER_CONFIG_SET_ACPI_INFO(&ucxConfig, "RKCP", "0D21", "0");
 prefast	C6385	1	drivers/video/rk3xhdmirx/hw.c	noise	the loop bound or the frame size keeps the index inside the buffer	HrxWriteDiagDword(Dev, L"CaptureFirstBytes", (ULONG)a[0] | ((ULONG)a[1] << 8) | ((ULONG)a[2] << 16) |
 prefast	C6385	1	drivers/video/rk3xhdmirx/scale.c	annotation	_Out_ on a row buffer that wants _Out_writes_bytes_	RtlCopyMemory(d + DStride, d, (SIZE_T)S->Width * 2 * Channels);
@@ -264,5 +265,6 @@ prefast	C6387	1	drivers/input/gt9271/hid.c	noise	the count or length is 0 when t
 prefast	C6387	1	drivers/net/bcmwlsdio/wdital.c	accepted	optional argument, not marked so in the header	T->Api.RxInorderDataIndication(T->DataPath, WDI_RX_INDICATION_PASSIVE, T->ApPeer ? BWL_TAL_AP_PEER : BWL_TAL_PEER,
 prefast	C6387	1	drivers/sd/dwcsdhc/dwcsdhc.cpp	noise	the callee checks for NULL	Status = RkSocQueryHardwareIds(Fdo, Ids, &IdChars);
 prefast	C6387	1	drivers/usb/rkohci/usbdevice.c	accepted	optional argument, not marked so in the header	UCX_DEFAULT_ENDPOINT_EVENT_CALLBACKS_INIT(&callbacks, OhciEvtEndpointPurge,
+prefast	C6387	1	drivers/usb/rkehci/usbdevice.c	accepted	optional argument, not marked so in the header	UCX_ENDPOINT_EVENT_CALLBACKS_INIT(&callbacks, RkEhciEvtEndpointPurge,
 prefast	C6387	1	drivers/usb/rkohci/usbdevice.c	accepted	optional argument, not marked so in the header	UCX_ENDPOINT_EVENT_CALLBACKS_INIT(&callbacks, OhciEvtEndpointPurge,
 prefast	C6505	1	drivers/audio/rk3xi2sbus/adsp.h	annotation	_Must_inspect_result_ on a void typedef	typedef _Must_inspect_result_ VOID(*PADSP_DPC_CALLBACK)(PVOID context);
