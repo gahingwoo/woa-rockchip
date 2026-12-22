@@ -1,8 +1,9 @@
 /*
- * encoder.cpp - rkvencmft.dll, the RK3588's H.264 encoder for Media Foundation
+ * encoder.cpp - rkvencmft.dll, the RK3588's H.264 and HEVC encoders for
+ * Media Foundation
  *
- * An asynchronous hardware MFT: NV12, I420 or YV12 pictures in system memory
- * in, H.264 out. ProcessInput copies the picture into a buffer of the driver,
+ * Asynchronous hardware MFTs, one class for both: NV12, I420 or YV12 pictures
+ * in system memory in, H.264 or HEVC out. ProcessInput copies the picture into a buffer of the driver,
  * which is NV12, and returns; a thread per encoder picks the QP (ratecontrol.c), has
  * rkvenc.sys encode the picture and hands the result out. Two or three
  * pictures are in flight, in their order; there are no B pictures.
@@ -11,7 +12,7 @@
  * created and the program goes on to another one.
  *
  * Written from Microsoft's documentation (Hardware MFTs, Asynchronous MFTs,
- * H.264 Video Encoder).
+ * H.264 Video Encoder, H.265 / HEVC Video Encoder).
  *
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
  * SPDX-License-Identifier: MIT
@@ -178,7 +179,23 @@ static bool FromVariant(const VARIANT *v, ULONGLONG *value)
     }
 }
 
-/* What the encoder takes, in the order it offers them. The planar ones are
+struct Codec {
+    const CLSID *clsid;
+    const wchar_t *key;                 /* under Software\\Classes */
+    const wchar_t *name, *url, *option; /* option: for DllInstall */
+    const GUID *subtype;
+    const char *text;
+    bool hevc;
+};
+
+static const Codec g_codecs[] = {
+    { &CLSID_RkVideoEncoder, L"Software\\Classes\\CLSID\\" RKM_CLSID_TEXT, RKM_NAME, RKM_URL, L"h264",
+      &MFVideoFormat_H264, "H.264", false },
+    { &CLSID_RkHevcEncoder, L"Software\\Classes\\CLSID\\" RKM_HEVC_CLSID_TEXT, RKM_HEVC_NAME, RKM_HEVC_URL, L"hevc",
+      &MFVideoFormat_HEVC, "HEVC", true },
+};
+
+/* What the encoders take, in the order they offer them. The planar ones are
  * for programs that do not convert, such as ffmpeg. */
 struct InputFormat {
     const GUID *id;
@@ -212,6 +229,29 @@ static void Interleave(const BYTE *u, const BYTE *v, unsigned char *to, UINT32 n
         to[2 * (size_t)x] = u[x];
         to[2 * (size_t)x + 1] = v[x];
     }
+}
+
+/* H.265 tables A.8 and A.9, main tier: 10 * level */
+static UINT32 HevcLevel(UINT32 width, UINT32 height, double fps, UINT32 bitrate)
+{
+    static const struct {
+        UINT32 level;
+        double samples_a_second;
+        UINT32 samples, kbit;
+    } table[] = {
+        { 10, 552960, 36864, 128 },             { 20, 3686400, 122880, 1500 },
+        { 21, 7372800, 245760, 3000 },          { 30, 16588800, 552960, 6000 },
+        { 31, 33177600, 983040, 10000 },        { 40, 66846720, 2228224, 12000 },
+        { 41, 133693440, 2228224, 20000 },      { 50, 267386880, 8912896, 25000 },
+        { 51, 534773760, 8912896, 40000 },      { 52, 1069547520, 8912896, 60000 },
+        { 60, 1069547520, 35651584, 60000 },    { 61, 2139095040, 35651584, 120000 },
+    };
+    const UINT32 samples = ((width + 7) & ~7u) * ((height + 7) & ~7u);
+
+    for (const auto &t : table)
+        if (samples <= t.samples && samples * fps <= t.samples_a_second && bitrate / 1000.0 <= t.kbit)
+            return t.level;
+    return 62;
 }
 
 /* H.264 table A-1: the lowest level for the size, the rate and the bits */
@@ -263,7 +303,7 @@ struct Job {
 
 class Encoder final : public IMFTransform, public IMFMediaEventGenerator, public IMFShutdown, public ICodecAPI {
 public:
-    Encoder()
+    explicit Encoder(const Codec &codec) : codec_(codec)
     {
         InitializeCriticalSection(&cs_);
         InitializeConditionVariable(&wake_);
@@ -289,7 +329,7 @@ public:
         if (SUCCEEDED(hr))
             hr = attributes_->SetUINT32(MFT_SUPPORT_DYNAMIC_FORMAT_CHANGE, TRUE);
         if (SUCCEEDED(hr))
-            hr = attributes_->SetString(MFT_ENUM_HARDWARE_URL_Attribute, RKM_URL);
+            hr = attributes_->SetString(MFT_ENUM_HARDWARE_URL_Attribute, codec_.url);
         if (SUCCEEDED(hr))
             hr = attributes_->SetString(MFT_ENUM_HARDWARE_VENDOR_ID_Attribute, RKM_VENDOR);
         /* 3840x2160 at 30 pictures a second, in macroblocks */
@@ -407,7 +447,7 @@ public:
             return MF_E_INVALIDSTREAMNUMBER;
         if (index)
             return MF_E_NO_MORE_TYPES;
-        return MakeType(MFVideoFormat_H264, type);
+        return MakeType(*codec_.subtype, type);
     }
     STDMETHODIMP SetOutputType(DWORD id, IMFMediaType *type, DWORD flags) override
     {
@@ -428,7 +468,7 @@ public:
             input_.Reset();
             return S_OK;
         }
-        if (!Is(type, MFVideoFormat_H264))
+        if (!Is(type, *codec_.subtype))
             return MF_E_INVALIDMEDIATYPE;
         if (FAILED(MFGetAttributeSize(type, MF_MT_FRAME_SIZE, &w, &h)) || w < 64 || h < 64 || w > 4096 || h > 4096 ||
             (w & 1) || (h & 1)) {
@@ -449,9 +489,15 @@ public:
         profile = MFGetAttributeUINT32(type, MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main);
         level = MFGetAttributeUINT32(type, MF_MT_MPEG2_LEVEL, 0);
         bitrate = MFGetAttributeUINT32(type, MF_MT_AVG_BITRATE, 0);
-        Log("SetOutputType: H.264 %ux%u, %u/%u pictures a second, profile %u, level %u, %u bit/s%s", w, h, num, den,
-            profile, level, bitrate, flags & MFT_SET_TYPE_TEST_ONLY ? " (test only)" : "");
-        switch (profile) {
+        Log("SetOutputType: %s %ux%u, %u/%u pictures a second, profile %u, level %u, %u bit/s%s", codec_.text, w, h,
+            num, den, profile, level, bitrate, flags & MFT_SET_TYPE_TEST_ONLY ? " (test only)" : "");
+        if (codec_.hevc) {
+            /* eAVEncH265VProfile_Main_420_8, or no wish. Levels are 30 * level there. */
+            if (MFGetAttributeUINT32(type, MF_MT_MPEG2_PROFILE, 0) > 1)
+                return MF_E_INVALIDMEDIATYPE;
+            profile = RKVENC_PROFILE_HEVC_MAIN;
+            level /= 3;
+        } else switch (profile) {
         case 0:                                 /* no wish */
         case 256:                               /* constrained baseline */
         case eAVEncH264VProfile_Base:
@@ -470,7 +516,8 @@ public:
             return S_OK;
 
         /* the level that was asked for, unless the stream does not fit it */
-        need = Level(w, h, fps, MeanFor(w, h, fps, bitrate), profile);
+        need = codec_.hevc ? HevcLevel(w, h, fps, MeanFor(w, h, fps, bitrate)) :
+                             Level(w, h, fps, MeanFor(w, h, fps, bitrate), profile);
         if (level < need || level > 62)
             level = need;
         in.width = w;
@@ -484,13 +531,13 @@ public:
             hr = MFCreateMediaType(&copy);
         if (SUCCEEDED(hr))
             hr = type->CopyAllItems(copy.Get());
-        /* the MP4 writer takes the SPS and PPS from here */
+        /* the MP4 writer takes the parameter sets from here */
         if (SUCCEEDED(hr))
             hr = copy->SetBlob(MF_MT_MPEG_SEQUENCE_HEADER, headers.headers, headers.header_bytes);
         if (SUCCEEDED(hr))
             hr = copy->SetUINT32(MF_MT_MPEG2_PROFILE, profile);
         if (SUCCEEDED(hr))
-            hr = copy->SetUINT32(MF_MT_MPEG2_LEVEL, level);
+            hr = copy->SetUINT32(MF_MT_MPEG2_LEVEL, codec_.hevc ? 3 * level : level);
         if (FAILED(hr)) {
             Log("SetOutputType: 0x%08lx", (unsigned long)hr);
             return hr;
@@ -1149,8 +1196,7 @@ private:
 
     HRESULT EncodeOne(const Job &j, IMFSample **sample)
     {
-        const unsigned int room = j.width * j.height * 3 / 2 + 0x10000,
-                           mbs = ((j.width + 15) / 16) * ((j.height + 15) / 16);
+        const unsigned int room = j.width * j.height * 3 / 2 + 0x10000;
         RKVENC_ENCODE_IN in = {};
         RKVENC_ENCODE_OUT out;
         RkRatePicture pic;
@@ -1198,7 +1244,7 @@ private:
                 continue;
             }
             busy_us_ += out.elapsed_us;
-            if (!rk_rate_done(&rate_, 8 * (out.header_bytes + out.slice_bytes), (double)out.qp_sum / mbs, &pic))
+            if (!rk_rate_done(&rate_, 8 * (out.header_bytes + out.slice_bytes), (double)out.qp_sum / out.qp_blocks, &pic))
                 break;
             redo = true;
             again_++;
@@ -1208,7 +1254,7 @@ private:
         if (done_ == 1 || done_ % 300 == 0)
             Log("picture %u: %s, %u bytes, QP %u, %u us", done_, out.idr ? "IDR" : "P", out.slice_bytes, in.qp,
                 out.elapsed_us);
-        return MakeSample(j, out, (double)out.qp_sum / mbs, sample);
+        return MakeSample(j, out, (double)out.qp_sum / out.qp_blocks, sample);
     }
 
     HRESULT MakeSample(const Job &j, const RKVENC_ENCODE_OUT &out, double qp, IMFSample **sample)
@@ -1249,6 +1295,7 @@ private:
         return SUCCEEDED(hr) ? s.CopyTo(sample) : hr;
     }
 
+    const Codec &codec_;
     LONG refs_ = 1;
     RkDevice device_;
     ComPtr<IMFMediaEventQueue> events_;
@@ -1289,6 +1336,7 @@ private:
 
 class Factory final : public IClassFactory {
 public:
+    explicit Factory(const Codec &codec) : codec_(codec) {}
     STDMETHODIMP QueryInterface(REFIID iid, void **out) override
     {
         if (!out)
@@ -1313,7 +1361,7 @@ public:
         *out = nullptr;
         if (outer)
             return CLASS_E_NOAGGREGATION;
-        e = new (std::nothrow) Encoder;
+        e = new (std::nothrow) Encoder(codec_);
         if (!e)
             return E_OUTOFMEMORY;
         hr = e->Init();
@@ -1331,19 +1379,24 @@ public:
             InterlockedDecrement(&g_objects);
         return S_OK;
     }
+
+private:
+    const Codec &codec_;
 };
 
-static Factory g_factory;
+static Factory g_factories[] = { Factory(g_codecs[0]), Factory(g_codecs[1]) };
 
 STDAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void **out)
 {
     if (!out)
         return E_POINTER;
     *out = nullptr;
-    if (clsid != CLSID_RkVideoEncoder)
-        return CLASS_E_CLASSNOTAVAILABLE;
-    Log("DllGetClassObject: %ls", GetCommandLineW());
-    return g_factory.QueryInterface(iid, out);
+    for (size_t i = 0; i < sizeof(g_codecs) / sizeof(g_codecs[0]); i++)
+        if (clsid == *g_codecs[i].clsid) {
+            Log("DllGetClassObject: %s, %ls", g_codecs[i].text, GetCommandLineW());
+            return g_factories[i].QueryInterface(iid, out);
+        }
+    return CLASS_E_CLASSNOTAVAILABLE;
 }
 
 STDAPI DllCanUnloadNow()
@@ -1351,30 +1404,28 @@ STDAPI DllCanUnloadNow()
     return g_objects ? S_FALSE : S_OK;
 }
 
-#define CLASS_KEY L"Software\\Classes\\CLSID\\" RKM_CLSID_TEXT
-
 static HRESULT SetText(const wchar_t *key, const wchar_t *name, const wchar_t *text)
 {
     return HRESULT_FROM_WIN32((DWORD)RegSetKeyValueW(HKEY_LOCAL_MACHINE, key, name, REG_SZ, text,
                                                      (DWORD)((wcslen(text) + 1) * sizeof(wchar_t))));
 }
 
-STDAPI DllUnregisterServer()
+static HRESULT Unregister(const Codec &c)
 {
-    HRESULT hr = MFTUnregister(CLSID_RkVideoEncoder);
-    LSTATUS s = RegDeleteTreeW(HKEY_LOCAL_MACHINE, CLASS_KEY);
+    HRESULT hr = MFTUnregister(*c.clsid);
+    LSTATUS s = RegDeleteTreeW(HKEY_LOCAL_MACHINE, c.key);
 
     if (s != ERROR_SUCCESS && s != ERROR_FILE_NOT_FOUND)
         return HRESULT_FROM_WIN32((DWORD)s);
     return hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ? S_OK : hr;
 }
 
-STDAPI DllRegisterServer()
+static HRESULT Register(const Codec &c)
 {
     MFT_REGISTER_TYPE_INFO in[kInputs];
-    MFT_REGISTER_TYPE_INFO out = { MFMediaType_Video, MFVideoFormat_H264 };
+    MFT_REGISTER_TYPE_INFO out = { MFMediaType_Video, *c.subtype };
     ComPtr<IMFAttributes> a;
-    wchar_t path[MAX_PATH], name[] = RKM_NAME;
+    wchar_t path[MAX_PATH], name[64], server[200];
     DWORD n = GetModuleFileNameW(g_dll, path, MAX_PATH);
     HRESULT hr;
 
@@ -1384,22 +1435,55 @@ STDAPI DllRegisterServer()
         in[i].guidMajorType = MFMediaType_Video;
         in[i].guidSubtype = *g_inputs[i].id;
     }
-    hr = SetText(CLASS_KEY, nullptr, RKM_NAME);
+    swprintf(name, sizeof(name) / sizeof(name[0]), L"%ls", c.name);
+    swprintf(server, sizeof(server) / sizeof(server[0]), L"%ls\\InprocServer32", c.key);
+    hr = SetText(c.key, nullptr, c.name);
     if (SUCCEEDED(hr))
-        hr = SetText(CLASS_KEY L"\\InprocServer32", nullptr, path);
+        hr = SetText(server, nullptr, path);
     if (SUCCEEDED(hr))
-        hr = SetText(CLASS_KEY L"\\InprocServer32", L"ThreadingModel", L"Both");
+        hr = SetText(server, L"ThreadingModel", L"Both");
     if (SUCCEEDED(hr))
         hr = MFCreateAttributes(&a, 2);
     if (SUCCEEDED(hr))
-        hr = a->SetString(MFT_ENUM_HARDWARE_URL_Attribute, RKM_URL);
+        hr = a->SetString(MFT_ENUM_HARDWARE_URL_Attribute, c.url);
     if (SUCCEEDED(hr))
         hr = a->SetString(MFT_ENUM_HARDWARE_VENDOR_ID_Attribute, RKM_VENDOR);
     if (SUCCEEDED(hr))
-        hr = MFTRegister(CLSID_RkVideoEncoder, MFT_CATEGORY_VIDEO_ENCODER, name, MFT_ENUM_FLAG_HARDWARE, kInputs, in,
+        hr = MFTRegister(*c.clsid, MFT_CATEGORY_VIDEO_ENCODER, name, MFT_ENUM_FLAG_HARDWARE, kInputs, in,
                          1, &out, a.Get());
     if (FAILED(hr))
-        (void)DllUnregisterServer();
+        (void)Unregister(c);
+    return hr;
+}
+
+/* which: h264, hevc, or empty for both */
+STDAPI DllInstall(BOOL install, PCWSTR which)
+{
+    HRESULT result = E_INVALIDARG;
+
+    for (const auto &c : g_codecs) {
+        HRESULT hr;
+
+        if (which && *which && wcscmp(which, c.option))
+            continue;
+        hr = install ? Register(c) : Unregister(c);
+        if (result == E_INVALIDARG || FAILED(hr))
+            result = hr;
+    }
+    return result;
+}
+
+STDAPI DllUnregisterServer()
+{
+    return DllInstall(FALSE, nullptr);
+}
+
+STDAPI DllRegisterServer()
+{
+    HRESULT hr = DllInstall(TRUE, nullptr);
+
+    if (FAILED(hr))
+        (void)DllInstall(FALSE, nullptr);
     return hr;
 }
 

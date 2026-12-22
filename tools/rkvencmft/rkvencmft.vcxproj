@@ -65,6 +65,7 @@
     <ClCompile Include="device.cpp" Condition="'$(Simulate)'!='true'" />
     <ClCompile Include="simdevice.cpp" Condition="'$(Simulate)'=='true'" />
     <ClCompile Include="..\mftenctest\graystream.c" Condition="'$(Simulate)'=='true'" />
+    <ClCompile Include="..\mftenctest\hevcstream.c" Condition="'$(Simulate)'=='true'" />
   </ItemGroup>
 
   <ItemGroup>

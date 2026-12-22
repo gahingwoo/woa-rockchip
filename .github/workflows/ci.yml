@@ -89,10 +89,11 @@ jobs:
           head -c 1000 ampak.hcd > trunc.hcd
           if ./hcdcheck trunc.hcd; then exit 1; fi
   video-encode-host:
-    name: H.264 encoder register builder and test stream (Linux, gcc)
+    name: H.264 and HEVC encoder register builders and test streams (Linux, gcc)
     # tools/rkvenctest: the RK3588 encoder's register images against eight
-    # captured from Rockchip's library, and an encoder model whose streams
-    # ffmpeg decodes. tools/mftenctest: the grey pictures of the test MFT.
+    # captured from Rockchip's library, against the RFC driver for Linux and
+    # against the builder that ran on the board, and streams that ffmpeg
+    # decodes. tools/mftenctest: the grey pictures of the test MFT.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -160,7 +161,7 @@ jobs:
           if-no-files-found: warn
 
   rkvencmft:
-    name: H.264 encoder MFT (Windows on ARM)
+    name: H.264 and HEVC encoder MFT (Windows on ARM)
     # The runner has no such encoder, so the MFT is also built over a
     # stand-in that returns the pictures uncompressed (simdevice.cpp). It is
     # registered, driven by our tool, by ffmpeg and by the MP4 writer, and
@@ -209,6 +210,14 @@ jobs:
           Run encode e.h264 --size 322x182 --count 20 --input iyuv --2d --save-source e.nv12
           Run encode f.h264 --size 336x182 --count 20 --input yv12 --2d --save-source f.nv12
           Run encode g.h264 --size 320x180 --count 20 --input i420 --2d --save-source g.nv12
+          # HEVC
+          Run encode i.h265 --hevc --size 320x180 --count 45 --gop 20 --save-source i.nv12
+          Run encode j.h265 --hevc --size 322x182 --count 30 --cbr --low-latency --input yv12 --2d --save-source j.nv12
+          $env:RKVENC_SIM_FAIL = 5
+          Run encode k.h265 --hevc --size 336x182 --count 30 --save-source k.nv12
+          $env:RKVENC_SIM_FAIL = ''
+          # printed only: Windows may refuse to pick an encoder without a certificate
+          & .\rkvencmft-tool.exe record hevc.mp4 hevc | Out-Host
           Run record out.mp4
       - name: ffmpeg
         shell: pwsh
@@ -233,11 +242,24 @@ jobs:
           & $ff -hide_banner -v error -y -f lavfi -i testsrc2=s=320x180:r=30 -frames:v 60 -c:v libx264 -pix_fmt yuv420p in.mp4
           & $ff -hide_banner -v verbose -y -i in.mp4 -c:v h264_mf -hw_encoding 1 -profile:v 100 -b:v 6M guide.mp4 2>&1 | Out-File ff4.txt
           if ($LASTEXITCODE -or -not (Select-String ff4.txt -Pattern 'Rockchip' -Quiet)) { Get-Content ff4.txt; throw 'ffmpeg: the command of the guide' }
+          # HEVC, the same two ways
+          Copy-Item d.nv12 l.nv12
+          & $ff -hide_banner -v verbose -y -f rawvideo -pix_fmt yuv420p -s 320x180 -r 30 -i h.yuv -c:v hevc_mf -hw_encoding 1 -b:v 2M l.h265 2>&1 | Out-File ff5.txt
+          if ($LASTEXITCODE -or -not (Select-String ff5.txt -Pattern 'Rockchip HEVC' -Quiet)) { Get-Content ff5.txt; throw 'ffmpeg: hevc_mf' }
+          & $ff -hide_banner -v verbose -y -i in.mp4 -c:v hevc_mf -hw_encoding 1 -b:v 4M hevc-guide.mp4 2>&1 | Out-File ff6.txt
+          if ($LASTEXITCODE -or -not (Select-String ff6.txt -Pattern 'Rockchip HEVC' -Quiet)) { Get-Content ff6.txt; throw 'ffmpeg: the HEVC command of the guide' }
+          & $ff -hide_banner -v error -xerror -i hevc-guide.mp4 -f null -
+          if ($LASTEXITCODE) { throw 'ffmpeg: the HEVC file does not decode' }
       - name: Unregister
         shell: pwsh
         working-directory: C:\mft
         run: |
           & .\rkvencmft-tool.exe log show
+          $hevc = 'HKLM:\SOFTWARE\Classes\CLSID\{5B0E6B0C-6D0F-4C53-9A0B-6A7F3C1E2D58}'
+          if (-not (Test-Path $hevc)) { throw 'HEVC is not registered' }
+          & .\rkvencmft-tool.exe unregister hevc; if ($LASTEXITCODE) { throw 'unregister hevc' }
+          if (Test-Path $hevc) { throw 'HEVC is still registered' }
+          & .\rkvencmft-tool.exe encode m.h264 --size 320x180 --count 5; if ($LASTEXITCODE) { throw 'H.264 without HEVC' }
           & .\rkvencmft-tool.exe unregister; if ($LASTEXITCODE) { throw 'unregister' }
           foreach ($d in 'HKLM:\SOFTWARE\Classes\CLSID\{FF41F06F-51EC-49A6-AEA7-8B8142A3A809}', 'C:\Program Files\rkvencmft', 'C:\ProgramData\rkvencmft') { if (Test-Path $d) { throw "$d is still there" } }
       - uses: actions/upload-artifact@v4
@@ -246,6 +268,7 @@ jobs:
           name: rkvencmft-runner-streams
           path: |
             C:\mft\*.h264
+            C:\mft\*.h265
             C:\mft\*.nv12
             C:\mft\*.mp4
           retention-days: 7
@@ -262,10 +285,11 @@ jobs:
       - run: command -v ffmpeg || { sudo apt-get update; sudo apt-get install -y --no-install-recommends ffmpeg; }
       - run: |
           ls -l
-          for f in a b c d e f g h; do
-            # d and h are ffmpeg's: missing when it could not be downloaded
-            [ -f $f.h264 ] || case $f in d|h) continue;; *) exit 1;; esac
-            ffmpeg -nostdin -v error -xerror -err_detect explode -y -i $f.h264 -fps_mode passthrough -pix_fmt nv12 -f rawvideo $f.dec
+          for f in a b c d e f g h i j k l; do
+            x=h264; case $f in i|j|k|l) x=h265;; esac
+            # d, h and l are ffmpeg's: missing when it could not be downloaded
+            [ -f $f.$x ] || case $f in d|h|l) continue;; *) exit 1;; esac
+            ffmpeg -nostdin -v error -xerror -err_detect explode -y -i $f.$x -fps_mode passthrough -pix_fmt nv12 -f rawvideo $f.dec
             cmp $f.nv12 $f.dec
             echo "$f: every picture came back as it went in"
           done

@@ -1,7 +1,7 @@
 /*
  * simdevice.cpp - an encoder without hardware, for the tests
  *
- * It returns the pictures it is given uncompressed (H.264 I_PCM), so that a
+ * It returns the pictures it is given uncompressed (I_PCM, pcm_flag in HEVC), so that a
  * decoder must give back exactly what went in, and it holds the caller to
  * the driver's rules: a P picture only after another one of the same
  * stream, and so on. Pictures asked for as P pictures are intra pictures
@@ -22,13 +22,23 @@
 #include <vector>
 
 #include "../mftenctest/graystream.h"
+#include "../mftenctest/hevcstream.h"
 
 struct Sim {
     std::map<unsigned int, std::vector<unsigned char>> buffers;
     unsigned int next = 0, encodes = 0, pictures = 0, fail = 0;
     bool have = false, last_idr = false;
-    unsigned int width = 0, height = 0, profile = 0, level = 0;
+    unsigned int width = 0, height = 0, profile = 0, level = 0, poc = 0;
 };
+
+static unsigned int WriteHeaders(unsigned int width, unsigned int height, unsigned int profile, unsigned int level,
+                                 RKVENC_ENCODE_OUT *out)
+{
+    level = level ? level : 41;
+    return profile == RKVENC_PROFILE_HEVC_MAIN ?
+        hevc_headers(width, height, level, out->headers, sizeof(out->headers)) :
+        gray_headers(width, height, profile, level, out->headers, sizeof(out->headers));
+}
 
 HRESULT RkDevice::Open()
 {
@@ -78,18 +88,22 @@ void RkDevice::Free(RkBuffer *b)
 
 HRESULT RkDevice::Headers(const RKVENC_HEADERS_IN &in, RKVENC_HEADERS_OUT *out)
 {
+    RKVENC_ENCODE_OUT all = {};
+
     memset(out, 0, sizeof(*out));
     if (!impl_)
         return E_HANDLE;
-    out->header_bytes = gray_headers(in.width, in.height, in.profile_idc, in.level_idc ? in.level_idc : 40,
-                                     out->headers, sizeof(out->headers));
+    out->header_bytes = WriteHeaders(in.width, in.height, in.profile_idc, in.level_idc, &all);
+    memcpy(out->headers, all.headers, sizeof(out->headers));
     return S_OK;
 }
 
 HRESULT RkDevice::Encode(const RKVENC_ENCODE_IN &in, RKVENC_ENCODE_OUT *out)
 {
     Sim *s = static_cast<Sim *>(impl_);
+    const bool hevc = in.profile_idc == RKVENC_PROFILE_HEVC_MAIN;
     bool idr = (in.flags & RKVENC_FLAG_IDR) != 0;
+    unsigned int poc;
 
     memset(out, 0, sizeof(*out));
     if (!s)
@@ -119,8 +133,12 @@ HRESULT RkDevice::Encode(const RKVENC_ENCODE_IN &in, RKVENC_ENCODE_OUT *out)
     }
     if (!(in.flags & RKVENC_FLAG_REDO))
         s->pictures++;
-    out->slice_bytes = pcm_picture(in.width, in.height, s->pictures, src->second.data(), in.stride,
-                                   bs->second.data(), (unsigned int)bs->second.size());
+    poc = idr ? 0 : in.flags & RKVENC_FLAG_REDO ? s->poc : s->poc + 1;
+    out->slice_bytes = hevc ?
+        hevc_raw_picture(in.width, in.height, poc, src->second.data(), in.stride, bs->second.data(),
+                         (unsigned int)bs->second.size()) :
+        pcm_picture(in.width, in.height, s->pictures, src->second.data(), in.stride, bs->second.data(),
+                    (unsigned int)bs->second.size());
     if (!out->slice_bytes) {
         s->have = false;
         out->result = RKVENC_HW_ERROR;
@@ -128,16 +146,18 @@ HRESULT RkDevice::Encode(const RKVENC_ENCODE_IN &in, RKVENC_ENCODE_OUT *out)
     }
     s->have = true;
     s->last_idr = idr;
+    s->poc = poc;
     s->width = in.width;
     s->height = in.height;
     s->profile = in.profile_idc;
     s->level = in.level_idc;
     out->result = RKVENC_OK;
     out->idr = idr;
-    out->qp_sum = in.qp * ((in.width + 15) / 16) * ((in.height + 15) / 16);
+    out->qp_blocks = hevc ? ((in.width + 63) / 64) * ((in.height + 63) / 64) * 64 :
+                            ((in.width + 15) / 16) * ((in.height + 15) / 16);
+    out->qp_sum = in.qp * out->qp_blocks;
     out->elapsed_us = 1000;
     if (idr)
-        out->header_bytes = gray_headers(in.width, in.height, in.profile_idc, in.level_idc ? in.level_idc : 40,
-                                         out->headers, sizeof(out->headers));
+        out->header_bytes = WriteHeaders(in.width, in.height, in.profile_idc, in.level_idc, out);
     return S_OK;
 }

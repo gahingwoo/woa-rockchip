@@ -4,7 +4,9 @@
 #
 #   encoder.ps1             what is installed and on. Changes nothing
 #   encoder.ps1 -On         open rkvenc to every desktop program and register
-#                           the encoder for Media Foundation
+#                           the H.264 and HEVC encoders for Media Foundation.
+#                           Each first records a second; HEVC is left out
+#                           again when that fails
 #   encoder.ps1 -On -Store  also for apps from the Store and sandboxed programs
 #   encoder.ps1 -Off        undo that; the driver stays installed
 #   encoder.ps1 -Remove     -Off, and remove the driver too
@@ -80,6 +82,12 @@ if ($On) {
             $probe = Join-Path ([IO.Path]::GetTempPath()) "rkvenc-$([guid]::NewGuid().ToString('N')).h264"
             try { if ((Invoke-Tool @('encode', $probe, '--count', '30')) -ne 0) { throw 'the first recording failed' } }
             finally { Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue }
+            try {
+                if ((Invoke-Tool @('encode', $probe, '--count', '30', '--hevc')) -ne 0) {
+                    Write-Host 'HEVC did not work and is left out. H.264 is not affected.'
+                    if ((Invoke-Tool @('unregister', 'hevc')) -ne 0) { throw 'the HEVC encoder cannot be taken out' }
+                }
+            } finally { Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue }
         }
         $good = $true
     } catch { Write-Host "Not turned on: $($_.Exception.Message)." }
