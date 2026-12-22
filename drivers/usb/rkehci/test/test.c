@@ -1264,6 +1264,20 @@ static void test_iso_cancel(unsigned seed)
     }
     CHECK(good && cancelled);
 
+    /* a cancelled stream is quiet on the bus once the fetched frames are over */
+    for (k = 0; k < 4; k++)
+        CHECK(iso_send(p, e, 0, k, 160, 1, 0) == EhciIsoStarted);
+    steps(40);
+    for (k = 0; k < 4; k++) {
+        EhciIsoCancel(C, &iso_req[0][k].core, EhciCancelled);
+        CHECK(iso_req[0][k].done);
+        iso_req[0][k].done = 0;
+    }
+    steps(3 * 8);
+    round = e->total;
+    steps(50 * 8);
+    CHECK(e->total == round);
+
     /* the endpoint goes in the middle of a stream, and comes back */
     CHECK(iso_send(p, e, 0, 0, 80, 1, 0) == EhciIsoStarted);
     steps(40);
@@ -1272,7 +1286,12 @@ static void test_iso_cancel(unsigned seed)
     iso_req[0][0].done = 0;
     CHECK(iso_send(p, e, 0, 1, 80, 1, 0) == EhciIsoNotReady);
     CHECK(EhciPipeSchedule(C, p));
-    steps(60 * 8);
+    /* sent while the controller still has the old descriptors: some of it late, but it ends */
+    CHECK(iso_send(p, e, 0, 1, 160, 1, 0) == EhciIsoStarted);
+    CHECK(iso_send(p, e, 0, 2, 160, 1, 0) == EhciIsoStarted);
+    CHECK(iso_req[0][2].core.StartFrame == iso_req[0][1].core.StartFrame + iso_req[0][1].frames);
+    CHECK(iso_wait(&iso_req[0][1], 400) && iso_wait(&iso_req[0][2], 400));
+    CHECK(iso_check(p, &iso_req[0][1]) && iso_check(p, &iso_req[0][2]) == 160);
     iso_stream(&p, &e, 1, 5, 8);
     EhciPipeRelease(C, p);
     iso_all_free();

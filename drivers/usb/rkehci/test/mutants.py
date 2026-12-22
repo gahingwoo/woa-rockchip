@@ -43,7 +43,7 @@ MUTANTS = [
     ('iso: a cancelled frame runs all the same', '            ClearFrame(C, I, rec->Frame % EHCI_ISO_FRAMES);\n    }', '            ;\n    }'),
     ('iso: the translator is given more than its bus carries', 'if (busy[bit] + n > 188)', 'if (0)'),
     ('iso: an siTD linked as an iTD', '? 0 : EHCI_LINK_SITD', '? 0 : 0'),
-    ('iso: descriptors rewritten while the controller has them', '>= 16)\n            QhReleased', '>= 1)\n            QhReleased'),
+    ('descriptors rewritten one micro-frame after they were unlinked', '>= 16)\n            QhReleased', '>= 1)\n            QhReleased'),
     ('iso: a stream forgets its bandwidth', 'if (P->Type == EHCI_TYPE_ISO && P->Node == EHCI_NONE && !PlaceIso(C, P))\n        return 0;',
      'if (P->Type == EHCI_TYPE_ISO && !PlaceIso(C, P))\n        return 0;'),
 ]

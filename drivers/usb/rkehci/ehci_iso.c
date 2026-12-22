@@ -123,7 +123,7 @@ void EhciIsoPrepare(EHCI_CORE *C, EU32 Pipe)
     if (I->Split)
         I->PerFrame = 1;
     I->RecordHead = I->RecordCount = 0;
-    I->Fresh = 1;
+    I->Fresh = !I->First;
 
     for (i = 0; i < EHCI_ISO_FRAMES; i++) {
         EU32 base = BounceAt(I, i * I->Stride) & ~0xFFFu;
@@ -373,8 +373,8 @@ EHCI_ISO_STATUS EhciIsoSubmit(EHCI_CORE *C, EU32 Pipe, EHCI_ISO_REQ *R, EU32 Pac
     EU32 now, start, off;
 
     if (!P->InUse || P->Type != EHCI_TYPE_ISO || P->Iso == EHCI_ISO_NONE || !P->WantLinked ||
-        P->Qh != QhLinked || !C->Running)
-        return EhciIsoNotReady;
+        !C->Running)
+        return EhciIsoNotReady;     /* on its way back into the schedule is fine, Fill waits */
     I = &C->Iso[P->Iso];
     if (!Packets || Packets > EHCI_ISO_MAX_PACKETS || Packets % I->PerFrame)
         return EhciIsoBadCount;     /* whole frames only, as USBD asks for */
