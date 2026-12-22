@@ -40,8 +40,10 @@ $max = [RkPerf]::Reported()[$B][0]
 function N($v) { ([double]$v).ToString('0', $inv) }
 function Get-Ticks {
     $script:t = [RkPerf]::Ticks(400)
-    $script:alive = $t[0] -gt 300 -or ($t[2] -gt 200 -and $t[1] -lt $t[2] / 2)
-    '{0} (pairs per second: 500us={1} 1ms={2} 2ms={3}, gaps {4}/s)' -f $(if ($alive) { 'ticking' } else { 'NOT SEEN' }), (N $t[0]), (N $t[1]), (N $t[2]), (N $t[3])
+    # Windows can tick every 2 ms too, but then on every core, not once for all
+    $script:poll = if ($t[0] -gt 300) { 'ticking' } elseif ($t[1] -ge $t[2] / 2 -or $t[2] -lt 200) { 'NOT SEEN' }
+        elseif ($t[2] -lt 700) { 'slow, no requests arrive' } else { 'NOT SEEN, 2 ms is the tick of every core' }
+    '{0} (pairs per second: 500us={1} 1ms={2} 2ms={3}, gaps {4}/s)' -f $poll, (N $t[0]), (N $t[1]), (N $t[2]), (N $t[3])
 }
 
 $etl = Join-Path $env:TEMP 'rk-perf-stick.etl'
@@ -115,7 +117,8 @@ $trace = 'rk-perf-stick'
         if (-not $s) { 'not stuck in this run' }
         elseif ($q -notmatch '^\d+$') { 'stuck; no request of this core in the trace, so who holds it back is open' }
         elseif ([int]$q -lt 75) { "Windows asks for only $q %: look at the power plan, not the firmware" }
-        elseif (-not $alive) { "Windows asks for $q %, and the firmware no longer looks for requests: its poll timer has stopped" }
+        elseif ($poll -like 'NOT*') { "Windows asks for $q %, and the firmware no longer looks for requests: its poll timer has stopped" }
+        elseif ($poll -like 'slow*') { "Windows wants $q % but its requests do not reach the firmware, whose timer runs: Windows gave up on the channel" }
         else { "Windows asks for $q %, the firmware's timer runs, but the clock does not follow: a lost request or a failed voltage step" })
 } | Tee-Object -Variable text
 if ($Out) { $text | Set-Content -LiteralPath $Out -Encoding ASCII }
