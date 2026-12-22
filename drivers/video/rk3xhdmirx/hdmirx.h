@@ -112,6 +112,8 @@ typedef struct _HRX_STREAM {
     ULONG       StormCount;
     ULONGLONG   StormStart;
     BOOLEAN     Storm;
+    ULONG       Status2, Status11;  /* the picture the buffers are for (hdmirx_guard.h) */
+    BOOLEAN     PictureChanged;     /* it is another one now: the ISR stopped the DMA */
     LONGLONG    Qpc[HRX_RING];
     ULONG       FrameSeq[HRX_RING];
     ULONG       Hist[64];           /* first 32 interrupts: DMA_STATUS1, time in us */
