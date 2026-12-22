@@ -41,9 +41,9 @@ TSPI1M = ('dwcsdhc', 'dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', '
 TSPI4M = ('dwcsdhc', 'wp-dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', 'gt9271',
           'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323', 'rkohci', 'rtw8852bewifi', 'rtkbtusb', 'maliwddm', 'rknpumcdm',
           'rknpu-kmdf', 'rk3xsaradc', 'rkled', 'rk3xhdmirx', 'vdpu383', 'rkusbcpd', 'rkcp0d20-ehci')
-# Any other RK3588 board: the SoC's own blocks only. None of worproject's
-# drivers and none for an ID theirs bind (their users keep those).
-RK3588 = ('maliwddm', 'vdpu383', 'rknpumcdm', 'rknpu-kmdf')
+# Any other RK3588 board: the SoC's own blocks only, none of worproject's
+# drivers. install-online.ps1 leaves rkcp0d20-ehci out next to theirs.
+RK3588 = ('maliwddm', 'vdpu383', 'rknpumcdm', 'rknpu-kmdf', 'rkcp0d20-ehci', 'rkohci')
 WP = ('dwcmshc', 'rk3xi2sbus', 'csaudiork3x', 'es8323')
 
 
@@ -182,8 +182,8 @@ class Assemble(unittest.TestCase):
 
     def test_rk3588(self):
         # Any other RK3588 board: the SoC's own blocks, one NPU driver per
-        # build, nothing optional and nothing skipped. The other boards'
-        # lists are the same bytes as without it.
+        # build, nothing optional, and only the USB 2.0 ports skipped before
+        # 24H2. The other boards' lists are the same bytes as without it.
         with tempfile.TemporaryDirectory() as top:
             inputs = make_inputs(top)
             r, out = run(top, *inputs)
@@ -195,13 +195,15 @@ class Assemble(unittest.TestCase):
             self.assertFalse([d['dir'] for d in m['drivers'] if 'rk3588' in d['optional']])
             by = {l.split('\t')[0]: l.split('\t')[1:] for l in lines(os.path.join(bd, 'rk3588-builds.txt'))}
             self.assertEqual(by, {'maliwddm': ['0', '99999'], 'vdpu383': ['0', '99999'],
-                                  'rknpumcdm': ['26100', '99999'], 'rknpu-kmdf': ['0', '26099']})
-            self.assertFalse([l for l in lines(os.path.join(bd, 'skipped.txt')) if 'rk3588' in l.split('\t')[3].split(',')])
+                                  'rknpumcdm': ['26100', '99999'], 'rknpu-kmdf': ['0', '26099'],
+                                  'rkcp0d20-ehci': ['26100', '99999'], 'rkohci': ['0', '99999']})
+            self.assertEqual([l.split('\t')[0] for l in lines(os.path.join(bd, 'skipped.txt')) if 'rk3588' in l.split('\t')[3].split(',')],
+                             ['rkcp0d20-ehci'])
 
             def others():
                 got = {}
                 for n in sorted(os.listdir(bd)):
-                    if not n.startswith('rk3588'):
+                    if not n.startswith('rk3588') and 'skipped' not in n:
                         with open(os.path.join(bd, n), 'rb') as f:
                             got[n] = f.read()
                 return got
@@ -215,7 +217,7 @@ class Assemble(unittest.TestCase):
             r, out = run(top, *inputs, table=table)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertEqual(now, others())
-            self.assertEqual(len(now), 5 * 6 + 2)
+            self.assertEqual(len(now), 5 * 6)
 
     def test_kmdf_for_windows_10(self):
         # A woa driver that Windows 10 gets must not ask for more than KMDF
@@ -278,17 +280,17 @@ class Assemble(unittest.TestCase):
                 if b in ('tspi3m', 'cm5io'):
                     self.assertIn(['bcmwlwdi', '19041', '21999'], by)
                     self.assertIn(['bcmwlwifi', '22000', '99999'], by)
-            # The USB 2.0 ports of the TaishanPi 1M and 4M go without before
+            # The USB 2.0 ports of the RK3566 and RK3588 go without before
             # 24H2 (worproject's patched usbehci, which this package does not
             # ship). The 4M's Ethernet and Wi-Fi have no Windows 10 build;
             # its NPU is rknpu (KMDF) before 24H2, nothing is skipped there.
             self.assertEqual(lines(os.path.join(bd, 'win10-skipped.txt')),
                              ['dwc_eqos\ttspi4m\tEthernet (GMAC)',
-                              'rkcp0d20-ehci\ttspi1m,tspi4m\tUSB 2.0 ports of the TaishanPi 1M and 4M (EHCI, inbox usbehci, INF only)',
+                              'rkcp0d20-ehci\ttspi1m,tspi4m,rk3588\tUSB 2.0 ports of the RK3566 and RK3588 (EHCI, inbox usbehci, INF only)',
                               'rtw8852bewifi\ttspi4m\tWi-Fi of the TaishanPi 4M (RTL8852BE PCIe, WiFiCx)'])
             self.assertEqual([l.split('\t')[:4] for l in lines(os.path.join(bd, 'skipped.txt'))],
                              [['dwc_eqos', '19041', '21999', 'tspi4m'],
-                              ['rkcp0d20-ehci', '19041', '26099', 'tspi1m,tspi4m'],
+                              ['rkcp0d20-ehci', '19041', '26099', 'tspi1m,tspi4m,rk3588'],
                               ['rtw8852bewifi', '19041', '21999', 'tspi4m']])
 
     def test_os_column(self):
@@ -447,6 +449,34 @@ class Assemble(unittest.TestCase):
         self.assertNotIn('b1, build 22631', out)
         self.assertIn('b1, build 19045', problems(['b1', 'b2'], builds=(22000, 99999)))
         self.assertIn('b2: one is on its list, but', problems(['b1', 'b2'], table=table.replace('b1,b2', 'b1')))
+
+    def test_check_ids_generic(self):
+        # The list for boards nobody here has: a device that is worproject's,
+        # one of our own board only, an ID any board can have, a device of
+        # ours without a driver, and the two tables apart.
+        def problems(ids, generic='ACPI\\RKCP0001 ours all x\nACPI\\RKCP0002 wp all y\nACPI\\RKCP0003 tspi4m tspi-4m z\n', old=''):
+            with tempfile.TemporaryDirectory() as top:
+                inf = ('[Manufacturer]\n%P% = Std,NTARM64.10.0...16299,NTARM64.10.0...26100\n[Std.NTARM64.10.0...16299]\n%A% = I,'
+                       + (old or ids) + '\n[Std.NTARM64.10.0...26100]\n%A% = I,' + ids + '\n')
+                touch(os.path.join(top, 'drivers', 'one', 'one.inf'), inf.encode())
+                m = {'boards': ['rk3588'], 'drivers': [{'dir': 'one', 'default': ['rk3588'], 'optional': [], 'builds': [0, 99999], 'infs': ['one.inf']}]}
+                touch(os.path.join(top, 'manifest.json'), json.dumps(m).encode())
+                t, g = os.path.join(top, 'ids.tsv'), os.path.join(top, 'generic.tsv')
+                touch(t, b'rk3588 ACPI\\RKCP0001 22000- one\n')
+                touch(g, generic.encode())
+                r = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'check_ids.py'), top, t, g], capture_output=True, text=True)
+                self.assertEqual(r.returncode != 0, '::error::' in r.stdout, r.stderr)
+                return r.stdout
+        self.assertNotIn('::error::', problems('ACPI\\RKCP0001'))
+        # another SoC's block is no danger, no RK3588 firmware has it
+        self.assertNotIn('::error::', problems('ACPI\\RKCP0001,ACPI\\RKCP0383'))
+        self.assertIn('one takes ACPI\\RKCP0002, which is wp', problems('ACPI\\RKCP0001,ACPI\\RKCP0002'))
+        self.assertIn('one takes ACPI\\RKCP0002, which is wp', problems('ACPI\\RKCP0001', old='ACPI\\RKCP0002'))
+        self.assertIn('one takes ACPI\\RKCP0003, which is tspi4m', problems('ACPI\\RKCP0001,ACPI\\RKCP0003'))
+        for i in ('PCI\\VEN_10EC&DEV_B852', 'ACPI\\PNP0D20', 'CSAUDIO\\RK&CLTR'):
+            self.assertIn(f'one takes {i}, which any board can have', problems('ACPI\\RKCP0001,' + i))
+        self.assertIn('names no driver for rk3588', problems('ACPI\\RKCP0001', 'ACPI\\RKCP0001 ours all x\nACPI\\RKCP0004 ours all x\n'))
+        self.assertIn('but not ours in', problems('ACPI\\RKCP0001', 'ACPI\\RKCP0001 none all x\n'))
 
     def test_board_ids_table(self):
         # board-ids.tsv names only boards and drivers of drivers.tsv.

@@ -25,7 +25,7 @@ NTSTATUS CCsAudioRk3xHW::connectDMA() {
 	DECLARE_UNICODE_STRING_SIZE(busDosDeviceName, 25);
 	status = RtlUnicodeStringPrintf(&busDosDeviceName, L"\\DosDevices\\%hs", this->rkTPLG.dma_name);
 	if (!NT_SUCCESS(status)) {
-		DbgPrint("Error building symbolic link name - %!STATUS!",
+		DbgPrint("Error building symbolic link name - 0x%x\n",
 			status);
 
 		return status;

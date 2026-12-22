@@ -67,6 +67,17 @@ msbuild drivers\bluetooth\bcm4345bt\bcm4345bt.vcxproj /p:Configuration=Release /
 `rk3576-tools-arm64.zip`。两者都经过 `.github/scripts/ci-release.sh`：它先上传新文件，保留另一个工作流的文件和它们在
 `SHA256SUMS.txt` 里的行，移动 tag，最后才删除被替换的文件。它从不删除整个 release，所以某一步失败时，上一次的构建仍然留着。
 
+## 静态分析
+
+`static-analysis.yml` 在改动驱动的 pull request 上和每周一运行，也可以手动运行。它用 WDK 的驱动规则跑 MSVC `/analyze`，
+再跑 InfVerif、ApiValidator，以及带微软 Windows 驱动查询的 CodeQL，约 6 分钟。
+出现 [baseline.tsv](../../.github/analysis/baseline.tsv) 里没有的发现时失败。
+
+- 真正的缺陷：修掉。
+- 其他情况：从该次运行的 `static-analysis-*` 产物里把那一行复制到 `baseline.tsv`，写上类别
+  （`annotation`、`noise` 或 `accepted`）和理由。
+- 新的 INF：把它和它能通过的模式加进 `infverif.tsv`，日志里会列出这些模式。
+
 ## 做正式版
 
 1. 推送分支 `rel-<版本>`（如 `rel-0.9.0`）。`drivers.yml`、`winpe.yml` 和 `ci.yml` 会构建它，

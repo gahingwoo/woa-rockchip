@@ -30,7 +30,7 @@ Maskrom Studio 按所选的板子安装它。从[最新正式版](https://github
   以及 NPU：24H2 之前是 `rknpu-kmdf`（rknpu，KMDF），24H2 起是 `rknpumcdm`（MCDM）；两者都绑定 RKCP3588，所以按版本只装一个。SD 卡和音频用 worproject v0.2 正式版里的 RK3588 版本，未经改动
   （`wp-dwcmshc`、`wp-rk3xi2sbus`、`wp-csaudiork3x`、`wp-es8323`）：我们的同名驱动面向 RK3576。
   另有 Recovery 键（`rk3xsaradc`，作电源键）和状态 LED（`rkled`）。
-- 其他任何 RK3588 或 RK3588S 板子（`rk3588`）：GPU、视频解码和 NPU，见[下文](#其他-rk3588-板子)。
+- 其他任何 RK3588 或 RK3588S 板子（`rk3588`）：GPU、视频解码、NPU 和 USB 2.0 口，见[下文](#其他-rk3588-板子)。
 
 Windows 10（19041 到 19045）和 Windows 11 各装适合自己版本号的驱动：Windows 10 上以太网用
 `dwc_eqos10`（NetAdapterCx 2.0），不用 `dwc_eqos`。目标 Windows 版本还没有构建的驱动，`install.cmd` 会逐个说明。
@@ -91,8 +91,10 @@ DISM 把驱动包放进镜像的 DriverStore。它是否会把已有的 SD/eMMC 
 | `maliwddm` | GPU，`RKCP7410` | 固件描述 GPU |
 | `vdpu383` | 视频解码，`RKCP0381` 和 `RKCP0981` | 固件里的视频解码选项 |
 | `rknpumcdm`（24H2 起）或 `rknpu-kmdf` | NPU，`RKCP3588` | 固件里的 NPU 选项 |
+| `rkcp0d20-ehci`（24H2 起） | USB 2.0 口，`RKCP0D20` | |
+| `rkohci` | 接在这些口上的 USB 1.1 键盘和鼠标，`RKCP0D21` | |
 
-选项没打开时，驱动先等着，设备出现后会自动装上。其余驱动是有意不装的：
+选项没打开时，驱动先等着，设备出现后会自动装上。已经在用 worproject 驱动的 USB 口保持不变。其余驱动是有意不装的：
 
 - SD、eMMC、以太网、I2C、GPIO、DMA 和音频：这些板子大多已经在用 worproject 的
   [驱动](https://github.com/worproject/Rockchip-Windows-Drivers)。同一个设备有两个驱动会互相顶替，而 Windows 可能正从那块盘运行。

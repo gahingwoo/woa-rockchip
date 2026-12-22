@@ -1,0 +1,37 @@
+# The InfVerif modes each INF passes (analysis.py inf): v basic, k declarative,
+# u universal, h WHQL signature, w Windows Driver. A mode missing here is
+# known to fail, with the reason in the third column.
+bcm4345bt.inf	v k u h w
+bcmwlsdio.inf	v k u h w
+bcmwlwdi.inf	v k u h w
+bcmwlwifi.inf	v k u h w
+csaudiork3x.inf	v k u h w
+dwc_eqos.inf	v k u h	BootFlags in the service key (1323, 1430): booting from this device needs it
+dwc_eqos10.inf	v k u h	BootFlags in the service key (1323, 1430): booting from this device needs it
+dwcmshc.inf	v k u h	BootFlags in the service key (1323, 1430): booting from this device needs it
+dwcsdhc.inf	v k u h	BootFlags in the service key (1323, 1430): booting from this device needs it
+es8323.inf	v k u h w
+ft5x06.inf	v k u h w
+gp7101.inf	v k u h w
+gt9271.inf	v k u h w
+pl330dma.inf	v k u h w
+rk3576-null.inf	v k u h w
+rk3xgpio.inf	v k u h w
+rk3xhdmirx.inf	v k u h w
+rk3xi2c.inf	v k u h w
+rk3xi2sbus.inf	v k u h w
+rk3xnvme.inf	v k u h w
+rk3xsaradc.inf	v k u h w
+rk3xspi.inf	v k u h w
+rk3xuart.inf	v k u h w
+rk806pwrkey.inf	v k u h w
+rk809codec.inf	v k u h w
+rkcp0d20-ehci.inf	v k u h w
+rkeeprom.inf	v k u h w
+rkled.inf	v k u h w
+rkohci.inf	v k u h w
+rkusbcpd.inf	v k u h w
+rtkbtusb.inf	v k u h w
+rtw8852be.inf	v k u h w
+rtw8852bewifi.inf	v k u h w
+vdpu383.inf	v k u h w

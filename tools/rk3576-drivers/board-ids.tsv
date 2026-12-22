@@ -5,7 +5,8 @@
 #
 # Read from the firmware's ACPI tables (edk2-rk3576 0.6.2, quartz64_uefi
 # v2.3-tspi1m.4, edk2-rk3588 for the TaishanPi 4M and other RK3588 boards).
-# When the firmware gets a new device, add its line here.
+# When the firmware gets a new device, add its line here. What the boards
+# behind the id rk3588 have, and what may not be on its list: rk3588-ids.tsv.
 #
 #   boards   comma list of board ids
 #   id       hardware ID (ACPI, or the bus ID of a card on the board)
@@ -69,7 +70,7 @@ tspi1m                      CSAUDIO\RK&CLTR           19041-  csaudiork3x
 tspi1m                      ACPI\RKCP6809             19041-  rk809codec
 # edk2 hides the EHCI PNP ID from Windows (EHID 0), so the inbox INF does not
 # match RKCP0D20.
-tspi1m,tspi4m               ACPI\RKCP0D20             26100-  rkcp0d20-ehci
+tspi1m,tspi4m,rk3588        ACPI\RKCP0D20             26100-  rkcp0d20-ehci
 tspi1m                      ACPI\RKCP6402             19041-  maliwddm
 
 # The TaishanPi 4M: Windows 11 only.
@@ -85,7 +86,7 @@ tspi4m                      ACPI\RKCP9271             22000-  gt9271
 tspi4m                      ACPI\RKCP3003             22000-  wp-rk3xi2sbus
 tspi4m                      CSAUDIO\RK&CLTR           22000-  wp-csaudiork3x
 tspi4m                      ACPI\ESSX8388             22000-  wp-es8323
-tspi4m                      ACPI\RKCP0D21             22000-  rkohci
+tspi4m,rk3588               ACPI\RKCP0D21             22000-  rkohci
 tspi4m                      PCI\VEN_10EC&DEV_B852     22000-  rtw8852bewifi
 tspi4m                      USB\VID_0BDA&PID_B85B     22000-  rtkbtusb
 tspi4m                      ACPI\RKCP0302             22000-  rkusbcpd

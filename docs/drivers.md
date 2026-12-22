@@ -37,8 +37,8 @@ audio stops working. `add-drivers.cmd` and `deploy-windows.cmd` leave the
 three out when the processor is an RK3588. The driver package's `tspi4m` list
 installs worproject's builds instead (`wp-dwcmshc`, `wp-rk3xi2sbus`,
 `wp-csaudiork3x`, `wp-es8323`). On any other RK3588 board use its `rk3588` list
-(`install.cmd /online rk3588`): GPU, video decoders and NPU only, next to
-worproject's drivers.
+(`install.cmd /online rk3588`): GPU, video decoders, NPU and the USB 2.0 ports
+that have no driver yet, next to worproject's drivers.
 If ours is already bound: Device Manager, the device, Update driver, Let me
 pick, choose worproject's, restart, then remove ours
 (`pnputil /enum-drivers`, `pnputil /delete-driver oemNN.inf`).
