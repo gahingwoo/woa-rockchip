@@ -71,7 +71,11 @@
   <ItemGroup>
     <ClCompile Include="rkmon.c" />
     <ClCompile Include="audioswitch.cpp" />
+    <ClCompile Include="perfui.c">
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
     <ClInclude Include="audioswitch.h" />
+    <ClInclude Include="perfui.h" />
     <ResourceCompile Include="rk-monitor.rc" />
     <None Include="rk-monitor.manifest" />
   </ItemGroup>

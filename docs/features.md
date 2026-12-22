@@ -104,7 +104,8 @@ ROCK 4D).
 Task Manager on 23H2 shows no NPU and no temperature. rk-monitor shows them:
 a tray icon with the hottest temperature, a popup, and a desktop widget with
 CPU per cluster, GPU (use, temperature, clock), NPU per core and the thermal
-zones. Without maliwddm the GPU rows say "Mali driver not installed".
+zones. Its performance mode sets the CPU, the GPU and the fan together and
+back again. Without maliwddm the GPU rows say "Mali driver not installed".
 
 Install the RK3576 tools (CI artifact `rk3576-tools-arm64`): unpack it and
 run `install.cmd`. It puts rk-monitor, `rknputest` and the `charsiu`

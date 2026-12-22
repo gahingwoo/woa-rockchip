@@ -101,6 +101,37 @@ taskbar's mode for the icon.
 Windows) does nothing if one is already running, takes the first sample
 after 5 s and runs the first minute at background priority.
 
+## Performance mode
+
+One choice for the CPU, the GPU and the fan, at the bottom of the popup and
+in the tray menu (**Performance mode**; 性能模式 on a Simplified Chinese
+Windows). **As installed** is the default and puts every old value back.
+
+| | CPU (active power plan, mains power) | GPU (`GpuDvfsPreset`) | fan (firmware Fan Mode) |
+|---|---|---|---|
+| Performance | all cores at full clock, none parked; warmest | 1 | Performance |
+| Balanced | the plan's own values, but a busy core goes straight to full clock | 2 | Balanced |
+| Quiet | big cores up to 75 %, little cores up to 78 % | 3 | Quiet |
+
+- Windows asks for administrator rights at each choice. If you say no,
+  nothing changes.
+- The CPU part works at once. The GPU and the fan part need a restart; the
+  popup says so and restarts nothing itself.
+- **Applies to** lists what this board has. The GPU needs a maliwddm with
+  `GpuDvfsPreset`, the fan a firmware with Fan Mode; without them that part
+  is left out.
+- "The firmware did not keep the fan mode": this firmware does not store
+  what Windows writes. Choose Fan Mode in the firmware setup.
+- A mode replaces a `GpuDvfs` set by hand; **As installed** puts it back.
+
+The change is made by `rk-perfmode.exe`, which must be next to
+`rk-monitor.exe`. It accepts only `performance`, `balanced`, `quiet`, `off`
+and `check`, and writes only the values in
+[perfmode.c](../rk-perfmode/perfmode.c). Old values and state are in
+`HKLM\SOFTWARE\RK3576\PerfMode`. The CPU values are those of
+[tools/perf-sched](../perf-sched/README.md); do not use `perf-preset.ps1`
+while a mode is on. Uninstalling the tools puts the old values back.
+
 ## Headphones
 
 Tray menu, **自动切换耳机** (auto-switch to headphones), on by default: when
@@ -136,6 +167,7 @@ rk-monitor.exe --once > R:\rk-monitor.txt
 
 ```cmd
 msbuild tools\rk-monitor\rk-monitor.vcxproj /p:Configuration=Release /p:Platform=ARM64
+msbuild tools\rk-perfmode\rk-perfmode.vcxproj /p:Configuration=Release /p:Platform=ARM64
 ```
 
 C and Win32 (PDH, GDI, the shell's notification area), one C++ file for the

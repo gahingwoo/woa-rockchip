@@ -566,8 +566,10 @@ jobs:
         shell: pwsh
         run: |
           foreach ($plat in 'ARM64', 'x64') {
-            msbuild tools/rk-monitor/rk-monitor.vcxproj /p:Configuration=Release /p:Platform=$plat /m /nologo /v:minimal
-            if ($LASTEXITCODE -ne 0) { throw "msbuild failed for $plat" }
+            foreach ($t in 'rk-monitor', 'rk-perfmode') {
+              msbuild tools/$t/$t.vcxproj /p:Configuration=Release /p:Platform=$plat /m /nologo /v:minimal
+              if ($LASTEXITCODE -ne 0) { throw "msbuild failed for $t $plat" }
+            }
           }
       - name: Run once (x64)
         shell: pwsh
@@ -591,7 +593,7 @@ jobs:
           foreach ($plat in 'ARM64', 'x64') {
             $d = "stage\$plat"
             New-Item -ItemType Directory -Force -Path $d | Out-Null
-            Copy-Item "tools\rk-monitor\$plat\Release\rk-monitor.exe", tools\rk-monitor\README.md, LICENSE $d
+            Copy-Item "tools\rk-monitor\$plat\Release\rk-monitor.exe", "tools\rk-perfmode\$plat\Release\rk-perfmode.exe", tools\rk-monitor\README.md, LICENSE $d
           }
           Get-ChildItem stage -Recurse | Select-Object FullName, Length | Format-Table -AutoSize | Out-String | Write-Host
       - uses: actions/upload-artifact@v4
@@ -837,12 +839,14 @@ jobs:
         uses: microsoft/setup-msbuild@v2
         with:
           msbuild-architecture: x64
-      - name: Build rk-monitor and rknputest
+      - name: Build rk-monitor, rk-perfmode and rknputest
         shell: pwsh
         run: |
           foreach ($plat in 'ARM64', 'x64') {
             msbuild tools/rk-monitor/rk-monitor.vcxproj /p:Configuration=Release /p:Platform=$plat /m /nologo /v:minimal
             if ($LASTEXITCODE -ne 0) { throw "rk-monitor $plat" }
+            msbuild tools/rk-perfmode/rk-perfmode.vcxproj /p:Configuration=Release /p:Platform=$plat /m /nologo /v:minimal
+            if ($LASTEXITCODE -ne 0) { throw "rk-perfmode $plat" }
           }
           msbuild npu/tools/rknputest/rknputest.vcxproj /p:Configuration=Release /p:Platform=ARM64 `
                   /p:WindowsTargetPlatformVersion=$env:WDK_VERSION /m /nologo /v:minimal
@@ -853,7 +857,7 @@ jobs:
           function Bundle([string]$plat, [string]$out) {
             $p = Join-Path $out 'RK3576'
             New-Item -ItemType Directory -Force -Path "$p\npu\licenses", "$p\setup" | Out-Null
-            Copy-Item "tools\rk-monitor\$plat\Release\rk-monitor.exe" $p
+            Copy-Item "tools\rk-monitor\$plat\Release\rk-monitor.exe", "tools\rk-perfmode\$plat\Release\rk-perfmode.exe" $p
             Copy-Item npu\tools\rknputest\ARM64\Release\rknputest.exe "$p\npu"
             Copy-Item npu-built\charsiu_run.exe, npu-built\rknpu-perfcounters.ps1 "$p\npu"
             Copy-Item npu-built\licenses\* "$p\npu\licenses"
@@ -898,7 +902,7 @@ jobs:
           & test\rk3576-tools\install.cmd /quiet /nostart
           if ($LASTEXITCODE -ne 0) { Get-Content "$env:ProgramData\RK3576\setup.log"; throw "install.cmd exited $LASTEXITCODE" }
           Get-Content "$env:ProgramData\RK3576\setup.log"
-          foreach ($f in 'rk-monitor.exe', 'npu\rknputest.exe', 'npu\charsiu_run.exe', 'npu\rknpu-perfcounters.ps1',
+          foreach ($f in 'rk-monitor.exe', 'rk-perfmode.exe', 'npu\rknputest.exe', 'npu\charsiu_run.exe', 'npu\rknpu-perfcounters.ps1',
                          'npu\charsiu.ps1', 'npu\bin\charsiu.cmd', 'npu\charsiu_serve.exe', 'npu\charsiu_check.exe',
                          'npu\config.ini', 'npu\zoo.txt', 'npu\VERSION',
                          'setup\rk3576-setup.ps1', 'setup\rk3576-counters.ps1', 'setup\uninstall.cmd',
@@ -926,6 +930,15 @@ jobs:
           New-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'RK3576 Monitor' -Value 'x' -Force | Out-Null
           $t = Get-ScheduledTask -TaskPath '\RK3576\' -TaskName 'Performance counters'
           if ($t.Principal.UserId -ne 'SYSTEM') { throw 'task principal' }
+          # the performance mode: looked at, nothing set; the uninstall puts back what is set here
+          $mt = Get-ScheduledTask -TaskPath '\RK3576\' -TaskName 'Performance mode'
+          if ($mt.Principal.UserId -ne 'SYSTEM' -or $mt.Actions[0].Arguments -ne 'check') { throw 'Performance mode task' }
+          $pm = Get-ItemProperty 'HKLM:\SOFTWARE\RK3576\PerfMode'
+          if ($pm.Mode -ne 0) { throw "a new install set mode $($pm.Mode)" }
+          $plan = (powercfg /qh SCHEME_CURRENT SUB_PROCESSOR) -join "`n"
+          & (Join-Path $dir 'rk-perfmode.exe') quiet
+          if ($LASTEXITCODE -ne 0) { throw 'rk-perfmode quiet' }
+          if (((powercfg /qh SCHEME_CURRENT SUB_PROCESSOR) -join "`n") -eq $plan) { throw 'quiet changed nothing' }
           # the browser switch cleanup ran and left no task or copy of its own
           if (Get-ScheduledTask -TaskPath '\RK3576\' -TaskName 'Browser GPU' -ErrorAction SilentlyContinue) { throw 'a Browser GPU task' }
           if (Test-Path (Join-Path $dir 'browser-gpu')) { throw 'a browser-gpu folder' }
@@ -958,6 +971,7 @@ jobs:
           if (Get-ScheduledTask -TaskPath '\RK3576\' -ErrorAction SilentlyContinue) { $left += 'task' }
           $mp = (Get-Item 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')
           if ($mp -match 'RK3576\\npu\\bin') { $left += 'Path entry' }
+          if (((powercfg /qh SCHEME_CURRENT SUB_PROCESSOR) -join "`n") -ne $plan) { $left += 'the performance mode' }
           if ($left) { throw "left after uninstall: $($left -join ', ')" }
           Write-Host 'uninstall removed everything'
       - name: Install and uninstall from an x86 PowerShell (the Windows 10 on Arm case)

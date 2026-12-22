@@ -45,7 +45,8 @@ powershell -ExecutionPolicy Bypass -File perf-stick.ps1 -Out stick.txt
 | `balanced` | 使用电源计划原来的值，但核心一忙就直接升到满频 |
 | `quiet` | 大核最高 75 %，小核最高 78 %；Windows 先降频，再要求提高风扇转速 |
 
-名称与固件的“风扇模式”一致；风扇模式在固件设置里选择。第一次修改之前，原值会保存到
+名称与固件的“风扇模式”一致；风扇模式在固件设置里选择，或用 Rockchip Monitor 的
+[性能模式](../rk-monitor/README.zh-CN.md#性能模式)，它同时设置这两项和 GPU。第一次修改之前，原值会保存到
 `%ProgramData%\RK3576\perf-preset-backup.json`。不带参数运行 `perf-preset.ps1` 会显示当前设置。
 
 频率设置需要在固件设置中打开“CPU 频率调节”（泰山派 4M）。其他板子的频率是固定的，

@@ -48,7 +48,9 @@ The last line names the side that holds the clock.
 | `balanced` | the plan's own values, but a busy core goes straight to full clock |
 | `quiet` | big cores up to 75 %, little cores up to 78 %; Windows lowers clocks before it asks for more fan |
 
-They match the firmware's Fan Mode names; set that one in setup. The old
+They match the firmware's Fan Mode names; set that one in setup, or use the
+[performance mode](../rk-monitor/README.md#performance-mode) of Rockchip
+Monitor, which sets both and the GPU. The old
 values are saved to `%ProgramData%\RK3576\perf-preset-backup.json` before the
 first change. Without parameters `perf-preset.ps1` shows what is set now.
 

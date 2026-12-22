@@ -107,6 +107,11 @@ if ($Restore) {
     return
 }
 
+# rk-monitor's performance mode keeps its own old values of the same settings
+if ((Get-ItemProperty 'HKLM:\SOFTWARE\RK3576\PerfMode\Cpu' -Name Saved -ErrorAction SilentlyContinue).Saved -eq 1) {
+    throw 'Rockchip Monitor has a performance mode on. Choose "As installed" there first.'
+}
+
 $scheme = [RkPerf]::ActiveScheme()
 if ($backup -and [Guid]$backup.scheme -ne $scheme) {
     throw "Plan $($backup.scheme) still has a preset. Run -Restore first, then apply it to the plan that is active now."

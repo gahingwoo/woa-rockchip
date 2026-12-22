@@ -7,6 +7,7 @@ RK3576 和 RK3588 板子在 Windows on Arm 下给用户用的程序（设置、�
 | 文件 | 是什么 | 来自 |
 |---|---|---|
 | `rk-monitor.exe` | 托盘监视器和桌面小部件：CPU、GPU 和 NPU 占用，温度（[tools/rk-monitor](../rk-monitor/README.zh-CN.md)） | woa-rockchip |
+| `rk-perfmode.exe` | 在 rk-monitor 里选择性能模式时执行更改（[性能模式](../rk-monitor/README.zh-CN.md#性能模式)） | woa-rockchip |
 | `npu\rknputest.exe` | NPU 驱动的测试工具（`rknputest info`、`rknputest m6`） | woa-rockchip-npu |
 | `npu\charsiu_run.exe` | 在 NPU 上运行语言模型（gguf） | woa-rockchip-npu（charsiu，为 Windows 构建） |
 | `npu\bin\charsiu.cmd`、`npu\charsiu.ps1` | `charsiu` 命令（在系统 Path 上）：`charsiu`、`charsiu run`、`charsiu pull`、`charsiu serve`、`charsiu doctor` | woa-rockchip-npu（`win/`） |
@@ -39,6 +40,8 @@ rk-monitor 来自本仓库，rknputest 和 charsiu（按它的 `win/mkpkg.sh` �
 - 用 lodctr 根据驱动存储中的清单注册 GPU（`RK3576 GPU`，maliwddm）和 NPU（`RK3576 NPU`，rknpu）性能计数器，并添加任务
   `\RK3576\Performance counters`（SYSTEM，每次开机 30 秒后），在驱动更新移动了它们之后重新注册。没装的驱动会被跳过，
   等以后某次开机再补上。
+- 添加任务 `\RK3576\Performance mode`（SYSTEM，每次开机），记录这块板子有哪些部分、上次选择的性能模式是否生效。
+  它不改任何设置；安装后没有启用任何模式；
 - 把旧版工具包加到 Edge、Chrome 和 WebView2 上的 `--disable-direct-composition` 去掉，连同它的任务
   `\RK3576\Browser GPU`（`setup\rk3576-browser-gpu.ps1 -Action Install`）。修好的 maliwddm 不需要任何浏览器开关
   （[BROWSER-GPU.zh-CN.md](BROWSER-GPU.zh-CN.md)）。
@@ -50,7 +53,7 @@ rk-monitor 来自本仓库，rknputest 和 charsiu（按它的 `win/mkpkg.sh` �
 Settings、Apps、RK3576 tools（设置、应用）；或开始菜单里的 Uninstall RK3576 tools；或
 `uninstall.cmd`（在 `install.cmd` 旁边，或在 `%ProgramFiles%\RK3576\setup` 里）。
 它会删除安装时添加的所有东西：文件夹、快捷方式、登录任务（以及离线安装的 Run 项）、Path 里的那一项、安装时设置的
-NPU `UserAccess`、`HKLM\SOFTWARE\RK3576`、
+NPU `UserAccess`、性能模式（恢复原来的值）、`HKLM\SOFTWARE\RK3576`、
 应用列表里的那一项、计数器任务和任务文件夹、它所做的计数器注册、旧版工具包的浏览器开关（从所有快捷方式和命令中去掉，策略恢复原状）、`%ProgramData%\RK3576`，以及每个用户的
 rk-monitor 设置（`HKCU\Software\RK3576` 和每用户的 Run 项；没有登录的用户通过其配置文件的 `NTUSER.DAT` 处理）。
 驱动不会被动到。

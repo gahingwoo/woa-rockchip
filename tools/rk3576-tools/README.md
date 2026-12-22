@@ -9,6 +9,7 @@ installs into `%ProgramFiles%\RK3576` (the folder keeps its name):
 | file | what it is | from |
 |---|---|---|
 | `rk-monitor.exe` | the tray monitor and desktop widget: CPU, GPU and NPU use, temperatures ([tools/rk-monitor](../rk-monitor/README.md)) | woa-rockchip |
+| `rk-perfmode.exe` | makes the change when a performance mode is chosen in rk-monitor ([performance mode](../rk-monitor/README.md#performance-mode)) | woa-rockchip |
 | `npu\rknputest.exe` | the NPU driver's test tool (`rknputest info`, `rknputest m6`) | woa-rockchip-npu |
 | `npu\charsiu_run.exe` | runs a language model (gguf) on the NPU | woa-rockchip-npu (charsiu, built for Windows) |
 | `npu\bin\charsiu.cmd`, `npu\charsiu.ps1` | the `charsiu` command (on the machine Path): `charsiu`, `charsiu run`, `charsiu pull`, `charsiu serve`, `charsiu doctor` | woa-rockchip-npu (`win/`) |
@@ -55,6 +56,9 @@ administrator rights). It:
   and adds the task `\RK3576\Performance counters` (SYSTEM, 30 s after every
   start) that registers them again when a driver update has moved them. A
   driver that is not installed is skipped and picked up at a later start.
+- adds the task `\RK3576\Performance mode` (SYSTEM, at every start), which
+  notes what the board has and whether the last performance mode arrived. It
+  changes no setting; no mode is on after an install;
 - takes `--disable-direct-composition` back out of Edge, Chrome and
   WebView2 where an earlier bundle put it, with its task
   `\RK3576\Browser GPU` (`setup\rk3576-browser-gpu.ps1 -Action Install`).
@@ -69,7 +73,8 @@ Settings, Apps, RK3576 tools; or the Start menu's Uninstall RK3576 tools; or
 `uninstall.cmd` (next to `install.cmd`, or in `%ProgramFiles%\RK3576\setup`).
 It removes everything the install added: the folder, the shortcuts, the
 logon task (and the Run entry of an offline install), the Path entry, the
-NPU's `UserAccess` if the install set it, `HKLM\SOFTWARE\RK3576`,
+NPU's `UserAccess` if the install set it, a performance mode (the old values
+come back), `HKLM\SOFTWARE\RK3576`,
 the Apps entry, the counter task and the task folder, the
 counter registrations it made, the browser switch of an earlier bundle (taken out of every
 shortcut and command, policies given back), `%ProgramData%\RK3576`, and every user's
