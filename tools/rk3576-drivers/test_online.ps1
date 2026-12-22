@@ -107,12 +107,14 @@ if ($Package) {
         'vdpu383'    = @('ACPI\RKCP0383, ACPI\RKCP0381, ACPI\RKCP0981', '11/27/2026,1.0.40.0')
         'rknpumcdm'  = @('ACPI\RKCP3588', '11/27/2026,1.0.40.0')
         'rknpu-kmdf' = @('ACPI\RKCP3588', '11/27/2026,1.0.40.0')
+        'rkcp0d20-ehci' = @('ACPI\RKCP0D20', '11/27/2026,1.0.40.0')
+        'rkohci'     = @('ACPI\RKCP0D21', '11/27/2026,1.0.40.0')
     }
     $infs['maliwddm'][0] = 'ACPI\RKCP7402, ACPI\RKCP7410'
     $boardDirs = @($infs.Keys)
     foreach ($d in $r88Infs.Keys) { $infs[$d] = $r88Infs[$d] }
-    "maliwddm`t0`t99999", "vdpu383`t0`t99999", "rknpumcdm`t26100`t99999", "rknpu-kmdf`t0`t26099" | Out-File (Join-Path $pkg 'boards\rk3588-builds.txt') -Encoding ascii
-    'maliwddm', 'vdpu383', 'rknpu-kmdf' | Out-File (Join-Path $pkg 'boards\rk3588.txt') -Encoding ascii
+    "maliwddm`t0`t99999", "vdpu383`t0`t99999", "rknpumcdm`t26100`t99999", "rknpu-kmdf`t0`t26099", "rkcp0d20-ehci`t26100`t99999", "rkohci`t0`t99999" | Out-File (Join-Path $pkg 'boards\rk3588-builds.txt') -Encoding ascii
+    'maliwddm', 'vdpu383', 'rknpu-kmdf', 'rkohci' | Out-File (Join-Path $pkg 'boards\rk3588.txt') -Encoding ascii
     foreach ($d in $infs.Keys) {
         $dir = Join-Path $pkg "drivers\$d"
         New-Item -ItemType Directory -Path $dir | Out-Null
@@ -437,6 +439,20 @@ $r = Invoke-R88 $good @((With (With $gpuDev 'Service' 'othergpu') 'Driver' $fore
 Check ((Has $r 'Would stop: The GPU already has another driver (othergpu, oem5.inf)*') -and (Has $r '*pnputil /delete-driver oem5.inf /uninstall*')) 'another GPU driver: stops'
 $r = Invoke-R88 $good @($gpuDev, (With (With $npuDev 'Service' 'othernpu') 'Driver' $foreign))
 Check ((Has $r 'rknpumcdm: left out, the NPU already has another driver (othernpu, oem5.inf)*') -and -not (Has $r 'rknpumcdm: would stage *') -and -not (Has $r 'Would stop:*')) 'another NPU driver: ours is left out, the rest goes on'
+# The USB 2.0 hosts: ours where nothing drives them, left out next to
+# worproject's driver, whose service is usbehci as well.
+$ehciDev = @{ Id = 'ACPI\RKCP0D20\0'; Name = 'EHCI'; Ids = @('ACPI\RKCP0D20'); Driver = $null; Service = '' }
+$ohciDev = @{ Id = 'ACPI\RKCP0D21\0'; Name = 'OHCI'; Ids = @('ACPI\RKCP0D21'); Driver = $null; Service = '' }
+$r = Invoke-R88 $good @($gpuDev, $ehciDev, $ohciDev)
+Check ((Has $r 'rkcp0d20-ehci: would stage *') -and (Has $r '    ACPI\RKCP0D20\0 *: marked for reinstall')) 'USB 2.0 host without a driver: ours, marked'
+Check ((Has $r 'rkohci: would stage *') -and (Has $r '    ACPI\RKCP0D21\0 *: marked for reinstall')) 'USB 1.1 host: ours, marked'
+$r = Invoke-R88 $good @($gpuDev, (With (With $ehciDev 'Service' 'usbehci') 'Driver' $foreign), $ohciDev)
+Check ((Has $r 'rkcp0d20-ehci: left out, the USB 2.0 host already has another driver (usbehci, oem5.inf)*') -and -not (Has $r 'rkcp0d20-ehci: would stage *') -and (Has $r 'rkohci: would stage *')) "worproject's USB 2.0 driver stays, the USB 1.1 one goes in"
+$r = Invoke-R88 $good @($gpuDev, $ehciDev, $ohciDev) 22631
+Check (-not (Has $r 'rkcp0d20-ehci: would stage *') -and (Has $r 'rkohci: would stage *')) 'below 24H2: no USB 2.0 driver'
+. (Join-Path $pkg 'rk3588.ps1')
+$usb = [pscustomobject]@{ Service = 'usbehci'; Inf = 'oem5.inf' }
+Check ((Test-R88Ours $usb @('oem4.inf', 'oem5.inf')) -and -not (Test-R88Ours $usb @('oem4.inf')) -and -not (Test-R88Ours $usb @())) 'a second run knows its own usbehci by the INF'
 $ours = With (With $gpuDev 'Service' 'maliwddm') 'Driver' $foreign
 $r = Invoke-R88 (With $good 'Trace' @{ GpuClkR88TempValid = 0; GpuClkR88NoTemp = 1; TsadcMapped = 0 }) @($ours)
 Check ((Has $r 'GPU temperature: NOT available*') -and -not (Has $r 'Would stop:*')) 'our older driver ran without a temperature: says so'

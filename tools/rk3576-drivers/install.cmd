@@ -14,7 +14,8 @@ rem                                             a task checks after that boot
 rem                                             that they did (verify-bound.ps1)
 rem
 rem   install.cmd /online rk3588                any other RK3588 or RK3588S
-rem                                             board: GPU, video decoders, NPU.
+rem                                             board: GPU, video decoders, NPU,
+rem                                             USB 2.0 ports.
 rem                                             It checks the Windows and the
 rem                                             firmware first (rk3588.ps1)
 rem   install.cmd /uninstall rk3588             removes what that installed
