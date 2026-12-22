@@ -1,0 +1,79 @@
+name: perf-sched
+
+# tools/perf-sched on a Windows on ARM runner, in Windows PowerShell 5.1:
+# the scripts run, and a preset followed by -Restore leaves the power plan as
+# it was. The numbers are the virtual machine's, not a board's.
+
+on:
+  push:
+    paths: ['tools/perf-sched/**', '.github/workflows/perf-sched.yml']
+  pull_request:
+    paths: ['tools/perf-sched/**', '.github/workflows/perf-sched.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scripts:
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: perf-info
+        shell: powershell
+        run: tools\perf-sched\perf-info.ps1 -Seconds 3
+      - name: perf-bench
+        shell: powershell
+        run: |
+          tools\perf-sched\perf-bench.ps1 -Repeat 1 -AllCoreSeconds 3 -Out a.txt
+          if ((Get-Content a.txt).Count -lt 40) { throw 'short output' }
+          (Get-Content a.txt) -replace '^mem\.big1_GBs .*', 'mem.big1_GBs             changed' | Set-Content b.txt
+          $c = @(tools\perf-sched\perf-bench.ps1 -Compare a.txt,b.txt)
+          $c
+          if ($c.Count -ne 3) { throw "compare printed $($c.Count) lines" }
+          if (Test-Path $env:TEMP\rk-perf-bench.tmp) { throw 'test file left behind' }
+      - name: perf-stick
+        shell: powershell
+        run: |
+          tools\perf-sched\perf-stick.ps1 -Rounds 4 -Out s.txt
+          $t = (Get-Content s.txt) -join "`n"
+          if ($t -notmatch 'verdict\s+not stuck') { throw 'this machine has a fixed clock: nothing can be stuck' }
+          if ($t -match 'poll\.end\s+ticking') { throw 'found firmware ticks on a virtual machine' }
+          if (Test-Path $env:TEMP\rk-perf-stick.etl) { throw 'trace file left behind' }
+          # the events it reads, as this Windows defines them
+          (Get-WinEvent -ListProvider Microsoft-Windows-Kernel-Processor-Power).Events |
+            Where-Object { $_.Id -in 9, 10, 111 } | ForEach-Object { "id $($_.Id) v$($_.Version)"; $_.Template }
+      - name: Presets and restore
+        shell: powershell
+        run: |
+          $s = 'tools\perf-sched\perf-preset.ps1'
+          $b = "$env:ProgramData\RK3576\perf-preset-backup.json"
+          function Plan { @(& $s | Where-Object { $_ -like 'plan.*' }) -join "`n" }
+          & $s
+          $before = Plan
+          if ($before -match 'n/a') { throw 'a setting was not read' }
+          # against powercfg's own reading of a hidden setting
+          powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES1 10
+          if ((Plan) -notmatch 'CPMINCORES1\s+10\b') { throw 'not what powercfg wrote' }
+          $before = Plan
+          & $s performance
+          $p = Plan
+          if ($p -notmatch 'PROCTHROTTLEMIN\s+100\b' -or $p -notmatch 'CPMINCORES1\s+100\b' -or $p -notmatch '\bSCHEDPOLICY\s+2\b') { throw 'performance not applied' }
+          if (-not ((powercfg /qh SCHEME_CURRENT SUB_PROCESSOR CPMINCORES1) -match 'AC .*0x00000064')) { throw 'powercfg does not see it' }
+          & $s quiet
+          $q = Plan
+          if ($q -notmatch 'PROCTHROTTLEMAX\s+78\b') { throw 'quiet not applied' }
+          if ($q -match 'SHORTSCHEDPOLICY\s+2\b' -and $before -notmatch 'SHORTSCHEDPOLICY\s+2\b') { throw 'performance left something behind' }
+          & $s balanced
+          & $s -Set PROCTHROTTLEMIN=50
+          if ((Plan) -notmatch 'PROCTHROTTLEMIN\s+50\b') { throw '-Set not applied' }
+          & $s -Restore
+          $after = Plan
+          if ($after -ne $before) { throw "not restored:`n$before`n---`n$after" }
+          if (Test-Path $b) { throw 'backup left behind' }
+      - name: Windows' own values in the Balanced plan, for reference
+        shell: powershell
+        run: |
+          powercfg /setactive SCHEME_BALANCED
+          tools\perf-sched\perf-preset.ps1
