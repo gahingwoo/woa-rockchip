@@ -8,7 +8,7 @@
  * Where it comes from: the coding structure, the register values and the
  * buffer sizes are those of Arun Iyengar's RFC, which ran on an RK3588:
  *   "media: rockchip: rkvenc: Add HEVC encoding", linux-media, 2026-11-10,
- *   patches 4, 5, 9 and 10 (GPL-2.0),
+ *   patches 4 and 5 (GPL-2.0),
  *   https://lore.kernel.org/all/20261110-rkvenc-v1-0-ea8b47122d8c@gmail.com/
  *   files rkvenc-hevc.c, rkvenc-vepu580.c and rkvenc-regs.h.
  * His correction of 2026-11-13 in that thread is in the SPS here

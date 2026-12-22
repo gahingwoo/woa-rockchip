@@ -1,7 +1,7 @@
 # rkvencmft
 
-Lets Windows programs record H.264 with the RK3588's video encoder. It is a
-hardware encoder for Media Foundation (MFT) on top of
+Lets Windows programs record H.264 and HEVC with the RK3588's video encoder. It
+is two hardware encoders for Media Foundation (MFT) in one DLL, on top of
 [rkvenc](../../drivers/video/rkvenc). Experimental, and not registered unless
 you do it. Users: [video-encoder.md](../../docs/video-encoder.md), with
 `encoder.ps1`. By hand:
@@ -41,7 +41,7 @@ what it asks for, `log show` prints it, `log off` ends it.
 
 ## What it does
 
-- Baseline, main and high profile, 64x64 to 4096x4096, NV12, I420
+- H.264 baseline, main and high profile, HEVC Main profile, 64x64 to 4096x4096, NV12, I420
   (IYUV) and YV12 in system memory; NV12 costs the least.
   No B pictures, no 10 bit, no interlace, no textures yet.
 - Constant, variable and peak limited bit rate (an easy picture takes less;

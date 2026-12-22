@@ -44,7 +44,7 @@ TaishanPi 4M（RK3588）上的 Windows 11，装在 eMMC 上，从 0.8.0 正式�
 | HDMI IN | [rk3xhdmirx](../../drivers/video/rk3xhdmirx) | 板测 | 在 OBS、ffmpeg、Edge 中作为摄像头：1080p60 和 2160p30；相机应用暂不可用（需要 GPU 驱动支持 D3D11 视频）；不支持 4K60、隔行信号和音频 |
 | 蓝牙 | rtkbtusb（挂在自带 BthUsb 下的过滤驱动） | 板测 | RTL8852BE 网卡；耳机音频、BLE 鼠标和键盘；0.8.0 之后的驱动包才有 |
 | 视频解码 | vdpu383、[wddm-mali](https://github.com/gahingwoo/wddm-mali)（D3D11） | 板测 | 0.8.0 之后的驱动包才有。Edge、Chrome、ffmpeg：H.264、HEVC Main、VP9 profile 0，固件比 v1.1-tspi4m.1 新时还有 AV1；10 bit 需设 `UmdVideo10Bit` 1。需在固件设置里打开 *ACPI / Device Tree* > *Video decoder (experimental)*。小于 32x32 像素的 VP9 走软件解码 |
-| H.264 视频编码 | [rkvenc](../video-encoder.zh-CN.md) | 板测，实验性 | 默认关闭；固件要有 *Video encoder (experimental)* 选项（比 v1.1-tspi4m.1 新）。ffmpeg 可用 |
+| H.264 视频编码 | [rkvenc](../video-encoder.zh-CN.md) | 板测，实验性 | 默认关闭；固件要有 *Video encoder (experimental)* 选项（比 v1.1-tspi4m.1 新）。ffmpeg 可用。HEVC 还没在板子上跑过 |
 
 ## 维护说明
 

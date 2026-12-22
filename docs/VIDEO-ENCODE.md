@@ -188,7 +188,8 @@ project sets it for your browser. Close every Edge window first, or the switch i
 | E1 | Intra pictures on an RK3588 board, decoded by ffmpeg. Done | a board session |
 | E2 | P pictures, rate control, several streams. Done | E1 |
 | E3 | The MFT: ffmpeg and Media Foundation apps record H.264. Done for ffmpeg; other apps not tried | E2 |
-| E4 | HEVC, zero-copy from GPU textures, the second core, RK3576, RK3566 | E3 |
+| E4 | HEVC Main, I and P pictures. Written, needs a board test | E3 |
+| E5 | zero-copy from GPU textures, the second core, RK3576, RK3566 | E3 |
 
 E2 comes before the MFT because intra pictures alone need several times the
 bit rate that apps ask for. 
@@ -232,6 +233,46 @@ Board time decides the schedule, so there are no dates here.
 - The builder takes sizes from 64x64 to 4096x4096. Wider pictures need an
   external line buffer.
 
+## The two Linux drivers for this encoder
+
+Our register values come from the first. Compared on 2026-12-23:
+
+- [RFC](https://lore.kernel.org/all/20261110-rkvenc-v1-0-ea8b47122d8c@gmail.com/)
+  by Arun Iyengar, H.264 and HEVC, GPL-2.0, tested on an RK3588S. Withdrawn in
+  favour of the second one, not for a fault.
+- [Kernel](https://gitlab.collabora.com/detlev/linux) and
+  [Mesa](https://gitlab.freedesktop.org/detlev.c/mesa) driver by Detlev
+  Casanova, H.264 only so far.
+
+H.264, ours against theirs. No difference is a fault of ours:
+
+| | Ours | RFC | Casanova | |
+|---|---|---|---|---|
+| Buffers, reference, slice header, search window, deblocking | | same | same | fine |
+| Lambda table | 11 at QP 0 | same | 8 at QP 0, the same growth | quality, not measured against each other |
+| Rounding, inter pictures | 583, 341 | same | 683, 341 | quality |
+| Motion search and intra cost settings, chroma weights, anti-ringing | on | same | 0 or off | quality |
+| Scaling table for the 8x8 transform | flat, with a bit that captures have | flat, without it | zeros, fewer bits in his test | quality; the most promising to try |
+| Motion predictor settings | none for I pictures, vector limit by level | same | reset values | fine |
+| Registers between jobs | all that a picture uses are written | same | all cleared | fine; HEVC ones are cleared before H.264 |
+
+## HEVC
+
+Main profile, 8 bit, one slice, one reference, the coding structure the
+hardware has: CTUs of 64x64, blocks from 8x8, no asymmetric partitions,
+`max_transform_hierarchy_depth` 0. SAO and temporal motion vectors are on.
+The PPS must not switch on weighted prediction: Rockchip's library for a
+sibling core does, but this one has no register for it.
+
+`RKVENC_FLAG_STILL` only turns on adaptive QP. The RFC measured 0.3 to 0.7 dB
+less with it at the same rate, so it is off by default.
+
+What CI proves: our register images equal the RFC driver's, and ffmpeg decodes
+our VPS, SPS and PPS with slice headers that say what the registers say, for
+I and P pictures. What it cannot prove: that the encoder writes such headers,
+that its slice data fits them, speed, quality and rate control. That needs the
+board.
+
 ## Host test
 
 ```
@@ -244,5 +285,7 @@ at eight sizes, an I and a P picture each, and compares them with the
 builder's: 1118 registers each, all equal. Addresses, start registers and the
 two-core register 0x304 are left out. The captures cover High profile with row rate control only. The
 SPS, PPS and slice header fields are checked by decoding small streams with
-ffmpeg. The rate control runs against a simulated encoder. CI runs it on
+ffmpeg. Both builders are also compared with the RFC driver's registers
+(`tools/rkvenctest/rfc`), and the H.264 one with its state that passed the
+board test. The rate control runs against a simulated encoder. CI runs it on
 every push.

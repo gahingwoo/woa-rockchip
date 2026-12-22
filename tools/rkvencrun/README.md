@@ -1,6 +1,6 @@
 # rkvencrun
 
-Encodes H.264 with the RK3588's video encoder through
+Encodes H.264 or HEVC with the RK3588's video encoder through
 [rkvenc](../../drivers/video/rkvenc). Run it as administrator.
 
     rkvencrun info                      version register, IOMMU, counters
@@ -13,7 +13,7 @@ Options of `encode`:
 |---|---|
 | `--qp N` | 0 (best) to 51 |
 | `--size WxH` | 64 to 4096, even |
-| `--profile N` | 66 baseline, 77 main, 100 high (default) |
+| `--profile N` | 66 baseline, 77 main, 100 high (default), `hevc` |
 | `--in picture.nv12` | encode this picture, NV12 without padding |
 | `--save-source source.nv12` | also write the pictures that were encoded |
 | `--count N` | N pictures of a moving scene; with `--in`, N times the same |
@@ -24,7 +24,7 @@ Options of `encode`:
 | `--vbr` | with `--bitrate`: let the rate vary more |
 | `--low-latency` | with `--bitrate`: pay back large pictures sooner |
 | `--fps N` | pictures per second the bit rate is for, 30 |
-| `--still` | the encoder's tuning for still scenes |
+| `--still` | the encoder's tuning for still scenes; HEVC: only adaptive QP, with `--bitrate` |
 | `--log pictures.csv` | type, QP, bits and time of each picture |
 
 Compare the result with its source on a PC:

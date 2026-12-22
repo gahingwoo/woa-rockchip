@@ -1,9 +1,10 @@
-# Hardware H.264 encoder (experimental)
+# Hardware H.264 and HEVC encoder (experimental)
 
 English | [简体中文](video-encoder.zh-CN.md)
 
 On the JLCLab (LCKFB) TaishanPi 4M (RK3588), Windows programs can record
-H.264 with the chip's encoder. It is experimental and off by default.
+H.264 and HEVC (H.265) with the chip's encoder. It is experimental and off by
+default. HEVC has not run on a board yet.
 
 ## Turn it on
 
@@ -24,7 +25,7 @@ allow Store apps too.
 
 | Program | Uses it |
 |---|---|
-| ffmpeg | yes, tested: `-c:v h264_mf -hw_encoding 1` |
+| ffmpeg | yes: `-c:v h264_mf -hw_encoding 1`, or `hevc_mf` for HEVC. H.264 tested on the board |
 | Other programs that ask Media Foundation for a hardware encoder | they should, not tested |
 | Programs that leave the choice to Windows | no: Windows prefers Microsoft's software encoder. Tested with its MP4 writer. Camera and Clipchamp may do the same, not tested |
 | OBS 33.0.3 | no, it has no Media Foundation encoder. It needs [pull request 11993](https://github.com/obsproject/obs-studio/pull/11993) or a plugin |
@@ -35,8 +36,12 @@ more bits for the same picture:
 
     ffmpeg -i in.mp4 -c:v h264_mf -hw_encoding 1 -profile:v 100 -b:v 6M out.mp4
 
-ffmpeg encoded 1080p at about 250 pictures a second. The encoder has no B
-pictures and no HEVC.
+ffmpeg encoded 1080p at about 250 pictures a second. HEVC, Main profile, 8 bit:
+
+    ffmpeg -i in.mp4 -c:v hevc_mf -hw_encoding 1 -b:v 4M out.mp4
+
+`encoder.ps1 -On` first records a second of each. If HEVC fails there, it says
+so and leaves HEVC out. The encoder has no B pictures.
 
 ## Edge and Chrome
 

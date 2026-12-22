@@ -1,7 +1,7 @@
 # rkvenc: RK3588 video encoder
 
 Experimental. To use it from Windows programs:
-[video-encoder.md](../../../docs/video-encoder.md). Encodes H.264 I and P pictures on the first encoder core
+[video-encoder.md](../../../docs/video-encoder.md). Encodes H.264 and HEVC I and P pictures on the first encoder core
 (VEPU580) for [rkvencmft](../../../tools/rkvencmft) and
 [rkvencrun](../../../tools/rkvencrun). In the driver package it is optional
 (`install.cmd /online tspi4m /optional`). The design is in
@@ -69,5 +69,15 @@ says STOPPED and nothing is encoded until a restart.
 - Register values, start and error sequences: "media: rockchip: Add a
   VEPU580 stateless video encoder driver" by Arun Iyengar, GPL-2.0
   ([linux-media, 2026-11-10](https://lore.kernel.org/all/20261110-rkvenc-v1-0-ea8b47122d8c@gmail.com/)).
+- HEVC: patches 4 and 5 of the same series, and its author's correction of
+  2026-11-13 in that thread. `tools/rkvenctest` compares both codecs' registers with his
+  driver.
+- Compared with, for H.264: the driver by Detlev Casanova, Collabora
+  ([kernel](https://gitlab.collabora.com/detlev/linux), branch
+  `detlev/tyr-dev/rkvenc-variants`;
+  [Mesa](https://gitlab.freedesktop.org/detlev.c/mesa), branch
+  `detlev/rkvenc`). No code from it.
+- HEVC register fields checked against Rockchip's kernel library, GPL-2.0+ OR
+  MIT ([copy](https://github.com/ticklab/rockchip-kmpp)).
 - IOMMU: mainline Linux `drivers/iommu/rockchip-iommu.c`, GPL-2.0, by way
   of [vdpu383](../vdpu383).
