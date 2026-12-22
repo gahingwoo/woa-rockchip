@@ -94,7 +94,8 @@ void pl330_dma_dpc(WDFINTERRUPT Interrupt, WDFOBJECT AssociatedObject) {
 	PPL330DMA_CONTEXT pDevice = GetDeviceContext(Device);
 
 	UINT32 val = pDevice->irqLastEvents;
-	for (UINT32 ev = 0; ev < pDevice->Config.NumEvents; ev++) {
+	/* event n belongs to channel n; there can be more events than channels */
+	for (UINT32 ev = 0; ev < pDevice->Config.NumEvents && ev < pDevice->Config.NumChan; ev++) {
 		if (val & (1 << ev)) { /* Event occurred */
 			PPL330DMA_THREAD Thread = &pDevice->Channels[ev];
 			for (int regEv = 0; regEv < MAX_NOTIF_EVENTS; regEv++) {

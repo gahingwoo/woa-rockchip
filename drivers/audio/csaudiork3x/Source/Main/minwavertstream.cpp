@@ -5,6 +5,7 @@
 #include "minwavert.h"
 #include "minwavertstream.h"
 #include "rk3x.h"
+#include "dmabuffer.h"
 #define MINWAVERTSTREAM_POOLTAG 'SRWM'
 
 #pragma warning (disable : 4127)
@@ -115,6 +116,7 @@ Return Value:
     m_ulContentId = 0;
 
     m_pPortStream = PortStream_;
+    m_pMDL = NULL;
 
     // Initialize the spinlock to synchronize position updates
     KeInitializeSpinLock(&m_PositionSpinLock);
@@ -286,6 +288,7 @@ _In_        ULONG       Size_
         m_pPortStream->FreePagesFromMdl(Mdl_);
     }
 
+    m_pMDL = NULL;
     m_ulDmaBufferSize = 0;
 }
 
@@ -304,13 +307,12 @@ _Out_   MEMORY_CACHING_TYPE    *CacheType_
 
     m_pMiniport->Diag(DIAG_EV_ALLOC_SIZE, RequestedSize_);
 
-    if ((0 == RequestedSize_) || (RequestedSize_ < m_pWfExt->Format.nBlockAlign))
+    RequestedSize_ = rk_dma_buffer_size(RequestedSize_, m_pWfExt->Format.nBlockAlign);
+    if (0 == RequestedSize_)
     {
         m_pMiniport->Diag(DIAG_EV_ALLOC_STATUS, (ULONG)STATUS_UNSUCCESSFUL);
         return STATUS_UNSUCCESSFUL;
     }
-
-    RequestedSize_ -= RequestedSize_ % (m_pWfExt->Format.nBlockAlign);
 
     PHYSICAL_ADDRESS zeroAddress = { 0 };
 
