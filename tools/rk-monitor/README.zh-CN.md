@@ -72,6 +72,28 @@ Explorer 重启后，小部件会和托盘图标一起回来。如果桌面窗�
 `rk-monitor.exe --autostart`（登录任务和 Start with Windows 用的就是它）在已有实例运行时什么也不做，
 5 秒后取第一个样本，第一分钟以后台优先级运行。
 
+## 性能模式
+
+用一个选项同时设置 CPU、GPU 和风扇，在弹窗底部和托盘菜单里（**性能模式**；英文 Windows 上是 **Performance mode**）。
+默认是**原设置**，选它会恢复所有原来的值。
+
+| | CPU（当前电源计划，接通电源时） | GPU（`GpuDvfsPreset`） | 风扇（固件的风扇模式） |
+|---|---|---|---|
+| 性能 | 所有核心一直全速，不停放；最热 | 1 | 性能 |
+| 均衡 | 电源计划原来的值，但忙的核心直接升到全速 | 2 | 均衡 |
+| 静音 | 大核最高 75 %，小核最高 78 % | 3 | 静音 |
+
+- 每次选择时 Windows 会请求管理员权限；拒绝则不做任何更改。
+- CPU 部分立即生效。GPU 和风扇需要重启 Windows；弹窗会提示，但不会自己重启任何东西。
+- **作用于** 列出这块板子有的部分。GPU 需要支持 `GpuDvfsPreset` 的 maliwddm，风扇需要带风扇模式的固件；没有的部分会略过。
+- “固件没有保存风扇模式”：这个固件不保存 Windows 写入的值。请在固件设置里选择风扇模式。
+- 手动设置过的 GPU 选项（`GpuDvfs`）也会被替换，选**原设置**后恢复。
+
+更改由 `rk-perfmode.exe` 完成，它必须和 `rk-monitor.exe` 放在一起。它只接受 `performance`、`balanced`、`quiet`、`off`
+和 `check`，只写 [perfmode.c](../rk-perfmode/perfmode.c) 里列出的值。原来的值和状态保存在
+`HKLM\SOFTWARE\RK3576\PerfMode`。CPU 的值和 [tools/perf-sched](../perf-sched/README.zh-CN.md) 相同；
+开着某个模式时不要用 `perf-preset.ps1`。卸载工具包会恢复原来的值。
+
 ## 耳机
 
 托盘菜单里的 **自动切换耳机**，默认打开：插头插进板子的 3.5 mm 耳机孔时，Rockchip 音频驱动的 "Headphones" 端点
@@ -97,6 +119,7 @@ rk-monitor.exe --once > R:\rk-monitor.txt
 
 ```cmd
 msbuild tools\rk-monitor\rk-monitor.vcxproj /p:Configuration=Release /p:Platform=ARM64
+msbuild tools\rk-perfmode\rk-perfmode.vcxproj /p:Configuration=Release /p:Platform=ARM64
 ```
 
 用 C 和 Win32 写成（PDH、GDI、外壳的通知区域），另有一个 C++ 文件处理音频端点通知（MMDevice API），C 运行时静态链接。

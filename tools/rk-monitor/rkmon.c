@@ -48,6 +48,10 @@
  *                               its first sample after 5 s, and runs in
  *                               background mode for its first minute
  *   rk-monitor.exe --once       print one sample as text and exit
+ *   rk-monitor.exe --shot ...   draw the popup into a file, for CI (Shot)
+ *
+ * The performance mode choice (popup and tray menu): perfui.c; the rights it
+ * needs are ../rk-perfmode's.
  *
  * Tray menu, auto-switch to headphones (on by default; the item's label is
  * Chinese, "zi dong qie huan er ji", written as \u escapes in MenuShow):
@@ -90,6 +94,7 @@
 #include <stdarg.h>
 
 #include "audioswitch.h"
+#include "perfui.h"
 
 #define APP_NAME        L"Rockchip Monitor"
 #define APP_CLASS       L"Rk3576MonitorPopup"
@@ -100,6 +105,7 @@
 #define WM_TRAY         (WM_APP + 1)
 #define WM_SHOWPOPUP    (WM_APP + 2)
 #define WM_AUDIOSWITCH  (WM_APP + 3)     /* an audio endpoint changed state */
+#define WM_PERFMODE     (WM_APP + 4)     /* rk-perfmode.exe is done */
 #define TIMER_SAMPLE    1
 #define SAMPLE_MS       1000
 #define RETRY_TICKS     30
@@ -114,6 +120,7 @@
 #define IDM_PLACE_TOP   107
 #define IDM_PLACE_DEMAND 108
 #define IDM_VIEWCOMPACT 109
+#define IDM_PERF        120     /* + PM_OFF..PM_QUIET */
 #define HOTKEY_ID       1
 
 #define SET_KEY         L"Software\\RK3576\\Monitor"
@@ -321,14 +328,14 @@ static struct {
     Series cpuAll, npuAll;          /* the widget's graphs */
 } M;
 
-typedef enum { R_HEAD, R_ROW, R_NOTE } RowKind;
+typedef enum { R_HEAD, R_ROW, R_NOTE, R_MODES } RowKind;
 
 typedef struct {
     RowKind kind;
     wchar_t label[48];
     wchar_t value[112];
     const Series *spark;
-    BOOL warn;
+    BOOL warn, strong;
 } Row;
 
 static Row g_rows[MAX_ROWS];
@@ -1034,6 +1041,33 @@ static void BuildWidgetRows(void)
         wcscat_s(r->value, 112, L" \x00B0" L"C");
 }
 
+/* The performance mode choice (perfui.c), on boards that have it. */
+static void AddPerfRows(void)
+{
+    PerfNote note[PERF_NOTES];
+    wchar_t parts[48];
+    Row *r;
+    int i, n;
+
+    PerfUiRefresh();
+    if (!PerfUiShown())
+        return;
+    AddRow(R_HEAD, PerfUiTitle(), NULL);
+    r = AddRow(R_MODES, PerfUiTitle(), NULL);
+    wcscpy_s(r->value, 112, PerfUiName(PerfUiMode()));
+    if (PerfUiApplies(parts, 48)) {
+        r = AddRow(R_ROW, PerfUiAppliesLabel(), NULL);
+        wcscpy_s(r->value, 112, parts);
+    }
+    n = PerfUiNotes(note, PERF_NOTES);
+    for (i = 0; i < n; i++) {
+        r = AddRow(R_NOTE, L"", NULL);
+        wcscpy_s(r->value, 112, note[i].text);
+        r->strong = note[i].kind == PERF_NOTE_RESTART;
+        r->warn = note[i].kind == PERF_NOTE_WARN;
+    }
+}
+
 static void BuildRows(void)
 {
     wchar_t a[48], b[48], tz[48];
@@ -1151,6 +1185,8 @@ static void BuildRows(void)
         r->warn = M.npuTemp >= 85.0;
     }
 
+    AddPerfRows();
+
     /* the tooltip: 127 characters at most */
     if (g_hottestOk)
         swprintf(tz, 48, L"   %.0f \x00B0" L"C", g_hottest);
@@ -1240,11 +1276,9 @@ static BOOL RegLight(const wchar_t *value, BOOL dflt)
     return v != 0;
 }
 
-static void ThemeRead(void)
+static void PaletteSet(BOOL dark)
 {
-    g_appsDark = !RegLight(L"AppsUseLightTheme", TRUE);
-    g_taskbarDark = !RegLight(L"SystemUsesLightTheme", FALSE);
-    if (g_appsDark) {
+    if (dark) {
         g_pal.bg = RGB(0x2B, 0x2B, 0x2B);
         g_pal.text = RGB(0xFF, 0xFF, 0xFF);
         g_pal.dim = RGB(0xC5, 0xC5, 0xC5);
@@ -1259,6 +1293,13 @@ static void ThemeRead(void)
         g_pal.accent = RGB(0x00, 0x5F, 0xB8);
         g_pal.warn = RGB(0xC4, 0x2B, 0x1C);
     }
+}
+
+static void ThemeRead(void)
+{
+    g_appsDark = !RegLight(L"AppsUseLightTheme", TRUE);
+    g_taskbarDark = !RegLight(L"SystemUsesLightTheme", FALSE);
+    PaletteSet(g_appsDark);
 }
 
 /* ------------------------------------------------------------ tray icon */
@@ -1629,6 +1670,62 @@ static void FontsMake(void)
 /* The popup's collapse button (client coordinates), set by Layout. */
 static RECT g_pbtn;
 
+/* The four performance mode buttons (client coordinates), set by Layout;
+ * empty while they are not shown. */
+#define MODES_H     34
+static RECT g_mbtn[PM_MODES];
+
+/* One line of buttons across the content, each as wide as its word plus an
+ * equal share of what is left; the one in use has the accent colour. */
+static void LayoutModes(HDC dc, int width, int y)
+{
+    HDC mdc = dc ? dc : GetDC(NULL);
+    HFONT of = (HFONT)SelectObject(mdc, g_fBody);
+    int gap = S(4), room = width - 2 * S(PAD) - (PM_MODES - 1) * gap, x = S(PAD), i;
+    SIZE sz[PM_MODES];
+
+    for (i = 0; i < PM_MODES; i++) {
+        const wchar_t *t = PerfUiName(i);
+        GetTextExtentPoint32W(mdc, t, (int)wcslen(t), &sz[i]);
+        room -= sz[i].cx;
+    }
+    if (room < 0)
+        room = 0;
+    for (i = 0; i < PM_MODES; i++) {
+        int w = sz[i].cx + room / PM_MODES;
+
+        SetRect(&g_mbtn[i], x, y + S(2), i == PM_MODES - 1 ? width - S(PAD) : x + w, y + S(MODES_H) - S(4));
+        x += w + gap;
+        if (dc) {
+            BOOL on = i == PerfUiMode();
+            HPEN pen = CreatePen(PS_SOLID, on ? S(1) + 1 : 1, on ? g_pal.accent : g_pal.line);
+            HPEN op = (HPEN)SelectObject(dc, pen);
+            HBRUSH ob = (HBRUSH)SelectObject(dc, GetStockObject(NULL_BRUSH));
+
+            RoundRect(dc, g_mbtn[i].left, g_mbtn[i].top, g_mbtn[i].right, g_mbtn[i].bottom, S(8), S(8));
+            SelectObject(dc, ob);
+            SelectObject(dc, op);
+            DeleteObject(pen);
+            SetTextColor(dc, PerfUiBusy() ? g_pal.dim : on ? g_pal.accent : g_pal.text);
+            DrawTextW(dc, PerfUiName(i), -1, &g_mbtn[i], DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        }
+    }
+    SelectObject(mdc, of);
+    if (!dc)
+        ReleaseDC(NULL, mdc);
+}
+
+/* The mode button at a point, or -1. */
+static int ModeAt(POINT pt)
+{
+    int i;
+
+    for (i = 0; i < PM_MODES; i++)
+        if (PtInRect(&g_mbtn[i], pt))
+            return i;
+    return -1;
+}
+
 /* Height of the content; paints it too when dc is not NULL. */
 static int Layout(HDC dc, int width)
 {
@@ -1636,6 +1733,7 @@ static int Layout(HDC dc, int width)
     RECT rc;
 
     SetRect(&g_pbtn, width - S(PAD) - S(TITLE_H), y, width - S(PAD) + S(6), y + S(TITLE_H));
+    memset(g_mbtn, 0, sizeof(g_mbtn));
     if (dc) {
         SetBkMode(dc, TRANSPARENT);
         SelectObject(dc, g_fTitle);
@@ -1667,10 +1765,15 @@ static int Layout(HDC dc, int width)
             y += S(HEAD_H);
             continue;
         }
+        if (r->kind == R_MODES) {
+            LayoutModes(dc, width, y);
+            y += S(MODES_H);
+            continue;
+        }
         if (r->kind == R_NOTE) {
             if (dc) {
                 SelectObject(dc, g_fBody);
-                SetTextColor(dc, g_pal.dim);
+                SetTextColor(dc, r->warn ? g_pal.warn : r->strong ? g_pal.text : g_pal.dim);
                 SetRect(&rc, S(PAD), y, width - S(PAD), y + S(ROW_H) * 2);
                 DrawTextW(dc, r->value, -1, &rc, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
             }
@@ -2638,6 +2741,15 @@ static LRESULT CALLBACK WidgetProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     }
 }
 
+/* A performance mode was chosen, in the popup or the tray menu. */
+static void ModeChoose(int mode)
+{
+    PerfUiChoose(g_hwnd, WM_PERFMODE, mode);
+    if (!g_warm)
+        BuildRows();                /* says that it waits for Windows' question */
+    InvalidateRect(g_hwnd, NULL, FALSE);
+}
+
 static BOOL g_audioSwitch;          /* AutoSwitchHeadphones */
 static HWINEVENTHOOK g_fgHook;
 
@@ -2656,6 +2768,17 @@ static void MenuShow(int x, int y)
     AppendMenuW(m, MF_STRING | (g_clickThrough ? MF_CHECKED : 0) | (WidgetWanted() ? 0 : MF_GRAYED), IDM_CLICKTHRU,
                 L"Compact view click-through");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    if (PerfUiShown()) {
+        HMENU pm = CreatePopupMenu();
+        int i;
+
+        PerfUiRefresh();
+        for (i = 0; i < PM_MODES; i++)
+            AppendMenuW(pm, MF_STRING, IDM_PERF + (UINT)i, PerfUiName(i));
+        CheckMenuRadioItem(pm, IDM_PERF, IDM_PERF + PM_MODES - 1, IDM_PERF + (UINT)PerfUiMode(), MF_BYCOMMAND);
+        /* destroyed with m */
+        AppendMenuW(m, MF_POPUP | (PerfUiBusy() ? MF_GRAYED : 0), (UINT_PTR)pm, PerfUiTitle());
+    }
     /* greyed where setting the default device cannot work (audioswitch.cpp) */
     AppendMenuW(m, MF_STRING | (g_audioSwitch ? MF_CHECKED : 0) | (AudioSwitchAvailable() ? 0 : MF_GRAYED),
                 IDM_AUDIOSWITCH, L"\u81ea\u52a8\u5207\u6362\u8033\u673a");
@@ -2686,6 +2809,12 @@ static void MenuShow(int x, int y)
     case IDM_PLACE_TOP:
     case IDM_PLACE_DEMAND:
         WidgetPlaceSet((int)(cmd - IDM_PLACE_DESKTOP));
+        break;
+    case IDM_PERF + PM_OFF:
+    case IDM_PERF + PM_PERFORMANCE:
+    case IDM_PERF + PM_BALANCED:
+    case IDM_PERF + PM_QUIET:
+        ModeChoose((int)cmd - IDM_PERF);
         break;
     case IDM_AUTOSTART:
         AutostartSet(!AutostartGet());
@@ -2778,8 +2907,18 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
         if (PtInRect(&g_pbtn, pt))      /* the collapse button */
             ViewCollapse();
+        else if (ModeAt(pt) >= 0)
+            ModeChoose(ModeAt(pt));
         return 0;
     }
+    case WM_PERFMODE:
+        /* Windows' question took the foreground and the popup hid: show it
+         * again, with what came of it */
+        PerfUiDone(wp, lp);
+        if (!g_warm)
+            BuildRows();
+        PopupShow();
+        return 0;
     case WM_AUDIOSWITCH:
         AudioSwitchPoll();
         return 0;
@@ -2789,11 +2928,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_NCHITTEST: {
         /* the whole popup is its title bar: drag it anywhere, but the
-         * collapse button is a button */
+         * collapse button and the performance modes are buttons */
         LRESULT r = DefWindowProcW(hwnd, msg, wp, lp);
         POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
         ScreenToClient(hwnd, &pt);
-        if (r == HTCLIENT && PtInRect(&g_pbtn, pt))
+        if (r == HTCLIENT && (PtInRect(&g_pbtn, pt) || ModeAt(pt) >= 0))
             return HTCLIENT;
         return r == HTCLIENT ? HTCAPTION : r;
     }
@@ -2942,6 +3081,78 @@ static int RunOnce(void)
     return 0;
 }
 
+/* ------------------------------------------------------------ --shot */
+
+/*
+ * --shot <file.bmp> <mode 0..3> [zh] [dark] [restart] [lost]
+ * draws the popup at 200 % into a file, with this machine's numbers and a
+ * made-up performance mode state, for CI. It opens no window.
+ */
+static int Shot(int argc, wchar_t **argv)
+{
+    BITMAPFILEHEADER fh;
+    BITMAPINFO bi;
+    HDC dc;
+    HBITMAP bmp, old;
+    HBRUSH bg;
+    HANDLE f;
+    void *bits = NULL;
+    BOOL zh = FALSE, lost = FALSE, dark = FALSE, ok;
+    unsigned restart = 0;
+    RECT rc;
+    DWORD n;
+    int i, w, h, mode = _wtoi(argv[3]);
+
+    if (mode < 0 || mode >= PM_MODES)
+        return 1;
+    for (i = 4; i < argc; i++) {
+        zh |= !wcscmp(argv[i], L"zh");
+        dark |= !wcscmp(argv[i], L"dark");
+        lost |= !wcscmp(argv[i], L"lost");
+        if (!wcscmp(argv[i], L"restart"))
+            restart = (1u << PM_GPU) | (1u << PM_FAN);
+    }
+    PerfUiDemo(mode, zh, restart, lost);
+    PaletteSet(dark);
+    Sample();
+    Sleep(SAMPLE_MS);
+    Sample();
+    g_dpi = 192;
+    FontsMake();
+    w = S(POPUP_W);
+    h = Layout(NULL, w);
+    memset(&bi, 0, sizeof(bi));
+    bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+    bi.bmiHeader.biWidth = w;
+    bi.bmiHeader.biHeight = -h;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    dc = CreateCompatibleDC(NULL);
+    bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+    if (!bmp || !bits)
+        return 1;
+    old = (HBITMAP)SelectObject(dc, bmp);
+    SetRect(&rc, 0, 0, w, h);
+    bg = CreateSolidBrush(g_pal.bg);
+    FillRect(dc, &rc, bg);
+    DeleteObject(bg);
+    Layout(dc, w);
+    GdiFlush();
+    memset(&fh, 0, sizeof(fh));
+    fh.bfType = 0x4D42;
+    fh.bfOffBits = sizeof(fh) + sizeof(bi.bmiHeader);
+    fh.bfSize = fh.bfOffBits + (DWORD)(w * h * 4);
+    f = CreateFileW(argv[2], GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    ok = f != INVALID_HANDLE_VALUE && WriteFile(f, &fh, sizeof(fh), &n, NULL) &&
+         WriteFile(f, &bi.bmiHeader, sizeof(bi.bmiHeader), &n, NULL) && WriteFile(f, bits, (DWORD)(w * h * 4), &n, NULL);
+    if (f != INVALID_HANDLE_VALUE)
+        CloseHandle(f);
+    SelectObject(dc, old);
+    DeleteObject(bmp);
+    DeleteDC(dc);
+    return ok ? 0 : 1;
+}
+
 /* ------------------------------------------------------------ main */
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
@@ -2959,6 +3170,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     ClustersInit();
     ThemeRead();
 
+    PerfUiInit(!wcsncmp(g_soc, L"RK35", 4));
+
+    {
+        int argc = 0;
+        wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+
+        if (argv && argc >= 4 && !wcscmp(argv[1], L"--shot"))
+            return Shot(argc, argv);
+        LocalFree(argv);
+    }
     if (cmd && wcsstr(cmd, L"--once"))
         return RunOnce();
 

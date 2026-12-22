@@ -1,0 +1,122 @@
+name: perf-modes
+
+# rk-monitor's performance mode: the save and restore logic against a made-up
+# machine, the CPU presets against tools/perf-sched, then the real program on
+# a Windows on ARM runner (its power plan; it has no Mali GPU and no fan
+# mode, which must be left out without an error), and pictures of the popup.
+
+on:
+  push:
+    paths: ['tools/rk-perfmode/**', 'tools/rk-monitor/**', 'tools/perf-sched/perf-*.ps1', '.github/workflows/perf-modes.yml']
+  pull_request:
+    paths: ['tools/rk-perfmode/**', 'tools/rk-monitor/**', 'tools/perf-sched/perf-*.ps1', '.github/workflows/perf-modes.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  logic:
+    name: Save and restore logic, preset tables
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -eux
+          cd tools/rk-perfmode
+          gcc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -I. -o /tmp/t tests/perfmode-test.c perfmode.c
+          /tmp/t
+          python3 tests/compare-presets.py
+
+  windows:
+    name: On Windows on ARM, with pictures
+    runs-on: windows-11-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build
+        shell: pwsh
+        run: |
+          foreach ($t in 'rk-monitor', 'rk-perfmode') {
+            msbuild tools/$t/$t.vcxproj /p:Configuration=Release /p:Platform=ARM64 /m /nologo /v:minimal
+            if ($LASTEXITCODE -ne 0) { throw "msbuild $t" }
+          }
+      - name: Modes and back
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $exe = 'tools\rk-perfmode\ARM64\Release\rk-perfmode.exe'
+          $key = 'HKLM:\SOFTWARE\RK3576\PerfMode'
+          function Plan { (powercfg /qh $args[0] SUB_PROCESSOR) -join "`n" }
+          function Run([string[]]$a, [int]$want) {
+            Write-Host "--- rk-perfmode $a"
+            & $exe @a 2>&1 | Out-Host
+            if ($LASTEXITCODE -ne $want) { throw "rk-perfmode $a exited $LASTEXITCODE, not $want" }
+          }
+          # only the five words
+          foreach ($bad in @(), @('Quiet'), @('quiet', 'x'), @('/quiet'), @('quiet & calc'), @('C:\x.reg')) { Run $bad 1 }
+          if (Test-Path $key) { throw 'a refused command wrote the record' }
+
+          powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES1 10
+          $before = Plan SCHEME_CURRENT
+          Run check 0
+          if ((Plan SCHEME_CURRENT) -ne $before) { throw 'check changed the plan' }
+          $r = Get-ItemProperty $key
+          if ($r.Mode -ne 0) { throw 'mode after check' }
+          foreach ($p in 'Gpu', 'Fan') { if ((Get-ItemProperty "$key\$p").Here -ne 0) { throw "$p on a runner" } }
+          Run performance 0
+          if (-not ((powercfg /qh SCHEME_CURRENT SUB_PROCESSOR CPMINCORES1) -match 'AC .*0x00000064')) { throw 'performance not set' }
+          Run balanced 0
+          Run quiet 0
+          if (-not ((powercfg /qh SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX) -match 'AC .*0x0000004e')) { throw 'quiet not set' }
+          if ((Get-ItemProperty "$key\Boot").Restart -ne 0) { throw 'a restart is asked for a CPU change' }
+          # ordinary users can read the record, not write it
+          $acl = (Get-Acl $key).Access | Where-Object { "$($_.IdentityReference)" -match 'Users|Everyone|Authenticated' -and "$($_.RegistryRights)" -notmatch '^(ReadKey|-2147483648)$' }
+          if ($acl) { $acl | Format-List | Out-Host; throw 'users may write the record' }
+          # perf-preset.ps1 does not start a second set of old values, and the other way round
+          $t = & powershell -NoProfile -ExecutionPolicy Bypass -File tools\perf-sched\perf-preset.ps1 quiet 2>&1 | Out-String
+          if ($t -notmatch 'performance mode on') { throw "perf-preset.ps1: $t" }
+          # another plan becomes active: the first one gets its values back
+          $first = ((powercfg /getactivescheme) -replace '^.*: *([0-9a-f-]{36}).*$', '$1')
+          $second = ((powercfg /duplicatescheme $first) -replace '^.*: *([0-9a-f-]{36}).*$', '$1')
+          powercfg /setactive $second
+          Run performance 0
+          if ((Plan $first) -ne $before) { throw 'the first plan was not put back' }
+          powercfg /setactive $first
+          Run off 0
+          if ((Plan SCHEME_CURRENT) -ne $before) { throw "not put back:`n$before`n---`n$(Plan SCHEME_CURRENT)" }
+          powercfg /delete $second
+          if ((Get-ItemProperty "$key\Cpu").Saved -ne 0 -or (Test-Path "$key\Cpu\Old")) { throw 'old values left' }
+          & powershell -NoProfile -ExecutionPolicy Bypass -File tools\perf-sched\perf-preset.ps1 balanced | Out-Null
+          $mid = Plan SCHEME_CURRENT
+          Run quiet 2
+          if ((Plan SCHEME_CURRENT) -ne $mid) { throw 'changed the plan under perf-preset.ps1' }
+          Run off 0
+          & powershell -NoProfile -ExecutionPolicy Bypass -File tools\perf-sched\perf-preset.ps1 -Restore | Out-Host
+          if ((Plan SCHEME_CURRENT) -ne $before) { throw 'not as before at the end' }
+      - name: Pictures of the popup
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force shots | Out-Null
+          Add-Type -AssemblyName System.Drawing
+          $exe = 'tools\rk-monitor\ARM64\Release\rk-monitor.exe'
+          $shots = [ordered]@{ 'as-installed-en' = '0'; 'quiet-en-restart' = '3 restart'; 'performance-en-dark-fan' = '1 dark lost'
+                               'balanced-zh' = '2 zh'; 'quiet-zh-dark-restart' = '3 zh dark restart'; 'performance-zh-fan' = '1 zh lost' }
+          foreach ($n in $shots.Keys) {
+            $p = Start-Process $exe -ArgumentList "--shot shots\$n.bmp $($shots[$n])" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "--shot $n exited $($p.ExitCode)" }
+            $i = [System.Drawing.Image]::FromFile((Resolve-Path "shots\$n.bmp"))
+            $i.Save("$pwd\shots\$n.png"); $i.Dispose(); Remove-Item "shots\$n.bmp"
+          }
+          Get-ChildItem shots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: perf-modes-shots
+          path: shots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: perf-modes-arm64
+          path: |
+            tools/rk-monitor/ARM64/Release/rk-monitor.exe
+            tools/rk-perfmode/ARM64/Release/rk-perfmode.exe

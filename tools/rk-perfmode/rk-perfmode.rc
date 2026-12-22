@@ -1,0 +1,37 @@
+/*
+ * rk-perfmode.rc - version information (the name Windows shows when it asks
+ * for administrator rights) and the application manifest
+ *
+ * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+ * SPDX-License-Identifier: GPL-2.0-only
+ */
+
+#include <winver.h>
+#include <winuser.h>
+
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "rk-perfmode.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 0,1,0,0
+ PRODUCTVERSION 0,1,0,0
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "Rockchip performance mode"
+            VALUE "FileVersion", "0.1.0"
+            VALUE "InternalName", "rk-perfmode"
+            VALUE "OriginalFilename", "rk-perfmode.exe"
+            VALUE "ProductName", "woa-rockchip"
+            VALUE "ProductVersion", "0.1.0"
+            VALUE "LegalCopyright", "Copyright (c) 2026 Ga Hing Woo, GPL-2.0-only"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
