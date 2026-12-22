@@ -12,10 +12,11 @@ The controller itself is SDHCI-compliant, with some peculiarities and a few more
 ## Supported features
 - ADMA2 transfers
 - up to HS SDR52 speed mode (52 MB/s)
+- HS200 (200 MB/s bus) on the RK3588, experimental, off unless the firmware's setup option sets the ACPI integer `EHS2` to 1. Not yet tried on a board. If the delay lines, the tuning or any later transfer fails, the driver goes back to 52 MHz until the next boot and says so in the System event log. To turn it off, turn the setup option off.
 - crash dump (`dump_dwcsdhc.sys` under dumpsdport), off unless `Parameters\CrashDump` is 1, not yet tried on a board; see [docs/dev/crashdump.md](../../../docs/dev/crashdump.md)
 
 ## To-do
-* HS400 Enhanced Strobe (the other modes are not planned)
+* HS400 Enhanced Strobe: sdport never asks a miniport for it
 
 ## Credits
 The driver is based on Microsoft's [sdhc sample](https://github.com/microsoft/Windows-driver-samples/tree/main/sd/miniport/sdhc) with a few fixes from [bcm2836sdhc](https://github.com/raspberrypi/windows-drivers/tree/master/drivers/sd/bcm2836/bcm2836sdhc) in regard to request completion and interrupts handling.
