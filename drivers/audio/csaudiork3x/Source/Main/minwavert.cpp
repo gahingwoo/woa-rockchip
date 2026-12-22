@@ -1759,6 +1759,10 @@ CMiniportWaveRT::AcquireDMA(_In_ PCMiniportWaveRTStream _Stream, UINT32 byteCoun
     if (!m_pAdapterCommon) {
         return STATUS_NO_SUCH_DEVICE;
     }
+    // Run without a buffer: there is nothing to give the DMA.
+    if (_Stream->m_pMDL == NULL || byteCount == 0) {
+        return STATUS_INVALID_DEVICE_STATE;
+    }
     return m_pAdapterCommon->PrepareDMA(m_DeviceType, _Stream->m_pMDL, _Stream->m_pPortStream, byteCount);
 }
 

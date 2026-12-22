@@ -1,5 +1,6 @@
 #include "precomp.h"
 #include "rxqueue.h"
+#include "rxlength.h"
 #include "queue_common.h"
 #include "device.h"
 #include "registers.h"
@@ -271,7 +272,8 @@ RxQueueAdvance(_In_ NETPACKETQUEUE queue)
         if (descWrite.ErrorSummary ||
             descWrite.ContextType ||
             !descWrite.FirstDescriptor ||
-            !descWrite.LastDescriptor)
+            !descWrite.LastDescriptor ||
+            !RxPacketLengthOk(descWrite.PacketLength, context->rxBufferSize))
         {
             if (descWrite.ErrorSummary)
             {
@@ -294,8 +296,7 @@ RxQueueAdvance(_In_ NETPACKETQUEUE queue)
         }
         else
         {
-            NT_ASSERT(descWrite.PacketLength >= 4); // PacketLength includes CRC
-            frag->ValidLength = descWrite.PacketLength - 4;
+            frag->ValidLength = descWrite.PacketLength - 4; // PacketLength includes CRC
 #if DWC_EQOS_NETCX20
             context->fragBuffer[fragIndex] = nullptr; // The stack has it until EvtAdapterReturnRxBuffer.
 #endif

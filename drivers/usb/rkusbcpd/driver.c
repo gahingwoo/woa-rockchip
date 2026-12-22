@@ -769,6 +769,22 @@ NTSTATUS PdEvtReleaseHardware(WDFDEVICE Device, WDFCMRESLIST ResourcesTranslated
     return STATUS_SUCCESS;
 }
 
+/* exported by the kernel, declared only in ntifs.h */
+NTSYSAPI NTSTATUS NTAPI ZwWaitForSingleObject(_In_ HANDLE Handle, _In_ BOOLEAN Alertable,
+                                              _In_opt_ PLARGE_INTEGER Timeout);
+
+static void PdCallbackGone(PPD_CONTEXT ctx)
+{
+    if (ctx->CallbackReg != NULL) {
+        ExUnregisterCallback(ctx->CallbackReg);
+        ctx->CallbackReg = NULL;
+    }
+    if (ctx->Callback != NULL) {
+        ObDereferenceObject(ctx->Callback);
+        ctx->Callback = NULL;
+    }
+}
+
 /*
  * D0 entry: the worker starts. D0 exit: it stops and the port is left as
  * it is (a PD session keeps running, as the firmware leaves it at
@@ -835,13 +851,21 @@ NTSTATUS PdEvtD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE PreviousState)
     ctx->Stop = 0;
     status = PsCreateSystemThread(&h, THREAD_ALL_ACCESS, NULL, NULL, NULL, PdWorker, ctx);
     if (!NT_SUCCESS(status)) {
+        /* nothing may call into this context once the device is gone */
+        PdCallbackGone(ctx);
         Stage(43, status);
         return status;
     }
     status = ObReferenceObjectByHandle(h, THREAD_ALL_ACCESS, *PsThreadType, KernelMode,
                                        (PVOID *)&ctx->Thread, NULL);
-    if (!NT_SUCCESS(status))
+    if (!NT_SUCCESS(status)) {
+        /* the worker runs on this context: wait until it has stopped */
         ctx->Thread = NULL;
+        InterlockedExchange(&ctx->Stop, 1);
+        KeSetEvent(&ctx->Wake, IO_NO_INCREMENT, FALSE);
+        (void)ZwWaitForSingleObject(h, FALSE, NULL);
+        PdCallbackGone(ctx);
+    }
     ZwClose(h);
     Stage(43, status);
     return status;
@@ -859,14 +883,7 @@ NTSTATUS PdEvtD0Exit(WDFDEVICE Device, WDF_POWER_DEVICE_STATE TargetState)
         ObDereferenceObject(ctx->Thread);
         ctx->Thread = NULL;
     }
-    if (ctx->CallbackReg != NULL) {
-        ExUnregisterCallback(ctx->CallbackReg);
-        ctx->CallbackReg = NULL;
-    }
-    if (ctx->Callback != NULL) {
-        ObDereferenceObject(ctx->Callback);
-        ctx->Callback = NULL;
-    }
+    PdCallbackGone(ctx);
     TraceAll(ctx);
     return STATUS_SUCCESS;
 }
