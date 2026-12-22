@@ -45,12 +45,12 @@ function N($v) { ([double]$v).ToString('0', $inv) }
 $script:sawTicks = $false
 function Get-Ticks {
     $t = [RkPerf]::Ticks(400)
-    # A train of its own next to Windows' tick: a second one on one core, or a
-    # phase that only shows over all cores together
-    $script:poll = if ($t[0] -gt 300) { 'fast' } elseif ($t[5] -gt 1 -or $t[4] -gt $t[7]) { 'slow' } else { 'not seen' }
+    # 2 ms: a train left over once every core's own is taken away, or on one core only.
+    # Not while Windows ticks every 1 ms, which looks the same.
+    $script:poll = if ($t[0] -gt 300) { 'fast' } elseif ($t[1] -lt $t[2] / 2 -and ($t[5] -ge .6 -or $t[4] -eq 1)) { 'slow' } else { 'not seen' }
     if ($poll -ne 'not seen') { $script:sawTicks = $true }
-    '{0} (pairs/s 500us={1} 1ms={2} 2ms={3}; 2 ms trains all={4} most on a core={5} sum={6} own phases={7}; gaps {8}/s)' -f
-        $poll, (N $t[0]), (N $t[1]), (N $t[2]), (N $t[4]), (N $t[5]), (N $t[6]), (N $t[7]), (N $t[3])
+    '{0} (pairs/s 500us={1} 1ms={2} 2ms={3}; 2 ms: {4} cores tick, left over {5} %; gaps {6}/s)' -f
+        $poll, (N $t[0]), (N $t[1]), (N $t[2]), (N $t[4]), (N (100 * $t[5])), (N $t[3])
 }
 
 $etl = Join-Path $env:TEMP 'rk-perf-stick.etl'

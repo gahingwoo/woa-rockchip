@@ -445,9 +445,9 @@ public static unsafe class RkPerf
     // otherwise.  Each one is a short gap in a thread that only reads the time.
     // One such thread per core; the gaps of all cores are searched for pairs
     // exactly one period apart.  Returns pairs/s for 500 us, 1 ms and 2 ms, less
-    // the pairs found at an unrelated distance; gaps/s; then the number of regular
-    // 2 ms trains by their phase: seen over all cores together, and the most and the
-    // sum seen on single cores.  Windows' own tick is one train per core.
+    // the pairs found at an unrelated distance; gaps/s; the number of cores with a
+    // 2 ms train of their own (Windows' tick); and the share of 2 ms periods with a
+    // gap at one phase once those are taken away.
     public static double[] Ticks(int ms)
     {
         int n = Environment.ProcessorCount;
@@ -478,54 +478,50 @@ public static unsafe class RkPerf
         List<long> l = new List<long>();
         for (int i = 0; i < n; i++) for (int k = 0; k < cnt[i]; k++) l.Add(at[i][k]);
         l.Sort();
-        double[] r = new double[8];
+        double[] r = new double[6];
         int[] us = new int[] { 500, 1000, 2000 };
         for (int i = 0; i < 3; i++) r[i] = Math.Max(0, Pairs(l, us[i]) - (Pairs(l, us[i] - 83) + Pairs(l, us[i] + 83)) / 2.0) * 1000 / ms;
         r[3] = l.Count * 1000.0 / ms;
-        r[4] = Trains(l, l.Count, ms);
-        List<int> own = new List<int>();
+        // Take each core's own strongest 2 ms train away (Windows' tick), then look
+        // at what is left of all cores together
+        List<long> rest = new List<long>();
         for (int i = 0; i < n; i++)
         {
-            List<int> p = Phases(new List<long>(at[i]), cnt[i], ms);
-            r[5] = Math.Max(r[5], p.Count);
-            r[6] += p.Count;
-            foreach (int x in p) if (!Near(own, x)) own.Add(x);
-        }
-        r[7] = own.Count;
-        return r;
-    }
-    static int Trains(List<long> l, int count, int ms) { return Phases(l, count, ms).Count; }
-    const int Bins = 100;                       // of 20 us
-    static bool Near(List<int> l, int x)
-    {
-        foreach (int y in l) { int d = Math.Abs(x - y); if (Math.Min(d, Bins - d) <= 3) return true; }
-        return false;
-    }
-    // phases within 2 ms at which a gap comes in at least 60 % of the periods
-    static List<int> Phases(List<long> l, int count, int ms)
-    {
-        long period = Stopwatch.Frequency / 500;
-        int[] seen = new int[Bins];             // periods with a gap in this bin
-        long[] last = new long[Bins];
-        for (int i = 0; i < count; i++)
-        {
-            int b = (int)(l[i] % period * Bins / period);
-            // into the neighbours too, for a train on the edge of two bins
-            for (int k = -1; k <= 1; k++)
+            List<long> c = new List<long>();
+            for (int k = 0; k < cnt[i]; k++) c.Add(at[i][k]);
+            double share;
+            int m = Train(c, ms, out share);
+            if (share >= .6) r[4]++;
+            foreach (long x in c)
             {
-                int c = (b + k + Bins) % Bins;
-                if (last[c] != l[i] / period) { last[c] = l[i] / period; seen[c]++; }
+                int d = Math.Abs(Bin(x) - m);
+                if (share < .6 || Math.Min(d, Bins - d) > 3) rest.Add(x);
             }
         }
-        List<int> r = new List<int>();
-        for (; ; )
+        rest.Sort();
+        Train(rest, ms, out r[5]);
+        return r;
+    }
+    const int Bins = 100;                       // of 20 us in 2 ms
+    static int Bin(long t) { long p = Stopwatch.Frequency / 500; return (int)(t % p * Bins / p); }
+    // the phase within 2 ms with a gap in the most periods, and in what share of them
+    static int Train(List<long> l, int ms, out double share)
+    {
+        int[] seen = new int[Bins];
+        long[] last = new long[Bins];
+        foreach (long x in l)
         {
-            int m = -1;
-            for (int i = 0; i < Bins; i++)
-                if (!Near(r, i) && (m < 0 || seen[i] > seen[m])) m = i;
-            if (m < 0 || seen[m] < .6 * ms / 2) return r;
-            r.Add(m);
+            long period = x / (Stopwatch.Frequency / 500);
+            for (int k = -1; k <= 1; k++)       // the neighbours too, for a train on an edge
+            {
+                int c = (Bin(x) + k + Bins) % Bins;
+                if (last[c] != period) { last[c] = period; seen[c]++; }
+            }
         }
+        int m = 0;
+        for (int i = 1; i < Bins; i++) if (seen[i] > seen[m]) m = i;
+        share = seen[m] / (ms / 2.0);
+        return m;
     }
     static int Pairs(List<long> l, int us)
     {
