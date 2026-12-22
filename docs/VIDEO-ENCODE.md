@@ -1,17 +1,17 @@
 # Hardware video encode on Windows: design
 
-Work in progress. No release contains it. What exists is for board
-tests:
+Experimental, off by default. How to use it:
+[video-encoder.md](video-encoder.md). This page is the design. What exists:
 
 - [rkvenc](../drivers/video/rkvenc), a driver that encodes H.264 on the
-  RK3588, and [rkvencrun](../tools/rkvencrun), which runs it. Not in the
-  release package. On the TaishanPi 4M it encoded 120 intra pictures without
+  RK3588, and [rkvencrun](../tools/rkvencrun), which runs it. On the TaishanPi 4M it encoded 120 intra pictures without
   an error: 1080p in 3.7 ms each, 44.8 dB luma PSNR at QP 26. P pictures
-  ran there too: 540 without an error, 45.8 dB at QP 26 and 879 kbit/s for an
-  easy 720p scene. The time depends on the size only, 1.7 ms for 720p. Bit
-  rate control is still being tested.
+  and rate control ran there too, over 2000 pictures without an error. The bit
+  rate came within 4 % of what was asked for, with noise and scene changes.
+  The time depends mostly on the size: about 1.7 ms for 720p.
 - [rkvencmft](../tools/rkvencmft), the encoder for Media Foundation on top of
-  that driver. Tested in CI without the hardware, not on a board yet.
+  that driver. It passed its test on the board, with ffmpeg as
+  administrator and as a normal user.
 - "Video encoder (experimental)" in the TaishanPi 4M's firmware setup, off
   by default.
 - [mftenctest](../tools/mftenctest), an encoder without hardware that shows
@@ -186,13 +186,26 @@ project sets it for your browser. Close every Edge window first, or the switch i
 |---|---|---|
 | E0 | Register builder, host test, test driver, firmware option, MFT without hardware. Done | nothing |
 | E1 | Intra pictures on an RK3588 board, decoded by ffmpeg. Done | a board session |
-| E2 | P pictures, rate control, several streams. P pictures done, rate control in test | E1 |
-| E3 | The MFT: ffmpeg and Media Foundation apps record H.264. Written, needs a board test | E2 |
+| E2 | P pictures, rate control, several streams. Done | E1 |
+| E3 | The MFT: ffmpeg and Media Foundation apps record H.264. Done for ffmpeg; other apps not tried | E2 |
 | E4 | HEVC, zero-copy from GPU textures, the second core, RK3576, RK3566 | E3 |
 
 E2 comes before the MFT because intra pictures alone need several times the
-bit rate that apps ask for. The board test for E2 also compares the two
-tuning sets of the RFC.
+bit rate that apps ask for. 
+### Tuning
+
+The RFC has two tuning sets. We use the one for moving scenes. On the board,
+720p, 60 pictures of the same scene:
+
+| Source | QP | Moving | Still |
+|---|---|---|---|
+| clean | 24 | 995 kbit/s, 47.95 dB | 1322 kbit/s, 45.18 dB |
+| clean | 32 | 647 kbit/s, 39.81 dB | 933 kbit/s, 37.01 dB |
+| with noise | 24 | 1988 kbit/s, 39.05 dB | 1794 kbit/s, 38.83 dB |
+| with noise | 32 | 701 kbit/s, 36.72 dB | 873 kbit/s, 36.07 dB |
+
+Moving is better in three cases and about equal in the third. The other set
+stays reachable with `rkvencrun --still`.
 
 ## Effort
 
@@ -208,7 +221,7 @@ Board time decides the schedule, so there are no dates here.
   Casanova's driver supports that core and is the place to compare.
 - An encoder MFT without Microsoft's merit certificate may be ranked last or
   skipped by some apps. On the TaishanPi 4M the MP4 writer picked
-  Microsoft's software encoder over `mftenctest`. The registry's
+  Microsoft's software encoder over `mftenctest` and over `rkvencmft`. The registry's
   `Preferred` list does not help: its H.264 entry is Microsoft's decoder,
   and Windows protects the key.
 - Browsers use the encoder only with an unsafe switch. See "Edge" above.

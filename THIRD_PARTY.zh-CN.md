@@ -39,7 +39,7 @@
 
 有两项没有明确的许可证：`dwcsdhc` 和 `csaudiork3x`。
 
-为本仓库编写的代码为 GPL-2.0-only（见 [LICENSE](LICENSE)）。
+为本仓库编写的代码为 GPL-2.0-only（见 [LICENSE](LICENSE)），`tools/rkvencmft` 除外，它是 MIT。
 如果移植来的驱动的许可证允许，该驱动在这里以 GPL-2.0-only 分发：`dwc_eqos` 和 `dwcmshc`，两者上游都是 MIT。
 它们的上游声明都保留着，并且各有一个 `LICENSING.md` 说明这一点。
 

@@ -43,12 +43,14 @@ on:
       - 'drivers/**'
       - 'build/**'
       - 'tools/rk3576-drivers/**'
+      - 'tools/rkvencmft/**'
       - '.github/workflows/drivers.yml'
   pull_request:
     paths:
       - 'drivers/**'
       - 'build/**'
       - 'tools/rk3576-drivers/**'
+      - 'tools/rkvencmft/**'
       - '.github/workflows/drivers.yml'
   # The GPU and NPU drivers live in other repositories: pick up their new
   # builds once a day.
@@ -207,6 +209,9 @@ jobs:
             --driver-file bcmwlwifi=drivers/net/bcmwlsdio/install-firmware.ps1 \
             --driver-file gp7101=tools/gp7101/brightness.ps1 \
             --driver-file rtw8852bewifi=drivers/net/rtw8852be/install-firmware.ps1 \
+            --driver-file rkvenc=drivers/video/rkvenc/encoder.ps1 \
+            --driver-file rkvenc=in/woa/woa-extra/rkvenc/rkvencmft.dll \
+            --driver-file rkvenc=in/woa/woa-extra/rkvenc/rkvencmft-tool.exe \
             --driver-file rtkbtusb=drivers/bluetooth/rtkbtusb/install-firmware.ps1 \
             --readme tools/rk3576-drivers/README.md \
             --readme tools/rk3576-drivers/README.zh-CN.md \
@@ -284,7 +289,9 @@ jobs:
                                'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323', 'rkohci', 'rtw8852bewifi', 'rtkbtusb',
                                'maliwddm', 'rknpumcdm', 'rknpu-kmdf', 'rk3xsaradc', 'rkled', 'rk3xhdmirx',
                                'vdpu383', 'rkusbcpd', 'rkcp0d20-ehci']), t4
-          assert not [d['dir'] for d in m['drivers'] if 'tspi4m' in d['optional']]
+          # the experimental video encoder comes only with /optional
+          assert [d['dir'] for d in m['drivers'] if 'tspi4m' in d['optional']] == ['rkvenc']
+          assert sorted(os.listdir('drivers/rkvenc')) == ['encoder.ps1', 'rkvenc.cat', 'rkvenc.inf', 'rkvenc.sys', 'rkvencmft-tool.exe', 'rkvencmft.dll']
           # Any other RK3588 board: GPU, video decoders, NPU, USB 2.0 hosts,
           # nothing that depends on the board's wiring (check_ids.py below).
           t88 = sorted(d['dir'] for d in m['drivers'] if 'rk3588' in d['default'])
@@ -369,7 +376,7 @@ jobs:
         shell: powershell
         run: |
           Expand-Archive pkg\rk3576-drivers-arm64.zip -DestinationPath pkg
-          foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'install-firmware.ps1', 'install-gpu-firmware.ps1', 'rk3588.ps1', 'uninstall-online.ps1', 'drivers\rtw8852bewifi\install-firmware.ps1', 'drivers\rtkbtusb\install-firmware.ps1') {
+          foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'install-firmware.ps1', 'install-gpu-firmware.ps1', 'rk3588.ps1', 'uninstall-online.ps1', 'drivers\rtw8852bewifi\install-firmware.ps1', 'drivers\rtkbtusb\install-firmware.ps1', 'drivers\rkvenc\encoder.ps1') {
             $tok = $null; $err = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "pkg\rk3576-drivers\$f"), [ref]$tok, [ref]$err)
             if ($err) { $err | Out-Host; throw "$f does not parse" }
@@ -501,6 +508,15 @@ jobs:
               if (-not ($o | Where-Object { $_ -like "$($d[0]): would run $($d[1]) *" })) { $o | Out-Host; throw "tspi4m $($case[0]): no firmware step for $($d[0])" }
             }
           }
+          # The experimental video encoder: with -Optional only.
+          foreach ($opt in $false, $true) {
+            $extra = if ($opt) { @('-Optional') } else { @() }
+            $o = & powershell -NoProfile -ExecutionPolicy Bypass -File pkg\rk3576-drivers\install-online.ps1 -Board tspi4m -Plan -Build 26300 @extra
+            if ($LASTEXITCODE -ne 0) { $o | Out-Host; throw "tspi4m plan, optional ${opt}: exit $LASTEXITCODE" }
+            $stage = [bool]($o | Where-Object { $_ -like 'rkvenc: would stage *ACPI\RKCP0580*' })
+            $hint = [bool]($o | Where-Object { $_ -like 'rkvenc: experimental.*encoder.ps1*' })
+            if ($stage -ne $opt -or $hint -ne $opt) { $o | Out-Host; throw "tspi4m, optional ${opt}: rkvenc staged $stage, explained $hint" }
+          }
           # Any other RK3588 board: the GPU, the video decoders, the USB 1.1
           # hosts, the NPU driver of the build and from 26100 the USB 2.0
           # hosts, for the RK3588's IDs, and nothing else.
@@ -628,6 +644,51 @@ jobs:
           & cmd /c "$p\install.cmd /uninstall rk3588" | Out-Host
           if ($LASTEXITCODE -ne 0) { throw "uninstall: exit $LASTEXITCODE" }
           Same $before (Snap) 'install and uninstall together'
+          $global:LASTEXITCODE = 0
+      - name: The optional video encoder, on, off and removed (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $p = 'C:\rkpkg\rk3576-drivers'; $d = "$p\drivers\rkvenc"
+          $dll = 'C:\Program Files\rkvencmft\rkvencmft.dll'
+          $clsid = 'HKLM:\SOFTWARE\Classes\CLSID\{FF41F06F-51EC-49A6-AEA7-8B8142A3A809}'
+          function Snap {
+            Get-ChildItem C:\Windows\INF -Filter oem*.inf | ForEach-Object { "$($_.Name) $((Get-FileHash $_.FullName).Hash)" } | Sort-Object
+            "dll $(Test-Path $dll)"; "clsid $(Test-Path $clsid)"; "folder $(Test-Path 'C:\Program Files\rkvencmft')"
+          }
+          function Enc([int]$want, [string[]]$a) {
+            & powershell -NoProfile -ExecutionPolicy Bypass -File "$d\encoder.ps1" @a | Out-Host
+            if ($LASTEXITCODE -ne $want) { throw "encoder.ps1 ${a}: exit $LASTEXITCODE, want $want" }
+          }
+          function Same($a, $b, $what) { $x = Compare-Object @($a) @($b); if ($x) { $x | Out-Host; throw "$what changed this Windows" } }
+          $before = Snap
+          Enc 0 @()
+          Enc 3 @('-On')          # no device here
+          Enc 1 @('-On', '-Off')
+          Enc 0 @('-Off')
+          Same $before (Snap) 'encoder.ps1 without the device'
+          foreach ($s in 'Root', 'TrustedPublisher') { certutil -f -addstore $s "$p\certs\woa-rk3576.cer" | Out-Null; if ($LASTEXITCODE) { throw "certutil $s" } }
+          pnputil /add-driver "$d\rkvenc.inf" | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "pnputil: $LASTEXITCODE" }
+          $staged = Snap
+          Enc 0 @('-On', '-NoDevice')
+          if (-not (Test-Path $dll) -or -not (Test-Path $clsid)) { throw 'not registered' }
+          # an update while a program has the encoder loaded
+          Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern IntPtr LoadLibraryW(string n); [DllImport("kernel32.dll")] public static extern bool FreeLibrary(IntPtr m);'
+          $m = [W.K]::LoadLibraryW($dll)
+          if ($m -eq [IntPtr]::Zero) { throw 'cannot load the encoder' }
+          Enc 0 @('-On', '-NoDevice')
+          if ((Get-FileHash $dll).Hash -ne (Get-FileHash "$d\rkvencmft.dll").Hash) { throw 'the installed DLL is another one' }
+          [void][W.K]::FreeLibrary($m)
+          Enc 0 @()
+          Enc 0 @('-Off')
+          Same $staged (Snap) 'on and off'
+          Enc 0 @('-On', '-NoDevice')
+          Enc 0 @('-Remove')
+          Same $before (Snap) 'on and removed'
+          foreach ($s in 'Root', 'TrustedPublisher') {
+            $tp = (New-Object Security.Cryptography.X509Certificates.X509Certificate2 "$p\certs\woa-rk3576.cer").Thumbprint
+            Remove-Item "Cert:\LocalMachine\$s\$tp" -Force -ErrorAction SilentlyContinue
+          }
           $global:LASTEXITCODE = 0
 
   online-verify:

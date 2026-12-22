@@ -151,7 +151,12 @@ class Assemble(unittest.TestCase):
                         self.assertIn(eth if d == 'dwc_eqos' else d, got, f'{b}{osk} has no {d}')
             self.assertEqual(m['boards'], ['tspi3m', 'cm5io', 'rock4d', 'tspi1m', 'tspi4m', 'rk3588'])
             self.assertEqual(sorted(d['dir'] for d in m['drivers'] if 'tspi4m' in d['default']), sorted(TSPI4M))
-            self.assertFalse([d['dir'] for d in m['drivers'] if 'tspi4m' in d['optional']])
+            # the experimental video encoder: only with /optional, on no other board
+            self.assertEqual([d['dir'] for d in m['drivers'] if 'tspi4m' in d['optional']], ['rkvenc'])
+            self.assertEqual([(d['default'], d['optional']) for d in m['drivers'] if d['dir'] == 'rkvenc'], [([], ['tspi4m'])])
+            for n in sorted(os.listdir(os.path.join(root, 'boards'))):
+                self.assertEqual('rkvenc' in [l.split('\t')[0] for l in lines(os.path.join(root, 'boards', n))],
+                                 n in ('tspi4m-optional.txt', 'tspi4m-win10-optional.txt', 'tspi4m-builds-optional.txt'), n)
             for d in WP:
                 self.assertEqual(sorted(os.listdir(os.path.join(root, 'drivers', 'wp-' + d))), [d + '.cat', d + '.inf', d + '.sys'])
             self.assertEqual(sorted(os.listdir(os.path.join(root, 'certs'))),

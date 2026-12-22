@@ -44,7 +44,8 @@ Not from worproject. The vendor code is dual licensed; the option used is named:
 
 Two entries have no explicit licence: `dwcsdhc` and `csaudiork3x`.
 
-Code written for this repository is GPL-2.0-only (see [LICENSE](LICENSE)).
+Code written for this repository is GPL-2.0-only (see [LICENSE](LICENSE)),
+except `tools/rkvencmft`, which is MIT.
 Where a ported driver's licence allows it, the driver is distributed here
 under GPL-2.0-only: `dwc_eqos` and `dwcmshc`, both MIT upstream. Their
 upstream notices are kept, and each has a `LICENSING.md` saying so.

@@ -39,6 +39,9 @@ rem first boot. Either way the drivers are installed. The same run fetches
 rem the module's Bluetooth patchram for bcm4345bt, so it also runs when only
 rem bcm4345bt is in the selection (Windows 11).
 rem
+rem TaishanPi 4M /optional: rkvenc, the experimental video encoder. It stays
+rem off until drivers\rkvenc\encoder.ps1 -On; encoder.ps1 -Remove removes it.
+rem
 rem TaishanPi 4M (RK3588): maliwddm needs the G610's firmware
 rem (install-gpu-firmware.ps1: mali_csffw.bin into System32\drivers) and
 rem rtw8852bewifi the RTL8852B files (drivers\rtw8852bewifi\install-firmware.ps1:
@@ -127,6 +130,8 @@ rem Wi-Fi files and Bluetooth patchram (see the top).
 set WIFI=
 for %%L in (%LISTS%) do findstr /x /i "bcmwlwdi bcmwlwifi bcm4345bt" %%L >nul 2>&1 && set WIFI=1
 rem TaishanPi 4M: the G610 and RTL8852B firmware (see the top).
+set ENC=
+for %%L in (%LISTS%) do findstr /x /i "rkvenc" %%L >nul 2>&1 && set ENC=1
 set FWG610=
 set FWRTW=
 set FWRTKBT=
@@ -142,6 +147,7 @@ if defined WIFI call :wifi_firmware
 if defined FWG610 call :script_firmware "install-gpu-firmware.ps1" "Mali-G610 firmware mali_csffw.bin"
 if defined FWRTW call :script_firmware "drivers\rtw8852bewifi\install-firmware.ps1" "RTL8852B Wi-Fi firmware"
 if defined FWRTKBT call :script_firmware "drivers\rtkbtusb\install-firmware.ps1" "RTL8852B Bluetooth patch"
+if defined ENC echo rkvenc: after the first boot, as administrator: powershell -ExecutionPolicy Bypass -File drivers\rkvenc\encoder.ps1 -On ^(needs "Video encoder (experimental)" on in the firmware setup^).
 echo RK3576 drivers %VER% added to %T%\.
 echo If %T%\ already had RK3576 drivers: after its first boot, run install.cmd /online %B% once, which moves the SD/eMMC host services to the new image if DISM did not and removes the audio devices an older package left behind.
 exit /b 0

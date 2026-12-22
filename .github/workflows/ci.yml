@@ -216,6 +216,9 @@ jobs:
           & $ff -hide_banner -v verbose -y -f rawvideo -pix_fmt nv12 -s 320x180 -r 30 -i d.nv12 -c:v h264_mf -hw_encoding 1 -b:v 2M d.h264 2>&1 | Tee-Object ff.txt | Out-Host
           if ($LASTEXITCODE) { throw 'ffmpeg h264_mf' }
           if (-not (Select-String ff.txt -Pattern 'Rockchip' -Quiet)) { throw 'ffmpeg took another encoder' }
+          # the option our guide names for high profile
+          & $ff -hide_banner -v verbose -y -f rawvideo -pix_fmt nv12 -s 320x180 -r 30 -i d.nv12 -c:v h264_mf -hw_encoding 1 -profile:v 100 -b:v 2M high.h264 2>&1 | Out-File ff2.txt
+          if ($LASTEXITCODE -or -not (Select-String ff2.txt -Pattern 'MF_MT_MPEG2_PROFILE=100' -Quiet)) { Get-Content ff2.txt; throw 'ffmpeg: no high profile' }
       - name: Unregister
         shell: pwsh
         working-directory: C:\mft
@@ -1813,7 +1816,8 @@ jobs:
     name: rkvenc package, test-signed (RK3588 video encoder)
     # For a board session on the TaishanPi 4M: rkvenc test-signed with a
     # certificate made for this run, signer.cer, the test tool and the
-    # encoder for Media Foundation. Not in install.cmd or the release package.
+    # encoder for Media Foundation. The driver package has
+    # the same as an optional driver (drivers.yml).
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
@@ -1864,8 +1868,9 @@ jobs:
           }
           # after signing: the catalog covers the driver only
           Copy-Item tools\rkvencrun\ARM64\Release\rkvencrun.exe, drivers\video\rkvenc\README.md, `
-            tools\rkvencmft\ARM64\Release\rkvencmft.dll, tools\rkvencmft\ARM64\Release\rkvencmft-tool.exe $pkg
-          foreach ($f in 'rkvenc.inf', 'rkvenc.sys', 'rkvenc.cat', 'signer.cer', 'rkvencrun.exe', 'rkvencmft.dll', 'rkvencmft-tool.exe') {
+            drivers\video\rkvenc\encoder.ps1, tools\rkvencmft\ARM64\Release\rkvencmft.dll, `
+            tools\rkvencmft\ARM64\Release\rkvencmft-tool.exe $pkg
+          foreach ($f in 'rkvenc.inf', 'rkvenc.sys', 'rkvenc.cat', 'signer.cer', 'rkvencrun.exe', 'rkvencmft.dll', 'rkvencmft-tool.exe', 'encoder.ps1') {
             if (-not (Test-Path (Join-Path $pkg $f))) { throw "rkvenc package: $f missing" }
           }
           $global:LASTEXITCODE = 0

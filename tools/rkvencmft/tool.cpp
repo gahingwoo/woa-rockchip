@@ -84,9 +84,21 @@ static HRESULT CallDll(const std::wstring &dll, const char *entry)
     return hr;
 }
 
+/* A program may have the DLL loaded. It can be renamed then, but not replaced. */
+static bool SetAside(const std::wstring &dll)
+{
+    std::wstring old = dll + L".old";
+
+    if (!MoveFileExW(dll.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING))
+        return false;
+    if (!DeleteFileW(old.c_str()))
+        MoveFileExW(old.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+    return true;
+}
+
 static int Register()
 {
-    std::wstring dir = Folder(L"ProgramW6432"), source;
+    std::wstring dir = Folder(L"ProgramW6432"), dll = dir + L"\\" + RKM_DLL, source;
     wchar_t exe[MAX_PATH];
     HRESULT hr;
 
@@ -97,12 +109,13 @@ static int Register()
     source = source.substr(0, source.find_last_of(L'\\') + 1) + RKM_DLL;
     if (!CreateDirectoryW(dir.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS)
         return Fail("make the program folder (run as administrator)", LastError());
-    if (!CopyFileW(source.c_str(), (dir + L"\\" + RKM_DLL).c_str(), FALSE))
-        return Fail("copy rkvencmft.dll (is it next to this program, or in use?)", LastError());
-    hr = CallDll(dir + L"\\" + RKM_DLL, "DllRegisterServer");
+    if (!CopyFileW(source.c_str(), dll.c_str(), FALSE) &&
+        !(SetAside(dll) && CopyFileW(source.c_str(), dll.c_str(), FALSE)))
+        return Fail("copy rkvencmft.dll (is it next to this program?)", LastError());
+    hr = CallDll(dll, "DllRegisterServer");
     if (FAILED(hr))
         return Fail("register", hr);
-    printf("registered: %ls\\%ls\n", dir.c_str(), RKM_DLL);
+    printf("registered: %ls\n", dll.c_str());
     return 0;
 }
 
@@ -182,13 +195,15 @@ static int Unregister()
     hr = CallDll(dll, "DllUnregisterServer");
     if (FAILED(hr))
         return Fail("unregister (run as administrator)", hr);
+    DeleteFileW((dll + L".old").c_str());
     if (!DeleteFileW(dll.c_str())) {
         /* a program still has it loaded */
         MoveFileExW(dll.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
         MoveFileExW(dir.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
         printf("unregistered; the DLL is in use and goes away at the next restart\n");
     } else {
-        RemoveDirectoryW(dir.c_str());
+        if (!RemoveDirectoryW(dir.c_str()))
+            MoveFileExW(dir.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);     /* an old DLL still in use */
         printf("unregistered\n");
     }
     return 0;

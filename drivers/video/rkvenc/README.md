@@ -1,11 +1,13 @@
-# rkvenc: RK3588 video encoder, test driver
+# rkvenc: RK3588 video encoder
 
-Work in progress. Encodes H.264 I and P pictures on the first encoder core
-(VEPU580) for [rkvencrun](../../../tools/rkvencrun). It is not in the
-release package. The plan is in
+Experimental. To use it from Windows programs:
+[video-encoder.md](../../../docs/video-encoder.md). Encodes H.264 I and P pictures on the first encoder core
+(VEPU580) for [rkvencmft](../../../tools/rkvencmft) and
+[rkvencrun](../../../tools/rkvencrun). In the driver package it is optional
+(`install.cmd /online tspi4m /optional`). The design is in
 [VIDEO-ENCODE.md](../../../docs/VIDEO-ENCODE.md).
 
-## Use
+## Use it from the CI artifact
 
 1. In firmware setup, turn on "Video encoder (experimental)". It is off by
    default and exists on the TaishanPi 4M only.
@@ -18,13 +20,13 @@ release package. The plan is in
 
 3. `rkvencrun info`, `rkvencrun check`, then `rkvencrun encode out.h264`.
 
-To remove it, find its `oem*.inf` with `pnputil /enum-drivers`, run
-`pnputil /delete-driver oemNN.inf /uninstall`, and turn the option off.
+To remove it: `encoder.ps1 -Remove`, and turn the option off.
 
 ## Who may use it
 
 Only administrators and SYSTEM, until `UserAccess` is set in the device's
-registry key:
+registry key. `encoder.ps1 -On` sets it (`-On -Store`: 2), `-Off` removes it.
+By hand:
 
     reg add "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP0580\0\Device Parameters" /v UserAccess /t REG_DWORD /d 1 /f
 

@@ -2,8 +2,9 @@
 
 Lets Windows programs record H.264 with the RK3588's video encoder. It is a
 hardware encoder for Media Foundation (MFT) on top of
-[rkvenc](../../drivers/video/rkvenc). Work in progress: not in the release
-package, and not registered unless you do it.
+[rkvenc](../../drivers/video/rkvenc). Experimental, and not registered unless
+you do it. Users: [video-encoder.md](../../docs/video-encoder.md), with
+`encoder.ps1`. By hand:
 
 ## Use
 
@@ -42,7 +43,8 @@ what it asks for, `log show` prints it, `log off` ends it.
 
 - Baseline, main and high profile, 64x64 to 4096x4096, NV12 in system memory.
   No B pictures, no 10 bit, no interlace, no textures yet.
-- Constant, variable and peak limited bit rate, or a fixed quality or QP. The
+- Constant, variable and peak limited bit rate (an easy picture takes less;
+  nothing is padded), or a fixed quality or QP. The
   rate, QP limits and quality can change at any picture.
 - Key pictures on request; otherwise one every two seconds unless the program
   sets the GOP size.

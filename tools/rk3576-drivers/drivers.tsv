@@ -74,6 +74,9 @@ rkcp0d20-ehci tspi1m,tspi4m,rk3588 - woa   26100-  USB 2.0 ports of the RK3566 a
 rkohci       tspi4m,rk3588  -         woa    USB 1.1 devices on the RK3588 USB 2.0 ports (OHCI)
 rtw8852bewifi tspi4m        -         woa    22000-  Wi-Fi of the TaishanPi 4M (RTL8852BE PCIe, WiFiCx)
 rtkbtusb     tspi4m         -         woa    Bluetooth of the TaishanPi 4M (RTL8852BE USB: the patch loader below the inbox BthUsb)
+# Optional: install.cmd /optional, then encoder.ps1 -On. The firmware shows the
+# device only with "Video encoder (experimental)" on, which is off by default.
+rkvenc       -              tspi4m    woa    Video encoder of the RK3588, experimental (H.264; rkvenc and its Media Foundation encoder)
 rkusbcpd     tspi4m         -         woa    USB-C port controller of the TaishanPi 4M (FUSB302: DisplayPort hot-plug)
 rk3xhdmirx   tspi4m         -         woa    HDMI IN of the TaishanPi 4M, as a camera (rk3xhdmirx)
 maliwddm     all,tspi1m,tspi4m,rk3588 -      gpu    GPU (Mali-G52, maliwddm, with the D3D and OpenGL user-mode drivers; RK3566 Mali-G52 2EE on the TaishanPi 1M, RK3588 Mali-G610 on the TaishanPi 4M)

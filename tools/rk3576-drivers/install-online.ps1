@@ -727,6 +727,22 @@ if ($BoardFirmware.ContainsKey($Board)) {
     }
 }
 
+# rkvenc (-Optional): the encoder for Media Foundation stays off until
+# encoder.ps1 -On. One that is on is brought to this package's version.
+if ($dirs -contains 'rkvenc') {
+    $enc = Join-Path $here 'drivers\rkvenc'
+    if (Test-Path -LiteralPath (Join-Path $env:ProgramFiles 'rkvencmft\rkvencmft.dll')) {
+        if ($Plan) { Say 'rkvenc: would update the registered Media Foundation encoder.' }
+        else {
+            $o = & (Join-Path $enc 'rkvencmft-tool.exe') register
+            $rc = $LASTEXITCODE
+            $o | ForEach-Object { Say "    $_" }
+            if ($rc -ne 0) { Say "rkvenc: the Media Foundation encoder was not updated (exit $rc)."; $failed++ }
+        }
+    }
+    Say "rkvenc: experimental. It needs `"Video encoder (experimental)`" on in the firmware setup. After the restart, to let programs use it: powershell -ExecutionPolicy Bypass -File `"$(Join-Path $enc 'encoder.ps1')`" -On"
+}
+
 $unmap = @()
 if ($build -lt 22000) {
     foreach ($d in $dirs) { if ($UnmapOnWin10.ContainsKey($d)) { $unmap += $UnmapOnWin10[$d] } }
