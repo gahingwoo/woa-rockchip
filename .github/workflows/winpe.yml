@@ -21,9 +21,9 @@ on:
       - 'tools/woa-deploy/**'
       - 'tools/rk3576-drivers/drivers.tsv'
       - '.github/workflows/winpe.yml'
-      - 'drivers/bluetooth/**'
-      - 'drivers/usb/**'
-      - 'drivers/net/bcmwlsdio/**'
+      # every driver on the media and in the image is built from these
+      - 'drivers/**'
+      - 'build/**'
 
 permissions:
   contents: read

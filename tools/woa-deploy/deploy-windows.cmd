@@ -323,6 +323,12 @@ if "%SOC%"=="RK3566" goto :drv3566
 echo Adding the drivers.
 rem RK3588: soc-drivers.cmd leaves out dwcmshc and rk3xspi (see there).
 call "%HERE%soc-drivers.cmd" W:\ "%DRIVERS%" "%LOG%" || goto :faillog
+rem The USB 2.0 ports (EHCI, ACPI\RKCP0D20) have no inbox driver: the firmware
+rem hides the generic ID from Windows. From 26100 our INF-only package takes them.
+if "%SOC%"=="RK3588" if %BNUM% GEQ 26100 if exist "%STICK%\woa-drivers-24h2\rkcp0d20-ehci\rkcp0d20-ehci.inf" (
+  echo Adding rkcp0d20-ehci ^(USB 2.0 ports^).
+  dism /English /Image:W:\ /Add-Driver /Driver:"%STICK%\woa-drivers-24h2\rkcp0d20-ehci" /Recurse /ForceUnsigned >> "%LOG%" 2>&1 || goto :faillog
+)
 goto :drvdone
 :drv3566
 call :drivers3566 W: || goto :faillog
