@@ -486,7 +486,9 @@ rtw_build_assoc_ies(const u8 *body, u32 len, u32 akm, const u8 *ssid_in, u32 ssi
  * cut, the QoS control removed (QoS data becomes data), and when the
  * hardware decrypted it the 8-byte CCMP header and the 8-byte MIC removed
  * and the Protected bit cleared. Returns the new length, 0 to drop (not
- * data, null data, four addresses, protected and not decrypted, runt).
+ * data, null data, four addresses, protected and not decrypted, runt, a
+ * fragment, an A-MSDU: neither is put together or taken apart here, and
+ * passed on they would be read as one whole frame).
  */
 u32
 rtw_rx_data_native(const u8 *f, u32 len, int hw_dec, u8 *out, u32 cap)
@@ -501,8 +503,14 @@ rtw_rx_data_native(const u8 *f, u32 len, int hw_dec, u8 *out, u32 cap)
     if ((fc & 0x0C) != 0x08 || (fc & 0x40) != 0 || (fc & 0x0300) == 0x0300) {
         return 0;       /* not data, null/no-data subtypes, WDS */
     }
+    if ((fc & 0x0400) != 0 || (f[22] & 0x0F) != 0) {
+        return 0;       /* more fragments, or not the first */
+    }
     if (fc & 0x80) {
         hdr = 26;       /* QoS control */
+        if (len < hdr || (f[24] & 0x80) != 0) {
+            return 0;   /* A-MSDU */
+        }
     }
     if (fc & 0x4000) {
         if (!hw_dec) {
@@ -530,6 +538,19 @@ rtw_rx_data_native(const u8 *f, u32 len, int hw_dec, u8 *out, u32 cap)
     out[0] = (u8)(out[0] & ~0x80u);     /* QoS data -> data */
     out[1] = (u8)(out[1] & ~0x40u);     /* not protected any more */
     return 24 + body;
+}
+
+/*
+ * May a received data frame that came without encryption go up? Before the
+ * pairwise key is in, yes (an open network, the 4-way handshake). After it,
+ * only EAPOL (a rekey may start in the clear): IEEE 802.11 12.6.1.1.2 has
+ * the rest discarded. f: the frame as received, native: what
+ * rtw_rx_data_native made of it.
+ */
+int
+rtw_rx_clear_ok(const u8 *f, const u8 *native, u32 native_len, int ptk_valid)
+{
+    return !ptk_valid || (rtw_get_le16(f) & 0x4000) != 0 || rtw_is_eapol(native, native_len);
 }
 
 /*
