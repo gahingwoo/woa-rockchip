@@ -510,7 +510,7 @@ jobs:
           }
           # The experimental video encoder: with -Optional only.
           foreach ($opt in $false, $true) {
-            $extra = if ($opt) { @('-Optional') } else { @() }
+            [string[]]$extra = if ($opt) { '-Optional' }      # typed: a lone string would be splatted by character
             $o = & powershell -NoProfile -ExecutionPolicy Bypass -File pkg\rk3576-drivers\install-online.ps1 -Board tspi4m -Plan -Build 26300 @extra
             if ($LASTEXITCODE -ne 0) { $o | Out-Host; throw "tspi4m plan, optional ${opt}: exit $LASTEXITCODE" }
             $stage = [bool]($o | Where-Object { $_ -like 'rkvenc: would stage *ACPI\RKCP0580*' })
