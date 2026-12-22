@@ -285,10 +285,10 @@ jobs:
                                'maliwddm', 'rknpumcdm', 'rknpu-kmdf', 'rk3xsaradc', 'rkled', 'rk3xhdmirx',
                                'vdpu383', 'rkusbcpd', 'rkcp0d20-ehci']), t4
           assert not [d['dir'] for d in m['drivers'] if 'tspi4m' in d['optional']]
-          # Any other RK3588 board: GPU, video decoders, NPU, nothing that
-          # depends on the board's wiring or that worproject has too.
+          # Any other RK3588 board: GPU, video decoders, NPU, USB 2.0 hosts,
+          # nothing that depends on the board's wiring (check_ids.py below).
           t88 = sorted(d['dir'] for d in m['drivers'] if 'rk3588' in d['default'])
-          assert t88 == sorted(['maliwddm', 'vdpu383', 'rknpumcdm', 'rknpu-kmdf']), t88
+          assert t88 == sorted(['maliwddm', 'vdpu383', 'rknpumcdm', 'rknpu-kmdf', 'rkcp0d20-ehci', 'rkohci']), t88
           assert not [d['dir'] for d in m['drivers'] if 'rk3588' in d['optional']]
           assert os.path.isfile('rk3588.ps1') and os.path.isfile('uninstall-online.ps1')
           for d in ('wp-dwcmshc', 'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323'):
@@ -311,7 +311,7 @@ jobs:
           got = sorted(os.listdir('drivers/rkcp0d20-ehci'))
           assert got == ['rkcp0d20-ehci.cat', 'rkcp0d20-ehci.inf'], got
           m_ehci = [d for d in m['drivers'] if d['dir'] == 'rkcp0d20-ehci'][0]
-          assert m_ehci['builds'] == [26100, 99999] and m_ehci['default'] == ['tspi1m', 'tspi4m'], m_ehci
+          assert m_ehci['builds'] == [26100, 99999] and m_ehci['default'] == ['tspi1m', 'tspi4m', 'rk3588'], m_ehci
           # bcmwlwdi.inf installs bwlsdflt.sys below NDIS: both signed in the
           # folder, nothing of the WiFiCx build (bcmwlsdio) next to them. The
           # firmware script is in the folder too (Maskrom Studio stages only
@@ -338,8 +338,10 @@ jobs:
           assert '  drivers/bcmwlwifi/install-firmware.ps1\n' in sums
           print('manifest and board lists agree')
           PY
-          # every device each board's firmware publishes has one driver on its list
-          python3 -I "$GITHUB_WORKSPACE/tools/rk3576-drivers/check_ids.py" . "$GITHUB_WORKSPACE/tools/rk3576-drivers/board-ids.tsv"
+          # every device each board's firmware publishes has one driver on its
+          # list, and the rk3588 list takes no device it should not
+          t="$GITHUB_WORKSPACE/tools/rk3576-drivers"
+          python3 -I "$t/check_ids.py" . "$t/board-ids.tsv" "$t/rk3588-ids.tsv"
           test -s LICENSE && test -s THIRD_PARTY.md
 
       - uses: actions/upload-artifact@v4
@@ -499,14 +501,15 @@ jobs:
               if (-not ($o | Where-Object { $_ -like "$($d[0]): would run $($d[1]) *" })) { $o | Out-Host; throw "tspi4m $($case[0]): no firmware step for $($d[0])" }
             }
           }
-          # Any other RK3588 board: the GPU, the video decoders and the NPU
-          # driver of the build, for the RK3588's IDs, and nothing else.
-          foreach ($case in @(@(26300, 'rknpumcdm'), @(22631, 'rknpu-kmdf'))) {
+          # Any other RK3588 board: the GPU, the video decoders, the USB 1.1
+          # hosts, the NPU driver of the build and from 26100 the USB 2.0
+          # hosts, for the RK3588's IDs, and nothing else.
+          foreach ($case in @(@(26300, 'rknpumcdm', 'rkcp0d20-ehci'), @(22631, 'rknpu-kmdf'))) {
             $o = & powershell -NoProfile -ExecutionPolicy Bypass -File pkg\rk3576-drivers\install-online.ps1 -Board rk3588 -Plan -Build $case[0]
             if ($LASTEXITCODE -ne 0) { $o | Out-Host; throw "rk3588 plan for $($case[0]): exit $LASTEXITCODE" }
             $staged = @($o | Where-Object { $_ -match '^([\w-]+): would stage ' } | ForEach-Object { ($_ -split ':')[0] })
-            if ((@($staged | Sort-Object) -join ' ') -ne (@('maliwddm', 'vdpu383', $case[1] | Sort-Object) -join ' ')) { $o | Out-Host; throw "rk3588 $($case[0]): staged $staged" }
-            foreach ($d in @(@('maliwddm', 'RKCP7410'), @('vdpu383', 'RKCP0381'), @('vdpu383', 'RKCP0981'), @($case[1], 'RKCP3588'))) {
+            if ((@($staged | Sort-Object) -join ' ') -ne (@('maliwddm', 'vdpu383', 'rkohci') + @($case | Select-Object -Skip 1) | Sort-Object) -join ' ')) { $o | Out-Host; throw "rk3588 $($case[0]): staged $staged" }
+            foreach ($d in @(@('maliwddm', 'RKCP7410'), @('vdpu383', 'RKCP0381'), @('vdpu383', 'RKCP0981'), @('rkohci', 'RKCP0D21'), @($case[1], 'RKCP3588'))) {
               if (-not ($o | Where-Object { $_ -like "$($d[0]): would stage *ACPI\$($d[1])*" })) { $o | Out-Host; throw "rk3588 $($case[0]): $($d[0]) not planned for ACPI\$($d[1])" }
             }
             # the runner is no ARM64 board: the check says so
@@ -556,7 +559,7 @@ jobs:
     name: install.cmd /online rk3588 and /uninstall, for real on Windows on ARM
     # The runner has none of the devices, so the plain
     # command must refuse and change nothing. With -SkipChecks the real
-    # package goes in (certificates, GPU firmware, three drivers staged),
+    # package goes in (certificates, GPU firmware, five drivers staged),
     # and /uninstall must leave the DriverStore, the certificate stores and
     # System32 as they were.
     needs: package
@@ -579,7 +582,7 @@ jobs:
               foreach ($st in 'Root', 'TrustedPublisher') { if (Test-Path "Cert:\LocalMachine\$st\$tp") { $s += "$st $($c.Name)" } }
             }
             foreach ($f in 'drivers\mali_csffw.bin', 'OpenCL.dll') { if (Test-Path "C:\Windows\System32\$f") { $s += "$f $((Get-FileHash "C:\Windows\System32\$f").Hash)" } }
-            foreach ($k in 'maliwddm', 'vdpu383', 'rknpumcdm') { if (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$k") { $s += "service $k" } }
+            foreach ($k in 'maliwddm', 'vdpu383', 'rknpumcdm', 'rkohci') { if (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$k") { $s += "service $k" } }
             $s += "EnablePreemption $((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers\Scheduler' -ErrorAction SilentlyContinue).EnablePreemption)"
             $s += "ProgramData $(Test-Path C:\ProgramData\RK3576)"
             $s += @(Get-ChildItem C:\Windows\Temp -Filter rk3576-drivers-* | ForEach-Object { $_.Name })
@@ -613,8 +616,9 @@ jobs:
           }
           $rec = Get-Content C:\ProgramData\RK3576\rk3588\installed.json -Raw; $rec | Out-Host
           $rec = $rec | ConvertFrom-Json
-          if (@($rec.packages).Count -ne 3) { throw "the record has $(@($rec.packages).Count) packages, want 3" }
-          if (@($rec.packages | Where-Object { -not $_.image }).Count) { throw 'a package without its DriverStore image' }
+          if (@($rec.packages).Count -ne 5) { throw "the record has $(@($rec.packages).Count) packages, want 5" }
+          # rkcp0d20-ehci is an INF for Windows' own usbehci: no image
+          if (@($rec.packages | Where-Object { -not $_.image -and $_.dir -ne 'rkcp0d20-ehci' }).Count) { throw 'a package without its DriverStore image' }
           if (-not (Test-Path C:\Windows\System32\drivers\mali_csffw.bin)) { throw 'no GPU firmware' }
           if (@($rec.certs | Where-Object { $_.name -eq 'worproject.cer' }).Count) { throw 'worproject.cer was trusted' }
           $mid = Snap

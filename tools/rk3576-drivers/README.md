@@ -47,8 +47,8 @@ has the untested build of `main`).
   unchanged (`wp-dwcmshc`, `wp-rk3xi2sbus`, `wp-csaudiork3x`, `wp-es8323`):
   ours of the same name drive the RK3576 blocks. Also the Recovery key
   (`rk3xsaradc`, as the power button) and the status LED (`rkled`).
-- Any other RK3588 or RK3588S board (`rk3588`): the GPU, the video decoders
-  and the NPU, see [below](#any-other-rk3588-board).
+- Any other RK3588 or RK3588S board (`rk3588`): the GPU, the video decoders,
+  the NPU and the USB 2.0 ports, see [below](#any-other-rk3588-board).
 
 Windows 10 (19041 to 19045) and Windows 11 get the drivers for their
 build: on Windows 10, Ethernet is `dwc_eqos10` (NetAdapterCx 2.0) instead of
@@ -139,9 +139,12 @@ installed, and only that, use the same package:
 | `maliwddm` | GPU, `RKCP7410` | the GPU in the firmware |
 | `vdpu383` | video decoders, `RKCP0381` and `RKCP0981` | the firmware's video decoder option |
 | `rknpumcdm` (24H2 and later) or `rknpu-kmdf` | NPU, `RKCP3588` | the firmware's NPU option |
+| `rkcp0d20-ehci` (24H2 and later) | USB 2.0 ports, `RKCP0D20` | |
+| `rkohci` | USB 1.1 keyboards and mice on those ports, `RKCP0D21` | |
 
 Without its option a driver waits; it installs by itself when the device
-appears. Everything else is left out on purpose:
+appears. A USB port that already has worproject's driver keeps it. Everything
+else is left out on purpose:
 
 - SD, eMMC, Ethernet, I2C, GPIO, DMA and audio: most of these boards already
   run worproject's

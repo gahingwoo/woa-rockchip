@@ -1,0 +1,48 @@
+# Every ACPI device the RK3588 and RK3588S boards of edk2-rk3588 have, and
+# what drives it on a board that installs the generic list (board rk3588).
+# check_ids.py compares it with the built package: the rk3588 list has to
+# drive the "ours" lines and may not touch any other, and it may hold no INF
+# that binds a device by anything but an ACPI ID named here or an RKCP one
+# of another SoC. rk3588_acpi.py compares it with the firmware sources; run
+# it when those change.
+#
+#   id      hardware ID
+#   by      ours   the rk3588 list (board-ids.tsv says which driver, builds)
+#           wp     worproject's Rockchip-Windows-Drivers; the list leaves it
+#           inbox  Windows itself
+#           tspi4m a device on the TaishanPi 4M's own circuit: tspi4m list only
+#           none   no driver; harmless
+#   boards  names of configs/*.conf: "all", "all,-x" (all but x) or a list.
+#           With a setup option the board counts whatever the option says
+#   what    what it is
+#
+# From gahingwoo/edk2-rk3588, branch gpu-option (1dfae50d, 2026-12-22): the
+# GPU option is on every board there; on master (13d99f16) the GPU is only on
+# orangepi-5pro and tspi-4m, the rest is the same.
+#
+# id            by      boards  what
+ACPI\RKCP7410   ours    all     GPU (setup option)
+ACPI\RKCP0D20   ours    all     USB 2.0 hosts (EHCI)
+ACPI\RKCP0D21   ours    all     USB 1.1 companions of the USB 2.0 hosts (OHCI)
+ACPI\RKCP0381   ours    tspi-4m Video decoder, VDPU381 (setup option)
+ACPI\RKCP0981   ours    tspi-4m AV1 decoder (setup option)
+ACPI\RKCP3588   ours    tspi-4m NPU (setup option)
+ACPI\PNP0D10    inbox   all     USB 3 hosts (xHCI)
+ACPI\RKCP0161   inbox   all     SATA (AHCI, by its class code; only the ports the board has switched to SATA are on)
+ACPI\RKCP0D40   wp      all,-orangepi-5 eMMC
+ACPI\RKCPFE2C   wp      all     SD card
+ACPI\RKCP6543   wp      all,-blade3,-edge2,-fydetab-duo,-indiedroid-nova,-nanopc-cm3588-nas,-nanopc-t6,-orangepi-5plus,-orangepi-5pro,-rock-5-itx,-rock-5b,-rock-5bplus Ethernet of the SoC (GMAC); the others have PCIe Ethernet or none
+ACPI\RKCP3001   wp      all     I2C
+ACPI\RKCP3002   wp      all     GPIO
+ACPI\ARMH0330   wp      all     DMA (PL330)
+ACPI\RKCP3003   wp      all,-blade3,-itx-3588j,-nanopi-m6,-nanopi-r6c,-nanopi-r6s,-powerstation-6,-r58-mini I2S: codec, HDMI audio on orangepi-5pro and tspi-4m
+ACPI\ESSX8388   wp      aio-3588q,fydetab-duo,h88k,indiedroid-nova,orangepi-5,orangepi-5plus,r58x,roc-rk3588s-pc,station-m3,tspi-4m ES8388 codec
+ACPI\ESSX8316   none    edge2,rock-5-itx,rock-5a,rock-5b,rock-5bplus ES8316 codec: no Windows driver, no sound from the jack
+ACPI\RKCP0ADC   tspi4m  tspi-4m Recovery key (SARADC)
+ACPI\RKCP1ED0   tspi4m  tspi-4m Status LED
+ACPI\RKCP9271   tspi4m  tspi-4m Touch screen (GT9271)
+ACPI\RKCP0302   tspi4m  tspi-4m USB-C port controller (FUSB302)
+ACPI\RKCPDEE0   tspi4m  tspi-4m HDMI input
+ACPI\AMZN0001   none    all     PCIe root port registers
+ACPI\HISI0031   none    all     Debug UART
+ACPI\PRP0001    none    all     Pin controller

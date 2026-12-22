@@ -37,8 +37,18 @@ $R88Devices = @{
     'vdpu383'    = @{ Ids = @('ACPI\RKCP0381', 'ACPI\RKCP0981'); What = 'video decoder' }
     'rknpumcdm'  = @{ Ids = @('ACPI\RKCP3588'); What = 'NPU' }
     'rknpu-kmdf' = @{ Ids = @('ACPI\RKCP3588'); What = 'NPU' }
+    'rkcp0d20-ehci' = @{ Ids = @('ACPI\RKCP0D20'); What = 'USB 2.0 host' }
+    'rkohci'     = @{ Ids = @('ACPI\RKCP0D21'); What = 'USB 1.1 host' }
 }
-$R88Services = @('maliwddm', 'vdpu383', 'rknpumcdm', 'rknpu', 'BasicDisplay')
+# Not usbehci, the service of rkcp0d20-ehci: worproject's driver has the same
+# name. Test-R88Ours tells them apart by the INF.
+$R88Services = @('maliwddm', 'vdpu383', 'rknpumcdm', 'rknpu', 'rkohci', 'BasicDisplay')
+
+# Is the driver of this device ours? $dev: Service and Inf; $names: the
+# oemNN.inf names a run before this one recorded.
+function Test-R88Ours($dev, [string[]]$names) {
+    (-not $dev.Service) -or ($R88Services -contains $dev.Service) -or ($dev.Inf -and $names -contains $dev.Inf)
+}
 
 # Test signing in the running Windows: NtQuerySystemInformation,
 # SystemCodeIntegrityInformation (103), CODEINTEGRITY_OPTION_TESTSIGN (2).

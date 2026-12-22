@@ -44,6 +44,9 @@ if (-not (Test-R88State) -or -not (Test-Path -LiteralPath $R88File)) {
 }
 $rec = Read-R88Record
 Write-Host "Removing the RK3588 drivers $($rec.package). The screen may go dark or flicker when the GPU driver stops; if it stays dark for two minutes, restart the board."
+if (@($rec.packages | Where-Object { $_.dir -eq 'rkcp0d20-ehci' -or $_.dir -eq 'rkohci' }).Count) {
+    Write-Host 'The USB 2.0 ports stop working with their drivers: keep the keyboard, the mouse and the network adapter on a USB 3 port.'
+}
 
 # 1. The after-restart check.
 $chk = Join-Path $env:ProgramData 'RK3576\drivers'
