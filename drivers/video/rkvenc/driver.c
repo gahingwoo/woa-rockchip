@@ -239,6 +239,40 @@ VencCrumb(_In_ PVENC_DEVICE D, _In_ PCWSTR Step)
     WdfRegistryClose(key);
 }
 
+/*
+ * TRUE when the last start or the first encode after one never came back:
+ * a hang or a bugcheck. Windows starts the driver at every boot, so without
+ * this the board would hang at every boot too. Deleting LastStep allows the
+ * next try.
+ */
+static BOOLEAN
+VencLastTryHung(_In_ PVENC_DEVICE D)
+{
+    static const PCWSTR unfinished[] = {
+        L"D0Entry: first register read", L"D0Entry: IOMMU on", L"Encode: first picture, starting",
+    };
+    UNICODE_STRING n, v, u;
+    WCHAR text[64];
+    BOOLEAN hung = FALSE;
+    WDFKEY key;
+    ULONG i;
+
+    if (!VencOpenKey(D, &key))
+        return FALSE;
+    RtlInitUnicodeString(&n, L"LastStep");
+    v.Buffer = text;
+    v.Length = 0;
+    v.MaximumLength = sizeof(text);
+    if (NT_SUCCESS(WdfRegistryQueryUnicodeString(key, &n, NULL, &v)))
+        for (i = 0; i < ARRAYSIZE(unfinished); i++) {
+            RtlInitUnicodeString(&u, unfinished[i]);
+            if (RtlEqualUnicodeString(&v, &u, FALSE))
+                hung = TRUE;
+        }
+    WdfRegistryClose(key);
+    return hung;
+}
+
 /* ------------------------------------------------------------- IOMMU */
 
 /* rk_mk_dte_v2(), rk_mk_pte_v2(): address bits 35:32 in 11:8, 39:36 in 7:4 */
@@ -1066,6 +1100,11 @@ VencEvtPrepareHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST ResourcesRaw, _I
     ULONG i;
 
     UNREFERENCED_PARAMETER(ResourcesRaw);
+    if (VencLastTryHung(d)) {
+        VencFact(d, L"NotStarted", 1);
+        return STATUS_DEVICE_HARDWARE_ERROR;
+    }
+    VencFact(d, L"NotStarted", 0);
     VencCrumb(d, L"PrepareHardware");
     for (i = 0; i < WdfCmResourceListGetCount(ResourcesTranslated); i++) {
         PCM_PARTIAL_RESOURCE_DESCRIPTOR r = WdfCmResourceListGetDescriptor(ResourcesTranslated, i);

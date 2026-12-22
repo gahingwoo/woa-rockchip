@@ -187,7 +187,8 @@ static int encode(int argc, char **argv)
     RKVENC_ENCODE_IN in = { 0 };
     RKVENC_ENCODE_OUT out;
     unsigned char *picture;
-    unsigned long long total = 0;
+    unsigned long long total = 0, us = 0;
+    unsigned int us_min = 0xFFFFFFFFu, us_max = 0;
     FILE *f;
     int i;
 
@@ -273,9 +274,16 @@ static int encode(int argc, char **argv)
         fwrite(out.headers, 1, out.header_bytes, f);
         fwrite(slice, 1, out.slice_bytes, f);
         total += out.header_bytes + out.slice_bytes;
+        us += out.elapsed_us;
+        if (out.elapsed_us < us_min)
+            us_min = out.elapsed_us;
+        if (out.elapsed_us > us_max)
+            us_max = out.elapsed_us;
     }
     fclose(f);
     printf("PASS: %u picture(s) of %ux%u, %llu bytes in %s\n", count, w, h, total, argv[0]);
+    printf("encoder time per picture: %llu us on average, %u to %u, %.1f pictures/s\n", us / count, us_min, us_max,
+           us ? 1e6 * count / us : 0.0);
     printf("on a PC: ffmpeg -v error -i %s -frames:v 1 out.png\n", argv[0]);
     return 0;
 }

@@ -29,8 +29,11 @@ works after a crash:
     reg query "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP0580\0\Device Parameters"
 
 `LastStep` is the last step begun and `Version` the version register
-(0x5060030B expected). If Windows crashes at each start, turn the option
-off: the driver then does not load.
+(0x5060030B expected). After a hang or crash in its start or its first
+encode the driver does not touch the hardware again (`NotStarted` is 1, code
+10 in Device Manager). To try once more, delete `LastStep` and restart the
+device. If Windows still does not start, turn the option off in firmware
+setup.
 
 After a failed encode the core is reset. If the reset fails too, `info`
 says STOPPED and nothing is encoded until a restart.
