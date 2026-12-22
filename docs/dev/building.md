@@ -80,6 +80,21 @@ their `SHA256SUMS.txt` lines, moves the tag, and only then removes the files
 it replaced. It never deletes the release, so a failed step leaves the
 previous build in place.
 
+## Static analysis
+
+`static-analysis.yml` runs on pull requests that touch the drivers and every
+Monday, or by hand. It runs MSVC `/analyze` with the WDK's driver rules,
+InfVerif, ApiValidator and CodeQL with Microsoft's Windows driver queries, in
+about 6 minutes, and fails on a finding that
+[baseline.tsv](../../.github/analysis/baseline.tsv) does not have.
+
+- A real defect: fix it.
+- Anything else: copy its line from the run's `static-analysis-*` artifact
+  into `baseline.tsv` with a class (`annotation`, `noise` or `accepted`) and a
+  reason.
+- A new INF: add it to `infverif.tsv` with the modes it passes; the log names
+  them.
+
 ## Making a release
 
 1. Push a branch `rel-<version>` (`rel-0.9.0`). `drivers.yml`, `winpe.yml` and

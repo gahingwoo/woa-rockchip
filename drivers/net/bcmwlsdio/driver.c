@@ -279,7 +279,10 @@ EarlyCrumb(_In_ PCSTR Step)
     if (!g_EarlyReady || KeGetCurrentIrql() != PASSIVE_LEVEL) {
         return;
     }
-    ExAcquireFastMutex(&g_EarlyLock);
+    /* Not ExAcquireFastMutex: it raises to APC_LEVEL, and the Zw registry
+     * calls below want PASSIVE_LEVEL with special kernel APCs delivered. */
+    KeEnterCriticalRegion();
+    ExAcquireFastMutexUnsafe(&g_EarlyLock);
     n = (ULONG)strlen(Step);
     if (g_EarlyLen + n + 2 < EARLY_MAX) {
         RtlCopyMemory(g_Early + g_EarlyLen, Step, n);
@@ -302,7 +305,8 @@ EarlyCrumb(_In_ PCSTR Step)
         }
         ExFreePoolWithTag(w, BWL_POOL_TAG);
     }
-    ExReleaseFastMutex(&g_EarlyLock);
+    ExReleaseFastMutexUnsafe(&g_EarlyLock);
+    KeLeaveCriticalRegion();
     BWL_LOG("early: %s", Step);
 }
 

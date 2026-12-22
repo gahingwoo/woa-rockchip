@@ -1,0 +1,267 @@
+# Accepted findings of the static analysis (static-analysis.yml). The format,
+# the classes and how to accept one: the top of analysis.py.
+# tool	rule	count	file	class	reason	source line
+api	ApiValidator	1	dwcmshc.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: dwcmshc.sys has unsupported API call to "sdport.sys!SdPortCompleteRequest"
+api	ApiValidator	1	dwcmshc.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: dwcmshc.sys has unsupported API call to "sdport.sys!SdPortInitialize"
+api	ApiValidator	1	dwcmshc.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: dwcmshc.sys has unsupported API call to "sdport.sys!SdPortReadRegisterBufferUlong"
+api	ApiValidator	1	dwcmshc.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: dwcmshc.sys has unsupported API call to "sdport.sys!SdPortReadRegisterUlong"
+api	ApiValidator	1	dwcmshc.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: dwcmshc.sys has unsupported API call to "sdport.sys!SdPortWait"
+api	ApiValidator	1	dwcmshc.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: dwcmshc.sys has unsupported API call to "sdport.sys!SdPortWriteRegisterBufferUlong"
+api	ApiValidator	1	dwcmshc.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: dwcmshc.sys has unsupported API call to "sdport.sys!SdPortWriteRegisterUlong"
+api	ApiValidator	1	dwcsdhc.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: dwcsdhc.sys has unsupported API call to "sdport.sys!SdPortCompleteRequest"
+api	ApiValidator	1	dwcsdhc.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: dwcsdhc.sys has unsupported API call to "sdport.sys!SdPortGetPciConfigSpace"
+api	ApiValidator	1	dwcsdhc.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: dwcsdhc.sys has unsupported API call to "sdport.sys!SdPortInitialize"
+api	ApiValidator	1	dwcsdhc.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: dwcsdhc.sys has unsupported API call to "sdport.sys!SdPortReadRegisterBufferUchar"
+api	ApiValidator	1	dwcsdhc.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: dwcsdhc.sys has unsupported API call to "sdport.sys!SdPortReadRegisterBufferUlong"
+api	ApiValidator	1	dwcsdhc.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: dwcsdhc.sys has unsupported API call to "sdport.sys!SdPortReadRegisterBufferUshort"
+api	ApiValidator	1	dwcsdhc.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: dwcsdhc.sys has unsupported API call to "sdport.sys!SdPortReadRegisterUchar"
+api	ApiValidator	1	dwcsdhc.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: dwcsdhc.sys has unsupported API call to "sdport.sys!SdPortReadRegisterUlong"
+api	ApiValidator	1	dwcsdhc.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: dwcsdhc.sys has unsupported API call to "sdport.sys!SdPortReadRegisterUshort"
+api	ApiValidator	1	dwcsdhc.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: dwcsdhc.sys has unsupported API call to "sdport.sys!SdPortWait"
+api	ApiValidator	1	dwcsdhc.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: dwcsdhc.sys has unsupported API call to "sdport.sys!SdPortWriteRegisterBufferUchar"
+api	ApiValidator	1	dwcsdhc.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: dwcsdhc.sys has unsupported API call to "sdport.sys!SdPortWriteRegisterBufferUlong"
+api	ApiValidator	1	dwcsdhc.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: dwcsdhc.sys has unsupported API call to "sdport.sys!SdPortWriteRegisterBufferUshort"
+api	ApiValidator	1	dwcsdhc.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: dwcsdhc.sys has unsupported API call to "sdport.sys!SdPortWriteRegisterUchar"
+api	ApiValidator	1	dwcsdhc.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: dwcsdhc.sys has unsupported API call to "sdport.sys!SdPortWriteRegisterUlong"
+api	ApiValidator	1	dwcsdhc.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: dwcsdhc.sys has unsupported API call to "sdport.sys!SdPortWriteRegisterUshort"
+codeql	cpp/comparison-with-wider-type	1	drivers/include/TraceDbg.h	accepted	no caller traces a hex dump	for (short i = 0; i < len; i += 16) {
+codeql	cpp/drivers/current-function-type-not-correct	1	drivers/audio/rk3xi2sbus/rk3xi2sbus.cpp	annotation	DriverEntry without DRIVER_INITIALIZE	DriverEntry(
+codeql	cpp/drivers/current-function-type-not-correct	1	drivers/sd/dwcsdhc/dwcsdhc.cpp	annotation	DriverEntry without DRIVER_INITIALIZE	DriverEntry(
+codeql	cpp/drivers/current-function-type-not-correct	1	drivers/storage/rk3xnvme/rk3xnvme.c	annotation	DriverEntry without DRIVER_INITIALIZE	ULONG DriverEntry(PVOID driverObject, PVOID registryPath)
+codeql	cpp/drivers/extended-deprecated-apis	1	drivers/dma/pl330dma/pl330.c	accepted	the buffer is sized from the same string two lines above	strcpy((CHAR*)inputBuffer->PropertyName, propertyStr);
+codeql	cpp/drivers/extended-deprecated-apis	1	drivers/i2c/rk3xi2c/rk3xi2c.c	accepted	the buffer is sized from the same string two lines above	strcpy((CHAR*)inputBuffer->PropertyName, propertyStr);
+codeql	cpp/drivers/extended-deprecated-apis	1	drivers/include/TraceDbg.h	accepted	debug trace formatting into bounded buffers	size_t rc = _vsnprintf(out + curIndex, MaxLength - curIndex, fmt, ap);
+codeql	cpp/drivers/extended-deprecated-apis	1	drivers/include/TraceDbg.h	accepted	debug trace formatting into bounded buffers	sprintf(&x[j*2+j/4], (i+j < len) ? "%02x " : " ", pData[i+j]);
+codeql	cpp/drivers/extended-deprecated-apis	1	drivers/include/TraceDbg.h	accepted	debug trace formatting into bounded buffers	strncpy(arg, ep - n - (wpp ? 1 : 0), n);
+codeql	cpp/drivers/illegal-field-access-2	1	drivers/dma/pl330dma/threads.c	accepted	references the device object by its count; ObReferenceObject would be right	InterlockedDecrement(&Thread->registeredCallbacks[i].Fdo->ReferenceCount);
+codeql	cpp/drivers/illegal-field-access-2	1	drivers/dma/pl330dma/threads.c	accepted	references the device object by its count; ObReferenceObject would be right	InterlockedIncrement(&Fdo->ReferenceCount);
+codeql	cpp/drivers/illegal-field-access-2	1	drivers/include/rk_soc_km.h	accepted	walks the device stack for the PDO at start, when the stack is stable	if (pdo->DeviceObjectExtension == NULL ||
+codeql	cpp/drivers/illegal-field-access-2	1	drivers/include/rk_soc_km.h	accepted	walks the device stack for the PDO at start, when the stack is stable	pdo = pdo->DeviceObjectExtension->AttachedTo;
+codeql	cpp/drivers/illegal-field-access-2	1	drivers/include/rk_soc_km.h	accepted	walks the device stack for the PDO at start, when the stack is stable	pdo->DeviceObjectExtension->AttachedTo == NULL) {
+codeql	cpp/drivers/illegal-field-access-2	1	drivers/sd/dwcmshc/dwcmshc.cpp	accepted	walks the device stack for the PDO at start, when the stack is stable	Pdo = Entry->MiniportFdo->DeviceObjectExtension->AttachedTo;
+codeql	cpp/drivers/illegal-field-access-2	1	drivers/sd/dwcsdhc/dwcsdhc.cpp	accepted	crash dump: checks what the dump stack handed over before using it	(DriverObject->DriverStart != (PVOID)&__ImageBase)) {
+codeql	cpp/drivers/illegal-field-access-2	1	drivers/sd/dwcsdhc/dwcsdhc.cpp	accepted	crash dump: checks what the dump stack handed over before using it	Base = (PUCHAR)DriverObject->DriverStart;
+codeql	cpp/drivers/illegal-field-access-2	1	drivers/sd/dwcsdhc/dwcsdhc.cpp	accepted	crash dump: checks what the dump stack handed over before using it	if ((DriverObject == NULL) || (DriverObject->Type != IO_TYPE_DRIVER)) {
+codeql	cpp/drivers/illegal-field-access-2	1	drivers/sd/dwcsdhc/dwcsdhc.cpp	accepted	crash dump: checks what the dump stack handed over before using it	if ((Fdo == NULL) || (Fdo->Type != IO_TYPE_DEVICE)) {
+codeql	cpp/drivers/init-not-cleared	1	drivers/audio/csaudiork3x/Source/Main/adapter.cpp	noise	PortCls creates the device object and clears the flag	NTSTATUS AddDevice
+codeql	cpp/drivers/role-type-correctly-used	1	drivers/audio/codecs/es8323/es8323.c	annotation	callback without its EVT_/KDEFERRED role type	pnpCallbacks.EvtDeviceD0Entry = OnD0Entry;
+codeql	cpp/drivers/role-type-correctly-used	1	drivers/audio/codecs/es8323/es8323.c	annotation	callback without its EVT_/KDEFERRED role type	pnpCallbacks.EvtDeviceD0Exit = OnD0Exit;
+codeql	cpp/drivers/role-type-correctly-used	1	drivers/audio/codecs/es8323/es8323.c	annotation	callback without its EVT_/KDEFERRED role type	pnpCallbacks.EvtDevicePrepareHardware = OnPrepareHardware;
+codeql	cpp/drivers/role-type-correctly-used	1	drivers/audio/codecs/es8323/es8323.c	annotation	callback without its EVT_/KDEFERRED role type	pnpCallbacks.EvtDeviceReleaseHardware = OnReleaseHardware;
+codeql	cpp/drivers/role-type-correctly-used	1	drivers/audio/codecs/es8323/es8388_diag.c	annotation	callback without its EVT_/KDEFERRED role type	WDF_TIMER_CONFIG_INIT_PERIODIC(&timerConfig, Es8388DiagTimer, DIAG_PERIOD_MS);
+codeql	cpp/drivers/role-type-correctly-used	1	drivers/audio/codecs/es8323/es8388_diag.c	annotation	callback without its EVT_/KDEFERRED role type	WDF_WORKITEM_CONFIG_INIT(&workConfig, Es8388DiagWork);
+codeql	cpp/drivers/role-type-correctly-used	1	drivers/audio/codecs/es8323/es8388_jack.c	annotation	callback without its EVT_/KDEFERRED role type	WDF_TIMER_CONFIG_INIT(&timerConfig, Es8388JackTimer);
+codeql	cpp/drivers/role-type-correctly-used	1	drivers/audio/codecs/es8323/es8388_jack.c	annotation	callback without its EVT_/KDEFERRED role type	WDF_WORKITEM_CONFIG_INIT(&workConfig, Es8388JackWork);
+codeql	cpp/drivers/role-type-correctly-used	1	drivers/audio/rk3xi2sbus/fdo.cpp	annotation	callback without its EVT_/KDEFERRED role type	Bus_EvtChildListIdentificationDescriptionCleanup;
+codeql	cpp/drivers/role-type-correctly-used	1	drivers/audio/rk3xi2sbus/fdo.cpp	annotation	callback without its EVT_/KDEFERRED role type	Bus_EvtChildListIdentificationDescriptionCompare;
+codeql	cpp/drivers/role-type-correctly-used	1	drivers/audio/rk3xi2sbus/fdo.cpp	annotation	callback without its EVT_/KDEFERRED role type	Bus_EvtChildListIdentificationDescriptionDuplicate;
+codeql	cpp/drivers/role-type-correctly-used	1	drivers/audio/rk3xi2sbus/fdo.cpp	annotation	callback without its EVT_/KDEFERRED role type	Bus_EvtDeviceListCreatePdo // callback to create a child device.
+codeql	cpp/drivers/role-type-correctly-used	1	drivers/bluetooth/bcm4345bt/pdo.c	annotation	callback without its EVT_/KDEFERRED role type	qcfg.EvtIoDeviceControl = PdoEvtIoDeviceControl;
+codeql	cpp/drivers/role-type-correctly-used	1	drivers/bluetooth/bcm4345bt/pdo.c	annotation	callback without its EVT_/KDEFERRED role type	qcfg.EvtIoInternalDeviceControl = PdoEvtIoInternalDeviceControl;
+codeql	cpp/drivers/role-type-correctly-used	1	drivers/dma/pl330dma/pl330.c	annotation	callback without its EVT_/KDEFERRED role type	pnpCallbacks.EvtDeviceD0Entry = OnD0Entry;
+codeql	cpp/drivers/role-type-correctly-used	1	drivers/dma/pl330dma/pl330.c	annotation	callback without its EVT_/KDEFERRED role type	pnpCallbacks.EvtDeviceD0Exit = OnD0Exit;
+codeql	cpp/drivers/role-type-correctly-used	1	drivers/dma/pl330dma/pl330.c	annotation	callback without its EVT_/KDEFERRED role type	pnpCallbacks.EvtDevicePrepareHardware = OnPrepareHardware;
+codeql	cpp/drivers/role-type-correctly-used	1	drivers/dma/pl330dma/pl330.c	annotation	callback without its EVT_/KDEFERRED role type	pnpCallbacks.EvtDeviceReleaseHardware = OnReleaseHardware;
+codeql	cpp/drivers/role-type-correctly-used	1	drivers/i2c/rk3xi2c/rk3xi2c.c	annotation	callback without its EVT_/KDEFERRED role type	pnpCallbacks.EvtDeviceD0Entry = OnD0Entry;
+codeql	cpp/drivers/role-type-correctly-used	1	drivers/i2c/rk3xi2c/rk3xi2c.c	annotation	callback without its EVT_/KDEFERRED role type	pnpCallbacks.EvtDeviceD0Exit = OnD0Exit;
+codeql	cpp/drivers/role-type-correctly-used	1	drivers/i2c/rk3xi2c/rk3xi2c.c	annotation	callback without its EVT_/KDEFERRED role type	pnpCallbacks.EvtDevicePrepareHardware = OnPrepareHardware;
+codeql	cpp/drivers/role-type-correctly-used	1	drivers/i2c/rk3xi2c/rk3xi2c.c	annotation	callback without its EVT_/KDEFERRED role type	pnpCallbacks.EvtDeviceReleaseHardware = OnReleaseHardware;
+codeql	cpp/drivers/role-type-correctly-used	1	drivers/i2c/rk3xi2c/rk3xi2c.c	annotation	callback without its EVT_/KDEFERRED role type	rk3x_i2c_dpc);
+codeql	cpp/drivers/role-type-correctly-used	1	drivers/i2c/rk3xi2c/rk3xi2c.c	annotation	callback without its EVT_/KDEFERRED role type	rk3x_i2c_irq,
+codeql	cpp/drivers/role-type-correctly-used	2	drivers/net/bcmwlsdio/netadapter.c	annotation	callback without its EVT_/KDEFERRED role type	attr.EvtCleanupCallback = QueueCleanup;
+codeql	cpp/drivers/role-type-correctly-used	1	drivers/net/rtw8852be/rtwnet.c	annotation	callback without its EVT_/KDEFERRED role type	attr.EvtCleanupCallback = QueueCleanup;
+codeql	cpp/drivers/wdk-deprecated-api	1	drivers/i2c/rk3xi2c/rk3xi2c.c	accepted	freed before the function returns; zeroed on the next line	ACPI_GET_DEVICE_SPECIFIC_DATA* inputBuffer = ExAllocatePoolWithTag(NonPagedPool, inputBufferLen, RK3XI2C_POOL_TAG);
+codeql	cpp/drivers/wrong-dispatch-table-assignment	1	drivers/net/bcmwlsdio/bwlsdflt/bwlsdflt.c	noise	one pass-through for every major function; FltPass is a DRIVER_DISPATCH	Driver->MajorFunction[i] = FltPass;
+codeql	cpp/infiniteloop	1	drivers/i2c/rk3xi2c/rockchipi2c.c	noise	the bound is at most 32	for (i = 0; i < len; ++i) {
+codeql	cpp/infiniteloop	1	drivers/net/bcmwlsdio/bringup.c	noise	the bound is a USHORT length	for (i = 0; i + 1 < Cap && i < v.Length / sizeof(WCHAR) && v.Buffer[i]; i++) {
+codeql	cpp/integer-multiplication-cast-to-long	1	drivers/dma/pl330dma/threads.c	noise	at most 8 channels of a fixed size	pDevice->MCodeCPU = MmAllocateContiguousMemorySpecifyCache(chans * pDevice->MCBufSz, ZeroAddr, HighestAddr, ZeroAddr, MmWriteCombined);
+codeql	cpp/microsoft/public/likely-bugs/memory-management/unprobeddereference	2	drivers/include/rk_devmem.h	noise	only kernel mappings reach the copy	__iso_volatile_store8((volatile char *)d, (char)*s);
+codeql	cpp/microsoft/public/likely-bugs/memory-management/usermodememoryoutsidetry	1	drivers/usb/rkohci/transfer.c	noise	the URB comes from the USB stack with a system address	RkDevCopy(OhciBounceVa(Hc, P->Bounce), P->Buffer, Length, FALSE);
+codeql	cpp/microsoft/public/likely-bugs/unguardednullreturndereference	1	drivers/net/bcmwlsdio/bwl_bringup.c	noise	BwlChipAttach refused the chip already when the core is missing	if (core->Rev >= 12) {
+codeql	cpp/microsoft/public/likely-bugs/unguardednullreturndereference	1	drivers/net/bcmwlsdio/bwl_chip.c	noise	BwlChipAttach refused the chip already when the core is missing	Dev->CcCaps = Rd(Dev, core->Base + CC_CAPS, &err);
+codeql	cpp/paddingbyteinformationdisclosure	1	drivers/net/bcmwlsdio/wdicore.cpp	noise	ExAllocatePool2 zeroes; the block never leaves the driver	PBWL_WIFI W = (PBWL_WIFI)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(BWL_WIFI), BWL_WIFI_TAG);
+codeql	cpp/paddingbyteinformationdisclosure	1	drivers/net/bcmwlsdio/wdital.c	noise	ExAllocatePool2 zeroes; the block never leaves the driver	t = (PBWL_TAL)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(BWL_TAL), BWL_TAL_TAG);
+codeql	cpp/paddingbyteinformationdisclosure	1	drivers/net/rtw8852be/rtwwifi.cpp	noise	ExAllocatePool2 zeroes; the block never leaves the driver	W = (PRTW_WIFI)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(RTW_WIFI), RTW_WIFI_TAG);
+codeql	cpp/paddingbyteinformationdisclosure	1	drivers/video/vdpu383/driver.c	noise	ExAllocatePool2 zeroes; the block never leaves the driver	a = (PV383_ALLOC)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*a), V383_POOL_TAG);
+codeql	cpp/suspicious-pointer-scaling	1	drivers/video/vdpu383/driver.c	noise	the upper half of the entry, on purpose	WRITE_REGISTER_ULONG((volatile ULONG *)Ctx->PtaVa + 1, 0);
+prefast	C26495	1	drivers/audio/csaudiork3x/Source/Main/common.cpp	noise	operator new zeroes the object	DEFINE_STD_CONSTRUCTOR(CAdapterCommon);
+prefast	C26495	1	drivers/audio/csaudiork3x/Source/Main/minwavert.h	noise	operator new zeroes the object	CMiniportWaveRT(
+prefast	C26495	1	drivers/audio/csaudiork3x/Source/Main/minwavertstream.h	noise	operator new zeroes the object	DEFINE_STD_CONSTRUCTOR(CMiniportWaveRTStream);
+prefast	C26813	1	drivers/sd/dwcmshc/dwcmshc.cpp	noise	the bus width is a value, not a set of flags	if (MshcExtension->BusWidth == SdBusWidth8Bit) {
+prefast	C28023	1	drivers/audio/codecs/es8323/es8323.c	annotation	callback without its EVT_/KDEFERRED role type	pnpCallbacks.EvtDeviceD0Entry = OnD0Entry;
+prefast	C28023	1	drivers/audio/codecs/es8323/es8323.c	annotation	callback without its EVT_/KDEFERRED role type	pnpCallbacks.EvtDeviceD0Exit = OnD0Exit;
+prefast	C28023	1	drivers/audio/codecs/es8323/es8323.c	annotation	callback without its EVT_/KDEFERRED role type	pnpCallbacks.EvtDevicePrepareHardware = OnPrepareHardware;
+prefast	C28023	1	drivers/audio/codecs/es8323/es8323.c	annotation	callback without its EVT_/KDEFERRED role type	pnpCallbacks.EvtDeviceReleaseHardware = OnReleaseHardware;
+prefast	C28023	1	drivers/audio/codecs/es8323/es8388_diag.c	annotation	callback without its EVT_/KDEFERRED role type	WDF_TIMER_CONFIG_INIT_PERIODIC(&timerConfig, Es8388DiagTimer, DIAG_PERIOD_MS);
+prefast	C28023	1	drivers/audio/codecs/es8323/es8388_diag.c	annotation	callback without its EVT_/KDEFERRED role type	WDF_WORKITEM_CONFIG_INIT(&workConfig, Es8388DiagWork);
+prefast	C28023	1	drivers/audio/codecs/es8323/es8388_jack.c	annotation	callback without its EVT_/KDEFERRED role type	Es8388JackCsAudioCallback, pDevice);
+prefast	C28023	1	drivers/audio/codecs/es8323/es8388_jack.c	annotation	callback without its EVT_/KDEFERRED role type	Es8388JackSaradcCallback, pDevice);
+prefast	C28023	1	drivers/audio/codecs/es8323/es8388_jack.c	annotation	callback without its EVT_/KDEFERRED role type	WDF_TIMER_CONFIG_INIT(&timerConfig, Es8388JackTimer);
+prefast	C28023	1	drivers/audio/codecs/es8323/es8388_jack.c	annotation	callback without its EVT_/KDEFERRED role type	WDF_WORKITEM_CONFIG_INIT(&workConfig, Es8388JackWork);
+prefast	C28023	1	drivers/audio/csaudiork3x/Source/Utilities/csaudioapi.cpp	annotation	callback without its EVT_/KDEFERRED role type	(PCALLBACK_FUNCTION)CsAudioCallbackFunction,
+prefast	C28023	1	drivers/audio/rk3xi2sbus/fdo.cpp	annotation	callback without its EVT_/KDEFERRED role type	Bus_EvtDeviceListCreatePdo // callback to create a child device.
+prefast	C28023	1	drivers/audio/rk3xi2sbus/fdo.cpp	annotation	callback without its EVT_/KDEFERRED role type	config.EvtChildListIdentificationDescriptionCleanup =
+prefast	C28023	1	drivers/audio/rk3xi2sbus/fdo.cpp	annotation	callback without its EVT_/KDEFERRED role type	config.EvtChildListIdentificationDescriptionCompare =
+prefast	C28023	1	drivers/audio/rk3xi2sbus/fdo.cpp	annotation	callback without its EVT_/KDEFERRED role type	config.EvtChildListIdentificationDescriptionDuplicate =
+prefast	C28023	1	drivers/audio/rk3xi2sbus/fdo.cpp	annotation	callback without its EVT_/KDEFERRED role type	dsp_dpc);
+prefast	C28023	1	drivers/audio/rk3xi2sbus/fdo.cpp	annotation	callback without its EVT_/KDEFERRED role type	dsp_interrupt,
+prefast	C28023	1	drivers/audio/rk3xi2sbus/rk3xi2sbus.cpp	annotation	callback without its EVT_/KDEFERRED role type	WDF_DRIVER_CONFIG_INIT(&config, RKI2SBusEvtDeviceAdd);
+prefast	C28023	1	drivers/bluetooth/bcm4345bt/pdo.c	annotation	callback without its EVT_/KDEFERRED role type	qcfg.EvtIoDeviceControl = PdoEvtIoDeviceControl;
+prefast	C28023	1	drivers/bluetooth/bcm4345bt/pdo.c	annotation	callback without its EVT_/KDEFERRED role type	qcfg.EvtIoInternalDeviceControl = PdoEvtIoInternalDeviceControl;
+prefast	C28023	1	drivers/dma/pl330dma/pl330.c	annotation	callback without its EVT_/KDEFERRED role type	pnpCallbacks.EvtDeviceD0Entry = OnD0Entry;
+prefast	C28023	1	drivers/dma/pl330dma/pl330.c	annotation	callback without its EVT_/KDEFERRED role type	pnpCallbacks.EvtDeviceD0Exit = OnD0Exit;
+prefast	C28023	1	drivers/dma/pl330dma/pl330.c	annotation	callback without its EVT_/KDEFERRED role type	pnpCallbacks.EvtDevicePrepareHardware = OnPrepareHardware;
+prefast	C28023	1	drivers/dma/pl330dma/pl330.c	annotation	callback without its EVT_/KDEFERRED role type	pnpCallbacks.EvtDeviceReleaseHardware = OnReleaseHardware;
+prefast	C28023	1	drivers/i2c/rk3xi2c/rk3xi2c.c	annotation	callback without its EVT_/KDEFERRED role type	pnpCallbacks.EvtDeviceD0Entry = OnD0Entry;
+prefast	C28023	1	drivers/i2c/rk3xi2c/rk3xi2c.c	annotation	callback without its EVT_/KDEFERRED role type	pnpCallbacks.EvtDeviceD0Exit = OnD0Exit;
+prefast	C28023	1	drivers/i2c/rk3xi2c/rk3xi2c.c	annotation	callback without its EVT_/KDEFERRED role type	pnpCallbacks.EvtDevicePrepareHardware = OnPrepareHardware;
+prefast	C28023	1	drivers/i2c/rk3xi2c/rk3xi2c.c	annotation	callback without its EVT_/KDEFERRED role type	pnpCallbacks.EvtDeviceReleaseHardware = OnReleaseHardware;
+prefast	C28023	1	drivers/i2c/rk3xi2c/rk3xi2c.c	annotation	callback without its EVT_/KDEFERRED role type	rk3x_i2c_dpc);
+prefast	C28023	1	drivers/i2c/rk3xi2c/rk3xi2c.c	annotation	callback without its EVT_/KDEFERRED role type	rk3x_i2c_irq,
+prefast	C28023	1	drivers/i2c/rk3xi2c/rk3xi2c.c	annotation	callback without its EVT_/KDEFERRED role type	spbConfig.EvtSpbIoRead = OnSpbIoRead;
+prefast	C28023	1	drivers/i2c/rk3xi2c/rk3xi2c.c	annotation	callback without its EVT_/KDEFERRED role type	spbConfig.EvtSpbIoSequence = OnSpbIoSequence;
+prefast	C28023	1	drivers/i2c/rk3xi2c/rk3xi2c.c	annotation	callback without its EVT_/KDEFERRED role type	spbConfig.EvtSpbIoWrite = OnSpbIoWrite;
+prefast	C28023	1	drivers/i2c/rk3xi2c/rk3xi2c.c	annotation	callback without its EVT_/KDEFERRED role type	spbConfig.EvtSpbTargetConnect = OnTargetConnect;
+prefast	C28023	2	drivers/net/bcmwlsdio/netadapter.c	annotation	callback without its EVT_/KDEFERRED role type	attr.EvtCleanupCallback = QueueCleanup;
+prefast	C28023	1	drivers/net/dwc_eqos/device.cpp	annotation	callback without its EVT_/KDEFERRED role type	attributes.EvtCleanupCallback = DeviceCleanup;
+prefast	C28023	1	drivers/net/rtw8852be/rtwnet.c	annotation	callback without its EVT_/KDEFERRED role type	attr.EvtCleanupCallback = QueueCleanup;
+prefast	C28023	1	drivers/sd/dwcmshc/dwcmshc.cpp	annotation	callback without its EVT_/KDEFERRED role type	KeInitializeDpc(&MshcExtension->LocalRequestDpc, MshcLocalRequestDpc, MshcExtension);
+prefast	C28023	1	drivers/sd/dwcmshc/dwcmshc.cpp	annotation	callback without its EVT_/KDEFERRED role type	MshcCompleteRequestBusyWorker,
+prefast	C28101	1	drivers/audio/rk3xi2sbus/rk3xi2sbus.cpp	annotation	DriverEntry without DRIVER_INITIALIZE	DriverEntry(
+prefast	C28122	1	drivers/sd/dwcmshc/dwcmshc.cpp	annotation	at bring-up the driver runs one request itself at PASSIVE_LEVEL; the sdport prototype says DISPATCH_LEVEL	MshcRequestDpc(MshcExtension, Request, Events, Errors);
+prefast	C28122	1	drivers/sd/dwcmshc/dwcmshc.cpp	annotation	at bring-up the driver runs one request itself at PASSIVE_LEVEL; the sdport prototype says DISPATCH_LEVEL	Status = MshcSlotIssueRequest(MshcExtension, Request);
+prefast	C28123	2	drivers/sd/dwcmshc/dwcmshc.cpp	annotation	IRQL taken from the sdport prototype of the call before it; this runs at PASSIVE_LEVEL	MshcSlotIssueBusOperation(MshcExtension, &BusOperation);
+prefast	C28160	1	drivers/adc/rk3xsaradc/dsd.c	noise	the size is a sum with a constant header or a fixed ring size, never 0	status = WdfMemoryCreate(&attr, NonPagedPoolNx, RKADC_POOL_TAG, outSize, &outMem, (PVOID *)&out);
+prefast	C28160	1	drivers/audio/codecs/es8323/es8388_jack.c	noise	the size is a sum with a constant header or a fixed ring size, never 0	status = WdfMemoryCreate(&attributes, NonPagedPoolNx, ES8323_POOL_TAG, outputBufferSize,
+prefast	C28160	1	drivers/audio/csaudiork3x/Source/Main/NewDelete.cpp	noise	operator new with a pool type its callers pass; no must-succeed pool is used	PVOID result = ExAllocatePoolZero(poolType, iSize, CSAUDIORK3X_POOLTAG);
+prefast	C28160	1	drivers/audio/csaudiork3x/Source/Main/NewDelete.cpp	noise	operator new with a pool type its callers pass; no must-succeed pool is used	PVOID result = ExAllocatePoolZero(poolType, iSize, tag);
+prefast	C28160	1	drivers/dma/pl330dma/pl330.c	noise	the size is a sum with a constant header or a fixed ring size, never 0	status = WdfMemoryCreate(&attributes,
+prefast	C28160	1	drivers/include/rk_dsd_km.h	noise	the size is a sum with a constant header or a fixed ring size, never 0	status = WdfMemoryCreate(&attr, NonPagedPoolNx, RK_DSD_POOL_TAG, outSize,
+prefast	C28160	1	drivers/input/gt9271/dsd.c	noise	the size is a sum with a constant header or a fixed ring size, never 0	status = WdfMemoryCreate(&attr, NonPagedPoolNx, GT_POOL_TAG, outSize, &outMem, (PVOID *)&out);
+prefast	C28160	1	drivers/leds/rkled/dsd.c	noise	the size is a sum with a constant header or a fixed ring size, never 0	status = WdfMemoryCreate(&attr, NonPagedPoolNx, RKLED_POOL_TAG, outSize, &outMem, (PVOID *)&out);
+prefast	C28160	1	drivers/net/bcmwlsdio/wificx.cpp	noise	the size is a sum with a constant header or a fixed ring size, never 0	if (!NT_SUCCESS(WdfMemoryCreate(&attr, NonPagedPoolNx, BWL_WIFI_TAG, sizeof(*h) + TlvLen, &mem, (PVOID *)&h))) {
+prefast	C28160	1	drivers/net/dwc_eqos/rxqueue.cpp	noise	the size is a sum with a constant header or a fixed ring size, never 0	status = WdfCommonBufferCreateWithConfig(
+prefast	C28160	1	drivers/net/dwc_eqos/txqueue.cpp	noise	the size is a sum with a constant header or a fixed ring size, never 0	status = WdfCommonBufferCreateWithConfig(
+prefast	C28160	1	drivers/net/rtw8852be/rtwwifi.cpp	noise	the size is a sum with a constant header or a fixed ring size, never 0	if (!NT_SUCCESS(WdfMemoryCreate(&attr, NonPagedPoolNx, RTW_WIFI_TAG, sizeof(*h) + TlvLen, &mem, (PVOID *)&h))) {
+prefast	C28170	1	drivers/audio/csaudiork3x/Source/Main/adapter.cpp	annotation	paged without PAGED_CODE	void ReleaseRegistryStringBuffer()
+prefast	C28170	1	drivers/audio/csaudiork3x/Source/Main/common.cpp	annotation	paged without PAGED_CODE	NTSTATUS CAdapterCommon::MigrateDeviceInterfaceTemplateParameters
+prefast	C28172	1	drivers/audio/codecs/es8323/es8323.c	annotation	PAGED_CODE in a function that stays resident: checks the caller, costs nothing	Es8323EvtDeviceAdd(
+prefast	C28172	1	drivers/audio/codecs/es8323/es8323.c	annotation	PAGED_CODE in a function that stays resident: checks the caller, costs nothing	Es8323EvtWdmPreprocessMnQueryId(
+prefast	C28172	1	drivers/audio/rk3xi2sbus/buspdo.cpp	annotation	PAGED_CODE in a function that stays resident: checks the caller, costs nothing	Bus_EvtDeviceListCreatePdo(
+prefast	C28172	1	drivers/dma/pl330dma/pl330.c	annotation	PAGED_CODE in a function that stays resident: checks the caller, costs nothing	Pl330DmaEvtDeviceAdd(
+prefast	C28172	1	drivers/i2c/rk3xi2c/rk3xi2c.c	annotation	PAGED_CODE in a function that stays resident: checks the caller, costs nothing	Rk3xI2CEvtDeviceAdd(
+prefast	C28172	1	drivers/net/rtw8852be/w2.c	annotation	PAGED_CODE in a function that stays resident: checks the caller, costs nothing	RtwW2Run(_In_ PRTW_DEVICE_CONTEXT Ctx)
+prefast	C28175	1	drivers/dma/pl330dma/threads.c	accepted	references the device object by its count; ObReferenceObject would be right	InterlockedDecrement(&Thread->registeredCallbacks[i].Fdo->ReferenceCount);
+prefast	C28175	1	drivers/dma/pl330dma/threads.c	accepted	references the device object by its count; ObReferenceObject would be right	InterlockedIncrement(&Fdo->ReferenceCount);
+prefast	C28175	1	drivers/include/rk_soc_km.h	accepted	walks the device stack for the PDO at start, when the stack is stable	if (pdo->DeviceObjectExtension == NULL ||
+prefast	C28175	1	drivers/include/rk_soc_km.h	accepted	walks the device stack for the PDO at start, when the stack is stable	pdo = pdo->DeviceObjectExtension->AttachedTo;
+prefast	C28175	1	drivers/include/rk_soc_km.h	accepted	walks the device stack for the PDO at start, when the stack is stable	pdo->DeviceObjectExtension->AttachedTo == NULL) {
+prefast	C28175	1	drivers/sd/dwcmshc/dwcmshc.cpp	accepted	walks the device stack for the PDO at start, when the stack is stable	Pdo = Entry->MiniportFdo->DeviceObjectExtension->AttachedTo;
+prefast	C28175	1	drivers/sd/dwcsdhc/dwcsdhc.cpp	accepted	crash dump: checks what the dump stack handed over before using it	(DriverObject->DriverStart != (PVOID)&__ImageBase)) {
+prefast	C28175	1	drivers/sd/dwcsdhc/dwcsdhc.cpp	accepted	crash dump: checks what the dump stack handed over before using it	Base = (PUCHAR)DriverObject->DriverStart;
+prefast	C28175	1	drivers/sd/dwcsdhc/dwcsdhc.cpp	accepted	crash dump: checks what the dump stack handed over before using it	if ((DriverObject == NULL) || (DriverObject->Type != IO_TYPE_DRIVER)) {
+prefast	C28175	1	drivers/sd/dwcsdhc/dwcsdhc.cpp	accepted	crash dump: checks what the dump stack handed over before using it	if ((Fdo == NULL) || (Fdo->Type != IO_TYPE_DEVICE)) {
+prefast	C28193	1	drivers/audio/csaudiork3x/Source/Utilities/hw.cpp	accepted	bus interface call whose failure is not handled; missing resources fail the start later	RKdspInterface->GetResources(RKdspInterface->Context, &m_MMIO, &tplgInfo);
+prefast	C28193	1	drivers/audio/csaudiork3x/Source/Utilities/hw.cpp	accepted	bus interface call whose failure is not handled; missing resources fail the start later	this->m_rkdspInterface.RegisterInterrupt(this->m_rkdspInterface.Context, &I2SInterrupt, NULL, this);
+prefast	C28193	1	drivers/audio/csaudiork3x/Source/Utilities/hw.cpp	accepted	bus interface call whose failure is not handled; missing resources fail the start later	this->m_rkdspInterface.SetDSPPowerState(this->m_rkdspInterface.Context, PowerDeviceD0);
+prefast	C28193	1	drivers/audio/csaudiork3x/Source/Utilities/hw.cpp	accepted	bus interface call whose failure is not handled; missing resources fail the start later	this->m_rkdspInterface.SetDSPPowerState(this->m_rkdspInterface.Context, PowerDeviceD3);
+prefast	C28193	1	drivers/audio/csaudiork3x/Source/Utilities/hw.cpp	accepted	bus interface call whose failure is not handled; missing resources fail the start later	this->m_rkdspInterface.UnregisterInterrupt(this->m_rkdspInterface.Context);
+prefast	C28193	1	drivers/audio/rk3xi2sbus/fdo.cpp	noise	the callback returns void (C6505 on its typedef)	fdoCtx->dspDPCCallback(fdoCtx->dspInterruptContext);
+prefast	C28252	1	drivers/audio/csaudiork3x/Source/Main/minwavert.cpp	annotation	interface and method annotated differently	CMiniportWaveRT::AcquireDMA(_In_ PCMiniportWaveRTStream _Stream, UINT32 byteCount) {
+prefast	C28301	1	drivers/audio/rk3xi2sbus/rk-tplg.cpp	annotation	annotated at the definition, not at the declaration	GetRKTplg(
+prefast	C28301	1	drivers/i2c/rk3xi2c/mdlchain.c	annotation	annotated at the definition, not at the declaration	MdlChainMap(
+prefast	C28719	1	drivers/dma/pl330dma/pl330.c	accepted	the buffer is sized from the same string two lines above	strcpy((CHAR*)inputBuffer->PropertyName, propertyStr);
+prefast	C28719	1	drivers/i2c/rk3xi2c/rk3xi2c.c	accepted	the buffer is sized from the same string two lines above	strcpy((CHAR*)inputBuffer->PropertyName, propertyStr);
+prefast	C28719	1	drivers/include/TraceDbg.h	accepted	debug trace formatting into bounded buffers	size_t rc = _vsnprintf(out + curIndex, MaxLength - curIndex, fmt, ap);
+prefast	C28719	1	drivers/include/TraceDbg.h	accepted	debug trace formatting into bounded buffers	sprintf(&x[j*2+j/4], (i+j < len) ? "%02x " : " ", pData[i+j]);
+prefast	C28719	1	drivers/include/TraceDbg.h	accepted	debug trace formatting into bounded buffers	strncpy(arg, ep - n - (wpp ? 1 : 0), n);
+prefast	C6001	1	drivers/bluetooth/rtkbtusb/driver.c	noise	only filled entries are read; the string has a buffer and a maximum length	RtlCopyUnicodeString(&dir, &valueName);
+prefast	C6001	1	drivers/net/rtw8852be/rtwwifi.cpp	noise	only filled entries are read; the string has a buffer and a maximum length	RtlCopyMemory(cand[nc].Bssid, b->BSSID.Address, 6);
+prefast	C6011	1	drivers/audio/csaudiork3x/Source/Main/minwavert.cpp	noise	OutputBufferLength is not 0, so there is a buffer	*(PKSDATAFORMAT_WAVEFORMATEXTENSIBLE)ResultantFormat = renderFormats[0];
+prefast	C6011	1	drivers/input/ft5x06/hid.c	noise	the count is 0 when the pointer is NULL	FtMakeContact(&contacts[n++], &Now[j], TRUE);
+prefast	C6011	1	drivers/input/gt9271/hid.c	noise	the count is 0 when the pointer is NULL	if (GtFind(Ctx->Down, Ctx->DownCount, Now[i].Id) < 0) {
+prefast	C6011	1	drivers/sd/dwcsdhc/dwcsdhc.cpp	noise	every element has at least one descriptor	Descriptor->Attribute |= SDHC_ADMA2_ATTRIBUTE_END;
+prefast	C6031	1	drivers/audio/codecs/es8323/es8388_diag.c	accepted	diagnostics in the registry; a failed write changes nothing	WdfRegistryAssignULong(key, &us, value);
+prefast	C6031	1	drivers/audio/codecs/es8323/es8388_diag.c	accepted	diagnostics in the registry; a failed write changes nothing	WdfRegistryAssignValue(key, &name, REG_BINARY, sizeof(regs), regs);
+prefast	C6031	1	drivers/audio/codecs/es8323/es8388_jack.c	accepted	diagnostics in the registry; a failed write changes nothing	WdfRegistryAssignULong(key, &us, value);
+prefast	C6031	1	drivers/audio/rk3xi2sbus/fdo.cpp	accepted	the driver runs without idle power management	WdfDeviceAssignS0IdleSettings(wdfDevice, &IdleSettings);
+prefast	C6031	1	drivers/net/dwc_eqos/device.cpp	accepted	fallback address of a board with no MAC; the rest of it is still valid	BCryptGenRandom(
+prefast	C6054	1	drivers/net/rtw8852be/driver.c	noise	the buffer was zeroed and the query stops one character short	RtlInitUnicodeString(&got, buf);
+prefast	C6054	1	drivers/shared/acpiutil.cpp	accepted	the caller gets the length and has to use it	AcpiArgumentParseString(
+prefast	C6101	1	drivers/adc/rk3xsaradc/dsd.c	annotation	the caller reads the output only as far as the return value says	DsdIntegers(
+prefast	C6101	1	drivers/bluetooth/bcm4345bt/hci.c	annotation	the caller reads the output only as far as the return value says	HciCmd(_In_ PBT_DEVICE_CONTEXT Ctx, _In_ USHORT Opcode,
+prefast	C6101	1	drivers/bluetooth/bcm4345bt/hci.c	annotation	the caller reads the output only as far as the return value says	TryWrite(_In_ PBT_DEVICE_CONTEXT Ctx, _In_ WDFREQUEST Request, _Out_ NTSTATUS *Status, _Out_ ULONG_PTR *Info)
+prefast	C6101	1	drivers/input/gt9271/dsd.c	annotation	the caller reads the output only as far as the return value says	DsdInteger(
+prefast	C6101	1	drivers/leds/rkled/dsd.c	annotation	the caller reads the output only as far as the return value says	DsdIntegers(
+prefast	C6101	1	drivers/serial/rk3xuart/uart.c	annotation	the caller reads the output only as far as the return value says	RkuEvtRxReadBuffer(SERCX2PIORECEIVE PioReceive, PUCHAR Buffer, ULONG Length)
+prefast	C6101	1	drivers/video/rk3xhdmirx/convert.c	annotation	the caller reads the output only as far as the return value says	HrxConvert(_In_ const HRX_FRAME_INFO *F, _In_ ULONG OutFourCC,
+prefast	C6101	1	drivers/video/rk3xhdmirx/convert.c	annotation	the caller reads the output only as far as the return value says	UvEven(_In_ const UCHAR *Src, _Out_ UCHAR *Dst, _In_ ULONG Width)
+prefast	C6101	1	drivers/video/rk3xhdmirx/convert.c	annotation	the caller reads the output only as far as the return value says	YFromBgrRow(_In_ const UCHAR *Bgr, _Out_ UCHAR *Y, _In_ ULONG Width)
+prefast	C6101	1	drivers/video/rk3xhdmirx/convert.c	annotation	the caller reads the output only as far as the return value says	Yuy2FromNv12Row(_In_ const UCHAR *Y, _In_ const UCHAR *Uv, _Out_ UCHAR *Dst, _In_ ULONG Width)
+prefast	C6101	1	drivers/video/rk3xhdmirx/convert.c	annotation	the caller reads the output only as far as the return value says	Yuy2FromNv24Row(_In_ const UCHAR *Y, _In_ const UCHAR *Uv, _Out_ UCHAR *Dst, _In_ ULONG Width)
+prefast	C6101	1	drivers/video/rk3xhdmirx/scale.c	annotation	the caller reads the output only as far as the return value says	FillRect(_Out_ PUCHAR Dst, _In_ ULONG Stride, _In_ ULONG Width, _In_ ULONG Rows, _In_ ULONG Channels,
+prefast	C6101	1	drivers/video/rk3xhdmirx/scale.c	annotation	the caller reads the output only as far as the return value says	HrxScale(_In_ const HRX_FRAME_INFO *F, _In_ ULONG OutFourCC, _In_ ULONG DW, _In_ ULONG DH,
+prefast	C6101	1	drivers/video/rk3xhdmirx/scale.c	annotation	the caller reads the output only as far as the return value says	ScaleBilinear(_In_ const PLANE *S, _Out_ PUCHAR Dst, _In_ ULONG DStride, _In_ ULONG DW, _In_ ULONG DH,
+prefast	C6101	1	drivers/video/rk3xhdmirx/scale.c	annotation	the caller reads the output only as far as the return value says	ScaleBox(_In_ const PLANE *S, _Out_ PUCHAR Dst, _In_ ULONG DStride, _In_ ULONG DW, _In_ ULONG DH,
+prefast	C6101	1	drivers/video/rk3xhdmirx/scale.c	annotation	the caller reads the output only as far as the return value says	ScaleCopy(_In_ const PLANE *S, _Out_ PUCHAR Dst, _In_ ULONG DStride, _In_ ULONG Channels)
+prefast	C6101	1	drivers/video/rk3xhdmirx/scale.c	annotation	the caller reads the output only as far as the return value says	ScaleDouble(_In_ const PLANE *S, _Out_ PUCHAR Dst, _In_ ULONG DStride, _In_ ULONG Channels)
+prefast	C6101	1	drivers/video/rk3xhdmirx/scale.c	annotation	the caller reads the output only as far as the return value says	ScalePlane(_In_ const PLANE *S, _Out_ PUCHAR Dst, _In_ ULONG DStride, _In_ ULONG DW, _In_ ULONG DH,
+prefast	C6101	1	drivers/video/vdpu383/driver.c	annotation	the caller reads the output only as far as the return value says	V383OpenParams(_In_ PDEVICE_CONTEXT Ctx, _In_ ACCESS_MASK Access, _Out_ WDFKEY *Key)
+prefast	C6201	1	drivers/audio/codecs/rk809/driver.c	noise	SPB_TRANSFER_LIST_AND_ENTRIES(2): the second entry follows the array of one	seq.List.Transfers[1] = SPB_TRANSFER_LIST_ENTRY_INIT_SIMPLE(
+prefast	C6201	1	drivers/input/ft5x06/driver.c	noise	SPB_TRANSFER_LIST_AND_ENTRIES(2): the second entry follows the array of one	seq.List.Transfers[1] = SPB_TRANSFER_LIST_ENTRY_INIT_SIMPLE(
+prefast	C6201	1	drivers/input/gt9271/driver.c	noise	SPB_TRANSFER_LIST_AND_ENTRIES(2): the second entry follows the array of one	seq.List.Transfers[1] = SPB_TRANSFER_LIST_ENTRY_INIT_SIMPLE(
+prefast	C6201	1	drivers/input/rk806pwrkey/driver.c	noise	SPB_TRANSFER_LIST_AND_ENTRIES(2): the second entry follows the array of one	seq.List.Transfers[1] = SPB_TRANSFER_LIST_ENTRY_INIT_SIMPLE(
+prefast	C6201	1	drivers/misc/rkeeprom/driver.c	noise	SPB_TRANSFER_LIST_AND_ENTRIES(2): the second entry follows the array of one	seq.List.Transfers[1] = SPB_TRANSFER_LIST_ENTRY_INIT_SIMPLE(
+prefast	C6201	1	drivers/usb/rkusbcpd/driver.c	noise	SPB_TRANSFER_LIST_AND_ENTRIES(2): the second entry follows the array of one	seq.List.Transfers[1] = SPB_TRANSFER_LIST_ENTRY_INIT_SIMPLE(SpbTransferDirectionFromDevice, 0, Buf, Len);
+prefast	C6262	1	drivers/net/bcmwlsdio/bringup.c	accepted	above the 1 KB guide, at a shallow place in the stack	RecordChip(_In_ PBWL_DEVICE_CONTEXT Ctx)
+prefast	C6262	1	drivers/net/bcmwlsdio/files.c	accepted	above the 1 KB guide, at a shallow place in the stack	BwlLoadFile(_In_ PBWL_DEVICE_CONTEXT Ctx, _In_ PCWSTR Name, _In_ ULONG MaxBytes,
+prefast	C6262	1	drivers/net/bcmwlsdio/wdicore.cpp	accepted	above the 1 KB guide, at a shallow place in the stack	IndicateAssociation(_In_ PBWL_WIFI W, _In_ BOOLEAN Success)
+prefast	C6262	1	drivers/net/dwc_eqos/device.cpp	accepted	above the 1 KB guide, at a shallow place in the stack	DevicePrepareHardware(
+prefast	C6262	1	drivers/net/rtw8852be/probe.c	accepted	above the 1 KB guide, at a shallow place in the stack	RtwProbeFirmware(_In_ PRTW_DEVICE_CONTEXT Ctx)
+prefast	C6262	1	drivers/net/rtw8852be/rtwwifi.cpp	accepted	above the 1 KB guide, at a shallow place in the stack	Join(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ UCHAR Channel, _In_ UINT32 Akm,
+prefast	C6262	1	drivers/net/rtw8852be/rtwwifi.cpp	accepted	above the 1 KB guide, at a shallow place in the stack	RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
+prefast	C6262	1	drivers/sd/dwcmshc/rockchip_ops.cpp	accepted	above the 1 KB guide, at a shallow place in the stack	MshcRockchipExecuteTuning(
+prefast	C6262	1	drivers/usb/rkohci/hc.c	accepted	above the 1 KB guide, at a shallow place in the stack	OhciEvtCompletionDpc(WDFDPC Dpc)
+prefast	C6262	1	drivers/video/vdpu383/driver.c	accepted	above the 1 KB guide, at a shallow place in the stack	V383EvtDeviceAdd(
+prefast	C6285	1	drivers/audio/codecs/es8323/es8323.c	noise	the category mask is only used as a flag	static ULONG Es8323DebugCatagories = DBG_INIT || DBG_PNP || DBG_IOCTL;
+prefast	C6285	1	drivers/audio/codecs/es8323/spb.c	noise	the category mask is only used as a flag	static ULONG Es8323DebugCatagories = DBG_INIT || DBG_PNP || DBG_IOCTL;
+prefast	C6285	1	drivers/audio/rk3xi2sbus/driver.h	noise	the category mask is only used as a flag	static ULONG RKI2SBusDebugCatagories = DBG_INIT || DBG_PNP || DBG_IOCTL;
+prefast	C6285	1	drivers/dma/pl330dma/dmacontroller.c	noise	the category mask is only used as a flag	static ULONG Pl330DmaDebugCatagories = DBG_INIT || DBG_PNP || DBG_IOCTL;
+prefast	C6285	1	drivers/dma/pl330dma/pl330.c	noise	the category mask is only used as a flag	static ULONG Pl330DmaDebugCatagories = DBG_INIT || DBG_PNP || DBG_IOCTL;
+prefast	C6285	1	drivers/dma/pl330dma/threads.c	noise	the category mask is only used as a flag	static ULONG Pl330DmaDebugCatagories = DBG_INIT || DBG_PNP || DBG_IOCTL;
+prefast	C6285	1	drivers/i2c/rk3xi2c/clocks.c	noise	the category mask is only used as a flag	static ULONG Rk3xI2CDebugCatagories = DBG_INIT || DBG_PNP || DBG_IOCTL;
+prefast	C6285	1	drivers/i2c/rk3xi2c/rk3xi2c.c	noise	the category mask is only used as a flag	static ULONG Rk3xI2CDebugCatagories = DBG_INIT || DBG_PNP || DBG_IOCTL;
+prefast	C6285	1	drivers/i2c/rk3xi2c/rockchipi2c.c	noise	the category mask is only used as a flag	static ULONG Rk3xI2CDebugCatagories = DBG_INIT || DBG_PNP || DBG_IOCTL;
+prefast	C6385	1	drivers/bluetooth/bcm4345bt/hci.c	noise	the loop bound or the frame size keeps the index inside the buffer	Ctx->RxPacketType = Bytes[i++];
+prefast	C6385	1	drivers/net/bcmwlsdio/driver.c	noise	the loop bound or the frame size keeps the index inside the buffer	(VOID)ZwSetValueKey(key, &name, 0, REG_SZ, w, (g_EarlyLen + 1) * sizeof(WCHAR));
+prefast	C6385	1	drivers/net/bcmwlsdio/wdicore.cpp	noise	the loop bound or the frame size keeps the index inside the buffer	while (i + 2 <= Len && i + 2 + Body[i + 1] <= Len) {
+prefast	C6385	1	drivers/net/dwc_eqos/rxqueue.cpp	noise	the loop bound or the frame size keeps the index inside the buffer	InterlockedPushEntrySList(&pool->freeList, &pool->buffers[i].entry);
+prefast	C6385	1	drivers/spi/rk3xspi/hw.c	noise	the loop bound or the frame size keeps the index inside the buffer	UCHAR b = (Tx != NULL) ? Tx[done + txi] : 0;
+prefast	C6385	1	drivers/usb/rkohci/driver.c	noise	the macro copies a string, not the whole array of its annotation	UCX_CONTROLLER_CONFIG_SET_ACPI_INFO(&ucxConfig, "RKCP", "0D21", "0");
+prefast	C6385	1	drivers/video/rk3xhdmirx/hw.c	noise	the loop bound or the frame size keeps the index inside the buffer	HrxWriteDiagDword(Dev, L"CaptureFirstBytes", (ULONG)a[0] | ((ULONG)a[1] << 8) | ((ULONG)a[2] << 16) |
+prefast	C6385	1	drivers/video/rk3xhdmirx/scale.c	annotation	_Out_ on a row buffer that wants _Out_writes_bytes_	RtlCopyMemory(d + DStride, d, (SIZE_T)S->Width * 2 * Channels);
+prefast	C6386	1	drivers/net/bcmwlsdio/driver.c	noise	the loop bound keeps the index inside the buffer	w[g_EarlyLen] = 0;
+prefast	C6386	1	drivers/net/dwc_eqos/rxqueue.cpp	noise	the loop bound keeps the index inside the buffer	pool->buffers[i].virtualAddress = static_cast<UINT8*>(pool->memory) + static_cast<SIZE_T>(bufferSize) * i;
+prefast	C6386	1	drivers/net/rtw8852be/rtwwifi.cpp	noise	the loop bound keeps the index inside the buffer	RtlZeroMemory(h, sizeof(*h));
+prefast	C6386	1	drivers/spi/rk3xspi/hw.c	noise	the loop bound keeps the index inside the buffer	Rx[done + rxi] = (UCHAR)v;
+prefast	C6386	1	drivers/video/rk3xhdmirx/convert.c	annotation	_Out_ on a row buffer that wants _Out_writes_bytes_	Dst[x * 2 + 1] = Uv[x * 2];
+prefast	C6386	1	drivers/video/rk3xhdmirx/convert.c	annotation	_Out_ on a row buffer that wants _Out_writes_bytes_	Dst[x * 2 + 1] = Uv[x];
+prefast	C6386	1	drivers/video/rk3xhdmirx/convert.c	annotation	_Out_ on a row buffer that wants _Out_writes_bytes_	Dst[x + 1] = Src[x * 2 + 1];
+prefast	C6386	1	drivers/video/rk3xhdmirx/convert.c	annotation	_Out_ on a row buffer that wants _Out_writes_bytes_	Y[x] = (UCHAR)(16 + ((47 * p[2] + 157 * p[1] + 16 * p[0] + 128) >> 8));
+prefast	C6386	1	drivers/video/rk3xhdmirx/convert.c	annotation	_Out_ on a row buffer that wants _Out_writes_bytes_	out[x * 2 + 2] = y2[1];
+prefast	C6386	1	drivers/video/rk3xhdmirx/scale.c	annotation	_Out_ on a row buffer that wants _Out_writes_bytes_	d2[2 * x + 1] = s2[x];
+prefast	C6386	1	drivers/video/rk3xhdmirx/scale.c	annotation	_Out_ on a row buffer that wants _Out_writes_bytes_	d[2 * x + 1] = V1;
+prefast	C6386	1	drivers/video/rk3xhdmirx/scale.c	annotation	_Out_ on a row buffer that wants _Out_writes_bytes_	d[2 * x + 1] = s[x];
+prefast	C6386	1	drivers/video/rk3xhdmirx/scale.c	annotation	_Out_ on a row buffer that wants _Out_writes_bytes_	d[i * Channels + c] = (UCHAR)((Acc[i * Channels + c] + n / 2) / n);
+prefast	C6386	1	drivers/video/rk3xhdmirx/scale.c	annotation	_Out_ on a row buffer that wants _Out_writes_bytes_	d[i * Channels + c] = (UCHAR)((top * (256 - fy) + bot * fy + 32768) >> 16);
+prefast	C6386	1	drivers/video/rk3xhdmirx/scale.c	annotation	_Out_ on a row buffer that wants _Out_writes_bytes_	o[i * 2 + 1] = lc[i];
+prefast	C6387	1	drivers/audio/csaudiork3x/Source/Main/adapter.cpp	accepted	optional argument, not marked so in the header	NTSTATUS ntStatusTest = pPortClsResMgr->AddStreamResource(NULL, &res, &hRes);
+prefast	C6387	1	drivers/audio/csaudiork3x/Source/Main/adapter.cpp	accepted	optional argument, not marked so in the header	NTSTATUS ntStatusTest = pPortClsResMgr2->AddStreamResource2(pdo, NULL, &res, &hRes);
+prefast	C6387	1	drivers/audio/csaudiork3x/Source/Utilities/hw.cpp	accepted	optional argument, not marked so in the header	this->m_rkdspInterface.RegisterInterrupt(this->m_rkdspInterface.Context, &I2SInterrupt, NULL, this);
+prefast	C6387	1	drivers/bluetooth/rtkbtusb/driver.c	noise	the count or length is 0 when the pointer is NULL	RtlCopyMemory(Ctx->cmd + 3, Param, Len);
+prefast	C6387	1	drivers/input/gt9271/hid.c	noise	the count or length is 0 when the pointer is NULL	j = GtFind(Now, Count, Ctx->Down[i].Id);
+prefast	C6387	1	drivers/net/bcmwlsdio/wdital.c	accepted	optional argument, not marked so in the header	T->Api.RxInorderDataIndication(T->DataPath, WDI_RX_INDICATION_PASSIVE, T->ApPeer ? BWL_TAL_AP_PEER : BWL_TAL_PEER,
+prefast	C6387	1	drivers/sd/dwcsdhc/dwcsdhc.cpp	noise	the callee checks for NULL	Status = RkSocQueryHardwareIds(Fdo, Ids, &IdChars);
+prefast	C6387	1	drivers/usb/rkohci/usbdevice.c	accepted	optional argument, not marked so in the header	UCX_DEFAULT_ENDPOINT_EVENT_CALLBACKS_INIT(&callbacks, OhciEvtEndpointPurge,
+prefast	C6387	1	drivers/usb/rkohci/usbdevice.c	accepted	optional argument, not marked so in the header	UCX_ENDPOINT_EVENT_CALLBACKS_INIT(&callbacks, OhciEvtEndpointPurge,
+prefast	C6505	1	drivers/audio/rk3xi2sbus/adsp.h	annotation	_Must_inspect_result_ on a void typedef	typedef _Must_inspect_result_ VOID(*PADSP_DPC_CALLBACK)(PVOID context);
