@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Four scripts for RK3588, RK3576 and RK356x boards under Windows on Arm.
+Five scripts for RK3588, RK3576 and RK356x boards under Windows on Arm.
 Copy the whole folder to the board and use an administrator PowerShell.
 
 | script | what it does |
@@ -10,6 +10,7 @@ Copy the whole folder to the board and use an administrator PowerShell.
 | `perf-info.ps1` | shows the cores, the power plan's CPU values, and the load, DPC and interrupt share per core. Changes nothing |
 | `perf-bench.ps1` | measures clocks, the time from idle to full clock, where threads run, memory, disk and temperature. Takes about two minutes and changes no setting |
 | `perf-stick.ps1` | checks in 90 seconds whether the big cores' clock gets stuck, and whether Windows or the firmware holds it. Changes nothing |
+| `perf-provoke.ps1` | tries to make that happen with a changing load, and says after how many minutes it did |
 | `perf-preset.ps1` | sets the active power plan to `performance`, `balanced` or `quiet`, or puts the old values back |
 
 ## Before and after

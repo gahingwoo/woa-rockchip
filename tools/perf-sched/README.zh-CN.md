@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-四个脚本，用于 RK3588、RK3576 和 RK356x 开发板上的 Windows on Arm。
+五个脚本，用于 RK3588、RK3576 和 RK356x 开发板上的 Windows on Arm。
 把整个文件夹复制到板子上，用管理员 PowerShell 运行。
 
 | 脚本 | 作用 |
@@ -10,6 +10,7 @@
 | `perf-info.ps1` | 显示各个核心、电源计划的 CPU 设置，以及每个核心的负载、DPC 和中断占比。不做任何修改 |
 | `perf-bench.ps1` | 测量频率、从空闲到满频的时间、线程在哪些核心上运行、内存、磁盘和温度。大约两分钟，不修改设置 |
 | `perf-stick.ps1` | 用 90 秒检查大核频率是否卡住，以及卡在 Windows 还是固件。不做任何修改 |
+| `perf-provoke.ps1` | 用不断变化的负载尝试触发这个问题，并给出多少分钟后出现 |
 | `perf-preset.ps1` | 把当前电源计划设为 `performance`（性能）、`balanced`（均衡）或 `quiet`（静音），或恢复原值 |
 
 ## 前后对比

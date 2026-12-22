@@ -445,7 +445,9 @@ public static unsafe class RkPerf
     // otherwise.  Each one is a short gap in a thread that only reads the time.
     // One such thread per core; the gaps of all cores are searched for pairs
     // exactly one period apart.  Returns pairs/s for 500 us, 1 ms and 2 ms, less
-    // the pairs found at an unrelated distance; and gaps/s.
+    // the pairs found at an unrelated distance; gaps/s; the number of cores with a
+    // 2 ms train of their own (Windows' tick); and the share of 2 ms periods with a
+    // gap at one phase once those are taken away.
     public static double[] Ticks(int ms)
     {
         int n = Environment.ProcessorCount;
@@ -476,11 +478,50 @@ public static unsafe class RkPerf
         List<long> l = new List<long>();
         for (int i = 0; i < n; i++) for (int k = 0; k < cnt[i]; k++) l.Add(at[i][k]);
         l.Sort();
-        double[] r = new double[4];
+        double[] r = new double[6];
         int[] us = new int[] { 500, 1000, 2000 };
         for (int i = 0; i < 3; i++) r[i] = Math.Max(0, Pairs(l, us[i]) - (Pairs(l, us[i] - 83) + Pairs(l, us[i] + 83)) / 2.0) * 1000 / ms;
         r[3] = l.Count * 1000.0 / ms;
+        // Take each core's own strongest 2 ms train away (Windows' tick), then look
+        // at what is left of all cores together
+        List<long> rest = new List<long>();
+        for (int i = 0; i < n; i++)
+        {
+            List<long> c = new List<long>();
+            for (int k = 0; k < cnt[i]; k++) c.Add(at[i][k]);
+            double share;
+            int m = Train(c, ms, out share);
+            if (share >= .6) r[4]++;
+            foreach (long x in c)
+            {
+                int d = Math.Abs(Bin(x) - m);
+                if (share < .6 || Math.Min(d, Bins - d) > 3) rest.Add(x);
+            }
+        }
+        rest.Sort();
+        Train(rest, ms, out r[5]);
         return r;
+    }
+    const int Bins = 100;                       // of 20 us in 2 ms
+    static int Bin(long t) { long p = Stopwatch.Frequency / 500; return (int)(t % p * Bins / p); }
+    // the phase within 2 ms with a gap in the most periods, and in what share of them
+    static int Train(List<long> l, int ms, out double share)
+    {
+        int[] seen = new int[Bins];
+        long[] last = new long[Bins];
+        foreach (long x in l)
+        {
+            long period = x / (Stopwatch.Frequency / 500);
+            for (int k = -1; k <= 1; k++)       // the neighbours too, for a train on an edge
+            {
+                int c = (Bin(x) + k + Bins) % Bins;
+                if (last[c] != period) { last[c] = period; seen[c]++; }
+            }
+        }
+        int m = 0;
+        for (int i = 1; i < Bins; i++) if (seen[i] > seen[m]) m = i;
+        share = seen[m] / (ms / 2.0);
+        return m;
     }
     static int Pairs(List<long> l, int us)
     {
@@ -501,6 +542,37 @@ public static unsafe class RkPerf
         // Windows lets a process that has just had input take the foreground
         keybd_event(0x12, 0, 0, UIntPtr.Zero); keybd_event(0x12, 0, 2, UIntPtr.Zero);
         SetForegroundWindow(h);
+    }
+
+    // One thread per core given, each with a load of its own that jumps to another
+    // random share of the time every 60 to 300 ms: many different clock changes.
+    public static void Vary(int[] cpus, int ms)
+    {
+        Thread[] t = new Thread[cpus.Length];
+        timeBeginPeriod(1);
+        for (int i = 0; i < cpus.Length; i++)
+        {
+            int k = i;
+            t[k] = Go(cpus[k], delegate()
+            {
+                Random rnd = new Random(Environment.TickCount + k * 7919);
+                Stopwatch all = Stopwatch.StartNew();
+                while (all.ElapsedMilliseconds < ms)
+                {
+                    int busy = rnd.Next(11);            // of 10 ms
+                    Stopwatch w = Stopwatch.StartNew();
+                    int hold = rnd.Next(60, 300);
+                    while (w.ElapsedMilliseconds < hold)
+                    {
+                        Stopwatch b = Stopwatch.StartNew();
+                        while (b.ElapsedMilliseconds < busy) sink += Chain(100, 7, 3);
+                        if (busy < 10) Thread.Sleep(10 - busy);
+                    }
+                }
+            });
+        }
+        foreach (Thread x in t) x.Join();
+        timeEndPeriod(1);
     }
 
     public static void LoadStop() { stop = true; if (load != null) load.Join(); load = null; }

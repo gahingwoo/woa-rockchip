@@ -88,3 +88,16 @@ function Format-Share($prefix, $d) {
     Format-Cores "$prefix.interrupts_s" ($d | ForEach-Object { $_[3] })
     Format-Cores "$prefix.dpcs_s" ($d | ForEach-Object { $_[4] })
 }
+
+# Is the firmware timer that answers Windows' clock requests (RK3588) running?
+$script:sawTicks = $false
+function Get-Ticks {
+    $t = [RkPerf]::Ticks(400)
+    # 2 ms: a train left over once every core's own is taken away, or on one core only.
+    # Not while Windows ticks every 1 ms, which looks the same.
+    $script:poll = if ($t[0] -gt 300) { 'fast' } elseif ($t[1] -lt $t[2] / 2 -and ($t[5] -ge .6 -or $t[4] -eq 1)) { 'slow' } else { 'not seen' }
+    if ($poll -ne 'not seen') { $script:sawTicks = $true }
+    '{0} (pairs/s 500us={1} 1ms={2} 2ms={3}; 2 ms: {4} cores tick, left over {5} %; gaps {6}/s)' -f
+        $poll, (Num $t[0]), (Num $t[1]), (Num $t[2]), (Num $t[4]), (Num (100 * $t[5])), (Num $t[3])
+}
+function Num($v) { ([double]$v).ToString('0', $inv) }

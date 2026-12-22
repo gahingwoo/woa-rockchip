@@ -3,16 +3,20 @@
 Finds out whether the clock of the big cores gets stuck, how soon, and why.
 
 .DESCRIPTION
-Each round lets a big core sleep, then loads it, and shows side by side:
+Each round lets a little core and then a big core sleep, loads it, and shows
+side by side:
 
-  asked      the performance Windows asked for (its event trace, percent)
-  reported   the clock Windows shows
+  asked      the performance Windows last asked for, percent (event trace)
+  delivered  the clock the firmware's counters gave Windows, MHz (same trace)
   start/end  the clock measured at the start and the end of the load
-  little     the clock measured on a little core just after its sleep
 
-A round is stuck when the load ends below 75 % of full clock. After the first
-stuck round, and at the end, it looks for the ticks of the firmware timer that
-answers Windows' requests on the RK3588 (500 us or 2 ms apart).
+A round is stuck when the load ends below 75 % of full clock. "delivered"
+tells a voltage or clock step that failed (the firmware knows the clock is
+low) from a firmware that no longer answers.
+
+It also looks for the ticks of the firmware timer that answers the requests
+on the RK3588: 500 us apart while requests come, 2 ms otherwise. "not seen"
+only means something if the same run, or a run after a restart, saw them.
 
 Changes no setting. Needs an administrator console, for the event trace.
 Restart first: a clock that is stuck already stays stuck until then.
@@ -38,12 +42,6 @@ $L = @($cpus | Where-Object { $_.Efficiency -eq $lo })[1].Index
 $max = [RkPerf]::Reported()[$B][0]
 
 function N($v) { ([double]$v).ToString('0', $inv) }
-function Get-Ticks {
-    $script:t = [RkPerf]::Ticks(400)
-    $script:alive = $t[0] -gt 300 -or ($t[2] -gt 200 -and $t[1] -lt $t[2] / 2)
-    '{0} (pairs per second: 500us={1} 1ms={2} 2ms={3}, gaps {4}/s)' -f $(if ($alive) { 'ticking' } else { 'NOT SEEN' }), (N $t[0]), (N $t[1]), (N $t[2]), (N $t[3])
-}
-
 $etl = Join-Path $env:TEMP 'rk-perf-stick.etl'
 $trace = 'rk-perf-stick'
 & {
@@ -62,37 +60,42 @@ $trace = 'rk-perf-stick'
     try {
         for ($i = 1; $i -le $Rounds; $i++) {
             $x = [RkPerf]::Ramp($L, 700, 30)
+            $lt = Get-Date
             $y = [RkPerf]::Ramp($B, 100, 500)
-            $r += [pscustomobject]@{ Round = $i; Asked = $null; Reported = $y[3]; Start = $y[0]; End = $y[1]; Ms = $y[2]; Little = $x[0]; Time = Get-Date; Stuck = $y[1] -lt .75 * $max }
+            $r += [pscustomobject]@{ Round = $i; Start = $y[0]; End = $y[1]; Ms = $y[2]; Little = $x[0]; LTime = $lt; Time = Get-Date
+                Stuck = $y[1] -lt .75 * $max; Asked = 'none'; Delivered = 'none'; LAsked = 'none'; LDelivered = 'none' }
             if ($r[-1].Stuck -and -not $first) { $first = $r[-1]; $firstTicks = Get-Ticks }
         }
     } finally { $null = cmd /c "logman stop $trace -ets 2>&1" }
     $endTicks = Get-Ticks
 
-    # Event 9 is one domain, 10 one core: Performance in percent
-    $ids = @{}
-    $ask = New-Object 'System.Collections.Generic.List[object]'
+    # Event 10: a core's request, 111: what the counters say it got
+    $ids = @{}; $ev = New-Object 'System.Collections.Generic.List[object]'
     foreach ($e in Get-WinEvent -Path $etl -Oldest -ErrorAction SilentlyContinue) {
         $ids["$($e.Id)"] = 1 + $ids["$($e.Id)"]
-        if ($e.Id -ne 9 -and $e.Id -ne 10) { continue }
+        if ($e.Id -ne 10 -and $e.Id -ne 111) { continue }
         $d = @{}
-        foreach ($p in ([xml]$e.ToXml()).Event.EventData.Data) { $d[$p.Name] = @($d[$p.Name] | Where-Object { $_ }) + $p.'#text' }
-        $mine = if ($e.Id -eq 10) { "$($d.Number)" -eq "$B" } else {
-            # one mask per processor group, decimal or 0x
-            $g = "$(@($d.Group)[0])"
-            $g -match '^(0x[0-9a-fA-F]+|\d+)$' -and (([uint64]$g -shr $B) -band 1)
-        }
-        if ($mine) { $ask.Add([pscustomobject]@{ Time = $e.TimeCreated; Perf = "$(@($d.Performance)[0])"; Id = $e.Id }) }
-        if (-not $sample -and $mine) { $sample = ($d.Keys | Sort-Object | ForEach-Object { "$_=$($d[$_] -join '/')" }) -join ' ' }
+        foreach ($p in ([xml]$e.ToXml()).Event.EventData.Data) { $d[$p.Name] = $p.'#text' }
+        if ("$($d.Number)" -ne "$B" -and "$($d.Number)" -ne "$L") { continue }
+        $v = if ($e.Id -eq 10) { $d.Performance } elseif ($d.DeliveredFrequency) { $d.DeliveredFrequency } else { "$($d.DeliveredPerformance)%" }
+        $ev.Add([pscustomobject]@{ Key = "$($d.Number)/$($e.Id)"; Time = $e.TimeCreated; Value = $v })
     }
     Remove-Item -LiteralPath $etl -Force -ErrorAction SilentlyContinue
 
-    'round  asked  reported  start    end  ms_to_full  little'
-    $k = 0; $now = 'none'
+    '       |------------------- big core -------------------|--- little core ----'
+    'round  asked  delivered  start    end  ms_to_full   asked  delivered  start'
+    $k = 0; $now = @{}
     foreach ($x in $r) {
-        while ($k -lt $ask.Count -and $ask[$k].Time -le $x.Time) { $now = $ask[$k].Perf; $k++ }
-        $x.Asked = $now
-        '{0,5} {1,6} {2,9} {3,6} {4,6} {5,11} {6,7} {7}' -f $x.Round, $x.Asked, (N $x.Reported), (N $x.Start), (N $x.End), (N $x.Ms), (N $x.Little), $(if ($x.Stuck) { 'STUCK' })
+        foreach ($stop in $x.LTime, $x.Time) {
+            while ($k -lt $ev.Count -and $ev[$k].Time -le $stop) { $now[$ev[$k].Key] = $ev[$k].Value; $k++ }
+            if ($stop -eq $x.LTime) {
+                if ($now["$L/10"]) { $x.LAsked = $now["$L/10"] }
+                if ($now["$L/111"]) { $x.LDelivered = $now["$L/111"] }
+            }
+        }
+        if ($now["$B/10"]) { $x.Asked = $now["$B/10"] }
+        if ($now["$B/111"]) { $x.Delivered = $now["$B/111"] }
+        '{0,5} {1,6} {2,10} {3,6} {4,6} {5,11} {6,7} {7,10} {8,6} {9}' -f $x.Round, $x.Asked, $x.Delivered, (N $x.Start), (N $x.End), (N $x.Ms), $x.LAsked, $x.LDelivered, (N $x.Little), $(if ($x.Stuck) { 'STUCK' })
     }
 
     $s = @($r | Where-Object { $_.Stuck })
@@ -104,18 +107,20 @@ $trace = 'rk-perf-stick'
     }
     'poll.end                 {0}' -f $endTicks
     'trace.events             {0}' -f (($ids.Keys | Sort-Object { [int]$_ } | ForEach-Object { "id$_=$($ids[$_])" }) -join ' ')
-    'trace.big_core           {0} requests, first: {1}' -f $ask.Count, $sample
+    'trace.requests           {0} for the big core, {1} for the little core, values {2}' -f @($ev | Where-Object { $_.Key -eq "$B/10" }).Count, @($ev | Where-Object { $_.Key -eq "$L/10" }).Count, ((@($ev | Where-Object { $_.Key -like '*/10' } | Group-Object Key, Value | ForEach-Object { "$($_.Name -replace '/10, ', ':')x$($_.Count)" })) -join ' ')
 
     foreach ($e in Get-WinEvent -FilterHashtable @{ LogName = 'System'; Level = 1, 2, 3; ProviderName = 'Microsoft-Windows-Kernel-Processor-Power'; StartTime = $os.LastBootUpTime } -ErrorAction SilentlyContinue | Group-Object Id) {
         'log.event{0}  {1} times: {2}' -f $e.Name, $e.Count, (($e.Group[0].Message -split "`n")[0]).Trim()
     }
 
-    $q = if ($s) { "$($s[-1].Asked)" } else { '' }
+    $z = if ($s) { $s[-1] }
     'verdict                  {0}' -f $(
-        if (-not $s) { 'not stuck in this run' }
-        elseif ($q -notmatch '^\d+$') { 'stuck; no request of this core in the trace, so who holds it back is open' }
-        elseif ([int]$q -lt 75) { "Windows asks for only $q %: look at the power plan, not the firmware" }
-        elseif (-not $alive) { "Windows asks for $q %, and the firmware no longer looks for requests: its poll timer has stopped" }
-        else { "Windows asks for $q %, the firmware's timer runs, but the clock does not follow: a lost request or a failed voltage step" })
+        if (-not $s -and $sawTicks -and $poll -eq 'not seen') { "the firmware's timer, seen earlier in this run, is gone: the clocks are held where they are, at a high one this time" }
+        elseif (-not $s) { 'not stuck in this run' }
+        elseif ("$($z.Asked)" -notmatch '^\d+$') { 'stuck; no request of this core in the trace, so who holds it back is open' }
+        elseif ([int]$z.Asked -lt 75) { "Windows asks for only $($z.Asked) %: look at the power plan, not the firmware" }
+        elseif ($poll -ne 'not seen') { "Windows asks for $($z.Asked) % and the firmware's timer runs, but the clock does not follow: a voltage or clock step fails, or Windows no longer sends requests" }
+        elseif ($sawTicks) { "Windows asks for $($z.Asked) %, and the firmware's timer, seen earlier in this run, is gone: it has stopped" }
+        else { "Windows asks for $($z.Asked) % and the clock does not follow. The firmware's timer was never seen in this run, so whether it stopped is open: restart and run this again" })
 } | Tee-Object -Variable text
 if ($Out) { $text | Set-Content -LiteralPath $Out -Encoding ASCII }
