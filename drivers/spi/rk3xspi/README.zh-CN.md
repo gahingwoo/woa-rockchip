@@ -11,6 +11,8 @@ RK3576 有 SPI0..SPI4（0x2ACF0000、0x2AD00000、0x2AD10000、0x2AD20000、0x2A
 INF 绑定 **`ACPI\RKCP3003`**，这是 edk2-rk3576 的 `Spi.asl` 给这些控制器的 ID，另有一个 `_CID` 保留 Linux 的 PRP0001 匹配。
 SFC0 是 SPI-NOR 闪存控制器，留给 UEFI；本驱动不处理它。
 
+在 RK3566 上它驱动 SPI3（0xFE640000），即TaishanPi 1M 40 针排针上的 SPI 总线。
+
 ## 设计（v1）
 
 - **统一的全双工（TR）引擎**，在 [hw.c](hw.c) 里：每次传输都打 N 个帧的时钟，同时发送 TX、接收 RX。读操作发送全零并保留 RX；

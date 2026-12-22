@@ -1,9 +1,10 @@
 ;
-; rk3xuart.inf - RK3576 UART on the 40-pin header (SerCx2 controller driver)
+; rk3xuart.inf - RK3576 and RK3566 UART on the 40-pin header (SerCx2 controller driver)
 ;
 ; Target: Windows on ARM64. Binds ACPI\RKCP3006, which edk2-rk3576 gives the
 ; header's UARTs (Silicon/Rockchip/RK3576/AcpiTables/Uart40.asl) when the
 ; "40-pin UART" setup option is on. Off by default: the pins are GPIOs then.
+; The TaishanPi 1M (RK3566) firmware does the same for its UART3.
 ;
 ; The port is a GUID_DEVINTERFACE_COMPORT interface named by the firmware's
 ; "SerCx-FriendlyName" (UART4, ...), and also a COM name. The device is in

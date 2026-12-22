@@ -36,6 +36,7 @@
 #include "../../drivers/adc/rk3xsaradc/saradc_soc.h"
 #include "../../drivers/net/dwc_eqos/rk_eqos_soc.h"
 #include "../../drivers/spi/rk3xspi/spi_soc.h"
+#include "../../drivers/serial/rk3xuart/uart_soc.h"
 
 static int failures;
 static long checks;
@@ -495,7 +496,7 @@ static void TestRk3588Refused(void)
     CHECK(SpiSocFind("RKCP3003", 0xFEB00000ULL) == 0, "RK3588 SPI0 not claimed either");
 }
 
-/* rk3xspi: the five RK3576 SPI controllers of edk2-rk3576 Spi.asl. */
+/* rk3xspi: the five RK3576 SPI controllers of edk2-rk3576 Spi.asl, and SPI3 of the RK3566. */
 static void TestSpi(void)
 {
     static const unsigned long long rk3576[] = {
@@ -505,14 +506,47 @@ static void TestSpi(void)
     unsigned long n;
     unsigned int i;
 
-    CHECK(SPI_SOC_COUNT == 5, "five SPI entries");
+    CHECK(SPI_SOC_COUNT == 6, "six SPI entries");
     for (i = 0; i < 5; i++) {
         const SPI_SOC *e = SpiSocFind("RKCP3003", rk3576[i]);
         CHECK(e && e->Soc == RkSocRk3576, "RK3576 SPI%u", i);
     }
+    CHECK(SpiSocFind("RKCP3003", 0xFE640000ULL) &&
+          SpiSocFind("RKCP3003", 0xFE640000ULL)->Soc == RkSocRk3566, "RK3566 SPI3");
     CHECK(SpiSocFind("RKCP3003", 0x2A340000ULL) == 0, "RK3576 SFC is not an SPI controller");
     n = Utf16(buf, 64, "ACPI\\RKCP3003\0*RKCP3003\0\0", 25);
     CHECK(RkSocMatchHid(buf, n, SpiSocHids, SPI_SOC_HID_COUNT) == 0, "RKCP3003 list");
+}
+
+/*
+ * rk3xuart: the RK3576 bases have the numbers they had in driver.c before
+ * the table, one console per SoC, and the console is refused.
+ */
+static void TestUart(void)
+{
+    static const unsigned long long rk3576[] = {
+        0x2ad40000, 0x27310000, 0x2ad50000, 0x2ad60000, 0x2ad70000, 0x2ad80000,
+        0x2ad90000, 0x2ada0000, 0x2adb0000, 0x2adc0000, 0x2afc0000, 0x2afd0000
+    };
+    unsigned int consoles = 0;
+    unsigned int i, j;
+
+    for (i = 0; i < 12; i++) {
+        const UART_SOC *e = UartSocFind(rk3576[i]);
+        CHECK(e && e->Soc == RkSocRk3576 && e->Index == i && e->Console == (i == 0),
+              "RK3576 UART%u", i);
+    }
+    CHECK(UartSocFind(0xFE660000ULL) && UartSocFind(0xFE660000ULL)->Console,
+          "TaishanPi 1M console refused");
+    CHECK(UartSocFind(0xFE670000ULL) && UartSocFind(0xFE670000ULL)->Index == 3 &&
+          !UartSocFind(0xFE670000ULL)->Console, "TaishanPi 1M UART3");
+    for (i = 0; i < UART_SOC_COUNT; i++) {
+        consoles += UartSocTable[i].Console != 0;
+        for (j = 0; j < i; j++) {
+            CHECK(UartSocTable[i].Base != UartSocTable[j].Base, "UART base twice: %u %u", i, j);
+        }
+    }
+    CHECK(consoles == 2, "one console per SoC");
 }
 
 static void TestMshc(void)
@@ -720,6 +754,7 @@ int main(void)
     TestSaradc();
     TestEqos();
     TestSpi();
+    TestUart();
     TestRk3588Refused();
     TestNoCrossSoc();
 

@@ -386,7 +386,7 @@ jobs:
 
   socidtest:
     name: SoC identity tables (Linux, gcc)
-    # dwcsdhc, dwcmshc, rk3xsaradc and rk3xspi tell the SoC from the
+    # dwcsdhc, dwcmshc, rk3xsaradc, rk3xspi and rk3xuart tell the SoC from the
     # device's ACPI HID and register base (drivers/include/rk_soc.h and each
     # driver's *_soc.h). tools/socidtest checks the RK3576 clock select and
     # phase values against copies of the code from before the tables, the
@@ -407,7 +407,8 @@ jobs:
           # each header with no libc, and as C++ as the sdport miniports build it
           for h in drivers/include/rk_soc.h drivers/sd/dwcsdhc/rk_emmc_soc.h \
                    drivers/sd/dwcmshc/rk_mshc_soc.h drivers/adc/rk3xsaradc/saradc_soc.h \
-                   drivers/net/dwc_eqos/rk_eqos_soc.h drivers/spi/rk3xspi/spi_soc.h; do
+                   drivers/net/dwc_eqos/rk_eqos_soc.h drivers/spi/rk3xspi/spi_soc.h \
+                   drivers/serial/rk3xuart/uart_soc.h; do
             printf '#include "%s"\n' "$h" > inc.c
             gcc -std=c99 -ffreestanding -nostdinc -Wall -Wextra -Werror -pedantic -I. -c inc.c -o /dev/null
             g++ -std=c++14 -Wall -Wextra -Werror -I. -x c++ -c inc.c -o /dev/null
@@ -1393,6 +1394,24 @@ jobs:
           # the suite's own exit code (1: rows FAIL on a VM) is not this step's
           exit 0
 
+  pwm-logic:
+    name: rkpwm channel table and arithmetic (Linux, gcc)
+    # The channels rkpwm takes (never a fan or a backlight), its period and
+    # duty arithmetic and the order of its register writes are plain C in
+    # drivers/pwm/rkpwm/pwm_logic.h; run their test.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test
+        run: |
+          set -eux
+          D=drivers/pwm/rkpwm
+          gcc -std=c99 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror \
+              -o pwm_logic_test $D/test/pwm_logic_test.c
+          ./pwm_logic_test
+          printf '#include "%s/pwm_logic.h"\n' "$D" > inc.c
+          gcc -std=c99 -ffreestanding -nostdinc -Wall -Wextra -Werror -pedantic -I. -c inc.c -o /dev/null
+
   saradc-logic:
     name: rk3xsaradc thresholds and debounce (Linux, gcc)
     # The key, jack and HID-mapping decisions of drivers/adc/rk3xsaradc are
@@ -2202,6 +2221,7 @@ jobs:
           - { name: backlight-gp7101, proj: drivers/video/gp7101/gp7101.vcxproj }
           - { name: bluetooth, proj: drivers/bluetooth/bcm4345bt/bcm4345bt.vcxproj }
           - { name: uart, proj: drivers/serial/rk3xuart/rk3xuart.vcxproj }
+          - { name: pwm, proj: drivers/pwm/rkpwm/rkpwm.vcxproj }
           - { name: serialtest, proj: tools/serialtest/serialtest.vcxproj }
           - { name: vdpu383, proj: drivers/video/vdpu383/vdpu383.vcxproj }
           - { name: vdpu383test, proj: tools/vdpu383test/vdpu383test.vcxproj }

@@ -41,6 +41,7 @@ Windows 11 23H2（22631）。板测：在该板上实际跑通。仅 CI：CI 能
 | 以太网 | dwc_eqos | 板测 | 板测 | 板测 | |
 | GPIO、I2C、SPI、DMA | rk3xgpio、rk3xi2c、rk3xspi、pl330dma | 板测 | 板测 | 没试过 | 驱动能启动 |
 | 40 针排针供应用使用 | rk3xuart、系统自带 rhproxy | 板测 | 板测 | 板测 | 固件里默认关闭；[40 针排针](docs/pin40.zh-CN.md) |
+| 40 针 PWM 供应用使用 | [rkpwm](drivers/pwm/rkpwm) | 仅 CI | 仅 CI | 仅 CI | 默认关闭；需要带 "40-pin PWM" 的固件 |
 | 显示，帧缓冲 | 系统自带 BasicDisplay | 板测 | 板测 | 板测 | 一个分辨率 |
 | 显示，GPU | [wddm-mali](https://github.com/gahingwoo/wddm-mali) | 板测 | 板测 | 板测 | |
 | 触摸（DSI 屏） | gt9271 | 无此硬件 | 板测 | 无此硬件 | |

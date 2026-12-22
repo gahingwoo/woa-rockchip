@@ -1,4 +1,4 @@
-# rk3xuart：40 针排针上的 RK3576 UART（SerCx2）
+# rk3xuart：40 针排针上的 RK3576 和 RK3566 UART（SerCx2）
 
 [English](README.md) | 简体中文
 
@@ -6,7 +6,7 @@ RK3576 DesignWare APB UART 的 SerCx2 控制器驱动，用于板子 40 针排�
 **`ACPI\RKCP3006`**，edk2-rk3576 只有在设置项 "40-pin UART (experimental)" 打开时才声明这个设备
 （`Uart40.asl`，SSDT `RKUART40`）。每块板子是哪几个 UART、怎么用：[docs/pin40.zh-CN.md](../../../docs/pin40.zh-CN.md)。
 
-**只在 CI 里编译过，没有在硬件上跑过。**
+RK3576 板子上板测通过；TaishanPi 1M（RK3566）仅 CI。
 
 ## 为什么不用 serial.sys
 
@@ -32,7 +32,8 @@ RK3576 DesignWare APB UART 的 SerCx2 控制器驱动，用于板子 40 针排�
   清零，线路一直不空闲时清掉接收 FIFO。
 - **Modem 线**：排针上没有接。DTR/RTS 可设置可读回，CTS 和 DSR 读出来是有效，流控会被拒绝
   （`STATUS_NOT_SUPPORTED`），`CTS`/`DSR`/`RLSD`/`RING` 等待事件接受但永远不触发。
-- **UART0**（固件控制台、调试器端口）不管表里怎么写，启动时都会拒绝。
+- **控制台 UART**（固件控制台、调试器端口：RK3576 上是 UART0，TaishanPi 1M 上是 UART2）不管表里怎么写，
+  启动时都会拒绝。[uart_soc.h](uart_soc.h) 列出了所有 UART。
 
 ## 文件
 
@@ -46,4 +47,4 @@ RK3576 DesignWare APB UART 的 SerCx2 控制器驱动，用于板子 40 针排�
 ## 测试
 
 [tools/serialtest](../../../tools/serialtest)：把 TX 接到 RX，运行 `serialtest UART4 --sweep`。
-完整计划见 [docs/pin40.zh-CN.md](../../../docs/pin40.zh-CN.md#测试计划)。
+其他检查见 [docs/pin40.zh-CN.md](../../../docs/pin40.zh-CN.md#测试)。

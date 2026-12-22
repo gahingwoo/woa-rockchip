@@ -2,10 +2,14 @@
 
 English | [简体中文](pin40.zh-CN.md)
 
-The 40-pin header's UARTs as COM ports, and its GPIO pins, I2C buses and
-SPI bus for applications (`Windows.Devices.Gpio`, `.I2c`, `.Spi`, the
-Raspberry Pi Windows IoT model). Status: CI only on every board; the
-[test plan](#test-plan) is what runs first.
+The 40-pin header's UARTs as COM ports, and its GPIO pins, I2C buses, SPI
+bus and PWM pins for applications (`Windows.Devices.Gpio`, `.I2c`, `.Spi`,
+`.Pwm`). The TaishanPi 4M has no 40-pin header.
+
+| | TaishanPi 3M, CM5-IO, ROCK 4D | TaishanPi 1M |
+|---|---|---|
+| UART, GPIO, I2C, SPI | board-tested | CI only |
+| PWM | CI only | CI only |
 
 ## What it takes
 
@@ -13,24 +17,22 @@ Raspberry Pi Windows IoT model). Status: CI only on every board; the
 |---|---|---|
 | Setup option "40-pin UART (experimental)" | edk2-rk3576 | off by default. Switches the header's UART TX/RX pins to their UARTs, clocks them at 24 MHz and installs an SSDT with one `RKCP3006` device per UART |
 | Setup option "40-pin GPIO/I2C/SPI for apps (experimental)" | edk2-rk3576 | off by default. Switches the header's I2C and SPI pins to those buses and installs an SSDT with `\_SB.RHPX` (`MSFT8000`) |
-| [rk3xuart](../drivers/serial/rk3xuart) | this repository | SerCx2 driver for the UARTs. New |
+| Setup option "40-pin PWM (experimental)" | the same | off by default. Switches the PWM pins to PWM and installs an SSDT with one `RKCP3007` device per pin |
+| [rk3xuart](../drivers/serial/rk3xuart) | this repository | SerCx2 driver for the UARTs |
+| [rkpwm](../drivers/pwm/rkpwm) | this repository | driver for the PWM pins |
 | rk3xgpio, rk3xi2c, [rk3xspi](../drivers/spi/rk3xspi) | this repository | the controllers RhProxy hands to applications. Already installed with the other drivers |
 | `rhproxy.sys` | Windows | inbox. Microsoft documents it for Windows IoT and Windows Enterprise (build 15063 on); check that it is there (below) |
 
-Both options are under Setup, ACPI / Device Tree, and take effect at the
-next boot. They need ACPI mode (the default). They do nothing for Linux with
+The options are under Setup, ACPI / Device Tree (TaishanPi 1M: 40-pin
+header), and take effect at the next boot. They need ACPI mode (the default). They do nothing for Linux with
 a device tree.
 
-Firmware support per board, edk2-rk3576 0.5.0 or later:
+UART and GPIO/I2C/SPI need edk2-rk3576 0.5.0 or later. PWM, and everything
+on the TaishanPi 1M, need a firmware build that has the options; no release
+has them yet.
 
-| Board | Status |
-|---|---|
-| JLCLab (LCKFB) TaishanPi 3M | both options |
-| CM5-IO | both options, not tried on the board |
-| ROCK 4D | both options, not tried on the board |
-
-The debug console UART (UART0) is never one of the header UARTs here, on
-any board, and rk3xuart refuses to start on it.
+The debug console (UART0, on the TaishanPi 1M UART2) is never one of the
+header UARTs, and rk3xuart refuses to start on it.
 
 ## Why a UART driver of our own
 
@@ -49,7 +51,8 @@ application passes to `GpioController.OpenPin`: pins are numbered in the
 order the firmware lists them, from 0 (sequential numbering; the header's
 pins sit on four GPIO controllers, so the SoC numbers cannot be used). The
 UART pins come last and exist as GPIOs only while "40-pin UART" is off, so
-switching the UARTs does not renumber the other pins. Pins not listed are
+switching the UARTs does not renumber the other pins. With "40-pin PWM" on,
+the PWM pins leave the list and the pins after them move up. Pins not listed are
 power, ground, not connected, or used on the board.
 
 All header signals are 3.3 V. The firmware does not change a GPIO pin's
@@ -136,14 +139,47 @@ console. Pins 27/28 are I2C6 with the board's EEPROM at 0x50 (mainline
 | 7 | 33 | GPIO1_C2 | | 16 | 18 (UART off) | GPIO2_B7 |
 | 8 | 35 | GPIO1_D2 | | | | |
 
+### TaishanPi 1M
+
+From LCKFB's IO table and mainline `rk3568-pinctrl.dtsi`. The debug console
+(UART2) is on its own connector.
+
+| Use | Header pins | SoC | Name in Windows |
+|---|---|---|---|
+| UART3 (M1) | TX 8, RX 10 | GPIO3_B7, GPIO3_C0 | port `UART3` and a COM name |
+| I2C2 (M0) | SDA 3, SCL 5 | GPIO0_B6, GPIO0_B5 | `I2C2` (the default I2C bus) |
+| I2C3 (M1) | SDA 27, SCL 28 | GPIO3_B6, GPIO3_B5 | `I2C3` |
+| SPI3 (M1) | MOSI 19, MISO 21, SCLK 23, CS0 24 | GPIO4_C3, C5, C2, C6 | `SPI3`, chip select 0 |
+
+| Windows pin | Header pin | SoC | | Windows pin | Header pin | SoC |
+|---|---|---|---|---|---|---|
+| 0 | 7 | GPIO1_A4 | | 10 | 36 | GPIO3_C3 |
+| 1 | 11 | GPIO3_A1 | | 11 | 37 | GPIO0_B7 |
+| 2 | 13 | GPIO3_A2 | | 12 | 38 | GPIO3_B3 |
+| 3 | 15 | GPIO3_A3 | | 13 | 40 | GPIO3_B4 |
+| 4 | 16 | GPIO3_A4 | | 14 | 12 (PWM off) | GPIO3_C4 |
+| 5 | 18 | GPIO3_A5 | | 15 | 32 (PWM off) | GPIO3_C5 |
+| 6 | 22 | GPIO3_A6 | | 16 | 33 (PWM off) | GPIO3_B1 |
+| 7 | 26 | GPIO3_A7 | | 17 | 35 (PWM off) | GPIO3_B2 |
+| 8 | 29 | GPIO3_B0 | | 18 | 8 (UART off) | GPIO3_B7 |
+| 9 | 31 | GPIO3_C2 | | 19 | 10 (UART off) | GPIO3_C0 |
+
+### PWM pins
+
+With "40-pin PWM" on. The fan and backlight outputs are not among them.
+
+| Board | Header pin: name in Windows |
+|---|---|
+| TaishanPi 3M | 12: `PWM1_CH1`, 29: `PWM1_CH0`, 35: `PWM1_CH5` |
+| CM5-IO | 16: `PWM2_CH1` (red LED), 18: `PWM2_CH0` (green LED) |
+| ROCK 4D | 13: `PWM1_CH0`, 33: `PWM1_CH2`, 35: `PWM1_CH3`, 38: `PWM1_CH4` |
+| TaishanPi 1M | 12: `PWM14`, 32: `PWM15`, 33: `PWM8`, 35: `PWM9` |
+
 ## Install
 
-1. In the firmware's Setup, ACPI / Device Tree: turn on "40-pin UART",
-   "40-pin GPIO/I2C/SPI for apps", or both. Save and restart.
-2. Install rk3xuart from the CI artifact (`rk3576-woa-uart-arm64`, or the
-   signed packages the WinPE workflow puts on its media) the same way as the
-   other test-signed drivers ([INSTALL.md](INSTALL.md)):
-   `pnputil /add-driver rk3xuart.inf` (stage only), then restart.
+1. In the firmware's Setup, turn on the options you need. Save and restart.
+2. The [driver package](drivers.md) has rk3xuart and rkpwm. To add one alone:
+   `pnputil /add-driver rk3xuart.inf /install`.
 3. Check rhproxy is on the system:
    `reg query HKLM\SYSTEM\CurrentControlSet\Services\rhproxy` and
    `dir C:\Windows\INF\rhproxy.inf`. Device Manager should then show
@@ -177,6 +213,14 @@ powershell -ExecutionPolicy Bypass -File gpio-blink.ps1 -Pin 1 -Count 10
 powershell -ExecutionPolicy Bypass -File i2c-scan.ps1 -Bus I2C7
 ```
 
+PWM: list the pins, then 1 kHz at 25 % for 10 seconds. The output goes off
+when the script ends.
+
+```
+powershell -ExecutionPolicy Bypass -File pwm.ps1
+powershell -ExecutionPolicy Bypass -File pwm.ps1 -Name PWM1_CH1 -Hz 1000 -Duty 25 -Seconds 10
+```
+
 Microsoft's GpioTestTool, I2cTestTool, SpiTestTool and MinComm
 (Windows-iotcore-samples, `BusTools`) work against the same names.
 
@@ -193,30 +237,22 @@ Microsoft's GpioTestTool, I2cTestTool, SpiTestTool and MinComm
 - No DMA: the UARTs are interrupt driven, 64-byte FIFOs, a 4 KiB receive
   buffer in the driver. Fine for the usual header speeds.
 - SPI: 8-bit frames only, modes 0 to 3, 3.1 kHz to 50 MHz (rk3xspi).
-- No runtime pin muxing: a pin's function is fixed at boot by the two setup
+- PWM: up to 2.4 MHz, duty in steps of 41.7 ns, one program at a time per
+  pin.
+- No runtime pin muxing: a pin's function is fixed at boot by the setup
   options. With "40-pin GPIO/I2C/SPI for apps" on, the I2C and SPI pins are
   buses, not GPIOs.
 
-## Test plan
+## Test it
 
-Nothing above has run on hardware. In this order, one board at a time
-(TaishanPi 3M first: its firmware support is on `main`):
+Everything needs one jumper wire; use a scope or an LED with a resistor for
+PWM.
 
-1. Both options off: boot, and check nothing changed (Device Manager, the
-   firmware log has no `Pin40:` lines).
-2. "40-pin UART" on: the firmware log shows `Pin40: 2 UART(s)` and
-   `AcpiPlatform: 40-pin UART on`. In Windows, `RKCP3006` devices appear;
-   after installing rk3xuart they start. `serialtest list` shows `UART4` and
-   `UART8` interfaces and their COM names. With a jumper from TX to RX,
-   `serialtest UART4 --sweep` passes; then a USB serial adapter on a PC,
-   both directions, at 115200.
-3. "40-pin GPIO/I2C/SPI for apps" on: `\_SB.RHPX` starts (rhproxy present?
-   if not, the edition lacks it: record which edition). `gpio-blink.ps1
-   -List` shows 19 pins (15 with the UART option on). An LED or a meter on
-   header pin 7 follows `gpio-blink.ps1 -Pin 0`. `i2c-scan.ps1 -Bus I2C7`
-   finds a known I2C device on pins 3/5. SpiTestTool loopback with MOSI
-   wired to MISO on SPI1.
-4. Both on: pins 8, 10, 37, 40 are gone from the GPIO list, the UARTs work.
-5. Then the CM5-IO (on its branch) and the ROCK 4D, the same steps; on the
-   CM5-IO, check the debug console on pins 8/10 keeps working with both
-   options on.
+1. UART: wire TX to RX, `serialtest UART3 --sweep` (the port's name on your
+   board).
+2. GPIO: `gpio-blink.ps1 -List`, then `gpio-blink.ps1 -Pin 0` with an LED or
+   a meter on that pin.
+3. I2C: `i2c-scan.ps1 -Bus I2C2` with a 3.3 V I2C device wired.
+4. SPI: wire MOSI to MISO, SpiTestTool loopback.
+5. PWM: `pwm.ps1 -Name <name> -Hz 1000 -Duty 25`; the pin is low again when
+   the script ends.

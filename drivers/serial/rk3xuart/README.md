@@ -1,4 +1,4 @@
-# rk3xuart: RK3576 UARTs on the 40-pin header (SerCx2)
+# rk3xuart: RK3576 and RK3566 UARTs on the 40-pin header (SerCx2)
 
 English | [简体中文](README.zh-CN.md)
 
@@ -8,7 +8,7 @@ edk2-rk3576 declares only when its "40-pin UART (experimental)" setup option
 is on (`Uart40.asl`, SSDT `RKUART40`). Which UARTs that is, per board, and
 how to use them: [docs/pin40.md](../../../docs/pin40.md).
 
-**Compiled in CI only. Not run on hardware.**
+Board-tested on the RK3576 boards; CI only on the TaishanPi 1M (RK3566).
 
 ## Why not serial.sys
 
@@ -49,8 +49,9 @@ registers four bytes apart and raise the DesignWare busy-detect interrupt
 - **Modem lines**: not wired on the header. DTR/RTS set and read back, CTS
   and DSR read as asserted, flow control is refused (`STATUS_NOT_SUPPORTED`),
   `CTS`/`DSR`/`RLSD`/`RING` wait events are accepted and never raised.
-- **UART0** (the firmware console and the debugger's port) is refused at
-  start, whatever the tables say.
+- **The console UART** (the firmware console and the debugger's port: UART0
+  on RK3576, UART2 on the TaishanPi 1M) is refused at start, whatever the
+  tables say. [uart_soc.h](uart_soc.h) lists the UARTs.
 
 ## Files
 
@@ -64,5 +65,5 @@ registers four bytes apart and raise the DesignWare busy-detect interrupt
 ## Test
 
 [tools/serialtest](../../../tools/serialtest): wire TX to RX and run
-`serialtest UART4 --sweep`. The rest of the plan is in
-[docs/pin40.md](../../../docs/pin40.md#test-plan).
+`serialtest UART4 --sweep`. More checks are in
+[docs/pin40.md](../../../docs/pin40.md#test-it).

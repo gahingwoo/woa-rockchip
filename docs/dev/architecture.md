@@ -21,6 +21,8 @@ itself.
 | GPIO | `RKCP3002` | [rk3xgpio](../../drivers/gpio/rk3xgpio) | GpioClx |
 | I2C | `RKCP3001` | [rk3xi2c](../../drivers/i2c/rk3xi2c) | SpbCx |
 | SPI | `RKCP3003` | [rk3xspi](../../drivers/spi/rk3xspi) | SpbCx |
+| UART (40-pin header) | `RKCP3006` | [rk3xuart](../../drivers/serial/rk3xuart) | SerCx2 |
+| PWM (40-pin header) | `RKCP3007` | [rkpwm](../../drivers/pwm/rkpwm) | KMDF, `pwm.h` interface |
 | DMA | `ARMH0330` | [pl330dma](../../drivers/dma/pl330dma) | |
 | Ethernet | `RKCP6543` | [dwc_eqos](../../drivers/net/dwc_eqos) | NetAdapterCx |
 | Touch (JLCLab (LCKFB) TaishanPi 3M) | `RKCP9271` | [gt9271](../../drivers/input/gt9271) | VHF |

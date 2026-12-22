@@ -18,6 +18,8 @@ Windows 没有这颗 SoC 的时钟、复位、电源域和引脚驱动，所以�
 | GPIO | `RKCP3002` | [rk3xgpio](../../drivers/gpio/rk3xgpio) | GpioClx |
 | I2C | `RKCP3001` | [rk3xi2c](../../drivers/i2c/rk3xi2c) | SpbCx |
 | SPI | `RKCP3003` | [rk3xspi](../../drivers/spi/rk3xspi) | SpbCx |
+| UART（40 针排针） | `RKCP3006` | [rk3xuart](../../drivers/serial/rk3xuart) | SerCx2 |
+| PWM（40 针排针） | `RKCP3007` | [rkpwm](../../drivers/pwm/rkpwm) | KMDF，`pwm.h` 接口 |
 | DMA | `ARMH0330` | [pl330dma](../../drivers/dma/pl330dma) | |
 | 以太网 | `RKCP6543` | [dwc_eqos](../../drivers/net/dwc_eqos) | NetAdapterCx |
 | 触摸（JLCLab (LCKFB) TaishanPi 3M） | `RKCP9271` | [gt9271](../../drivers/input/gt9271) | VHF |

@@ -29,6 +29,7 @@ tspi3m,cm5io,rock4d         ACPI\RKCP3003             RK3576  rk3xspi
 tspi3m,cm5io,rock4d         ACPI\RKCP0383             RK3576  vdpu383
 tspi3m,cm5io,rock4d         ACPI\RKCP0ADC             RK3576  rk3xsaradc
 tspi3m,cm5io,rock4d         ACPI\RKCP3006             RK3576  rk3xuart
+tspi3m,cm5io,rock4d         ACPI\RKCP3007             RK3576  rkpwm
 cm5io,rock4d                ACPI\RKCP806B             RK3576  rk806pwrkey
 tspi3m,cm5io,rock4d         ACPI\RKCP1ED0             RK3576  rkled
 rock4d                      ACPI\RKCP2416             RK3576  rkeeprom
@@ -54,6 +55,9 @@ tspi1m                      ACPI\RKCP6E2C             19041-  dwcmshc
 tspi1m                      ACPI\RKCP6E2D             19041-  dwcmshc
 tspi1m                      ACPI\RKCP3002             19041-  rk3xgpio
 tspi1m                      ACPI\RKCP3001             19041-  rk3xi2c
+tspi1m                      ACPI\RKCP3003             19041-  rk3xspi
+tspi1m                      ACPI\RKCP3006             19041-  rk3xuart
+tspi1m                      ACPI\RKCP3007             19041-  rkpwm
 tspi1m                      ACPI\ARMH0330             19041-  pl330dma
 tspi1m                      ACPI\RKCP6543             19041-  dwc_eqos,dwc_eqos10
 tspi1m                      ACPI\RKCP6ADC             19041-  rk3xsaradc

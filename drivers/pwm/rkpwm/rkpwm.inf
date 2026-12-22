@@ -1,0 +1,63 @@
+;
+; rkpwm.inf - Rockchip PWM channels on the 40-pin header
+;
+; Target: Windows on ARM64. Binds ACPI\RKCP3007, which the firmware publishes
+; once per PWM pin of the header while its "40-pin PWM" setup option is on
+; (off by default; RK3576 boards and the TaishanPi 1M). Programs reach the
+; pins through Windows.Devices.Pwm or the IOCTLs of pwm.h.
+;
+; Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+; SPDX-License-Identifier: GPL-2.0-only
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider    = %ProviderName%
+DriverVer   = ; set by stampinf during build
+CatalogFile = rkpwm.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+rkpwm.sys = 1
+
+[Manufacturer]
+%ProviderName% = Standard,NTARM64.10.0...16299
+
+[Standard.NTARM64.10.0...16299]
+%RKPWM.DeviceDesc% = RKPWM_Inst,ACPI\RKCP3007
+
+[RKPWM_Inst.NT]
+CopyFiles = RKPWM_CopyFiles
+
+[RKPWM_CopyFiles]
+rkpwm.sys
+
+[RKPWM_Inst.NT.Services]
+AddService = rkpwm,0x00000002,RKPWM_Service
+
+[RKPWM_Service]
+DisplayName    = %RKPWM.SvcDesc%
+ServiceType    = 1 ; SERVICE_KERNEL_DRIVER
+StartType      = 3 ; SERVICE_DEMAND_START
+ErrorControl   = 1 ; SERVICE_ERROR_NORMAL
+ServiceBinary  = %13%\rkpwm.sys
+
+[RKPWM_Inst.NT.Wdf]
+KmdfService = rkpwm, RKPWM_wdfsect
+
+[RKPWM_wdfsect]
+KmdfLibraryVersion = 1.31
+
+[Strings]
+ProviderName      = "woa-rk3576"
+DiskName          = "Rockchip PWM Installation Disk"
+RKPWM.DeviceDesc  = "Rockchip PWM (40-pin header)"
+RKPWM.SvcDesc     = "Rockchip PWM Driver"
