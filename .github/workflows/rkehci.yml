@@ -1,0 +1,146 @@
+name: rkehci
+
+# The EHCI driver for the RK3566 and RK3588 USB 2.0 hosts (drivers/usb/rkehci):
+# its controller logic against a simulated controller, and a test-signed
+# package for a board session. Not in ci.yml, so that it runs only when the
+# driver changes.
+
+on:
+  push:
+    paths:
+      - 'drivers/usb/rkehci/**'
+      - 'drivers/include/rk_devmem.h'
+      - '.github/workflows/rkehci.yml'
+  pull_request:
+    paths:
+      - 'drivers/usb/rkehci/**'
+      - 'drivers/include/rk_devmem.h'
+      - '.github/workflows/rkehci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rkehci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Same pin as ci.yml.
+  WDK_VERSION: '10.0.26100.0'
+
+jobs:
+  host-test:
+    name: Schedule, transfers, ports (Linux, gcc, simulated controller)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: make -C drivers/usb/rkehci/test run
+
+  package:
+    name: rkehci package, test-signed (EHCI on UCX, RK3566 and RK3588)
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: x64
+      - name: UCX versions in the WDK
+        shell: pwsh
+        run: |
+          Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Include\*\km\ucx\*" -Directory | ForEach-Object { Write-Host $_.FullName }
+      - name: Build
+        shell: pwsh
+        run: |
+          msbuild drivers\usb\rkehci\rkehci.vcxproj /p:Configuration=Release /p:Platform=ARM64 `
+                  /p:WindowsTargetPlatformVersion=$env:WDK_VERSION /p:SignMode=Off /m /nologo /v:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'msbuild failed for rkehci' }
+      - name: No exclusives or atomics on descriptor memory
+        shell: pwsh
+        run: |
+          # The core touches uncached memory only with plain loads and stores.
+          # The compiler must not have put anything else into it.
+          $o = Get-ChildItem drivers\usb\rkehci -Recurse -Filter ehci_core.obj | Select-Object -First 1
+          if (-not $o) { throw 'no ehci_core.obj' }
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $db = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\arm64\dumpbin.exe" | Select-Object -Last 1
+          $asm = & $db.FullName /disasm $o.FullName
+          if (@($asm | Select-String -Pattern '\bldr\b').Count -lt 50) {
+            Write-Host '::warning::ehci_core.obj has no code to look at (link-time code generation)'
+            $s = Get-ChildItem drivers\usb\rkehci\ARM64\Release -Recurse -Filter rkehci.sys | Select-Object -First 1
+            $asm = & $db.FullName /disasm $s.FullName
+          } else {
+            $bad = @($asm | Select-String -Pattern '\b(ldxr|ldaxr|stxr|stlxr|ldxp|stxp|cas[a-z]*|swp[a-z]*|ldadd[a-z]*|ldset[a-z]*|ldclr[a-z]*|dc)\b')
+            if ($bad.Count) { $bad | Select-Object -First 10 | Out-Host; throw 'exclusive, atomic or cache instruction in ehci_core.obj' }
+            if (@($asm | Select-String -Pattern '\b(memset|memcpy)\b').Count) { throw 'ehci_core.obj calls memset or memcpy' }
+          }
+          Write-Host "$($asm.Count) lines checked"
+      - name: Package, catalog, sign, verify
+        shell: pwsh
+        run: |
+          $kits = 'C:\Program Files (x86)\Windows Kits\10'
+          $st   = Join-Path $kits "bin\$env:WDK_VERSION\x86\signtool.exe"
+          $i2c  = Join-Path $kits "bin\$env:WDK_VERSION\x86\inf2cat.exe"
+          $iv   = (Get-ChildItem $kits -Recurse -Filter infverif.exe -ErrorAction SilentlyContinue |
+                     Where-Object { $_.FullName -match 'x64' } | Select-Object -First 1).FullName
+          if (-not $iv) { throw 'infverif.exe not found' }
+          $root = 'C:\rkehci-pkg'
+          $pkg = Join-Path $root 'rkehci'
+          $p24 = Join-Path $root 'rkehci24h2'
+          New-Item -ItemType Directory -Force -Path $pkg, $p24 | Out-Null
+          Get-ChildItem drivers\usb\rkehci\ARM64\Release\rkehci -Include *.sys, *.inf -Recurse |
+            Copy-Item -Destination $pkg -Force
+          Copy-Item "$pkg\rkehci.sys", drivers\usb\rkehci\rkehci24h2.inf $p24
+          $dv = (Select-String -Path "$pkg\rkehci.inf" -Pattern '^DriverVer\s*=.*$').Line
+          if (-not $dv) { throw 'rkehci.inf has no DriverVer' }
+          (Get-Content "$p24\rkehci24h2.inf") -replace '^DriverVer\s*=.*$', $dv | Set-Content -Encoding ascii "$p24\rkehci24h2.inf"
+
+          # The default INF must have no device from 26100 on: the inbox
+          # driver works there and is not to be replaced.
+          $inf = Get-Content "$pkg\rkehci.inf" -Raw
+          if ($inf -notmatch '(?m)^%ProviderName%\s*=\s*Standard,NTARM64\.10\.0\.\.\.19041,NTARM64\.10\.0\.\.\.26100\s*$') { throw 'rkehci.inf: models are not 19041 to 26099' }
+          if ($inf -notmatch '(?ms)^\[Standard\.NTARM64\.10\.0\.\.\.26100\]\s*\r?\n\s*\r?\n?\[RKEHCI_Inst\.NT\]') { throw 'rkehci.inf: the 26100 section is not empty' }
+          if ([regex]::Matches($inf, '(?m)^[^;\r\n]*ACPI\\').Count -ne 1) { throw 'rkehci.inf: want one hardware ID' }
+          if ($inf -notmatch 'KmdfLibraryVersion\s*=\s*1\.31') { throw 'rkehci.inf does not ask for KMDF 1.31' }
+          $inf = Get-Content "$p24\rkehci24h2.inf" -Raw
+          if ($inf -notmatch '(?m)^%ProviderName%\s*=\s*Standard,NTARM64\.10\.0\.\.\.26100\s*$') { throw 'rkehci24h2.inf: models are not 26100 and later' }
+
+          $pw = [guid]::NewGuid().ToString()
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=woa-rk3576 rkehci test signing' `
+                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)
+          $pfx = Join-Path $env:RUNNER_TEMP 'rkehci.pfx'
+          Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString $pw -Force -AsPlainText) | Out-Null
+          Export-Certificate -Cert $cert -FilePath "$root\signer.cer" | Out-Null
+          certutil -f -addstore Root "$root\signer.cer" | Out-Null
+          foreach ($c in @(@($pkg, 'rkehci', '10_VB_ARM64,10_CO_ARM64,10_NI_ARM64'), @($p24, 'rkehci24h2', '10_GE_ARM64'))) {
+            foreach ($mode in '/v', '/k', '/u', '/h', '/w') {
+              & $iv $mode "$($c[0])\$($c[1]).inf"
+              if ($LASTEXITCODE) { throw "infverif $mode failed for $($c[1]).inf" }
+            }
+            & $st sign /fd sha256 /f $pfx /p $pw "$($c[0])\rkehci.sys"
+            if ($LASTEXITCODE) { throw "signtool failed: $LASTEXITCODE" }
+            & $i2c /driver:"$($c[0])" /os:$($c[2]) /verbose
+            if ($LASTEXITCODE) { throw "inf2cat failed: $LASTEXITCODE" }
+            $cat = "$($c[0])\$($c[1]).cat"
+            & $st sign /fd sha256 /f $pfx /p $pw $cat
+            if ($LASTEXITCODE) { throw "signtool failed: $LASTEXITCODE" }
+            foreach ($f in "$($c[1]).inf", 'rkehci.sys') {
+              & $st verify /pa /q /c $cat "$($c[0])\$f"
+              if ($LASTEXITCODE) { throw "$f is not in $cat" }
+            }
+          }
+          Remove-Item $pfx
+          certutil -delstore Root $cert.Thumbprint | Out-Null
+          $global:LASTEXITCODE = 0
+          Copy-Item drivers\usb\rkehci\README.md $root
+          "woa-rk3576 $env:GITHUB_SHA, run ${{ github.run_number }}" | Set-Content "$root\VERSION.txt" -Encoding ascii
+          Get-ChildItem $root -Recurse -File | Select-Object FullName, Length | Format-Table -AutoSize | Out-String | Write-Host
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rkehci-signed-arm64
+          path: C:\rkehci-pkg\
+          retention-days: 30
+          if-no-files-found: error

@@ -1,0 +1,62 @@
+;
+; rkehci24h2.inf - rkehci.inf for Windows 11 24H2 (26100) and later
+;
+; Not in the driver package. There the inbox usbehci works with
+; rkcp0d20-ehci.inf; this INF replaces it for whoever chooses to, to test
+; rkehci on such a Windows. Uninstalling it gives the device back.
+;
+; Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+; SPDX-License-Identifier: GPL-2.0-only
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = USB
+ClassGuid   = {36fc9e60-c465-11cf-8056-444553540000}
+Provider    = %ProviderName%
+DriverVer   = 12/23/2026,1.0.0.0
+CatalogFile = rkehci24h2.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+rkehci.sys = 1
+
+[Manufacturer]
+%ProviderName% = Standard,NTARM64.10.0...26100
+
+[Standard.NTARM64.10.0...26100]
+%RKEHCI.DeviceDesc% = RKEHCI_Inst,ACPI\RKCP0D20
+
+[RKEHCI_Inst.NT]
+CopyFiles = RKEHCI_CopyFiles
+
+[RKEHCI_CopyFiles]
+rkehci.sys
+
+[RKEHCI_Inst.NT.Services]
+AddService = rkehci,0x00000002,RKEHCI_Service
+
+[RKEHCI_Service]
+DisplayName   = %RKEHCI.SvcDesc%
+ServiceType   = 1 ; SERVICE_KERNEL_DRIVER
+StartType     = 3 ; SERVICE_DEMAND_START
+ErrorControl  = 1 ; SERVICE_ERROR_NORMAL
+ServiceBinary = %13%\rkehci.sys
+
+[RKEHCI_Inst.NT.Wdf]
+KmdfService = rkehci, RKEHCI_wdfsect
+
+[RKEHCI_wdfsect]
+KmdfLibraryVersion = 1.31
+
+[Strings]
+ProviderName      = "woa-rk3576"
+DiskName          = "Rockchip EHCI Installation Disk"
+RKEHCI.DeviceDesc = "Rockchip USB 2.0 Enhanced Host Controller (rkehci)"
+RKEHCI.SvcDesc    = "Rockchip EHCI Host Controller Driver (UCX)"

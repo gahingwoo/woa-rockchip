@@ -1,0 +1,69 @@
+;
+; rkehci.inf - EHCI host controller driver on UCX for the USB 2.0 hosts of
+; the RK3566 and RK3588, before Windows 11 24H2
+;
+; Binds ACPI\RKCP0D20 (EHC0, EHC1) on Windows builds 19041 to 26099, whose
+; inbox usbehci cannot run on these SoCs. From 26100 on the inbox driver
+; works with rkcp0d20-ehci.inf, so this INF has no device there and never
+; takes one from it. rkehci24h2.inf is the same driver for those builds, for
+; whoever chooses it by hand. The driver is a client of the inbox USB host
+; controller extension (ucx01000).
+;
+; Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+; SPDX-License-Identifier: GPL-2.0-only
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = USB
+ClassGuid   = {36fc9e60-c465-11cf-8056-444553540000}
+Provider    = %ProviderName%
+DriverVer   = ; set by stampinf during build
+CatalogFile = rkehci.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+rkehci.sys = 1
+
+[Manufacturer]
+%ProviderName% = Standard,NTARM64.10.0...19041,NTARM64.10.0...26100
+
+[Standard.NTARM64.10.0...19041]
+%RKEHCI.DeviceDesc% = RKEHCI_Inst,ACPI\RKCP0D20
+
+; 24H2 and later: rkcp0d20-ehci.inf
+[Standard.NTARM64.10.0...26100]
+
+[RKEHCI_Inst.NT]
+CopyFiles = RKEHCI_CopyFiles
+
+[RKEHCI_CopyFiles]
+rkehci.sys
+
+[RKEHCI_Inst.NT.Services]
+AddService = rkehci,0x00000002,RKEHCI_Service
+
+[RKEHCI_Service]
+DisplayName   = %RKEHCI.SvcDesc%
+ServiceType   = 1 ; SERVICE_KERNEL_DRIVER
+StartType     = 3 ; SERVICE_DEMAND_START
+ErrorControl  = 1 ; SERVICE_ERROR_NORMAL
+ServiceBinary = %13%\rkehci.sys
+
+[RKEHCI_Inst.NT.Wdf]
+KmdfService = rkehci, RKEHCI_wdfsect
+
+[RKEHCI_wdfsect]
+KmdfLibraryVersion = 1.31
+
+[Strings]
+ProviderName      = "woa-rk3576"
+DiskName          = "Rockchip EHCI Installation Disk"
+RKEHCI.DeviceDesc = "Rockchip USB 2.0 Enhanced Host Controller (rkehci)"
+RKEHCI.SvcDesc    = "Rockchip EHCI Host Controller Driver (UCX)"
