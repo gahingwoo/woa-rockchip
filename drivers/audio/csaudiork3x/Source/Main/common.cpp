@@ -888,6 +888,8 @@ STDMETHODIMP_(char*)
 CAdapterCommon::GetTopology(
     _Out_ BOOLEAN* isJack
 ) {
+    if (isJack)
+        *isJack = FALSE;
     if (m_pHW) {
         if (isJack)
             *isJack = m_pHW->isJack;
