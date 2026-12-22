@@ -12,6 +12,7 @@ In an administrator prompt, in the folder of the artifact
 ```
 mftenctest register
 mftenctest list
+mftenctest match
 mftenctest encode out.h264
 mftenctest record out.mp4
 powershell -ExecutionPolicy Bypass -File edge-encode.ps1
@@ -21,6 +22,12 @@ mftenctest unregister
 
 - `list` prints every hardware H.264 encoder that Media Foundation returns,
   in general and for each graphics adapter. Edge asks per adapter.
+- `match` registers the encoder in every form that might tie it to an adapter
+  and leaves the first one that works in place. Then run `edge-encode.ps1`.
+  It also writes below the adapter's driver key and sets `EnableEncoders`
+  for a moment, and undoes both.
+- `trace.ps1` lists the registry keys that Media Foundation reads during the
+  search.
 - `record` lets the MP4 writer of Windows choose the encoder. The input is a
   moving pattern: a grey `out.mp4` was made by the test encoder.
 - `edge-encode.ps1` needs a signed-in desktop. It uses an Edge profile of its

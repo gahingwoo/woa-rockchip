@@ -120,7 +120,7 @@ jobs:
           }
           New-Item -ItemType Directory -Force C:\mftenctest | Out-Null
           Copy-Item tools\mftenctest\ARM64\Release\*.exe, tools\mftenctest\ARM64\Release\*.dll, `
-            tools\mftenctest\README.md, tools\mftenctest\edge-encode.* C:\mftenctest
+            tools\mftenctest\README.md, tools\mftenctest\edge-encode.*, tools\mftenctest\trace.ps1 C:\mftenctest
       - uses: actions/upload-artifact@v4
         with:
           name: mftenctest-arm64
@@ -137,6 +137,10 @@ jobs:
           Run list
           Run encode out.h264
           & .\mftenctest.exe record out.mp4 | Out-Host
+          & reg query HKLM\SOFTWARE\Classes\MediaFoundation\Transforms\6a0b3f52-9e0d-4d0b-9c52-3588e0c0de01 /s | Out-Host
+          Run match
+          & .\mftenctest.exe list | Out-Host
+          & powershell -NoProfile -ExecutionPolicy Bypass -File .\trace.ps1 | Out-Host
           & powershell -NoProfile -ExecutionPolicy Bypass -File .\edge-encode.ps1 -Headless | Out-Host
           Run log
           Run unregister
@@ -150,6 +154,7 @@ jobs:
           path: |
             C:\mftenctest\*.h264
             C:\mftenctest\*.mp4
+            C:\mftenctest\registry.txt
           retention-days: 7
           if-no-files-found: warn
 

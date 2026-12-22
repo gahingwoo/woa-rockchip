@@ -4,6 +4,7 @@
  *
  *   mftenctest register             install it (as administrator)
  *   mftenctest list                 what the encoder searches return
+ *   mftenctest match                which registration ties it to an adapter
  *   mftenctest encode <out.h264>    drive it the way Chromium does
  *   mftenctest record <out.mp4>     let the Media Foundation MP4 writer choose
  *   mftenctest log                  what the encoder was asked, by any program
@@ -27,6 +28,7 @@
 #include <strmif.h>
 #include <codecapi.h>
 #include <sddl.h>
+#include <cfgmgr32.h>
 #include <wrl/client.h>
 #include <cstdio>
 #include <string>
@@ -129,6 +131,8 @@ static std::vector<std::wstring> LogFiles()
     return files;
 }
 
+static void RemoveSoftwareKeys();
+
 static int Unregister()
 {
     std::wstring dir = Folder(L"ProgramW6432"), dll = dir + L"\\" + RKT_DLL;
@@ -138,6 +142,7 @@ static int Unregister()
         printf("nothing to remove\n");
         return 0;
     }
+    RemoveSoftwareKeys();               /* "match" writes there */
     hr = CallDll(dll, "DllUnregisterServer");
     if (FAILED(hr))
         return Fail("unregister (run as administrator)", hr);
@@ -246,7 +251,7 @@ static bool Print(const char *what, HRESULT hr, const std::vector<Found> &found)
 
     printf("%s: 0x%08lx, %u encoder(s)\n", what, (unsigned long)hr, (unsigned)found.size());
     for (const auto &f : found) {
-        bool me = f.url == RKT_URL;
+        bool me = f.name == RKT_NAME;
 
         ours |= me;
         printf("  %c %ls  [%ls] [%ls]\n", me ? '*' : ' ', f.name.c_str(), f.vendor.c_str(), f.url.c_str());
@@ -305,7 +310,7 @@ static int List()
         auto get = reinterpret_cast<MERIT>(
             reinterpret_cast<void *>(GetProcAddress(GetModuleHandleW(L"mfplat.dll"), "MFGetMFTMerit")));
 
-        if (f.url != RKT_URL)
+        if (f.name != RKT_NAME)
             continue;
         hr = f.activate->ActivateObject(IID_PPV_ARGS(&mft));
         printf("test encoder: ActivateObject 0x%08lx", (unsigned long)hr);
@@ -319,6 +324,370 @@ static int List()
     }
     printf("\ntest encoder found by the general search: %s\n", any ? "YES" : "no");
     printf("test encoder found for an adapter (what Edge asks): %s\n", per_adapter ? "YES" : "no");
+    return 0;
+}
+
+/* ------------------------------------------- matching to an adapter */
+
+/*
+ * How MFTEnum2 decides that an encoder belongs to an adapter is not
+ * documented. "match" registers the test encoder in every form that seems
+ * plausible, one after the other, and asks for each adapter in a new
+ * process, the way Edge does.
+ */
+
+#define DISPLAY_CLASS   L"SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}"
+#define TRANSFORMS      L"MediaFoundation\\Transforms"
+#define HARDWARE_KEY    L"SOFTWARE\\Microsoft\\Windows Media Foundation\\HardwareMFT"
+
+/* as Media Foundation writes them: without braces, in lower case */
+#define CLSID_KEY       L"6a0b3f52-9e0d-4d0b-9c52-3588e0c0de01"
+#define CATEGORY_KEY    L"f79eac7d-e545-4387-bdee-d647d7bde42a"     /* MFT_CATEGORY_VIDEO_ENCODER */
+
+struct Adapter {
+    LUID luid;
+    UINT vendor, device;
+    std::wstring name, instance, software, hardware_id, link;
+};
+
+/* d3dkmthk.h, which is not in every SDK */
+struct KmtOpen { LUID luid; UINT adapter; };
+struct KmtPnpKey { UINT index; int type; wchar_t *text; UINT *chars; };
+struct KmtQuery { UINT adapter; int type; void *data; UINT size; };
+struct KmtClose { UINT adapter; };
+typedef LONG(APIENTRY *KMT)(void *);
+
+static KMT Kmt(const char *name)
+{
+    return reinterpret_cast<KMT>(reinterpret_cast<void *>(GetProcAddress(LoadLibraryW(L"gdi32.dll"), name)));
+}
+
+/* The device's registry keys, without \Registry\Machine\. type 1: hardware, 2: software */
+static std::wstring PnpKey(LUID luid, int type)
+{
+    const std::wstring root = L"\\Registry\\Machine\\";
+    KMT open = Kmt("D3DKMTOpenAdapterFromLuid"), query = Kmt("D3DKMTQueryAdapterInfo"),
+        close = Kmt("D3DKMTCloseAdapter");
+    wchar_t text[512] = L"";
+    UINT chars = 511;
+    KmtOpen o = { luid, 0 };
+    std::wstring s;
+
+    if (!open || !query || !close || open(&o) < 0)
+        return s;
+    KmtPnpKey k = { 0, type, text, &chars };
+    KmtQuery q = { o.adapter, 41 /* KMTQAITYPE_PHYSICALADAPTERPNPKEY */, &k, sizeof(k) };
+    if (query(&q) >= 0)
+        s = text;
+    KmtClose c = { o.adapter };
+    close(&c);
+    return s.size() > root.size() && !_wcsnicmp(s.c_str(), root.c_str(), root.size()) ? s.substr(root.size()) : L"";
+}
+
+static HRESULT Adapters(std::vector<Adapter> *list)
+{
+    /* GUID_DISPLAY_DEVICE_ARRIVAL */
+    GUID arrival = { 0x1ca05180, 0xa699, 0x450a, { 0x9a, 0x0c, 0xde, 0x4f, 0xbe, 0x3d, 0xdd, 0x89 } };
+    ComPtr<IDXGIFactory1> factory;
+    ComPtr<IDXGIAdapter1> adapter;
+    HRESULT hr = CreateDXGIFactory1(IID_PPV_ARGS(&factory));
+
+    for (UINT i = 0; SUCCEEDED(hr) && i < 8 && factory->EnumAdapters1(i, &adapter) == S_OK; i++) {
+        const std::wstring en = L"\\Enum\\";
+        DXGI_ADAPTER_DESC1 d;
+        wchar_t text[1024] = L"";
+        DWORD size = sizeof(text) - 2 * sizeof(wchar_t);
+        Adapter a = {};
+
+        if (SUCCEEDED(adapter->GetDesc1(&d))) {
+            a.luid = d.AdapterLuid;
+            a.vendor = d.VendorId;
+            a.device = d.DeviceId;
+            a.name = d.Description;
+            a.instance = PnpKey(a.luid, 1);
+            a.software = PnpKey(a.luid, 2);
+            /* a class key of its own only: nothing else is written to */
+            if (_wcsnicmp(a.software.c_str(), DISPLAY_CLASS L"\\", wcslen(DISPLAY_CLASS) + 1))
+                printf("adapter %u: no display class key (\"%ls\")\n", i, a.software.c_str());
+            if (!a.instance.empty())
+                RegGetValueW(HKEY_LOCAL_MACHINE, a.instance.c_str(), L"HardwareID", RRF_RT_REG_MULTI_SZ, nullptr, text,
+                             &size);
+            a.hardware_id = text;       /* the first and most exact one */
+            size_t at = a.instance.find(en);
+            a.instance = at == std::wstring::npos ? L"" : a.instance.substr(at + en.size());
+            wchar_t links[1024] = L"";
+            if (!a.instance.empty() &&
+                CM_Get_Device_Interface_ListW(&arrival, const_cast<wchar_t *>(a.instance.c_str()), links, 1024,
+                                              CM_GET_DEVICE_INTERFACE_LIST_PRESENT) == CR_SUCCESS)
+                a.link = links;
+        }
+        list->push_back(a);
+        adapter.Reset();
+    }
+    return hr;
+}
+
+/* One way to register. Empty text: the attribute is left out. */
+struct Form {
+    std::wstring what, vendor, url;
+    const LUID *luid;
+    std::wstring software;              /* also under this device's software key */
+    bool only_software;                 /* and not where MFTRegister puts it */
+};
+
+static void RemoveSoftwareKeys()
+{
+    HKEY c;
+    wchar_t sub[256];
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, DISPLAY_CLASS, 0, KEY_READ, &c) != ERROR_SUCCESS)
+        return;
+    for (DWORD i = 0, n = 256; RegEnumKeyExW(c, i, sub, &n, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
+         i++, n = 256) {
+        std::wstring t = std::wstring(DISPLAY_CLASS) + L"\\" + sub + L"\\" TRANSFORMS;
+
+        if (RegDeleteTreeW(HKEY_LOCAL_MACHINE, (t + L"\\" CLSID_KEY).c_str()) != ERROR_SUCCESS)
+            continue;                   /* never written here */
+        RegDeleteTreeW(HKEY_LOCAL_MACHINE, (t + L"\\Categories\\" CATEGORY_KEY L"\\" CLSID_KEY).c_str());
+        /* the parents, if nothing else is in them; RegDeleteKey refuses otherwise */
+        RegDeleteKeyW(HKEY_LOCAL_MACHINE, (t + L"\\Categories\\" CATEGORY_KEY).c_str());
+        RegDeleteKeyW(HKEY_LOCAL_MACHINE, (t + L"\\Categories").c_str());
+        RegDeleteKeyW(HKEY_LOCAL_MACHINE, t.c_str());
+        RegDeleteKeyW(HKEY_LOCAL_MACHINE,
+                      (std::wstring(DISPLAY_CLASS) + L"\\" + sub + L"\\MediaFoundation").c_str());
+    }
+    RegCloseKey(c);
+}
+
+static HRESULT CopyKey(const std::wstring &from, const std::wstring &to)
+{
+    HKEY s, d;
+    LSTATUS r = RegOpenKeyExW(HKEY_LOCAL_MACHINE, from.c_str(), 0, KEY_READ, &s);
+
+    if (r != ERROR_SUCCESS)
+        return HRESULT_FROM_WIN32((DWORD)r);
+    r = RegCreateKeyExW(HKEY_LOCAL_MACHINE, to.c_str(), 0, nullptr, 0, KEY_ALL_ACCESS, nullptr, &d, nullptr);
+    if (r == ERROR_SUCCESS) {
+        r = RegCopyTreeW(s, nullptr, d);
+        RegCloseKey(d);
+    }
+    RegCloseKey(s);
+    return HRESULT_FROM_WIN32((DWORD)r);
+}
+
+static HRESULT Apply(const Form &f)
+{
+    const std::wstring global = L"SOFTWARE\\Classes\\" TRANSFORMS;
+    MFT_REGISTER_TYPE_INFO in = { MFMediaType_Video, MFVideoFormat_NV12 };
+    MFT_REGISTER_TYPE_INFO out = { MFMediaType_Video, MFVideoFormat_H264 };
+    wchar_t name[] = RKT_NAME;
+    ComPtr<IMFAttributes> a;
+    HRESULT hr;
+
+    RemoveSoftwareKeys();
+    MFTUnregister(CLSID_RkTestEncoder);
+    hr = MFCreateAttributes(&a, 3);
+    if (SUCCEEDED(hr) && !f.url.empty())
+        hr = a->SetString(MFT_ENUM_HARDWARE_URL_Attribute, f.url.c_str());
+    if (SUCCEEDED(hr) && !f.vendor.empty())
+        hr = a->SetString(MFT_ENUM_HARDWARE_VENDOR_ID_Attribute, f.vendor.c_str());
+    if (SUCCEEDED(hr) && f.luid)
+        hr = a->SetBlob(MFT_ENUM_ADAPTER_LUID, reinterpret_cast<const UINT8 *>(f.luid), sizeof(LUID));
+    if (SUCCEEDED(hr))
+        hr = MFTRegister(CLSID_RkTestEncoder, MFT_CATEGORY_VIDEO_ENCODER, name, MFT_ENUM_FLAG_HARDWARE, 1, &in, 1,
+                         &out, a.Get());
+    if (SUCCEEDED(hr) && !f.software.empty()) {
+        const std::wstring t = f.software + L"\\" TRANSFORMS;
+
+        hr = CopyKey(global + L"\\" CLSID_KEY, t + L"\\" CLSID_KEY);
+        if (SUCCEEDED(hr))
+            hr = CopyKey(global + L"\\Categories\\" CATEGORY_KEY L"\\" CLSID_KEY,
+                         t + L"\\Categories\\" CATEGORY_KEY L"\\" CLSID_KEY);
+        if (f.only_software)
+            MFTUnregister(CLSID_RkTestEncoder);
+    }
+    return hr;
+}
+
+static bool HasTestEncoder(const LUID *adapter, UINT32 flags)
+{
+    std::vector<Found> found;
+
+    /* by name: a form may change or leave out the other attributes */
+    if (SUCCEEDED(Search(adapter, flags, &found)))
+        for (const auto &f : found)
+            if (f.name == RKT_NAME)
+                return true;
+    return false;
+}
+
+/* "find": bit 0 the general search, bit 1 + n adapter n, bit 10 + n the
+ * same without sorting and filtering. The exit code; 0x40000 marks it. */
+static int Find()
+{
+    const UINT32 hardware = MFT_ENUM_FLAG_HARDWARE;
+    std::vector<Adapter> adapters;
+    int mask = 0x40000;
+
+    if (FAILED(Adapters(&adapters)))
+        return 0;
+    mask |= HasTestEncoder(nullptr, hardware | MFT_ENUM_FLAG_SORTANDFILTER) ? 1 : 0;
+    for (size_t i = 0; i < adapters.size(); i++) {
+        mask |= HasTestEncoder(&adapters[i].luid, hardware | MFT_ENUM_FLAG_SORTANDFILTER) ? 2 << i : 0;
+        mask |= HasTestEncoder(&adapters[i].luid, hardware) ? 0x400 << i : 0;
+    }
+    return mask;
+}
+
+/* In a new process, so that nothing Media Foundation remembers counts. */
+static int FindInNewProcess()
+{
+    STARTUPINFOW si = {};
+    PROCESS_INFORMATION pi = {};
+    wchar_t exe[MAX_PATH];
+    DWORD code = 0;
+
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring line = std::wstring(L"\"") + exe + L"\" find";
+    si.cb = sizeof(si);
+    if (!CreateProcessW(exe, &line[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
+        return 0;
+    if (WaitForSingleObject(pi.hProcess, 30000) != WAIT_OBJECT_0)
+        TerminateProcess(pi.hProcess, 0);
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return (code & 0x40000) ? (int)code : 0;
+}
+
+static std::wstring Hex(const wchar_t *format, UINT v)
+{
+    wchar_t t[32];
+
+    swprintf(t, 32, format, v);
+    return t;
+}
+
+static std::vector<Form> Forms(const std::vector<Adapter> &adapters)
+{
+    std::vector<Form> forms = {
+        { L"as \"register\" does", RKT_VENDOR, RKT_URL, nullptr, L"", false },
+        { L"no vendor", L"", RKT_URL, nullptr, L"", false },
+    };
+
+    for (size_t i = 0; i < adapters.size(); i++) {
+        const Adapter &a = adapters[i];
+        const std::wstring for_a = L" (adapter " + std::to_wstring(i) + L")", ven = Hex(L"VEN_%04X", a.vendor);
+        std::vector<std::wstring> vendors = {
+            ven, Hex(L"VEN_%04x", a.vendor), Hex(L"%04X", a.vendor), Hex(L"0x%04X", a.vendor),
+            std::to_wstring(a.vendor), Hex(L"VEN_%04X", a.vendor & 0xFFFF), Hex(L"VEN_%04X", a.vendor >> 16),
+            ven + Hex(L"&DEV_%04X", a.device), Hex(L"PCI\\VEN_%04X", a.vendor), a.hardware_id,
+        };
+        size_t at = a.hardware_id.find(L"VEN_");
+
+        if (at != std::wstring::npos)
+            vendors.push_back(a.hardware_id.substr(at, a.hardware_id.find(L'&', at) - at));
+        for (size_t v = 0; v < vendors.size(); v++) {
+            bool seen = vendors[v].empty();
+
+            for (const auto &f : forms)
+                seen |= f.vendor == vendors[v];
+            if (!seen)
+                forms.push_back({ L"vendor " + vendors[v] + for_a, vendors[v], RKT_URL, nullptr, L"", false });
+        }
+        if (!a.link.empty())
+            forms.push_back({ L"URL: the adapter's interface" + for_a, ven, a.link, nullptr, L"", false });
+        if (!a.instance.empty())
+            forms.push_back({ L"URL: the adapter's instance" + for_a, ven, a.instance, nullptr, L"", false });
+        forms.push_back({ L"LUID attribute" + for_a, ven, RKT_URL, &a.luid, L"", false });
+        if (!_wcsnicmp(a.software.c_str(), DISPLAY_CLASS L"\\", wcslen(DISPLAY_CLASS) + 1)) {
+            forms.push_back({ L"also in the adapter's software key" + for_a, ven, RKT_URL, nullptr, a.software,
+                              false });
+            forms.push_back({ L"only in the adapter's software key" + for_a, ven, RKT_URL, nullptr, a.software, true });
+        }
+    }
+    return forms;
+}
+
+/* Every form once. The first one that an adapter finds, or -1. */
+static int TryForms(const std::vector<Form> &forms, size_t adapters)
+{
+    int first = -1;
+
+    for (size_t n = 0; n < forms.size(); n++) {
+        HRESULT hr = Apply(forms[n]);
+        int mask = SUCCEEDED(hr) ? FindInNewProcess() : 0;
+
+        if (FAILED(hr)) {
+            printf("  %-60ls not registered, 0x%08lx\n", forms[n].what.c_str(), (unsigned long)hr);
+            continue;
+        }
+        if (!mask) {
+            printf("  %-60ls the search failed\n", forms[n].what.c_str());
+            continue;
+        }
+        printf("  %-60ls general %s", forms[n].what.c_str(), mask & 1 ? "yes" : "no ");
+        for (size_t i = 0; i < adapters; i++) {
+            bool sorted = mask & (2 << i), plain = mask & (0x400 << i);
+
+            printf("  adapter %u %s", (unsigned)i, sorted ? "YES" : plain ? "only without sorting" : "no");
+            if (sorted && first < 0)
+                first = (int)n;
+        }
+        printf("\n");
+    }
+    return first;
+}
+
+static int Match()
+{
+    std::vector<Adapter> adapters;
+    std::vector<Form> forms;
+    std::wstring dll = Folder(L"ProgramW6432") + L"\\" + RKT_DLL;
+    DWORD old = 0, size = sizeof(old), one = 1;
+    LSTATUS had;
+    HRESULT hr;
+    int hit;
+
+    if (GetFileAttributesW(dll.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        printf("FAIL: run \"mftenctest register\" first\n");
+        return 1;
+    }
+    hr = Adapters(&adapters);
+    if (FAILED(hr))
+        return Fail("CreateDXGIFactory1", hr);
+    for (size_t i = 0; i < adapters.size(); i++) {
+        const Adapter &a = adapters[i];
+
+        printf("adapter %u \"%ls\" vendor 0x%08x device 0x%08x\n  instance     %ls\n  hardware ID  %ls\n"
+               "  software key %ls\n  interface    %ls\n",
+               (unsigned)i, a.name.c_str(), a.vendor, a.device, a.instance.c_str(), a.hardware_id.c_str(),
+               a.software.c_str(), a.link.c_str());
+    }
+    forms = Forms(adapters);
+    printf("\n");
+    hit = TryForms(forms, adapters.size());
+    if (hit < 0) {
+        had = RegGetValueW(HKEY_LOCAL_MACHINE, HARDWARE_KEY, L"EnableEncoders", RRF_RT_REG_DWORD, nullptr, &old, &size);
+        if (had == ERROR_SUCCESS || had == ERROR_FILE_NOT_FOUND) {
+            printf("\nagain with EnableEncoders = 1\n");
+            RegSetKeyValueW(HKEY_LOCAL_MACHINE, HARDWARE_KEY, L"EnableEncoders", REG_DWORD, &one, sizeof(one));
+            if (TryForms(forms, adapters.size()) >= 0)
+                printf("the switch matters\n");
+            if (had == ERROR_SUCCESS)
+                RegSetKeyValueW(HKEY_LOCAL_MACHINE, HARDWARE_KEY, L"EnableEncoders", REG_DWORD, &old, sizeof(old));
+            else
+                RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, HARDWARE_KEY, L"EnableEncoders");
+            PrintSwitch(HARDWARE_KEY, L"EnableEncoders");
+        }
+    }
+    hr = Apply(forms[hit < 0 ? 0 : hit]);
+    if (FAILED(hr))
+        return Fail("register again", hr);
+    if (hit < 0)
+        printf("\nno form belongs to an adapter; registered as before\n");
+    else
+        printf("\nleft registered: %ls. Edge can be tried now.\n", forms[hit].what.c_str());
     return 0;
 }
 
@@ -415,7 +784,7 @@ static int Encode(const wchar_t *path)
 
     TRY(Search(nullptr, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER, &found));
     for (const auto &x : found)
-        if (x.url == RKT_URL)
+        if (x.name == RKT_NAME)
             use = &x;
     if (use) {
         TRY(use->activate->ActivateObject(IID_PPV_ARGS(&mft)));
@@ -555,8 +924,9 @@ int wmain(int argc, wchar_t **argv)
         return Unregister();
     if (command == L"log" && argc == 2)
         return PrintLogs();
-    if (!(command == L"list" && argc == 2) && !((command == L"encode" || command == L"record") && argc == 3)) {
-        printf("mftenctest register | list | encode <out.h264> | record <out.mp4> | log | unregister\n");
+    if (!((command == L"list" || command == L"match" || command == L"find") && argc == 2) &&
+        !((command == L"encode" || command == L"record") && argc == 3)) {
+        printf("mftenctest register | list | match | encode <out.h264> | record <out.mp4> | log | unregister\n");
         return 2;
     }
     hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -564,7 +934,16 @@ int wmain(int argc, wchar_t **argv)
         hr = MFStartup(MF_VERSION);
     if (FAILED(hr))
         return Fail("MFStartup", hr);
-    result = command == L"list" ? List() : command == L"encode" ? Encode(argv[2]) : Record(argv[2]);
+    if (command == L"list")
+        result = List();
+    else if (command == L"match")
+        result = Match();
+    else if (command == L"find")
+        result = Find();
+    else if (command == L"encode")
+        result = Encode(argv[2]);
+    else
+        result = Record(argv[2]);
     MFShutdown();
     CoUninitialize();
     return result;
