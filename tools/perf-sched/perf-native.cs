@@ -544,6 +544,37 @@ public static unsafe class RkPerf
         SetForegroundWindow(h);
     }
 
+    // One thread per core given, each with a load of its own that jumps to another
+    // random share of the time every 60 to 300 ms: many different clock changes.
+    public static void Vary(int[] cpus, int ms)
+    {
+        Thread[] t = new Thread[cpus.Length];
+        timeBeginPeriod(1);
+        for (int i = 0; i < cpus.Length; i++)
+        {
+            int k = i;
+            t[k] = Go(cpus[k], delegate()
+            {
+                Random rnd = new Random(Environment.TickCount + k * 7919);
+                Stopwatch all = Stopwatch.StartNew();
+                while (all.ElapsedMilliseconds < ms)
+                {
+                    int busy = rnd.Next(11);            // of 10 ms
+                    Stopwatch w = Stopwatch.StartNew();
+                    int hold = rnd.Next(60, 300);
+                    while (w.ElapsedMilliseconds < hold)
+                    {
+                        Stopwatch b = Stopwatch.StartNew();
+                        while (b.ElapsedMilliseconds < busy) sink += Chain(100, 7, 3);
+                        if (busy < 10) Thread.Sleep(10 - busy);
+                    }
+                }
+            });
+        }
+        foreach (Thread x in t) x.Join();
+        timeEndPeriod(1);
+    }
+
     public static void LoadStop() { stop = true; if (load != null) load.Join(); load = null; }
 
     // ---- time taken away from a top-priority thread --------------------------

@@ -42,17 +42,6 @@ $L = @($cpus | Where-Object { $_.Efficiency -eq $lo })[1].Index
 $max = [RkPerf]::Reported()[$B][0]
 
 function N($v) { ([double]$v).ToString('0', $inv) }
-$script:sawTicks = $false
-function Get-Ticks {
-    $t = [RkPerf]::Ticks(400)
-    # 2 ms: a train left over once every core's own is taken away, or on one core only.
-    # Not while Windows ticks every 1 ms, which looks the same.
-    $script:poll = if ($t[0] -gt 300) { 'fast' } elseif ($t[1] -lt $t[2] / 2 -and ($t[5] -ge .6 -or $t[4] -eq 1)) { 'slow' } else { 'not seen' }
-    if ($poll -ne 'not seen') { $script:sawTicks = $true }
-    '{0} (pairs/s 500us={1} 1ms={2} 2ms={3}; 2 ms: {4} cores tick, left over {5} %; gaps {6}/s)' -f
-        $poll, (N $t[0]), (N $t[1]), (N $t[2]), (N $t[4]), (N (100 * $t[5])), (N $t[3])
-}
-
 $etl = Join-Path $env:TEMP 'rk-perf-stick.etl'
 $trace = 'rk-perf-stick'
 & {
@@ -126,7 +115,8 @@ $trace = 'rk-perf-stick'
 
     $z = if ($s) { $s[-1] }
     'verdict                  {0}' -f $(
-        if (-not $s) { 'not stuck in this run' }
+        if (-not $s -and $sawTicks -and $poll -eq 'not seen') { "the firmware's timer, seen earlier in this run, is gone: the clocks are held where they are, at a high one this time" }
+        elseif (-not $s) { 'not stuck in this run' }
         elseif ("$($z.Asked)" -notmatch '^\d+$') { 'stuck; no request of this core in the trace, so who holds it back is open' }
         elseif ([int]$z.Asked -lt 75) { "Windows asks for only $($z.Asked) %: look at the power plan, not the firmware" }
         elseif ($poll -ne 'not seen') { "Windows asks for $($z.Asked) % and the firmware's timer runs, but the clock does not follow: a voltage or clock step fails, or Windows no longer sends requests" }

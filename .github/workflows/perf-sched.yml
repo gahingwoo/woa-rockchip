@@ -44,6 +44,14 @@ jobs:
           if ($t -notmatch 'verdict\s+not stuck') { throw 'this machine has a fixed clock: nothing can be stuck' }
           if ($t -match 'poll\.end\s+(fast|slow)') { throw 'found firmware ticks on a virtual machine' }
           if (Test-Path $env:TEMP\rk-perf-stick.etl) { throw 'trace file left behind' }
+      - name: perf-provoke
+        shell: powershell
+        run: |
+          $t = @(tools\perf-sched\perf-provoke.ps1 -Minutes 0.2) -join "`n"
+          $t
+          if ($t -notmatch 'verdict\s+no firmware timer') { throw 'found firmware ticks on a virtual machine' }
+          . tools\perf-sched\perf-common.ps1
+          [RkPerf]::Vary([int[]](0, 1), 2000)
       - name: Placement with a window in front
         shell: powershell
         run: tools\perf-sched\perf-bench.ps1 -Foreground -Repeat 1
