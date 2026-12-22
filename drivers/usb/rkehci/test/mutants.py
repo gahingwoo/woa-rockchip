@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""mutants.py - can the host test fail? Break ehci_core.c in one place at a
+"""mutants.py - can the host test fail? Break the core in one place at a
 time, in ways that would lose data or crash a board, and require that the
 test notices each one. Run by make mutants.
 
@@ -8,7 +8,7 @@ SPDX-License-Identifier: GPL-2.0-only
 import os, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CORE = os.path.join(HERE, '..', 'ehci_core.c')
+CORE = [os.path.join(HERE, '..', n) for n in ('ehci_core.c', 'ehci_iso.c')]
 FLAGS = ['-std=c11', '-O2', '-w', '-I', HERE]
 
 # what breaks, the code, what it becomes
@@ -34,22 +34,39 @@ MUTANTS = [
     ('the port reset is never ended', "        OpWr(C, EHCI_PORTSC(Port), PortBits(ps, 0, EHCI_PORT_PR));\n        q->Op = PortResetSettle;", '        q->Op = PortResetSettle;'),
     ('registers read after they are gone', '        if (C->Running)     /* stopped', '        if (1)     /* stopped'),
     ('sleep forgets the ports it suspended', 'C->Ports[n].SuspendedByUs = 1;', ';'),
+    ('iso: a frame is started after the controller fetched it', '#define LEAD            2', '#define LEAD            1'),
+    ('iso: a missed packet is waited for', 'if (!passed && (rec->Req ?', 'if ((rec->Req ?'),
+    ('iso: a missed packet counts as good', '            if (t & EHCI_ITD_ACTIVE)\n                result = EhciNotAccessed;\n            else if', '            if'),
+    ('iso: a late packet counts as good', 'R->Filled++, EhciLate, 0', 'R->Filled++, EhciOk, 0'),
+    ('iso: a packet starts in the wrong page', '(page >> 12) << 12 |', '0 |'),
+    ('iso: start splits without their position', '(parts > 1 ? EHCI_SITD_TP_BEGIN : 0) | parts', 'parts'),
+    ('iso: a cancelled frame runs all the same', '            ClearFrame(C, I, rec->Frame % EHCI_ISO_FRAMES);\n    }', '            ;\n    }'),
+    ('iso: the translator is given more than its bus carries', 'if (busy[bit] + n > 188)', 'if (0)'),
+    ('iso: an siTD linked as an iTD', '? 0 : EHCI_LINK_SITD', '? 0 : 0'),
+    ('iso: descriptors rewritten while the controller has them', '>= 16)\n            QhReleased', '>= 1)\n            QhReleased'),
+    ('iso: a stream forgets its bandwidth', 'if (P->Type == EHCI_TYPE_ISO && P->Node == EHCI_NONE && !PlaceIso(C, P))\n        return 0;',
+     'if (P->Type == EHCI_TYPE_ISO && !PlaceIso(C, P))\n        return 0;'),
 ]
 
 
 def main():
-    with open(CORE, encoding='ascii') as f:
-        good = f.read()
+    good = ''
+    for n in CORE:
+        with open(n, encoding='ascii') as f:
+            good += f.read()
     missed = 0
     with tempfile.TemporaryDirectory() as top:
-        exe, src = os.path.join(top, 't'), os.path.join(top, 'core.c')
+        exe, src = os.path.join(top, 't'), [os.path.join(top, os.path.basename(n)) for n in CORE]
         for name, old, new in [('(unchanged)', '', '')] + MUTANTS:
             if old and good.count(old) != 1:
-                sys.exit(f'{name}: found {good.count(old)} times in ehci_core.c, want once')
-            with open(src, 'w', encoding='ascii') as f:
-                f.write((good.replace(old, new) if old else good).replace('#include "ehci_core.h"', '#include "../ehci_core.h"'))
+                sys.exit(f'{name}: found {good.count(old)} times in the core, want once')
+            for n, to in zip(CORE, src):
+                with open(n, encoding='ascii') as f:
+                    text = f.read()
+                with open(to, 'w', encoding='ascii') as f:
+                    f.write((text.replace(old, new) if old else text).replace('#include "ehci_core.h"', '#include "../ehci_core.h"'))
             subprocess.run([os.environ.get('CC', 'gcc'), *FLAGS, '-o', exe, os.path.join(HERE, 'test.c'),
-                            os.path.join(HERE, 'sim.c'), src], check=True)
+                            os.path.join(HERE, 'sim.c'), *src], check=True)
             try:
                 r = subprocess.run([exe], capture_output=True, text=True, timeout=120)
                 caught, how = r.returncode != 0, (r.stderr.strip().splitlines() or ['exit %d' % r.returncode])[-1]

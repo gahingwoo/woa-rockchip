@@ -15,8 +15,8 @@ been on a board.
 
 A keyboard or mouse plugged straight into a USB 2.0 port is a USB 1.1 device:
 it goes to the companion controller and needs rkohci (RK3588). Behind a USB
-2.0 hub it works through rkehci. Webcams, headsets and other isochronous
-devices do not work yet.
+2.0 hub it works through rkehci. Webcams and USB sound (isochronous transfers)
+work through it as well, a full speed headset behind a USB 2.0 hub included.
 
 ## Go back
 

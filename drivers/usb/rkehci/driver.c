@@ -10,7 +10,8 @@
  * This file: the WDF device, its resources, power, the interrupt and the
  * timers. ehci_core.c: the controller itself, without Windows. platform.c:
  * settings, clock checks, the start guard. roothub.c, usbdevice.c: the UCX
- * callbacks. transfer.c: requests, bounce memory, completion. DESIGN.md has
+ * callbacks. isoch.c: isochronous requests. transfer.c: the other requests,
+ * bounce memory, completion. DESIGN.md has
  * the design and what is not tested.
  *
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
@@ -147,6 +148,7 @@ RkEhciEvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     Hc = &RkEhciFdoContext(device)->Controller;
     RkEhciFdoContext(device)->Hc = Hc;
     Hc->Device = device;
+    InitializeListHead(&Hc->IsoDone);
 
     status = WdfSpinLockCreate(WDF_NO_OBJECT_ATTRIBUTES, &Hc->Lock);
     if (!NT_SUCCESS(status))

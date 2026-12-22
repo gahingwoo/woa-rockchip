@@ -65,17 +65,19 @@ jobs:
         run: |
           # The core touches uncached memory only with plain loads and stores.
           # The compiler must not have put anything else into it.
-          $o = Get-ChildItem drivers\usb\rkehci -Recurse -Filter ehci_core.obj | Select-Object -First 1
-          if (-not $o) { throw 'no ehci_core.obj' }
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           $db = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\arm64\dumpbin.exe" | Select-Object -Last 1
-          $asm = & $db.FullName /disasm $o.FullName
-          if (@($asm | Select-String -Pattern '\bldr\b').Count -lt 50) { $asm | Select-Object -First 20 | Out-Host; throw 'ehci_core.obj has no code to look at' }
-          $bad = @($asm | Select-String -Pattern '\b(ld[a]?xr[bh]?|st[l]?xr[bh]?|ld[a]?xp|st[l]?xp|cas[a-z]*|swp[a-z]*|ldadd[a-z]*|ldset[a-z]*|ldclr[a-z]*|ldeor[a-z]*|dc)\b')
-          if ($bad.Count) { $bad | Select-Object -First 10 | Out-Host; throw 'exclusive, atomic or cache instruction in ehci_core.obj' }
-          $sym = @(& $db.FullName /symbols $o.FullName | Select-String -Pattern '\b(memset|memcpy|memmove|_Interlocked\w*|__aarch64\w*)\b')
-          if ($sym.Count) { $sym | Out-Host; throw 'ehci_core.obj calls a memory or interlocked routine' }
-          Write-Host "$($asm.Count) lines checked"
+          foreach ($n in 'ehci_core.obj', 'ehci_iso.obj') {
+            $o = Get-ChildItem drivers\usb\rkehci -Recurse -Filter $n | Select-Object -First 1
+            if (-not $o) { throw "no $n" }
+            $asm = & $db.FullName /disasm $o.FullName
+            if (@($asm | Select-String -Pattern '\bldr\b').Count -lt 50) { $asm | Select-Object -First 20 | Out-Host; throw "$n has no code to look at" }
+            $bad = @($asm | Select-String -Pattern '\b(ld[a]?xr[bh]?|st[l]?xr[bh]?|ld[a]?xp|st[l]?xp|cas[a-z]*|swp[a-z]*|ldadd[a-z]*|ldset[a-z]*|ldclr[a-z]*|ldeor[a-z]*|dc)\b')
+            if ($bad.Count) { $bad | Select-Object -First 10 | Out-Host; throw "exclusive, atomic or cache instruction in $n" }
+            $sym = @(& $db.FullName /symbols $o.FullName | Select-String -Pattern '\b(memset|memcpy|memmove|_Interlocked\w*|__aarch64\w*)\b')
+            if ($sym.Count) { $sym | Out-Host; throw "$n calls a memory or interlocked routine" }
+            Write-Host "${n}: $($asm.Count) lines checked"
+          }
       - name: Package, catalog, sign, verify
         shell: pwsh
         run: |

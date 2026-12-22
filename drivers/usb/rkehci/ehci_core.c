@@ -372,6 +372,116 @@ static void AddLoad(EHCI_CORE *C, EHCI_PIPE *P, int Add)
 }
 
 /*
+ * The full speed bus behind one translator, in bytes a micro-frame of each
+ * frame that a pipe with this period and phase would share. A transaction
+ * runs in the micro-frames after its start split, 188 bytes in each (USB 2.0
+ * 11.18.1); low speed takes eight times as long.
+ */
+static void TtBusy(EHCI_CORE *C, EHCI_PIPE *P, EU32 Period, EU32 Phase, int IsoOnly, EU32 Busy[9])
+{
+    EU32 i, u;
+
+    for (u = 0; u < 9; u++)
+        Busy[u] = 0;
+    for (i = 0; i < EHCI_PIPES; i++) {
+        EHCI_PIPE *o = &C->Pipes[i];
+        EU32 left;
+
+        if (o == P || !o->InUse || o->Node == EHCI_NONE || o->Speed == EHCI_SPEED_HIGH ||
+            o->HubAddress != P->HubAddress || (IsoOnly && o->Type != EHCI_TYPE_ISO) ||
+            !SharesFrames(o, Period, Phase))
+            continue;
+        for (u = 0; !(o->SMask >> u & 1); u++)
+            ;
+        for (left = (EU32)o->MaxPacket * (o->Speed == EHCI_SPEED_LOW ? 8 : 1); left && ++u < 8;) {
+            EU32 n = left < 188 ? left : 188;
+
+            Busy[u] += n;
+            left -= n;
+        }
+    }
+}
+
+/*
+ * An isochronous endpoint: interval 2^(bInterval-1) micro-frames at high
+ * speed, frames at full speed. A full speed packet has to start and end in
+ * one frame, splits included (no back pointers), which leaves 752 bytes for
+ * IN and all 1023 for OUT, and a translator gets no more than its bus can
+ * carry in each micro-frame.
+ */
+static int PlaceIso(EHCI_CORE *C, EHCI_PIPE *P)
+{
+    EU32 exponent = P->Interval ? P->Interval - 1u : 0, period = 1, step = 8, starts, phase, u, best = ~0u;
+    EU32 parts = (P->MaxPacket + 187u) / 188;
+
+    if (!P->MaxPacket || exponent > 15)
+        return 0;
+    if (P->Speed == EHCI_SPEED_HIGH) {
+        if (exponent < 3)
+            step = 1u << exponent;
+        else
+            period = 1u << (exponent - 3);
+        starts = step;
+        P->StartCost = (EU16)HsCost((EU32)P->MaxPacket * P->Mult);
+        P->CompleteCost = 0;
+    } else {
+        EU32 piece = P->MaxPacket < 188 ? P->MaxPacket : 188;
+
+        period = 1u << exponent;
+        if (parts + (P->In ? 4 : 1) > 8)
+            return 0;
+        starts = P->In ? 5 - parts : 8 - parts;
+        P->StartCost = (EU16)HsCost(P->In ? 0 : piece);
+        P->CompleteCost = (EU16)HsCost(P->In ? piece : 0);
+    }
+    if (period > EHCI_MAX_INTERVAL)
+        return 0;
+
+    for (phase = 0; phase < period; phase++) {
+        EU32 busy[9];
+
+        TtBusy(C, P, period, phase, 0, busy);
+        for (u = 0; u < starts; u++) {
+            EU32 smask = 0, cmask = 0, peak, bit, left = P->MaxPacket;
+
+            if (P->Speed == EHCI_SPEED_HIGH) {
+                for (bit = u; bit < 8; bit += step)
+                    smask |= 1u << bit;
+            } else {
+                if (P->In) {
+                    smask = 1u << u;
+                    cmask = ((1u << (parts + 2)) - 1) << (u + 2);
+                } else {
+                    smask = ((1u << parts) - 1) << u;
+                }
+                for (bit = u + 1; left; bit++) {
+                    EU32 n = left < 188 ? left : 188;
+
+                    if (busy[bit] + n > 188)
+                        break;
+                    left -= n;
+                }
+                if (left)
+                    continue;
+            }
+            peak = PeakLoad(C, P, period, phase, smask, cmask);
+            if (peak > UFRAME_LIMIT || peak >= best)
+                continue;
+            best = peak;
+            P->Period = (EU8)period;
+            P->Phase = (EU8)phase;
+            P->SMask = (EU8)smask;
+            P->CMask = (EU8)cmask;
+        }
+    }
+    if (best == ~0u)
+        return 0;
+    P->Node = (EU16)(P->Period - 1 + P->Phase);
+    AddLoad(C, P, 1);
+    return 1;
+}
+
+/*
  * Interval, phase and micro-frames of an interrupt pipe: the emptiest place.
  * High speed: every 2^(bInterval-1) micro-frames. Full and low speed, through
  * the hub's transaction translator: a start split in micro-frame 0 to 3 and
@@ -405,6 +515,9 @@ static int PlaceInterrupt(EHCI_CORE *C, EHCI_PIPE *P)
         period = EHCI_MAX_INTERVAL;
 
     for (phase = 0; phase < period; phase++) {
+        EU32 busy[9];
+
+        TtBusy(C, P, period, phase, 1, busy);
         for (u = 0; u < uframes; u++) {
             EU32 smask = 0, cmask = 0, peak, clash = 0, bit;
 
@@ -429,6 +542,9 @@ static int PlaceInterrupt(EHCI_CORE *C, EHCI_PIPE *P)
                         clash += 1;
                 }
             }
+            /* Next to a stream of the same translator, where that leaves room. */
+            if (cmask && busy[u + 1])
+                clash += 2;
             peak += clash * 0x10000;
             if (peak < best) {
                 best = peak;
@@ -475,14 +591,14 @@ static EU32 NodeEntry(EHCI_CORE *C, EU32 Interval, EU32 Phase)
  */
 static void LinkPeriodic(EHCI_CORE *C)
 {
-    EU32 interval, phase, i;
+    EU32 interval, phase, i, entry[EHCI_MAX_INTERVAL], last = EHCI_NONE, n;
 
     for (interval = 1; interval <= EHCI_MAX_INTERVAL; interval *= 2) {
         for (phase = 0; phase < interval; phase++) {
-            EU32 first = C->NodeFirst[interval - 1 + phase], n, last = EHCI_NONE;
+            EU32 first = C->NodeFirst[interval - 1 + phase];
             EU32 link = interval == 1 ? EHCI_T : NodeEntry(C, interval / 2, phase & (interval / 2 - 1));
 
-            while (last != first) {
+            for (last = EHCI_NONE; last != first;) {
                 for (n = first; C->Pipes[n].Next != last; n = C->Pipes[n].Next)
                     ;
                 if (QhRd(C, n, EHCI_QH_LINK) != link)
@@ -493,12 +609,25 @@ static void LinkPeriodic(EHCI_CORE *C)
         }
     }
     EhciOsBarrier();
-    for (i = 0; i < EHCI_FRAMES; i++) {
-        EU32 entry = NodeEntry(C, EHCI_MAX_INTERVAL, i % EHCI_MAX_INTERVAL);
+    for (i = 0; i < EHCI_MAX_INTERVAL; i++)
+        entry[i] = NodeEntry(C, EHCI_MAX_INTERVAL, i);
+    /* The streams in front of it, each with its own descriptor for the frame. */
+    for (last = EHCI_NONE; last != C->IsoFirst;) {
+        for (n = C->IsoFirst; C->Pipes[n].Next != last; n = C->Pipes[n].Next)
+            ;
+        for (i = 0; i < EHCI_ISO_FRAMES; i++) {
+            EU32 at = EHCI_OFF_ISO + (C->Pipes[n].Iso * EHCI_ISO_FRAMES + i) * EHCI_ISO_STRIDE;
 
-        if (EhciDevRd(C->Desc + EHCI_OFF_FRAMES + i * 4) != entry)
-            EhciDevWr(C->Desc + EHCI_OFF_FRAMES + i * 4, entry);
+            if (EhciDevRd(C->Desc + at) != entry[i])
+                EhciDevWr(C->Desc + at, entry[i]);
+            entry[i] = (C->DescPa + at) | (C->Pipes[n].Speed == EHCI_SPEED_HIGH ? 0 : EHCI_LINK_SITD);
+        }
+        EhciOsBarrier();
+        last = n;
     }
+    for (i = 0; i < EHCI_FRAMES; i++)
+        if (EhciDevRd(C->Desc + EHCI_OFF_FRAMES + i * 4) != entry[i % EHCI_MAX_INTERVAL])
+            EhciDevWr(C->Desc + EHCI_OFF_FRAMES + i * 4, entry[i % EHCI_MAX_INTERVAL]);
     EhciOsBarrier();
 }
 
@@ -526,9 +655,13 @@ static void WriteEndpointWords(EHCI_CORE *C, EHCI_PIPE *P)
 /* The whole QH, while it is in no schedule. The data toggle is kept. */
 static void WriteQh(EHCI_CORE *C, EHCI_PIPE *P)
 {
-    EU32 pipe = PipeNo(C, P);
-    EU32 token = QhRd(C, pipe, EHCI_QH_TOKEN) & (EHCI_TOK_DT | EHCI_TOK_PING);
+    EU32 pipe = PipeNo(C, P), token;
 
+    if (P->Type == EHCI_TYPE_ISO) {
+        EhciIsoPrepare(C, pipe);
+        return;
+    }
+    token = QhRd(C, pipe, EHCI_QH_TOKEN) & (EHCI_TOK_DT | EHCI_TOK_PING);
     if (P->ClearToggle || P->Type == EHCI_TYPE_CONTROL)
         token = 0;
     P->ClearToggle = 0;
@@ -546,7 +679,11 @@ static void LinkQh(EHCI_CORE *C, EHCI_PIPE *P)
 {
     EU32 pipe = PipeNo(C, P);
 
-    if (P->Type == EHCI_TYPE_INTERRUPT) {
+    if (P->Type == EHCI_TYPE_ISO) {
+        P->Next = C->IsoFirst;
+        C->IsoFirst = (EU16)pipe;
+        LinkPeriodic(C);
+    } else if (P->Type == EHCI_TYPE_INTERRUPT) {
         P->Next = C->NodeFirst[P->Node];
         C->NodeFirst[P->Node] = (EU16)pipe;
         LinkPeriodic(C);
@@ -562,6 +699,15 @@ static void LinkQh(EHCI_CORE *C, EHCI_PIPE *P)
         EhciOsBarrier();
     }
     P->Qh = QhLinked;
+}
+
+static void FreePipe(EHCI_CORE *C, EHCI_PIPE *P)
+{
+    if (P->Iso != EHCI_ISO_NONE)
+        C->Iso[P->Iso].Pipe = EHCI_NONE;
+    P->Iso = EHCI_ISO_NONE;
+    P->InUse = 0;
+    P->Free = 0;
 }
 
 /* The controller is done with this QH: do what waited for that. */
@@ -583,10 +729,8 @@ static void QhReleased(EHCI_CORE *C, EHCI_PIPE *P)
     }
     if (done)
         EhciOsTransferDone(C->Os, pipe);
-    if (P->Free) {
-        P->InUse = 0;
-        P->Free = 0;
-    }
+    if (P->Free)
+        FreePipe(C, P);
 }
 
 static void RingDoorbell(EHCI_CORE *C)
@@ -615,8 +759,8 @@ static void UnlinkQh(EHCI_CORE *C, EHCI_PIPE *P)
     if (P->Qh != QhLinked)
         return;
     /* The QH keeps its own link: the controller may still be on it. */
-    if (P->Type == EHCI_TYPE_INTERRUPT) {
-        EU16 *at = &C->NodeFirst[P->Node];
+    if (P->Type == EHCI_TYPE_INTERRUPT || P->Type == EHCI_TYPE_ISO) {
+        EU16 *at = P->Type == EHCI_TYPE_ISO ? &C->IsoFirst : &C->NodeFirst[P->Node];
 
         while (*at != pipe)
             at = &C->Pipes[*at].Next;
@@ -712,6 +856,7 @@ EU32 EhciPipeAlloc(EHCI_CORE *C, EU8 Type, EU8 *Bounce, EU32 BouncePa, EU8 Slots
     P->Mult = 1;
     P->Interval = 1;
     P->Slots = Slots;
+    P->Iso = EHCI_ISO_NONE;
     P->Bounce = Bounce;
     P->BouncePa = BouncePa;
     P->Qh = QhIdle;
@@ -735,16 +880,16 @@ void EhciPipeRelease(EHCI_CORE *C, EU32 Pipe)
         return;
     P->Free = 1;
     EhciPipeDeschedule(C, Pipe);
-    if (P->Qh == QhIdle) {
-        P->InUse = 0;
-        P->Free = 0;
-    }
+    if (P->InUse && P->Qh == QhIdle)
+        FreePipe(C, P);
 }
 
 void EhciPipeSetup(EHCI_CORE *C, EU32 Pipe)
 {
     EHCI_PIPE *P = &C->Pipes[Pipe];
 
+    if (P->Type == EHCI_TYPE_ISO)
+        return;             /* its descriptors are written by EhciPipeSchedule */
     if (P->MaxPacket == 0)
         P->MaxPacket = 8;
     /* Off the schedule WriteQh does it. */
@@ -758,12 +903,17 @@ int EhciPipeSchedule(EHCI_CORE *C, EU32 Pipe)
 {
     EHCI_PIPE *P = &C->Pipes[Pipe];
 
-    if (P->Type == EHCI_TYPE_ISO)
+    /* No packets, as in the idle setting of a headset's voice link: nothing to do. */
+    if (P->Type == EHCI_TYPE_ISO && P->MaxPacket == 0)
         return 1;
+    if (P->Type == EHCI_TYPE_ISO && P->Iso == EHCI_ISO_NONE)
+        return 0;
     if (P->Qh == QhLinked) {
         EhciPipeReset(C, Pipe, 0);
         return 1;
     }
+    if (P->Type == EHCI_TYPE_ISO && P->Node == EHCI_NONE && !PlaceIso(C, P))
+        return 0;
     if (P->Type == EHCI_TYPE_INTERRUPT && P->Node == EHCI_NONE && !PlaceInterrupt(C, P))
         return 0;
     P->WantLinked = 1;
@@ -781,6 +931,8 @@ void EhciPipeDeschedule(EHCI_CORE *C, EU32 Pipe)
     EHCI_PIPE *P = &C->Pipes[Pipe];
 
     P->WantLinked = 0;
+    if (P->Type == EHCI_TYPE_ISO)
+        EhciIsoCancelAll(C, Pipe, EhciCancelled);
     if (P->Active)
         EhciPipeAbort(C, Pipe, EhciCancelled);
     else
@@ -832,6 +984,8 @@ void EhciPipeReset(EHCI_CORE *C, EU32 Pipe, int KeepToggle)
     int halted = P->Halted;
     EU32 token;
 
+    if (P->Type == EHCI_TYPE_ISO)
+        return;             /* no handshake, so no halt and no toggle */
     P->Halted = 0;
     if (P->Qh != QhLinked) {
         if (!KeepToggle)
@@ -892,7 +1046,9 @@ static void Build(EHCI_CORE *C)
     QhWr(C, EHCI_HEAD, EHCI_QH_ALT, EHCI_T);
     QhWr(C, EHCI_HEAD, EHCI_QH_TOKEN, EHCI_TOK_HALTED);
     EhciOsBarrier();
-    C->AsyncFirst = EHCI_NONE;
+    C->AsyncFirst = C->IsoFirst = EHCI_NONE;
+    for (i = 0; i < EHCI_ISO_PIPES; i++)
+        C->Iso[i].Pipe = EHCI_NONE;
     for (i = 0; i < EHCI_NODES; i++)
         C->NodeFirst[i] = EHCI_NONE;
     for (i = 0; i < EHCI_MAX_INTERVAL * 8; i++)
@@ -1048,18 +1204,27 @@ void EhciCoreFailAll(EHCI_CORE *C)
 
     EhciCoreEndWaits(C);
     for (i = 0; i < EHCI_PIPES; i++)
-        if (C->Pipes[i].InUse)
+        if (C->Pipes[i].InUse) {
+            EhciIsoCancelAll(C, i, EhciGone);
             EhciPipeAbort(C, i, EhciGone);
+        }
 }
 
-EU32 EhciCoreFrame(EHCI_CORE *C)
+EU32 EhciCoreNow(EHCI_CORE *C, EU32 *Uframe)
 {
-    EU32 f = (OpRd(C, EHCI_FRINDEX) >> 3) & 0x7FF;
+    EU32 index = OpRd(C, EHCI_FRINDEX), f = (index >> 3) & 0x7FF;
 
+    if (Uframe)
+        *Uframe = index & 7;
     if (f < C->LastFrame)
         C->FrameHigh += 0x800;
     C->LastFrame = f;
     return C->FrameHigh + f;
+}
+
+EU32 EhciCoreFrame(EHCI_CORE *C)
+{
+    return EhciCoreNow(C, 0);
 }
 
 /* ---- Root hub ---- */
@@ -1267,6 +1432,8 @@ EU32 EhciCoreInterrupt(EHCI_CORE *C, EU32 Status)
     for (i = 0; i < EHCI_PIPES; i++)
         if (C->Pipes[i].InUse)
             ScanPipe(C, &C->Pipes[i]);
+    if (EhciIsoService(C))
+        EhciOsArmTick(C->Os, EHCI_ISO_TICK_MS);
     if (ProcessWaits(C))
         EhciOsArmTick(C->Os, DOORBELL_POLL_MS);
 
@@ -1290,6 +1457,8 @@ EU32 EhciCoreTick(EHCI_CORE *C)
 
     if (!C->Running)
         return 0;
+    if (EhciIsoService(C))
+        next = EHCI_ISO_TICK_MS;
     if (ProcessWaits(C))
         next = SETTLE_MS;
     for (n = 1; n <= C->NumPorts; n++) {

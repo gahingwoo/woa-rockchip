@@ -27,6 +27,23 @@ static unsigned split_frame[EHCI_PIPES];
 /* When the periodic schedule last fetched a queue head: it may keep it for a frame. */
 static unsigned fetched_at[EHCI_PIPES];
 
+/*
+ * Isochronous descriptors: the running frame's and the next one's are in the
+ * controller, which works on its copy and writes back what it has done.
+ */
+static struct {
+    int have;
+    EU32 frame, count;
+    struct {
+        EU32 pa, split, started, got;
+        EU32 w[32];
+    } d[EHCI_ISO_PIPES];
+} held[2];
+static SIM_ISO iso_log[64][SIM_ISO_LOG];
+static unsigned frame_last, frame_high;
+static unsigned hub_bytes[128][8], hub_frame;
+int sim_skip;
+
 #define OP(r) regs[(CAPLEN + (r)) / 4]
 
 unsigned sim_random(unsigned n)
@@ -213,6 +230,237 @@ static int transact(EU32 ch, EU32 caps, EU32 pid, EU8 *data, unsigned want, unsi
     return ACK;
 }
 
+/* ---- Isochronous endpoints ---- */
+
+SIM_ISO *sim_iso_log(SIM_EP *e, unsigned time)
+{
+    return &iso_log[e - sim_eps][time % SIM_ISO_LOG];
+}
+
+unsigned sim_sum(const EU8 *data, unsigned length)
+{
+    unsigned h = 2166136261u, i;
+
+    for (i = 0; i < length; i++)
+        h = (h ^ data[i]) * 16777619u;
+    return h;
+}
+
+unsigned sim_frame(void)
+{
+    return frame_high + frame_last;
+}
+
+static void count_frame(void)
+{
+    unsigned f = OP(EHCI_FRINDEX) >> 3 & 0x7FF;
+
+    if (f < frame_last)
+        frame_high += 0x800;
+    frame_last = f;
+}
+
+static SIM_EP *iso_ep(EU32 address, EU32 number, EU32 in)
+{
+    int i;
+
+    for (i = 0; i < 64; i++)
+        if (sim_eps[i].used && sim_eps[i].type == EHCI_TYPE_ISO && sim_eps[i].address == address &&
+            sim_eps[i].number == number && sim_eps[i].in == in)
+            return sim_eps[i].dead ? NULL : &sim_eps[i];
+    return NULL;
+}
+
+/* One packet. Returns its length, or -1: nobody there. */
+static int iso_packet(SIM_EP *e, EU32 in, EU8 *data, unsigned asked, unsigned time)
+{
+    SIM_ISO *l;
+    unsigned n = asked, i;
+
+    if (!e)
+        return -1;
+    if (in) {
+        n = e->full_iso ? (unsigned)e->mps * e->mult : sim_random((unsigned)e->mps * e->mult + 1);
+        CHECK(n <= asked);
+        for (i = 0; i < n; i++)
+            data[i] = sim_byte(e->total * 3 + e->number, i);
+    }
+    l = sim_iso_log(e, time);
+    CHECK(l->time != time + 1);         /* once a micro-frame */
+    l->time = time + 1;
+    l->length = n;
+    l->sum = sim_sum(data, n);
+    e->total++;
+    return (int)n;
+}
+
+/* A transaction of a high speed descriptor. */
+static void run_itd(EU32 *w, EU32 pa, EU32 uf, unsigned time)
+{
+    static EU8 packet[4096];
+    EU32 t = w[1 + uf], i, in = w[10] >> 11 & 1, len = t >> 16 & 0xFFF, page = t >> 12 & 7, off = t & 0xFFF;
+    SIM_EP *e;
+    int n;
+
+    if (!(t & EHCI_ITD_ACTIVE))
+        return;
+    e = iso_ep(w[9] & 0x7F, w[9] >> 8 & 0xF, in);
+    if (e)
+        CHECK(e->speed == EHCI_SPEED_HIGH && (w[10] & 0x7FF) == e->mps && (w[11] & 3) == e->mult);
+    CHECK(len <= 3072);
+    if (!in)
+        for (i = 0; i < len; i++) {
+            CHECK(page + (off + i) / 4096 < 7);
+            packet[i] = *mem((w[9 + page + (off + i) / 4096] & ~0xFFFu) + (off + i) % 4096, 1);
+        }
+    n = iso_packet(e, in, packet, len, time);
+    if (in && n >= 0)
+        for (i = 0; i < (EU32)n; i++) {
+            CHECK(page + (off + i) / 4096 < 7);
+            *mem((w[9 + page + (off + i) / 4096] & ~0xFFFu) + (off + i) % 4096, 1) = packet[i];
+        }
+    t &= ~EHCI_ITD_ACTIVE;
+    if (in)
+        t = (t & ~0x0FFF0000u) | (n < 0 ? EHCI_ITD_XACT : (EU32)n << 16);
+    if (t & EHCI_ITD_IOC)
+        OP(EHCI_USBSTS) |= EHCI_STS_INT;
+    w[1 + uf] = t;
+    wr(pa + EHCI_ITD_TOKEN(uf), t);
+}
+
+/* A micro-frame of a split one. */
+static void run_sitd(EU32 *w, EU32 pa, EU32 *started, EU32 *got, EU32 uf, unsigned time, int skipped)
+{
+    static EU8 packet[1024];
+    EU32 t = w[3], in = w[1] >> 31, len = t >> 16 & 0x3FF, s = w[2] & 0xFF, c = w[2] >> 8 & 0xFF, i, first;
+    SIM_EP *e;
+    int n;
+
+    if (!(t & EHCI_SITD_ACTIVE) || !((s | c) >> uf & 1))
+        return;
+    for (first = 0; !(s >> first & 1); first++)
+        ;
+    if (skipped) {
+        if (!*started)
+            return;             /* never begun: it stays active */
+        t = (t & ~EHCI_SITD_ACTIVE) | EHCI_TOK_MMF;
+        goto done;
+    }
+    e = iso_ep(w[1] & 0x7F, w[1] >> 8 & 0xF, in);
+    if (e)
+        CHECK(e->speed == EHCI_SPEED_FULL && (w[1] >> 16 & 0x7F) == e->hub && (w[1] >> 24 & 0x7F) == e->port);
+    if (!in) {
+        EU32 parts = len ? (len + 187) / 188 : 1;
+
+        CHECK(!c && (w[5] & 7) == parts && (w[5] >> 3 & 3) == (parts > 1 ? 1u : 0u));
+        if (uf != first + *started)
+            return;             /* begun late: not at all */
+        if (++*started < parts)
+            return;
+        for (i = 0; i < len; i++)
+            packet[i] = *mem(w[4] + i, 1);
+        for (i = 0; i < len; i += 188)
+            hub_bytes[w[1] >> 16 & 0x7F][first + 1 + i / 188] += len - i < 188 ? len - i : 188;
+        (void)iso_packet(e, 0, packet, len, time - uf + first);
+        t = (t & ~(EHCI_SITD_ACTIVE | 0x03FF0000u));
+        goto done;
+    }
+    if (s >> uf & 1) {
+        CHECK(s == 1u << first && c && (c & -c) == s << 2);
+        *started = 1;
+        n = iso_packet(e, 1, packet, len, time);
+        *got = n < 0 ? 0xFFFF : (EU32)n;
+        if (n > 0)
+            for (i = 0; i < (EU32)n; i++)
+                *mem(w[4] + i, 1) = packet[i];
+        for (i = 0; n > 0 && i < (EU32)n; i += 188)
+            hub_bytes[w[1] >> 16 & 0x7F][first + 1 + i / 188] += (EU32)n - i < 188 ? (EU32)n - i : 188;
+        return;
+    }
+    if (!*started)
+        return;
+    if (*got == 0xFFFF)
+        t = (t & ~EHCI_SITD_ACTIVE) | EHCI_SITD_ERR;
+    else if ((uf - first - 1) * 188 >= *got)
+        t = (t & ~(EHCI_SITD_ACTIVE | 0x03FF0000u)) | (len - *got) << 16;
+    else {
+        CHECK(c >> (uf + 1));   /* there is a complete split left for the rest */
+        return;
+    }
+done:
+    if (t & EHCI_SITD_IOC)
+        OP(EHCI_USBSTS) |= EHCI_STS_INT;
+    w[3] = t;
+    wr(pa + EHCI_SITD_STATE, t);
+}
+
+static void hold(EU32 frame)
+{
+    EU32 at, i, n = frame & 1;
+
+    if (held[n].have && held[n].frame == frame)
+        return;
+    memset(&held[n], 0, sizeof(held[n]));
+    held[n].have = 1;
+    held[n].frame = frame;
+    for (at = rd(OP(EHCI_PERIODICLISTBASE) + frame % EHCI_FRAMES * 4); !(at & EHCI_T) && (at & 6) != EHCI_LINK_QH;) {
+        EU32 k = held[n].count++;
+
+        CHECK(k < EHCI_ISO_PIPES);
+        held[n].d[k].pa = at & EHCI_PTR_MASK;
+        held[n].d[k].split = (at & 6) == EHCI_LINK_SITD;
+        for (i = 0; i < 32; i++)
+            held[n].d[k].w[i] = rd(held[n].d[k].pa + i * 4);
+        at = held[n].d[k].w[0];
+    }
+}
+
+static void run_iso(void)
+{
+    EU32 frame = OP(EHCI_FRINDEX) >> 3, uf = OP(EHCI_FRINDEX) & 7, i, k;
+    unsigned time = sim_frame() * 8 + uf;
+
+    if (hub_frame != sim_frame()) {
+        hub_frame = sim_frame();
+        for (i = 0; i < 128; i++)
+            for (k = 0; k < 8; k++)
+                CHECK(hub_bytes[i][k] <= 188);
+        memset(hub_bytes, 0, sizeof(hub_bytes));
+    }
+    hold(frame);
+    hold((frame + 1) & 0x7FF);
+    for (i = 0; i < held[frame & 1].count; i++) {
+        EU32 *w = held[frame & 1].d[i].w, pa = held[frame & 1].d[i].pa;
+
+        /* What says where and to whom must not change while it is here. */
+        for (k = 0; k < 9; k++)
+            CHECK(held[frame & 1].d[i].split ? k > 1 || w[1 + k] == rd(pa + 4 + k * 4) :
+                  k > 6 || w[9 + k] == rd(pa + 36 + k * 4));
+        if (held[frame & 1].d[i].split) {
+            CHECK(!w[7] && !w[8] && w[6] == EHCI_T);
+            run_sitd(w, pa, &held[frame & 1].d[i].started, &held[frame & 1].d[i].got,
+                     uf, time, sim_skip > 0);
+        } else {
+            for (k = 16; k < 23; k++)
+                CHECK(!w[k]);
+            if (sim_skip <= 0)
+                run_itd(w, pa, uf, time);
+        }
+    }
+}
+
+/* 1: an iTD, 2: an siTD, 0: the controller does not have it. */
+static int is_held(EU32 pa)
+{
+    EU32 n, i;
+
+    for (n = 0; n < 2; n++)
+        for (i = 0; held[n].have && i < held[n].count; i++)
+            if (held[n].d[i].pa == pa)
+                return held[n].d[i].split ? 2 : 1;
+    return 0;
+}
+
 /* ---- Queue heads ---- */
 
 /* Fetch a queue head and advance its queue. 1: qh_copy holds an active transfer (EHCI 4.10.2). */
@@ -358,7 +606,14 @@ static void periodic(void)
     EU32 uf = OP(EHCI_FRINDEX) & 7, frame = OP(EHCI_FRINDEX) >> 3, at;
     int steps = 0;
 
+    run_iso();
+    if (sim_skip > 0) {
+        sim_skip--;
+        return;
+    }
     at = rd(OP(EHCI_PERIODICLISTBASE) + frame % EHCI_FRAMES * 4);
+    while (!(at & EHCI_T) && (at & 6) != EHCI_LINK_QH)
+        at = rd(at & EHCI_PTR_MASK);
     while (!(at & EHCI_T)) {
         EU32 qh = at & EHCI_PTR_MASK, caps, s, c;
         int pipe = pipe_of(qh), saved = async_busy;
@@ -399,6 +654,7 @@ void sim_uframe(void)
     sim_uframes++;
     if (running()) {
         OP(EHCI_FRINDEX) = (OP(EHCI_FRINDEX) + 1) & 0x3FFF;
+        count_frame();
         if (OP(EHCI_USBCMD) & EHCI_CMD_PSE)
             periodic();
         for (i = 0; i < 24; i++)
@@ -441,7 +697,7 @@ int sim_reachable(EU32 pipe)
     for (i = 0; i < EHCI_MAX_INTERVAL; i++) {
         EU32 at = rd(DESC_PA + i * 4);
         while (!(at & EHCI_T)) {
-            if ((at & EHCI_PTR_MASK) == qh)
+            if ((at & 6) == EHCI_LINK_QH && (at & EHCI_PTR_MASK) == qh)
                 return 1;
             at = rd(at & EHCI_PTR_MASK);
         }
@@ -473,7 +729,19 @@ void EhciDevWr(volatile void *P, EU32 V)
 
     race();
     CHECK((at & 3) == 0 && at < sizeof(sim_desc));
-    if (at >= EHCI_OFF_PIPES && running()) {
+    if (at >= EHCI_OFF_ISO && running()) {
+        EU32 word = (EU32)((at - EHCI_OFF_ISO) % EHCI_ISO_STRIDE);
+
+        /* A frame the controller has fetched is too late to be started. */
+        switch (is_held((EU32)(DESC_PA + at - word))) {
+        case 1:
+            CHECK(word < 4 || word >= 36 || !(V & EHCI_ITD_ACTIVE));
+            break;
+        case 2:
+            CHECK(word != EHCI_SITD_STATE || !(V & EHCI_SITD_ACTIVE));
+            break;
+        }
+    } else if (at >= EHCI_OFF_PIPES && running()) {
         EU32 pipe = (EU32)((at - EHCI_OFF_PIPES) / EHCI_PIPE_STRIDE);
         EU32 word = (EU32)((at - EHCI_OFF_PIPES) % EHCI_PIPE_STRIDE);
         EU32 base = (EU32)(EHCI_OFF_PIPES + pipe * EHCI_PIPE_STRIDE);
@@ -566,6 +834,7 @@ void EhciOsWrite(void *Os, EU32 Reg, EU32 V)
             port_power_on();
             sim_ports_companion = 0;
             async_busy = 0;
+            count_frame();
             return;
         }
         if (V & EHCI_CMD_IAAD)
@@ -573,6 +842,7 @@ void EhciOsWrite(void *Os, EU32 Reg, EU32 V)
         if ((V & EHCI_CMD_RS) && !running()) {
             async_at = OP(EHCI_ASYNCLISTADDR);
             async_busy = 0;
+            held[0].have = held[1].have = 0;
             CHECK(OP(EHCI_PERIODICLISTBASE) == DESC_PA);
         }
         OP(op) = V;
@@ -637,6 +907,11 @@ void sim_reset(unsigned seed)
     memset(sim_eps, 0, sizeof(sim_eps));
     memset(split_frame, 0, sizeof(split_frame));
     memset(fetched_at, 0, sizeof(fetched_at));
+    memset(held, 0, sizeof(held));
+    memset(iso_log, 0, sizeof(iso_log));
+    memset(hub_bytes, 0, sizeof(hub_bytes));
+    frame_last = frame_high = hub_frame = 0;
+    sim_skip = 0;
     attached = resetting = async_busy = 0;
     sim_no_doorbell = sim_unmapped = sim_wake = sim_ports_companion = 0;
     sim_ppc = 0;

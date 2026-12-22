@@ -853,6 +853,586 @@ static void test_soak(unsigned seed)
     CHECK(ends > 500 && !core.LostDoorbells);
 }
 
+/* ---- Isochronous ---- */
+
+#define ISO_MAX 1024
+
+typedef struct {
+    EHCI_ISO_REQ core;
+    SIM_EP *e;
+    int busy, done;
+    unsigned order;                 /* in which they ended */
+    unsigned frames;                /* it lasts */
+    EU32 offset[ISO_MAX + 1];
+    EU32 length[ISO_MAX];
+    EHCI_RESULT status[ISO_MAX];
+    int reported[ISO_MAX];
+    EU8 *buffer;
+} ISO_TEST;
+
+static ISO_TEST iso_req[8][4];
+static EU8 iso_data[8][4][ISO_MAX * 3072];
+static unsigned iso_ended;
+
+static ISO_TEST *iso_of(EHCI_ISO_REQ *R)
+{
+    return (ISO_TEST *)R;           /* the first member */
+}
+
+EU32 EhciOsIsoPacket(void *Os, EHCI_ISO_REQ *R, EU32 Packet, EU32 *Offset)
+{
+    ISO_TEST *q = iso_of(R);
+
+    (void)Os;
+    CHECK(q->busy && Packet < R->Packets);
+    *Offset = q->offset[Packet];
+    return q->offset[Packet + 1] - q->offset[Packet];
+}
+
+void EhciOsIsoCopy(void *Os, EHCI_ISO_REQ *R, EU8 *Dev, EU32 Offset, EU32 Length, int ToDevice)
+{
+    ISO_TEST *q = iso_of(R);
+
+    (void)Os;
+    CHECK(q->busy && Length && Offset + Length <= q->offset[R->Packets]);
+    CHECK(Dev >= sim_bounce + BOUNCE_ISO && Dev + Length <= sim_bounce + BOUNCE_SIZE);
+    if (ToDevice)
+        memcpy(Dev, q->buffer + Offset, Length);
+    else
+        memcpy(q->buffer + Offset, Dev, Length);
+}
+
+void EhciOsIsoPacketDone(void *Os, EHCI_ISO_REQ *R, EU32 Packet, EHCI_RESULT Result, EU32 Length)
+{
+    ISO_TEST *q = iso_of(R);
+
+    (void)Os;
+    CHECK(q->busy && Packet < R->Packets && !q->reported[Packet]);
+    q->reported[Packet] = 1;
+    q->status[Packet] = Result;
+    q->length[Packet] = Length;
+}
+
+void EhciOsIsoDone(void *Os, EHCI_ISO_REQ *R)
+{
+    ISO_TEST *q = iso_of(R);
+
+    (void)Os;
+    CHECK(q->busy);                 /* exactly once */
+    q->busy = 0;
+    q->done = 1;
+    q->order = ++iso_ended;
+}
+
+static SIM_EP *iso_ep(EU8 address, EU8 number, EU8 in, EU8 speed, EU16 mps, EU8 mult, EU8 hub)
+{
+    SIM_EP *e = sim_add_ep(address, number, in, EHCI_TYPE_ISO, speed, mps);
+
+    e->mult = mult;
+    e->hub = hub;
+    e->port = hub ? 2 : 0;
+    return e;
+}
+
+static EU32 iso_open(SIM_EP *e, EU8 interval)
+{
+    EHCI_SLOT slot[EHCI_ISO_SLOTS];
+    EU32 n = EhciIsoSlots(e->speed, e->mps, e->mult, interval), i, k, p;
+    EHCI_PIPE *P;
+
+    CHECK(n && n <= EHCI_ISO_SLOTS);
+    p = EhciPipeAlloc(C, EHCI_TYPE_ISO, NULL, 0, 0);
+    CHECK(p != EHCI_NONE);
+    for (i = 0; i < EHCI_ISO_PIPES && core.Iso[i].Pipe != EHCI_NONE; i++)
+        ;
+    for (k = 0; k < n; k++) {       /* no two next to each other */
+        EU32 at = BOUNCE_ISO + (i % EHCI_ISO_PIPES * EHCI_ISO_SLOTS + (k * 7 + 3) % EHCI_ISO_SLOTS) * EHCI_SLOT_BYTES;
+
+        slot[k].Va = sim_bounce + at;
+        slot[k].Pa = BOUNCE_PA + at;
+    }
+    CHECK(EhciIsoAttach(C, p, slot, n) == (i < EHCI_ISO_PIPES));
+    P = &core.Pipes[p];
+    P->Endpoint = e->number;
+    P->In = e->in;
+    P->Speed = e->speed;
+    P->MaxPacket = e->mps;
+    P->Mult = e->mult;
+    P->Interval = interval;
+    P->Address = e->address;
+    P->HubAddress = e->hub;
+    P->HubPort = e->port;
+    EhciPipeSetup(C, p);
+    if (!EhciPipeSchedule(C, p)) {
+        EhciPipeRelease(C, p);
+        CHECK(!core.Pipes[p].InUse);
+        return EHCI_NONE;
+    }
+    return p;
+}
+
+/* A request of whole frames. OUT packets are of any size, zero included. */
+static EHCI_ISO_STATUS iso_send(EU32 p, SIM_EP *e, unsigned stream, unsigned k, unsigned packets, int asap, EU32 start)
+{
+    ISO_TEST *q = &iso_req[stream][k];
+    unsigned i, most = (unsigned)e->mps * e->mult;
+    EHCI_ISO_STATUS r;
+
+    CHECK(!q->busy && packets <= ISO_MAX);
+    memset(&q->core, 0xEE, sizeof(q->core));
+    memset(q->reported, 0, sizeof(q->reported));
+    q->e = e;
+    q->buffer = iso_data[stream][k];
+    q->offset[0] = 0;
+    for (i = 0; i < packets; i++) {
+        unsigned n = e->in || e->full_iso ? most : sim_random(most + 1);
+
+        q->offset[i + 1] = q->offset[i] + n;
+    }
+    if (e->in)
+        memset(q->buffer, 0xCC, q->offset[packets]);
+    else
+        for (i = 0; i < q->offset[packets]; i += 1 + i % 5)
+            q->buffer[i] = (EU8)sim_random(256);
+    q->busy = 1;
+    q->done = 0;
+    q->frames = 0;
+    r = EhciIsoSubmit(C, p, &q->core, packets, asap, start);
+    if (r != EhciIsoStarted)
+        q->busy = 0;
+    else
+        q->frames = packets / core.Iso[core.Pipes[p].Iso].PerFrame * core.Pipes[p].Period;
+    return r;
+}
+
+/* Every packet against what the device saw in just that micro-frame. Returns the good ones. */
+static unsigned iso_check(EU32 p, ISO_TEST *q)
+{
+    EHCI_PIPE *P = &core.Pipes[p];
+    EHCI_ISO *I = &core.Iso[P->Iso];
+    unsigned i, good = 0, bad = 0, first = 0, bytes = 0;
+
+    CHECK(q->done);
+    while (!(P->SMask >> first & 1))
+        first++;
+    for (i = 0; i < q->core.Packets; i++) {
+        unsigned time = (q->core.StartFrame + i / I->PerFrame * P->Period) * 8 +
+                        (I->Split ? first : I->Uframe[i % I->PerFrame]);
+        SIM_ISO *l = sim_iso_log(q->e, time);
+
+        if (!q->reported[i]) {
+            CHECK(q->core.Result != EhciOk);
+            continue;
+        }
+        if (q->status[i] == EhciOk) {
+            CHECK(l->time == time + 1 && l->length == q->length[i]);
+            CHECK(l->sum == sim_sum(q->buffer + q->offset[i], q->length[i]));
+            good++;
+        } else {
+            CHECK(q->length[i] == 0);
+            if (q->status[i] == EhciNotAccessed || q->status[i] == EhciLate)
+                CHECK(l->time != time + 1);
+            bad++;
+        }
+        bytes += q->length[i];
+    }
+    CHECK(q->core.Errors == bad && q->core.Completed == good + bad && q->core.Bytes == bytes);
+    q->done = 0;
+    return good;
+}
+
+static int iso_wait(ISO_TEST *q, unsigned ms)
+{
+    unsigned end = sim_uframes + ms * 8;
+
+    while (!q->done && (int)(sim_uframes - end) < 0)
+        step();
+    return q->done;
+}
+
+/* Requests one after the other without a gap or a lost packet. */
+static void iso_stream(const EU32 *p, SIM_EP **e, unsigned streams, unsigned requests, unsigned frames)
+{
+    unsigned sent[8] = { 0 }, got[8] = { 0 }, s, k, left = streams * requests;
+    EU32 next[8] = { 0 };
+    unsigned end = sim_uframes + (requests * frames * 32 + 200) * 8;
+
+    while (left) {
+        CHECK((int)(sim_uframes - end) < 0);
+        for (s = 0; s < streams; s++) {
+            EHCI_PIPE *P = &core.Pipes[p[s]];
+
+            while (sent[s] < requests && sent[s] - got[s] < 4) {
+                k = sent[s] % 4;
+                CHECK(iso_send(p[s], e[s], s, k, frames * core.Iso[P->Iso].PerFrame, 1, 12345) == EhciIsoStarted);
+                CHECK(!sent[s] || iso_req[s][k].core.StartFrame == next[s]);
+                next[s] = iso_req[s][k].core.StartFrame + iso_req[s][k].frames;
+                sent[s]++;
+            }
+            k = got[s] % 4;
+            if (got[s] < sent[s] && iso_req[s][k].done) {
+                CHECK(iso_check(p[s], &iso_req[s][k]) == iso_req[s][k].core.Packets);
+                got[s]++;
+                left--;
+            }
+        }
+        step();
+    }
+}
+
+static void iso_begin(unsigned seed)
+{
+    start(seed);
+    memset(iso_req, 0, sizeof(iso_req));
+    iso_ended = 0;
+}
+
+static void iso_all_free(void)
+{
+    unsigned i;
+
+    steps(60 * 8);
+    for (i = 0; i < EHCI_ISO_PIPES; i++)
+        CHECK(core.Iso[i].Pipe == EHCI_NONE);
+    for (i = 0; i < EHCI_MAX_INTERVAL * 8; i++)
+        CHECK(core.FrameLoad[i / 8][i % 8] == 0);
+    CHECK(core.IsoFirst == EHCI_NONE);
+}
+
+static void test_iso_high(unsigned seed)
+{
+    static const EU16 sizes[] = { 1, 17, 188, 512, 1000, 1024 };
+    SIM_EP *e[2];
+    EU32 p[2];
+    EU8 interval = (EU8)(1 + seed % 6), mult = (EU8)(1 + seed / 6 % 3);
+
+    iso_begin(seed);
+    e[0] = iso_ep(5, 1, 1, EHCI_SPEED_HIGH, sizes[seed % 5 + 1], mult, 0);
+    e[1] = iso_ep(5, 1, 0, EHCI_SPEED_HIGH, mult == 3 ? 100 : sizes[seed / 2 % 6], 1, 0);
+    e[0]->full_iso = seed & 1;
+    p[0] = iso_open(e[0], interval);
+    p[1] = iso_open(e[1], (EU8)(1 + seed / 3 % 5));
+    CHECK(p[0] != EHCI_NONE && p[1] != EHCI_NONE);
+    iso_stream(p, e, 2, 12, 1 + sim_random(16));
+    EhciPipeRelease(C, p[0]);
+    EhciPipeRelease(C, p[1]);
+    iso_all_free();
+}
+
+static void test_iso_split(unsigned seed)
+{
+    static const EU16 in[] = { 1, 40, 96, 188, 189, 376, 500, 752 };
+    static const EU16 out[] = { 1, 96, 192, 200, 377, 700, 940, 1023 };
+    SIM_EP *e[2], *key;
+    EU32 p[2], k;
+    static EU8 report[8];
+    unsigned got = 0, i;
+
+    iso_begin(seed);
+    /* one direction at any size */
+    e[0] = iso_ep(6, 1, seed & 1, EHCI_SPEED_FULL, seed & 1 ? in[seed / 2 % 8] : out[seed / 2 % 8], 1, 3);
+    e[0]->full_iso = seed >> 1 & 1;
+    p[0] = iso_open(e[0], (EU8)(1 + seed / 5 % 3));
+    CHECK(p[0] != EHCI_NONE);
+    iso_stream(p, e, 1, 8, 10);
+    EhciPipeRelease(C, p[0]);
+    iso_all_free();
+
+    /* a headset: sound out, microphone, its keys, and a keyboard, all on one hub */
+    e[0] = iso_ep(6, 1, 0, EHCI_SPEED_FULL, 192, 1, 3);
+    e[1] = iso_ep(6, 2, 1, EHCI_SPEED_FULL, 96, 1, 3);
+    e[0]->full_iso = 1;
+    key = sim_add_ep(7, 1, 1, EHCI_TYPE_INTERRUPT, EHCI_SPEED_LOW, 8);
+    key->hub = 3;
+    key->port = 4;
+    p[0] = iso_open(e[0], 1);
+    k = open_pipe(key, 8);
+    p[1] = iso_open(e[1], 1);
+    CHECK(p[0] != EHCI_NONE && p[1] != EHCI_NONE && k != EHCI_NONE);
+    for (i = 0; i < 6; i++) {
+        key->pending = 1;
+        submit(k, NULL, report, 8, 1);
+        iso_stream(p, e, 2, 4, 10);
+        CHECK(xfer[k].done && same(report, 1, got, 8));
+        got += 8;
+    }
+    EhciPipeRelease(C, p[0]);
+    EhciPipeRelease(C, p[1]);
+    EhciPipeRelease(C, k);
+    iso_all_free();
+}
+
+static void test_iso_limits(unsigned seed)
+{
+    SIM_EP *e;
+    EU32 p, q, frame, i, n;
+
+    iso_begin(seed);
+    /* start frames as the caller counts them */
+    e = iso_ep(5, 1, 1, EHCI_SPEED_HIGH, 512, 1, 0);
+    p = iso_open(e, 1);
+    frame = EhciCoreFrame(C);
+    CHECK(frame == sim_frame());
+    CHECK(iso_send(p, e, 0, 0, 80, 0, frame + 40) == EhciIsoStarted);
+    CHECK(iso_req[0][0].core.StartFrame == frame + 40);
+    CHECK(iso_send(p, e, 0, 1, 80, 0, frame + 49) == EhciIsoBadStart);  /* on top of the first */
+    CHECK(iso_send(p, e, 0, 1, 80, 0, frame + 50) == EhciIsoStarted);
+    CHECK(iso_wait(&iso_req[0][0], 70) && EhciCoreFrame(C) - frame <= 60);
+    CHECK(iso_wait(&iso_req[0][1], 70));
+    CHECK(iso_check(p, &iso_req[0][0]) == 80 && iso_check(p, &iso_req[0][1]) == 80);
+    steps(20 * 8);
+    frame = EhciCoreFrame(C);
+    CHECK(iso_send(p, e, 0, 0, 80, 0, frame + 1100) == EhciIsoBadStart);
+    CHECK(iso_send(p, e, 0, 0, 80, 0, frame - 1100) == EhciIsoBadStart);
+    CHECK(iso_send(p, e, 0, 0, 7, 1, 0) == EhciIsoBadCount);
+    CHECK(iso_send(p, e, 0, 0, 0, 1, 0) == EhciIsoBadCount);
+    /* partly, then wholly in the past: those packets are late, the request ends */
+    CHECK(iso_send(p, e, 0, 0, 80, 0, frame - 4) == EhciIsoStarted);
+    CHECK(iso_wait(&iso_req[0][0], 40));
+    CHECK(iso_req[0][0].status[0] == EhciLate && iso_req[0][0].status[79] == EhciOk);
+    n = iso_check(p, &iso_req[0][0]);
+    CHECK(n == 80 - 6 * 8);
+    CHECK(iso_send(p, e, 0, 0, 80, 0, EhciCoreFrame(C) - 100) == EhciIsoStarted);
+    CHECK(iso_wait(&iso_req[0][0], 40) && iso_check(p, &iso_req[0][0]) == 0);
+    CHECK(iso_req[0][0].core.Errors == 80);
+    EhciPipeRelease(C, p);
+    iso_all_free();
+
+    /* bandwidth: high speed, one of 3 x 1024 fits next to one of 1 x 1024, not two */
+    p = iso_open(iso_ep(6, 1, 1, EHCI_SPEED_HIGH, 1024, 3, 0), 1);
+    CHECK(p != EHCI_NONE);
+    CHECK(iso_open(iso_ep(6, 2, 1, EHCI_SPEED_HIGH, 1024, 3, 0), 1) == EHCI_NONE);
+    q = iso_open(iso_ep(6, 3, 1, EHCI_SPEED_HIGH, 1024, 1, 0), 1);
+    CHECK(q != EHCI_NONE);
+    EhciPipeRelease(C, p);
+    EhciPipeRelease(C, q);
+    iso_all_free();
+    /* a translator: too large to come in in one frame, too much for one bus, right for two */
+    CHECK(iso_open(iso_ep(7, 1, 1, EHCI_SPEED_FULL, 800, 1, 3), 1) == EHCI_NONE);
+    p = iso_open(iso_ep(7, 2, 0, EHCI_SPEED_FULL, 1023, 1, 3), 1);
+    CHECK(p != EHCI_NONE);
+    CHECK(iso_open(iso_ep(7, 3, 1, EHCI_SPEED_FULL, 500, 1, 3), 1) == EHCI_NONE);
+    q = iso_open(iso_ep(8, 3, 1, EHCI_SPEED_FULL, 500, 1, 4), 1);
+    CHECK(q != EHCI_NONE);
+    EhciPipeRelease(C, p);
+    EhciPipeRelease(C, q);
+    iso_all_free();
+    /* eight streams at most */
+    for (i = 0; i < EHCI_ISO_PIPES; i++)
+        CHECK(iso_open(iso_ep((EU8)(20 + i), 1, 1, EHCI_SPEED_HIGH, 64, 1, 0), 4) != EHCI_NONE);
+    CHECK(iso_open(iso_ep(40, 1, 1, EHCI_SPEED_HIGH, 64, 1, 0), 4) == EHCI_NONE);
+}
+
+/* One request or all of them, at any moment; what follows is right again. */
+static void test_iso_cancel(unsigned seed)
+{
+    SIM_EP *e;
+    EU32 p;
+    unsigned round, k, good = 0, cancelled = 0, split = seed & 1;
+
+    iso_begin(seed);
+    e = split ? iso_ep(6, 1, seed >> 1 & 1, EHCI_SPEED_FULL, 200, 1, 3) :
+                iso_ep(6, 1, seed >> 1 & 1, EHCI_SPEED_HIGH, 1024, (EU8)(1 + seed % 3), 0);
+    p = iso_open(e, split ? 1 : (EU8)(1 + seed / 4 % 4));
+    CHECK(p != EHCI_NONE);
+    for (round = 0; round < 40; round++) {
+        unsigned per = core.Iso[core.Pipes[p].Iso].PerFrame;
+
+        for (k = 0; k < 4; k++)
+            CHECK(iso_send(p, e, 0, k, per * (1 + sim_random(12)), 1, 0) == EhciIsoStarted);
+        steps(sim_random(200));
+        for (k = 0; k < 4; k++)
+            if (round % 3 == 0 || !sim_random(2)) {
+                int before = iso_req[0][k].done;
+
+                EhciIsoCancel(C, &iso_req[0][k].core, EhciCancelled);
+                CHECK(iso_req[0][k].done);      /* at once */
+                CHECK(before || iso_req[0][k].core.Result == EhciCancelled || iso_req[0][k].core.Result == EhciOk);
+            }
+        for (k = 0; k < 4; k++) {
+            CHECK(iso_wait(&iso_req[0][k], 100));
+            if (iso_req[0][k].core.Result == EhciOk) {
+                CHECK(iso_check(p, &iso_req[0][k]) == iso_req[0][k].core.Packets);
+                good++;
+            } else {
+                (void)iso_check(p, &iso_req[0][k]);
+                cancelled++;
+            }
+        }
+    }
+    CHECK(good && cancelled);
+
+    /* the endpoint goes in the middle of a stream, and comes back */
+    CHECK(iso_send(p, e, 0, 0, 80, 1, 0) == EhciIsoStarted);
+    steps(40);
+    EhciPipeDeschedule(C, p);
+    CHECK(iso_req[0][0].done && iso_req[0][0].core.Result == EhciCancelled);
+    iso_req[0][0].done = 0;
+    CHECK(iso_send(p, e, 0, 1, 80, 1, 0) == EhciIsoNotReady);
+    CHECK(EhciPipeSchedule(C, p));
+    steps(60 * 8);
+    iso_stream(&p, &e, 1, 5, 8);
+    EhciPipeRelease(C, p);
+    iso_all_free();
+}
+
+/* The controller misses micro-frames: said so, for just those, and the stream goes on. */
+static void test_iso_missed(unsigned seed)
+{
+    SIM_EP *e;
+    EU32 p;
+    unsigned i, k, bad = 0, total = 0, split = seed & 1;
+
+    iso_begin(seed);
+    e = split ? iso_ep(6, 1, seed >> 1 & 1, EHCI_SPEED_FULL, 400, 1, 3) :
+                iso_ep(6, 1, seed >> 1 & 1, EHCI_SPEED_HIGH, 800, 1, 0);
+    p = iso_open(e, 1);
+    CHECK(p != EHCI_NONE);
+    for (k = 0; k < 4; k++)
+        CHECK(iso_send(p, e, 0, k, split ? 20 : 160, 1, 0) == EhciIsoStarted);
+    for (i = 0; i < 40; i++) {
+        unsigned end = sim_uframes + 60 * 8;
+
+        k = i % 4;
+        while (!iso_req[0][k].done) {
+            CHECK((int)(sim_uframes - end) < 0);
+            if (i < 30 && !sim_random(40))
+                sim_skip = 1 + (int)sim_random(20);
+            step();
+        }
+        total = iso_check(p, &iso_req[0][k]);
+        bad += iso_req[0][k].core.Packets - total;
+        if (i >= 34)
+            CHECK(total == iso_req[0][k].core.Packets);
+        CHECK(iso_req[0][k].core.Result == EhciOk);
+        CHECK(iso_send(p, e, 0, k, split ? 20 : 160, 1, 0) == EhciIsoStarted);
+    }
+    CHECK(bad);
+}
+
+/* The CPU is away for longer than the descriptors last. Nothing hangs, nothing is made up. */
+static void test_iso_late(unsigned seed)
+{
+    SIM_EP *e;
+    EU32 p, status;
+    unsigned i, k, round;
+
+    iso_begin(seed);
+    e = seed & 1 ? iso_ep(6, 1, 1, EHCI_SPEED_FULL, 300, 1, 3) : iso_ep(6, 1, 1, EHCI_SPEED_HIGH, 1024, 3, 0);
+    p = iso_open(e, 1);
+    CHECK(p != EHCI_NONE);
+    for (round = 0; round < 6; round++) {
+        for (k = 0; k < 4; k++)
+            CHECK(iso_send(p, e, 0, k, seed & 1 ? 50 : 400, 1, 0) == EhciIsoStarted);
+        steps(sim_random(100));
+        for (i = 0; i < 300 + sim_random(1000); i++) {
+            sim_uframe();
+            (void)sim_irq(&status);
+        }
+        for (k = 0; k < 4; k++) {
+            CHECK(iso_wait(&iso_req[0][k], 260));
+            CHECK(iso_req[0][k].core.Result == EhciOk && iso_req[0][k].core.Completed == iso_req[0][k].core.Packets);
+            CHECK(k == 0 || iso_req[0][k].order > iso_req[0][k - 1].order);
+            (void)iso_check(p, &iso_req[0][k]);
+        }
+    }
+    iso_stream(&p, &e, 1, 6, 10);
+}
+
+/* Pulled out while it plays; then the driver is taken away in the same state. */
+static void test_iso_unplug(unsigned seed)
+{
+    SIM_EP *e[2];
+    EU32 p[2], s, k;
+
+    iso_begin(seed);
+    e[0] = iso_ep(6, 1, 1, EHCI_SPEED_HIGH, 1024, 2, 0);
+    e[1] = iso_ep(7, 1, 1, EHCI_SPEED_FULL, 200, 1, 3);
+    p[0] = iso_open(e[0], 1);
+    p[1] = iso_open(e[1], 1);
+    for (s = 0; s < 2; s++)
+        for (k = 0; k < 4; k++)
+            CHECK(iso_send(p[s], e[s], s, k, s ? 10 : 80, 1, 0) == EhciIsoStarted);
+    steps(30 + sim_random(100));
+    e[0]->dead = e[1]->dead = 1;
+    sim_detach();
+    if (seed & 1) {
+        EhciPipeRelease(C, p[0]);
+        EhciPipeRelease(C, p[1]);
+    }
+    for (s = 0; s < 2; s++)
+        for (k = 0; k < 4; k++) {
+            CHECK(iso_wait(&iso_req[s][k], 100));
+            if (!(seed & 1)) {
+                CHECK(iso_req[s][k].core.Result == EhciOk);
+                (void)iso_check(p[s], &iso_req[s][k]);
+            }
+            iso_req[s][k].done = 0;
+        }
+    if (!(seed & 1)) {
+        CHECK(iso_req[0][3].status[79] == EhciXactError && iso_req[1][3].status[9] == EhciXactError);
+        EhciPipeRelease(C, p[0]);
+        EhciPipeRelease(C, p[1]);
+    }
+    iso_all_free();
+
+    e[0] = iso_ep(8, 1, 0, EHCI_SPEED_HIGH, 1024, 1, 0);
+    p[0] = iso_open(e[0], 1);
+    for (k = 0; k < 4; k++)
+        CHECK(iso_send(p[0], e[0], 0, k, 80, 1, 0) == EhciIsoStarted);
+    steps(sim_random(100));
+    EhciCoreStop(C);
+    sim_unmapped = 1;
+    EhciCoreFailAll(C);
+    for (k = 0; k < 4; k++)
+        CHECK(iso_req[0][k].done);
+    CHECK(iso_req[0][3].core.Result == EhciGone);
+    EhciPipeRelease(C, p[0]);
+    CHECK(!core.Pipes[p[0]].InUse && core.Iso[0].Pipe == EHCI_NONE);
+}
+
+/* A camera, a headset, a stick and a keyboard, past the end of the frame counter. */
+static void test_iso_mixed(unsigned seed)
+{
+    SIM_EP *e[3], *disk, *key;
+    EU32 p[3], pd, pk;
+    static EU8 report[8];
+    unsigned i, at, keys = 0;
+
+    iso_begin(seed);
+    e[0] = iso_ep(5, 1, 1, EHCI_SPEED_HIGH, 1024, 2, 0);
+    e[1] = iso_ep(6, 1, 0, EHCI_SPEED_FULL, 192, 1, 3);
+    e[2] = iso_ep(6, 2, 1, EHCI_SPEED_FULL, 100, 1, 3);
+    disk = sim_add_ep(8, 1, 1, EHCI_TYPE_BULK, EHCI_SPEED_HIGH, 512);
+    key = sim_add_ep(9, 1, 1, EHCI_TYPE_INTERRUPT, EHCI_SPEED_LOW, 8);
+    key->hub = 3;
+    key->port = 1;
+    pk = open_pipe(key, 10);
+    for (i = 0; i < 3; i++) {
+        p[i] = iso_open(e[i], 1);
+        CHECK(p[i] != EHCI_NONE);
+    }
+    pd = open_pipe(disk, 0);
+    for (i = 0; i < 30; i++) {
+        at = disk->total;
+        submit(pd, NULL, buffer, 300000, 1);
+        key->pending = 1;
+        submit(pk, NULL, report, 8, 1);
+        iso_stream(p, e, 3, 5, 16);
+        wait_for(pd, 1000);
+        CHECK(xfer[pd].result == EhciOk && same(buffer, 1, at, 300000));
+        wait_for(pk, 100);
+        CHECK(same(report, 1, keys, 8));
+        keys += 8;
+        /* interrupt endpoints come and go in the same tree */
+        EhciPipeRelease(C, pk);
+        key->toggle = 0;
+        pk = open_pipe(key, 10);
+        CHECK(pk != EHCI_NONE);
+    }
+    CHECK(EhciCoreFrame(C) > 2048 && EhciCoreFrame(C) == sim_frame());
+}
+
 int main(void)
 {
     static const struct {
@@ -873,6 +1453,14 @@ int main(void)
         { "suspend, reset", test_power, 10 },
         { "lost interrupts", test_lost_events, 5 },
         { "soak", test_soak, 20 },
+        { "iso high speed", test_iso_high, 36 },
+        { "iso through a translator", test_iso_split, 32 },
+        { "iso limits", test_iso_limits, 3 },
+        { "iso cancel", test_iso_cancel, 24 },
+        { "iso missed micro-frames", test_iso_missed, 12 },
+        { "iso late CPU", test_iso_late, 8 },
+        { "iso unplug, stop", test_iso_unplug, 20 },
+        { "iso with everything else", test_iso_mixed, 3 },
     };
     unsigned i, seed;
 
@@ -880,7 +1468,7 @@ int main(void)
         sim_test = tests[i].name;
         for (seed = 1; seed <= tests[i].seeds; seed++)
             tests[i].run(seed);
-        printf("ok  %-24s %u seeds\n", tests[i].name, tests[i].seeds);
+        printf("ok  %-26s %u seeds\n", tests[i].name, tests[i].seeds);
         fflush(stdout);
     }
     return 0;

@@ -28,7 +28,9 @@ extern unsigned sim_seed, sim_uframes;
 
 #define DESC_PA     0x10000000u
 #define BOUNCE_PA   0x20000000u
-#define BOUNCE_SIZE (EHCI_PIPES * EHCI_BULK_SLOTS * EHCI_SLOT_BYTES)
+/* four slots for each pipe, then 48 for each isochronous stream */
+#define BOUNCE_ISO  (EHCI_PIPES * EHCI_BULK_SLOTS * EHCI_SLOT_BYTES)
+#define BOUNCE_SIZE (BOUNCE_ISO + EHCI_ISO_PIPES * EHCI_ISO_SLOTS * EHCI_SLOT_BYTES)
 #define CAPLEN      0x10u
 
 extern EU8 sim_desc[EHCI_DESC_BYTES];
@@ -52,6 +54,8 @@ typedef struct {
     unsigned max_gap;
     int      full;              /* IN: only ever sends full packets */
     int      overshoot;         /* IN: send one byte more than asked for */
+    EU8      mult;              /* isochronous */
+    int      full_iso;          /* IN: packets of the full size, not of any size */
     /* default pipe */
     EU8      setup[8];
     int      stage;             /* 0 idle, 1 after SETUP, 2 status done */
@@ -63,6 +67,21 @@ extern SIM_EP sim_eps[64];
 
 SIM_EP *sim_add_ep(EU8 address, EU8 number, EU8 in, EU8 type, EU8 speed, EU16 mps);
 EU8 sim_byte(unsigned stream, unsigned offset);     /* the data every IN endpoint sends */
+
+/*
+ * What an isochronous endpoint moved, by the micro-frame it did it in (the
+ * start split's, through a translator): at sim_iso_log(e, time).
+ */
+#define SIM_ISO_LOG 8192
+typedef struct {
+    unsigned time;              /* + 1 */
+    unsigned length;
+    unsigned sum;
+} SIM_ISO;
+SIM_ISO *sim_iso_log(SIM_EP *e, unsigned time);
+unsigned sim_sum(const EU8 *data, unsigned length);
+unsigned sim_frame(void);       /* the frame number, not wrapped */
+extern int sim_skip;            /* micro-frames in which the periodic schedule is not run */
 
 void sim_reset(unsigned seed);
 void sim_attach(int speed);     /* EHCI_SPEED_*, on port 1 */

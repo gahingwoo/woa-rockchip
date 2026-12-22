@@ -142,6 +142,37 @@ typedef unsigned int   EU32;
 #define EHCI_TYPE_BULK          2
 #define EHCI_TYPE_INTERRUPT     3
 
+/* ---- iTD: high speed isochronous, one frame. 64 bytes, 92 on a 64-bit controller ---- */
+#define EHCI_ITD_NEXT           0x00
+#define EHCI_ITD_TOKEN(u)       (0x04 + 4 * (u))
+#define EHCI_ITD_BUF(i)         (0x24 + 4 * (i))
+#define EHCI_ITD_ACTIVE         (1u << 31)
+#define EHCI_ITD_DBE            (1u << 30)
+#define EHCI_ITD_BABBLE         (1u << 29)
+#define EHCI_ITD_XACT           (1u << 28)
+#define EHCI_ITD_IOC            (1u << 15)
+
+/* ---- siTD: full speed isochronous through a translator. 28 bytes, 36 with 64 bits ---- */
+#define EHCI_LINK_SITD          4u
+#define EHCI_SITD_CHAR          0x04
+#define EHCI_SITD_MASK          0x08
+#define EHCI_SITD_STATE         0x0C        /* low byte as in EHCI_TOK_* but for bit 6 */
+#define EHCI_SITD_BUF0          0x10
+#define EHCI_SITD_BUF1          0x14
+#define EHCI_SITD_BACK          0x18
+#define EHCI_SITD_ACTIVE        (1u << 7)
+#define EHCI_SITD_ERR           (1u << 6)   /* the hub's translator answered ERR */
+#define EHCI_SITD_IOC           (1u << 31)
+#define EHCI_SITD_TP_BEGIN      (1u << 3)   /* the first of several start splits */
+
+#define EHCI_ISO_PIPES          8
+#define EHCI_ISO_NONE           0xFF
+#define EHCI_ISO_FRAMES         32          /* descriptors of a stream, one a frame */
+#define EHCI_ISO_STRIDE         128
+#define EHCI_ISO_SLOTS          48          /* bounce slots for 3 x 1024 bytes a micro-frame */
+#define EHCI_ISO_MAX_PACKETS    1024
+#define EHCI_ISO_TICK_MS        10
+
 /* ---- The descriptor block, one common buffer below 4 GiB ---- */
 #define EHCI_FRAMES             1024
 #define EHCI_PIPES              64
@@ -158,7 +189,8 @@ typedef unsigned int   EU32;
 #define EHCI_OFF_PIPES          8192
 #define EHCI_PIPE_OFF_TD        128
 #define EHCI_PIPE_OFF_SETUP     (EHCI_PIPE_OFF_TD + EHCI_PIPE_TDS * EHCI_TD_SIZE)
-#define EHCI_DESC_BYTES         (EHCI_OFF_PIPES + EHCI_PIPES * EHCI_PIPE_STRIDE)
+#define EHCI_OFF_ISO            (EHCI_OFF_PIPES + EHCI_PIPES * EHCI_PIPE_STRIDE)
+#define EHCI_DESC_BYTES         (EHCI_OFF_ISO + EHCI_ISO_PIPES * EHCI_ISO_FRAMES * EHCI_ISO_STRIDE)
 
 /* Bounce memory: a slot is what one qTD carries, page aligned. */
 #define EHCI_SLOT_BYTES         16384
@@ -183,6 +215,8 @@ typedef enum _EHCI_RESULT {
     EhciCancelled,
     EhciTimedOut,
     EhciGone,
+    EhciNotAccessed,        /* isochronous: the controller never came to it */
+    EhciLate,               /* isochronous: it was sent too late for its frame */
 } EHCI_RESULT;
 
 typedef enum _EHCI_QH_STATE {
@@ -214,6 +248,7 @@ typedef struct _EHCI_PIPE {
     EU8  Mult;
     EU8  Interval;          /* bInterval */
     EU8  Slots;             /* bounce slots, 0 for isochronous */
+    EU8  Iso;               /* index in EHCI_CORE.Iso, or EHCI_ISO_NONE */
     EU8 *Bounce;
     EU32 BouncePa;
 
@@ -250,6 +285,57 @@ typedef struct _EHCI_PIPE {
     EHCI_FLIGHT Flight[EHCI_PIPE_TDS];
 } EHCI_PIPE;
 
+/* ---- Isochronous streams (ehci_iso.c) ---- */
+typedef struct _EHCI_SLOT {
+    EU8 *Va;
+    EU32 Pa;
+} EHCI_SLOT;
+
+/* One request of a stream. The caller owns it; EhciOsIsoDone gives it back. */
+typedef struct _EHCI_ISO_REQ {
+    struct _EHCI_ISO_REQ *Next;
+    EU32 Pipe;
+    EU32 Packets;
+    EU32 Filled;            /* packets given to the controller, or too late for it */
+    EU32 Completed;
+    EU32 Errors;
+    EU32 Bytes;
+    EU32 StartFrame;        /* as EhciCoreFrame counts */
+    EHCI_RESULT Result;     /* EhciOk when every packet has its own result */
+    EU8  Queued;
+} EHCI_ISO_REQ;
+
+typedef struct _EHCI_ISO_RECORD {
+    EHCI_ISO_REQ *Req;      /* 0: cancelled */
+    EU32 Frame;
+    EU32 First;             /* packet */
+    EU8  Cleared;           /* cancelled before the controller could fetch it */
+} EHCI_ISO_RECORD;
+
+typedef struct _EHCI_ISO {
+    EU16 Pipe;              /* EHCI_NONE: free */
+    EU8  Split;             /* siTD */
+    EU8  PerFrame;          /* packets */
+    EU8  Uframe[8];         /* of each packet of a frame */
+    EU8  Fresh;             /* nothing before it to follow on */
+    EU8  SinceIoc;
+    EU8  RecordHead, RecordCount;
+    EU32 Stride;
+    EU32 MaxBytes;          /* of a packet */
+    EU32 NextFrame;
+    EHCI_ISO_REQ *First, *Last;
+    EHCI_ISO_REQ *Fill;     /* the first with packets not given out yet */
+    EHCI_ISO_RECORD Record[EHCI_ISO_FRAMES];    /* the frames given out, in order */
+    EHCI_SLOT Slot[EHCI_ISO_SLOTS];
+} EHCI_ISO;
+
+typedef enum _EHCI_ISO_STATUS {
+    EhciIsoStarted = 0,
+    EhciIsoNotReady,
+    EhciIsoBadCount,
+    EhciIsoBadStart,
+} EHCI_ISO_STATUS;
+
 typedef enum _EHCI_PORT_OP {
     PortIdle = 0,
     PortReset,              /* reset is being driven */
@@ -280,6 +366,8 @@ typedef struct _EHCI_CORE {
     EU32 DoorbellAt;        /* EhciOsNowMs */
     EU32 LastFrame, FrameHigh;
     EU16 AsyncFirst;
+    EU16 IsoFirst;          /* streams, in front of the interrupt tree */
+    EHCI_ISO Iso[EHCI_ISO_PIPES];
     EU16 NodeFirst[EHCI_NODES];
     EU16 FrameLoad[EHCI_MAX_INTERVAL][8];
     EHCI_PIPE Pipes[EHCI_PIPES];
@@ -310,6 +398,7 @@ void EhciCoreFailAll(EHCI_CORE *C);                             /* after Stop: t
 EU32 EhciCoreInterrupt(EHCI_CORE *C, EU32 Status);              /* DPC work, Status: acknowledged USBSTS bits */
 EU32 EhciCoreTick(EHCI_CORE *C);                                /* returns ms until it wants to run again, 0: not */
 EU32 EhciCoreFrame(EHCI_CORE *C);
+EU32 EhciCoreNow(EHCI_CORE *C, EU32 *Uframe);                   /* the frame, and where in it */
 
 /* ---- Pipes ---- */
 EU32 EhciPipeAlloc(EHCI_CORE *C, EU8 Type, EU8 *Bounce, EU32 BouncePa, EU8 Slots);
@@ -320,6 +409,21 @@ void EhciPipeDeschedule(EHCI_CORE *C, EU32 Pipe);
 int  EhciPipeSubmit(EHCI_CORE *C, EU32 Pipe, const EU8 *Setup, EU32 Length, int In);
 void EhciPipeAbort(EHCI_CORE *C, EU32 Pipe, EHCI_RESULT Why);
 void EhciPipeReset(EHCI_CORE *C, EU32 Pipe, int KeepToggle);    /* after a stall */
+
+/*
+ * ---- Isochronous ----
+ * EhciPipeAlloc without slots, then EhciIsoAttach with the EhciIsoSlots of
+ * them the endpoint needs, EhciPipeSetup and EhciPipeSchedule as for others.
+ */
+EU32 EhciIsoSlots(EU32 Speed, EU32 MaxPacket, EU32 Mult, EU32 Interval);
+int  EhciIsoAttach(EHCI_CORE *C, EU32 Pipe, const EHCI_SLOT *Slots, EU32 Count);
+EHCI_ISO_STATUS EhciIsoSubmit(EHCI_CORE *C, EU32 Pipe, EHCI_ISO_REQ *R, EU32 Packets, int Asap,
+                              EU32 StartFrameNumber);
+void EhciIsoCancel(EHCI_CORE *C, EHCI_ISO_REQ *R, EHCI_RESULT Why);     /* ends it before it returns */
+/* Between ehci_core.c and ehci_iso.c */
+void EhciIsoPrepare(EHCI_CORE *C, EU32 Pipe);
+void EhciIsoCancelAll(EHCI_CORE *C, EU32 Pipe, EHCI_RESULT Why);
+int  EhciIsoService(EHCI_CORE *C);
 
 /* ---- Root hub, USB 2.0 hub class encoding (11.24.2) ---- */
 #define HUB_PORT_ENABLE         1
@@ -354,6 +458,11 @@ void EhciOsCopy(void *Os, EU32 Pipe, EU8 *Dev, EU32 Offset, EU32 Length, int ToD
  * Of the core it may call EhciPipeSetup only.
  */
 void EhciOsTransferDone(void *Os, EU32 Pipe);
+/* Isochronous: a packet's place in the client buffer; its bytes; its result; the end. */
+EU32 EhciOsIsoPacket(void *Os, EHCI_ISO_REQ *R, EU32 Packet, EU32 *Offset);
+void EhciOsIsoCopy(void *Os, EHCI_ISO_REQ *R, EU8 *Dev, EU32 Offset, EU32 Length, int ToDevice);
+void EhciOsIsoPacketDone(void *Os, EHCI_ISO_REQ *R, EU32 Packet, EHCI_RESULT Result, EU32 Length);
+void EhciOsIsoDone(void *Os, EHCI_ISO_REQ *R);      /* must not call back into the core */
 
 #if defined(_KERNEL_MODE)
 #include <intrin.h>

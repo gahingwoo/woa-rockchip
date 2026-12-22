@@ -1,8 +1,8 @@
 /*
  * transfer.c - requests on the endpoint queues, bounce memory, completion
  *
- * Each UCX endpoint has a sequential WDF queue, so a pipe has at most one
- * request. Its data goes through bounce memory: uncached common buffers
+ * Isochronous endpoints: isoch.c. Every other one has a sequential WDF
+ * queue, so a pipe has at most one request. Its data goes through bounce memory: uncached common buffers
  * below 4 GiB, so no cache maintenance is needed and a client buffer at any
  * address and alignment works. A bulk pipe has four slots of 16 KiB that
  * the core keeps filled, so the controller runs on while the CPU copies.
@@ -140,7 +140,14 @@ RkEhciReclaimSlots(PRKEHCI Hc)
     for (i = 0; i < EHCI_PIPES; i++) {
         PRKEHCI_PIPE S = &Hc->Pipes[i];
 
-        if (S->Slots == 0 || Hc->Core.Pipes[i].InUse)
+        if (Hc->Core.Pipes[i].InUse)
+            continue;
+        while (S->IsoSlots) {
+            UCHAR at = Hc->IsoSlot[S->Iso][--S->IsoSlots];
+
+            Hc->Slabs[at / RKEHCI_SLAB_SLOTS].Used &= (UCHAR)~(1u << (at % RKEHCI_SLAB_SLOTS));
+        }
+        if (S->Slots == 0)
             continue;
         Hc->Slabs[S->Slab].Used &= (UCHAR)~(((1u << S->Slots) - 1) << S->FirstSlot);
         S->Slots = 0;
@@ -170,8 +177,47 @@ RkEhciFindSlots(PRKEHCI Hc, ULONG Slots, ULONG *Slab, ULONG *First)
     return found;
 }
 
+/*
+ * Lock held. Bounce memory for a stream, from any slots. FALSE: not enough
+ * yet. Without a free stream in the core the pipe stays without one, and
+ * using the endpoint fails for want of bandwidth, not adding it.
+ */
+static BOOLEAN
+RkEhciAttachIso(PRKEHCI Hc, ULONG Pipe, ULONG Slots)
+{
+    PRKEHCI_PIPE S = &Hc->Pipes[Pipe];
+    ULONG i, f, n = 0;
+
+    if (Slots > EHCI_ISO_SLOTS)
+        return TRUE;
+    RkEhciReclaimSlots(Hc);     /* also the row of a stream that has just ended */
+    for (i = 0; i < RKEHCI_SLABS && Hc->Slabs[i].Buffer != NULL; i++) {
+        for (f = 0; f < RKEHCI_SLAB_SLOTS && n < Slots; f++) {
+            if (Hc->Slabs[i].Used & (1u << f))
+                continue;
+            Hc->IsoScratch[n].Va = Hc->Slabs[i].Va + f * EHCI_SLOT_BYTES;
+            Hc->IsoScratch[n].Pa = Hc->Slabs[i].Pa + f * EHCI_SLOT_BYTES;
+            n++;
+        }
+    }
+    if (n < Slots)
+        return FALSE;
+    if (!EhciIsoAttach(&Hc->Core, Pipe, Hc->IsoScratch, Slots))
+        return TRUE;
+    S->Iso = Hc->Core.Pipes[Pipe].Iso;
+    for (i = 0; S->IsoSlots < Slots; i++) {
+        for (f = 0; f < RKEHCI_SLAB_SLOTS && S->IsoSlots < Slots; f++) {
+            if (Hc->Slabs[i].Used & (1u << f))
+                continue;
+            Hc->Slabs[i].Used |= (UCHAR)(1u << f);
+            Hc->IsoSlot[S->Iso][S->IsoSlots++] = (UCHAR)(i * RKEHCI_SLAB_SLOTS + f);
+        }
+    }
+    return TRUE;
+}
+
 USHORT
-RkEhciAllocPipe(PRKEHCI Hc, UCHAR Type)
+RkEhciAllocPipe(PRKEHCI Hc, UCHAR Type, ULONG IsoSlots)
 {
     ULONG slots = Type == USB_ENDPOINT_TYPE_BULK ? EHCI_BULK_SLOTS :
                   Type == USB_ENDPOINT_TYPE_ISOCHRONOUS ? 0 : 1;
@@ -201,13 +247,22 @@ RkEhciAllocPipe(PRKEHCI Hc, UCHAR Type)
                     Hc->Slabs[slab].Used |= (UCHAR)(((1u << slots) - 1) << first);
             }
             WdfSpinLockRelease(Hc->Lock);
-            return (USHORT)pipe;
+            break;
         }
         WdfSpinLockRelease(Hc->Lock);
         if (!NT_SUCCESS(RkEhciAddSlab(Hc)))
             break;
     }
-    return EHCI_NONE;
+    while (pipe != EHCI_NONE && IsoSlots) {
+        BOOLEAN ready;
+
+        WdfSpinLockAcquire(Hc->Lock);
+        ready = RkEhciAttachIso(Hc, pipe, IsoSlots);
+        WdfSpinLockRelease(Hc->Lock);
+        if (ready || !NT_SUCCESS(RkEhciAddSlab(Hc)))
+            break;
+    }
+    return (USHORT)pipe;
 }
 
 /* Lock held, from the core. */
@@ -274,6 +329,7 @@ RkEhciComplete(PRKEHCI Hc)
     RKEHCI_DEFERRED local[16];
     ULONG n, i;
 
+    RkEhciIsoComplete(Hc);
     for (;;) {
         WdfSpinLockAcquire(Hc->Lock);
         n = min(Hc->DeferredCount, (ULONG)RTL_NUMBER_OF(local));
@@ -461,7 +517,7 @@ RkEhciEvtAddressTimer(WDFTIMER Timer)
 
 /* ---- Submission ---- */
 
-static VOID
+VOID
 RkEhciFailUrb(WDFREQUEST Request, PURB Urb, USBD_STATUS Usbd)
 {
     Urb->UrbHeader.Status = Usbd;
@@ -509,9 +565,6 @@ RkEhciEvtIoDefault(WDFQUEUE Queue, WDFREQUEST Request)
         buffer = urb->UrbBulkOrInterruptTransfer.TransferBuffer;
         mdl = urb->UrbBulkOrInterruptTransfer.TransferBufferMDL;
         break;
-    case URB_FUNCTION_ISOCH_TRANSFER:
-        RkEhciFailUrb(Request, urb, USBD_STATUS_NOT_SUPPORTED);
-        return;
     default:
         RkEhciFailUrb(Request, urb, USBD_STATUS_INVALID_URB_FUNCTION);
         return;
@@ -629,8 +682,13 @@ RkEhciCreateQueue(PRKEHCI Hc, USHORT Pipe, UCXENDPOINT Endpoint)
     WDFQUEUE queue;
     NTSTATUS status;
 
-    WDF_IO_QUEUE_CONFIG_INIT(&config, WdfIoQueueDispatchSequential);
-    config.EvtIoDefault = RkEhciEvtIoDefault;
+    if (Hc->Core.Pipes[Pipe].Type == EHCI_TYPE_ISO) {
+        WDF_IO_QUEUE_CONFIG_INIT(&config, WdfIoQueueDispatchParallel);
+        config.EvtIoDefault = RkEhciEvtIsoDefault;
+    } else {
+        WDF_IO_QUEUE_CONFIG_INIT(&config, WdfIoQueueDispatchSequential);
+        config.EvtIoDefault = RkEhciEvtIoDefault;
+    }
     config.EvtIoCanceledOnQueue = RkEhciEvtIoCanceledOnQueue;
 
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attributes, RKEHCI_QUEUE_CONTEXT);

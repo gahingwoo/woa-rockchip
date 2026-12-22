@@ -32,25 +32,28 @@ way out: the controller would not see what is in the caches.
 | File | |
 |---|---|
 | `ehci_core.c`, `.h` | the controller: queue heads, qTDs, schedules, ports. Plain C without a Windows header |
+| `ehci_iso.c` | isochronous streams, likewise |
+| `isoch.c` | isochronous requests |
 | `driver.c` | WDF device, power, interrupt, timers |
 | `platform.c` | settings, clock checks, start guard |
 | `roothub.c`, `usbdevice.c` | UCX callbacks |
-| `transfer.c` | requests, bounce memory, completion, cancel |
+| `transfer.c` | the other requests, bounce memory, completion, cancel |
 | `test/` | the simulated controller and the tests: `make -C test run`; `make -C test mutants` breaks the core on purpose and requires that the tests notice |
 
 ## Memory
 
-- Descriptors (72 KiB) and bounce memory are WDF common buffers below 4 GiB:
+- Descriptors (104 KiB) and bounce memory are WDF common buffers below 4 GiB:
   uncached, so there is nothing to flush or invalidate. Descriptors are
   touched only with aligned 32-bit loads and stores, bounce memory with
   `rk_devmem.h`. No interlocked operation, no memset or memcpy on them; CI
-  looks for such instructions in the compiled `ehci_core.obj`.
+  looks for such instructions in the compiled `ehci_core.obj` and
+  `ehci_iso.obj`.
 - Client buffers are copied. A bulk pipe has four slots of 16 KiB; one qTD
   covers one slot, and a slot is filled again as soon as its qTD is done, so
   the bus does not wait for the copy. Reading uncached memory is slow: if a
   stick reads much slower than it does under 24H2, mapping the client buffer
   for DMA is the next step.
-- Bounce memory grows by 64 KiB with the endpoints, to 3 MiB per host.
+- Bounce memory grows by 64 KiB with the endpoints, to 4 MiB per host.
 
 ## Queues
 
@@ -67,7 +70,40 @@ way out: the controller would not see what is in the caches.
 - Interrupt endpoints: a tree of 1 to 32 ms, the emptiest phase and
   micro-frame, at most 80 percent of a micro-frame. More is refused as "not
   enough bandwidth".
-- One request per endpoint at a time.
+- One request per endpoint at a time, but for isochronous ones.
+
+## Isochronous streams
+
+`ehci_iso.c` (core), `isoch.c` (requests). Webcams and USB sound, in and out:
+iTDs at high speed, siTDs at full speed through a hub's translator.
+
+- A stream has 32 descriptors, one a frame, linked into the frame list for as
+  long as the endpoint is configured. A frame starts when the active bits of
+  its descriptor are stored, one plain 32-bit store each. Nothing is linked
+  while a stream runs.
+- The controller may have fetched the running frame and the next one, so only
+  frames at least two away are written. A stream starts three frames ahead.
+- Requests are queued without limit and given out up to 31 frames ahead. A
+  request ends when each packet has a result, and a packet whose frame has
+  passed has one. So an unplugged device, a missed micro-frame or a busy CPU
+  cannot hang it.
+- Results: `ISO_NOT_ACCESSED_BY_HW` when the controller did not get to a
+  packet, `ISO_NOT_ACCESSED_LATE` when the request came too late for its frame,
+  the transaction's error otherwise. The request itself fails only if every
+  packet did.
+- `StartFrame` counts as `GetCurrentFrameNumber` does. `ASAP` follows the last
+  request without a gap; the frame used is written back. A start more than
+  1024 frames away, or before the end of the last request, is refused.
+- Cancelling ends a request at once. Its frames that are fetched already run
+  into bounce memory and are dropped.
+- Bandwidth is in the same accounting as the interrupt endpoints. Behind a
+  translator also its full speed bus: 188 bytes a micro-frame, everything in
+  one frame. Full speed IN is therefore limited to 752 bytes a packet (Linux
+  has the same limit), OUT to 1023. What does not fit is refused when the
+  setting is selected, and the class driver tries a smaller one.
+- Limits: 8 streams a host, whole frames in a request, intervals to 32 ms.
+- A 3 x 1024 byte camera needs 768 KiB of bounce memory; the host may use 4 MiB
+  in all. Its 24 MB/s are copied by the CPU from uncached memory.
 
 ## Ports
 
@@ -103,18 +139,10 @@ device is handled at the port; waking the system is not offered.
 
 ## Not there
 
-- Isochronous transfers (webcams, USB sound). The endpoints are accepted and
-  their transfers fail. It takes: iTDs for high speed and siTDs for full speed
-  through a translator, linked in front of the interrupt tree in each frame;
-  their bandwidth in the same accounting, by packet; several requests in
-  flight per endpoint, since a stream must be queued ahead of the bus, so
-  parallel endpoint queues; start frame and per packet status in the URB; and
-  a bounce ring of its own. About as much again as the transfer half of
-  `ehci_core.c`, and as many tests.
 - WinPE on a stick in such a port: usbehci is preloaded there, and rkehci is
   not a boot driver.
-- Direct DMA to client buffers, chained MDLs, more than one request per
-  endpoint, selective suspend.
+- Direct DMA to client buffers, chained MDLs, more than one request per bulk
+  or interrupt endpoint, selective suspend.
 
 ## Open risks for the board
 
@@ -125,4 +153,9 @@ device is handled at the port; waking the system is not offered.
    no driver here has seen that path run.
 4. RK3566: the clock gate and reset bits checked before the first access are
    from Linux and were not read on a board.
-5. Speed of the copies from uncached memory, and their share of a CPU.
+5. Speed of the copies from uncached memory, and their share of a CPU. A
+   camera at full rate is the hardest case.
+6. How far ahead these controllers really fetch isochronous descriptors
+   (assumed: at most one frame, the most EHCI 1.0 allows).
+7. What usbvideo and usbaudio ask for: request sizes, start frames, how they
+   take a refused bandwidth.

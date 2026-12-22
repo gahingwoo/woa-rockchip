@@ -240,6 +240,10 @@ RkEhciCreateEndpoint(PRKEHCI Hc, UCXUSBDEVICE UsbDevice, PUCXENDPOINT_INIT Init,
     UCXENDPOINT endpoint;
     EHCI_PIPE *P;
     USHORT pipe;
+    /* Bits 12:11, more transactions a micro-frame: high speed periodic only. */
+    UCHAR mult = (UCHAR)(dev->Speed == EHCI_SPEED_HIGH &&
+                         (Type == USB_ENDPOINT_TYPE_INTERRUPT || Type == USB_ENDPOINT_TYPE_ISOCHRONOUS) &&
+                         ((MaxPacket >> 11) & 3) < 3 ? ((MaxPacket >> 11) & 3) + 1 : 1);
     NTSTATUS status;
 
     if (IsDefault) {
@@ -259,7 +263,8 @@ RkEhciCreateEndpoint(PRKEHCI Hc, UCXUSBDEVICE UsbDevice, PUCXENDPOINT_INIT Init,
         UcxEndpointInitSetEventCallbacks(Init, &callbacks);
     }
 
-    pipe = RkEhciAllocPipe(Hc, Type);
+    pipe = RkEhciAllocPipe(Hc, Type, Type == USB_ENDPOINT_TYPE_ISOCHRONOUS ?
+                           EhciIsoSlots(dev->Speed, MaxPacket & 0x7FFu, mult, Interval) : 0);
     if (pipe == EHCI_NONE)
         return STATUS_INSUFFICIENT_RESOURCES;
 
@@ -269,9 +274,7 @@ RkEhciCreateEndpoint(PRKEHCI Hc, UCXUSBDEVICE UsbDevice, PUCXENDPOINT_INIT Init,
     P->In = (EndpointAddress & 0x80) != 0;
     P->Speed = dev->Speed;
     P->MaxPacket = (USHORT)(MaxPacket & 0x7FF);
-    /* Bits 12:11, more transactions a micro-frame: high speed periodic only. */
-    P->Mult = (UCHAR)(dev->Speed == EHCI_SPEED_HIGH && Type == USB_ENDPOINT_TYPE_INTERRUPT &&
-                      ((MaxPacket >> 11) & 3) < 3 ? ((MaxPacket >> 11) & 3) + 1 : 1);
+    P->Mult = mult;
     P->Interval = Interval;
     RkEhciAim(Hc, pipe, dev, IsDefault ? 0 : dev->Address);
     WdfSpinLockRelease(Hc->Lock);
@@ -310,10 +313,7 @@ RkEhciEvtEndpointAdd(UCXCONTROLLER UcxController, UCXUSBDEVICE UsbDevice,
     UNREFERENCED_PARAMETER(Companion);
     if (Descriptor == NULL || DescriptorLength < sizeof(USB_ENDPOINT_DESCRIPTOR))
         return STATUS_INVALID_PARAMETER;
-    /*
-     * An isochronous endpoint is accepted, or a headset's or webcam's whole
-     * configuration would fail. Its transfers do (transfer.c).
-     */
+    /* An isochronous one without bandwidth fails when it is configured, not here. */
     return RkEhciCreateEndpoint(RkEhciUcxContext(UcxController)->Hc, UsbDevice, Init,
                                 (UCHAR)(Descriptor->bmAttributes & USB_ENDPOINT_TYPE_MASK),
                                 Descriptor->bEndpointAddress, Descriptor->wMaxPacketSize,

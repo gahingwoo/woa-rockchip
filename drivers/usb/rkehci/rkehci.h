@@ -31,7 +31,7 @@
 /* Bounce memory comes in common buffers of 64 KiB, cut into 16 KiB slots. */
 #define RKEHCI_SLAB_SLOTS       4
 #define RKEHCI_SLAB_BYTES       (RKEHCI_SLAB_SLOTS * EHCI_SLOT_BYTES)
-#define RKEHCI_SLABS            48
+#define RKEHCI_SLABS            64
 #define RKEHCI_FIRST_SLABS      4       /* made at start, the others when an endpoint needs one */
 
 #define RKEHCI_WATCHDOG_MS      100
@@ -59,6 +59,8 @@ typedef struct _RKEHCI_PIPE {
     SHORT       Slab;       /* its bounce memory */
     UCHAR       FirstSlot;
     UCHAR       Slots;      /* 0: none */
+    UCHAR       Iso;        /* stream: its row in Hc->IsoSlot */
+    UCHAR       IsoSlots;
 
     RKEHCI_REQ_STATE State;
     BOOLEAN     Cancelable;
@@ -135,6 +137,9 @@ typedef struct _RKEHCI {
     ULONG           DeferredCount;
     RKEHCI_DEFERRED Deferred[RKEHCI_DEFERRED_COUNT];
     RKEHCI_SLAB     Slabs[RKEHCI_SLABS];
+    LIST_ENTRY      IsoDone;        /* finished isochronous requests (isoch.c) */
+    UCHAR           IsoSlot[EHCI_ISO_PIPES][EHCI_ISO_SLOTS];    /* slab * 4 + slot */
+    EHCI_SLOT       IsoScratch[EHCI_ISO_SLOTS];                 /* lock held */
     RKEHCI_PIPE     Pipes[EHCI_PIPES];
     EHCI_CORE       Core;
 } RKEHCI, *PRKEHCI;
@@ -203,13 +208,20 @@ EVT_UCX_CONTROLLER_USBDEVICE_ADD RkEhciEvtUsbDeviceAdd;
 
 /* ---- transfer.c ---- */
 NTSTATUS RkEhciAllocateDma(PRKEHCI Hc);
-USHORT   RkEhciAllocPipe(PRKEHCI Hc, UCHAR Type);               /* PASSIVE, no lock */
+USHORT   RkEhciAllocPipe(PRKEHCI Hc, UCHAR Type, ULONG IsoSlots);   /* PASSIVE, no lock */
+VOID     RkEhciFailUrb(WDFREQUEST Request, PURB Urb, USBD_STATUS Usbd);
 NTSTATUS RkEhciCreateQueue(PRKEHCI Hc, USHORT Pipe, UCXENDPOINT Endpoint);
 NTSTATUS RkEhciSetAddress(PRKEHCI Hc, PRKEHCI_USBDEVICE_CONTEXT Device, WDFREQUEST Request,
                           PUSBDEVICE_ADDRESS Payload);
 VOID     RkEhciFreeAddress(PRKEHCI Hc, UCHAR Address);
 VOID     RkEhciCheckTimeouts(PRKEHCI Hc);
 VOID     RkEhciComplete(PRKEHCI Hc);                            /* no lock */
+
+/* ---- isoch.c ---- */
+EVT_WDF_IO_QUEUE_IO_DEFAULT RkEhciEvtIsoDefault;
+VOID     RkEhciIsoComplete(PRKEHCI Hc);                             /* no lock */
+
+/* ---- transfer.c ---- */
 EVT_WDF_DPC   RkEhciEvtCompletionDpc;
 EVT_WDF_TIMER RkEhciEvtAddressTimer;
 EVT_UCX_ENDPOINT_OK_TO_CANCEL_TRANSFERS RkEhciEvtOkToCancel;
