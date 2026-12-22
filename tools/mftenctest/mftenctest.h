@@ -15,7 +15,10 @@ static const GUID CLSID_RkTestEncoder =
 #define RKT_CLSID_TEXT  L"{6A0B3F52-9E0D-4D0B-9C52-3588E0C0DE01}"
 #define RKT_NAME        L"rkvenc test encoder (grey pictures)"
 #define RKT_URL         L"rkvenc-test-encoder"
-#define RKT_VENDOR      L"VEN_RKCP"
+/* Media Foundation ties an encoder to a graphics adapter by this text: VEN_
+ * and the adapter's DXGI VendorId in hex. Our display drivers' ID is the
+ * four letters RKCP. "VEN_RKCP" itself does not match. */
+#define RKT_VENDOR      L"VEN_50434B52"
 #define RKT_DLL         L"rkenctestmft.dll"
 #define RKT_FOLDER      L"rkenctest"        /* in Program Files (the DLL) and ProgramData (the logs) */
 

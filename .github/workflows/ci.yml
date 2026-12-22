@@ -155,6 +155,7 @@ jobs:
             C:\mftenctest\*.h264
             C:\mftenctest\*.mp4
             C:\mftenctest\registry.txt
+            C:\mftenctest\edge-out\
           retention-days: 7
           if-no-files-found: warn
 

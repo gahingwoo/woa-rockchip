@@ -1,11 +1,11 @@
 # Hardware video encode on Windows: design
 
 Work in progress. Apps cannot encode with the hardware today. What exists
-is for the first board test and has not run on a board yet:
+is for board tests:
 
 - [rkvenc](../drivers/video/rkvenc), a test driver that encodes single
   H.264 intra pictures on the RK3588, and [rkvencrun](../tools/rkvencrun),
-  which runs it. Not in the release package.
+  which runs it. Not in the release package, not run on a board yet.
 - "Video encoder (experimental)" in the TaishanPi 4M's firmware setup, off
   by default.
 - [mftenctest](../tools/mftenctest), an encoder without hardware that shows
@@ -119,6 +119,33 @@ Chromium's GPU process cannot open a device of ours. The decoder solves this
 with an escape through the display driver (wddm-mali
 `docs/CHROMIUM-VIDEO.md`); the encoder needs the same path.
 
+## Registration
+
+The MFT registers with `MFTRegister`, `MFT_ENUM_FLAG_HARDWARE` and
+`MFT_ENUM_HARDWARE_VENDOR_ID_Attribute` = `VEN_50434B52`. On the TaishanPi
+4M, Windows returns the encoder for our graphics adapter with exactly this
+text: `VEN_` and the adapter's DXGI `VendorId` in hex. `VEN_RKCP`, the bare
+number and forms with a device ID do not match. Entries in the display
+driver's INF are not needed. Chromium searches per adapter only, so without
+a match it never sees the encoder.
+
+## Edge
+
+Chromium's sources, read in December 2026, set these conditions:
+
+- The feature `video_encode` must be on. Edge turns it off when it draws in
+  software or when a blocklist entry matches; none matches our vendor.
+- The GPU process searches after it has entered its sandbox. From then on it
+  loads only DLLs signed by Microsoft (`MicrosoftSignedOnly`), unless Edge
+  runs with `--allow-third-party-modules`.
+- It then activates the encoder. If that fails, it lists no H.264 profile.
+
+A DLL with our own certificate is therefore expected to be refused, without
+an entry in its log. `edge-encode.ps1` checks this on the board. Our
+Direct3D driver is loaded before the sandbox closes. If the test confirms
+the cause, the encoder has to be in memory by then too, for example as part
+of that driver, or carry Microsoft's signature.
+
 ## Rate control
 
 1. The MFT picks a QP and a bit target for each picture: constant bit rate
@@ -137,7 +164,7 @@ with an escape through the display driver (wddm-mali
 | E1 | One 1080p intra picture on an RK3588 board, decoded by ffmpeg on a PC | a board session |
 | E2 | P pictures, both cores, rate control, error recovery | E1 |
 | E3 | The MFT: Camera and a Media Foundation test program record H.264 | E2 |
-| E4 | Edge through the display driver | E3, change in wddm-mali |
+| E4 | Edge through the display driver, and a DLL that its GPU process loads | E3, change in wddm-mali |
 | E5 | HEVC, zero-copy from GPU textures, RK3576, RK3566 | E3 |
 
 The steps for E1 are in the [driver's README](../drivers/video/rkvenc/README.md).
@@ -159,7 +186,7 @@ Board time decides the schedule, so there are no dates here.
   Casanova's driver supports that core and is the place to compare.
 - An encoder MFT without Microsoft's merit certificate may be ranked last or
   skipped by some apps. `mftenctest` answers this before E3 is written.
-- Edge may refuse the MFT for a reason that shows only on a board.
+- Edge does not load `mftenctest` on the TaishanPi 4M. See "Edge" above.
 - The tuning values are undocumented; wrong ones probably
   cost quality, not function.
 - System-memory input copies every picture. 1080p60 is about 190 MB/s,

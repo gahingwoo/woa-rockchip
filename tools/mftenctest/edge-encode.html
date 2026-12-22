@@ -13,6 +13,15 @@ function say(text) {
   document.getElementById('log').textContent = lines.join('\n');
 }
 
+// Does WebCodecs work at all? The software encoder answers that.
+async function software() {
+  const answer = await VideoEncoder.isConfigSupported({
+    codec: 'avc1.42001f', width: 1280, height: 720, bitrate: 4000000, framerate: 30,
+    hardwareAcceleration: 'prefer-software',
+  });
+  say(`baseline, prefer-software: ${answer.supported ? 'supported' : 'not supported'}`);
+}
+
 async function run(codec, name, latencyMode) {
   const config = {
     codec, width: 1280, height: 720, bitrate: 4000000, framerate: 30, latencyMode,
@@ -62,6 +71,7 @@ async function run(codec, name, latencyMode) {
     say(navigator.userAgent);
     if (!('VideoEncoder' in window))
       throw new Error('no WebCodecs in this browser');
+    await software();
     for (const [codec, name] of [['avc1.42001f', 'baseline'], ['avc1.4d001f', 'main'], ['avc1.64001f', 'high']])
       for (const mode of ['quality', 'realtime'])
         stream = await run(codec, name, mode) || stream;

@@ -31,6 +31,7 @@ rkeeprom.inf	v k u h w
 rkled.inf	v k u h w
 rkohci.inf	v k u h w
 rkusbcpd.inf	v k u h w
+rkvenc.inf	v k u h w
 rtkbtusb.inf	v k u h w
 rtw8852be.inf	v k u h w
 rtw8852bewifi.inf	v k u h w

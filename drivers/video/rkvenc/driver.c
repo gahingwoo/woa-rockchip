@@ -198,7 +198,7 @@ Wr(_In_ PVENC_DEVICE D, _In_ ULONG Off, _In_ ULONG V)
  *
  *   reg query "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP0580\0\Device Parameters"
  */
-static BOOLEAN
+_Success_(return) static BOOLEAN
 VencOpenKey(_In_ PVENC_DEVICE D, _Out_ WDFKEY *Key)
 {
     if (KeGetCurrentIrql() != PASSIVE_LEVEL)
@@ -467,8 +467,8 @@ VencFreeAlloc(_In_ PVENC_DEVICE D, _In_opt_ PVENC_ALLOC A)
 
 /* Zeroed pages of DRAM, mapped for the core. Write combined is Normal
  * non-cacheable on ARM64: the encoder is not coherent with the caches. */
-static NTSTATUS
-VencNewAlloc(_In_ PVENC_DEVICE D, _In_ SIZE_T Bytes, _Outptr_result_maybenull_ PVENC_ALLOC *Out)
+_Success_(NT_SUCCESS(return)) static NTSTATUS
+VencNewAlloc(_In_ PVENC_DEVICE D, _In_ SIZE_T Bytes, _Outptr_ PVENC_ALLOC *Out)
 {
     PHYSICAL_ADDRESS low, high, skip;
     PVENC_ALLOC a;
