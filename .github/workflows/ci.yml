@@ -216,25 +216,6 @@ jobs:
           & $ff -hide_banner -v verbose -y -f rawvideo -pix_fmt nv12 -s 320x180 -r 30 -i d.nv12 -c:v h264_mf -hw_encoding 1 -b:v 2M d.h264 2>&1 | Tee-Object ff.txt | Out-Host
           if ($LASTEXITCODE) { throw 'ffmpeg h264_mf' }
           if (-not (Select-String ff.txt -Pattern 'Rockchip' -Quiet)) { throw 'ffmpeg took another encoder' }
-      # Which registry entry, if any, puts an encoder without Microsoft's
-      # certificate first. Printed, not required.
-      - name: Preferred encoder
-        shell: pwsh
-        working-directory: C:\mft
-        run: |
-          foreach ($k in 'HKLM:\SOFTWARE\Classes\MediaFoundation\Transforms\Preferred', 'HKLM:\SOFTWARE\Microsoft\Windows Media Foundation\Transforms\Preferred') {
-            Write-Host "== $k"
-            $had = Test-Path $k
-            if ($had) { Get-ItemProperty $k | Format-List | Out-Host } else { New-Item $k -Force | Out-Null }
-            $n = '{34363248-0000-0010-8000-00AA00389B71}'
-            $old = (Get-ItemProperty $k -ErrorAction SilentlyContinue).$n
-            Set-ItemProperty $k $n '{FF41F06F-51EC-49A6-AEA7-8B8142A3A809}'
-            & .\rkvencmft-tool.exe list | Out-Host
-            & .\rkvencmft-tool.exe record pref.mp4 | Out-Host
-            if ($old) { Set-ItemProperty $k $n $old } else { Remove-ItemProperty $k $n }
-            if (-not $had) { Remove-Item $k }
-          }
-          $global:LASTEXITCODE = 0
       - name: Unregister
         shell: pwsh
         working-directory: C:\mft

@@ -112,6 +112,25 @@ static void draw(unsigned char *p, unsigned int w, unsigned int h, unsigned int 
         }
 }
 
+/* Up to +-amount on every luma sample, new in every picture: without it the
+ * scene above is so easy that no bit rate worth testing is ever reached. */
+static void add_noise(unsigned char *p, unsigned int w, unsigned int h, unsigned int stride, unsigned int n,
+                      unsigned int amount)
+{
+    unsigned int x, y, seed = 2463534242u + n * 7919u;
+
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++) {
+            int v;
+
+            seed ^= seed << 13;         /* xorshift */
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            v = p[(size_t)y * stride + x] + (int)((seed >> 8) % (2 * amount + 1)) - (int)amount;
+            p[(size_t)y * stride + x] = (unsigned char)(v < 16 ? 16 : v > 235 ? 235 : v);
+        }
+}
+
 static const char *result_name(unsigned int r)
 {
     static const char *const names[] = { "ok", "bad parameters", "not ready", "encoder error", "timeout", "IOMMU fault",
@@ -216,7 +235,7 @@ static int check(void)
 }
 
 typedef struct {
-    unsigned int w, h, count, fps, gop, scene, qp, profile, bitrate;
+    unsigned int w, h, count, fps, gop, scene, noise, qp, profile, bitrate;
     int still, low_latency, vbr;
     const char *in, *source, *log;
 } Options;
@@ -262,6 +281,8 @@ static int options(int argc, char **argv, Options *o)
             o->gop = strtoul(v, NULL, 10);
         else if (!strcmp(a, "--scene"))
             o->scene = strtoul(v, NULL, 10);
+        else if (!strcmp(a, "--noise"))
+            o->noise = strtoul(v, NULL, 10);
         else if (!strcmp(a, "--bitrate"))
             o->bitrate = 1000 * strtoul(v, NULL, 10);
         else if (!strcmp(a, "--in"))
@@ -274,7 +295,7 @@ static int options(int argc, char **argv, Options *o)
             return 0;
     }
     return o->w >= 64 && o->w <= 4096 && o->h >= 64 && o->h <= 4096 && !(o->w & 1) && !(o->h & 1) && o->count &&
-           o->qp <= 51 && o->fps && o->fps <= 1000;
+           o->qp <= 51 && o->noise <= 64 && o->fps && o->fps <= 1000;
 }
 
 static int encode(int argc, char **argv)
@@ -346,6 +367,8 @@ static int encode(int argc, char **argv)
 
         if (!o.in)
             draw(picture, o.w, o.h, stride, n, o.scene ? n / o.scene : 0);
+        if (o.noise && !o.in)
+            add_noise(picture, o.w, o.h, stride, n, o.noise);
         memcpy((void *)(ULONG_PTR)src.user_va, picture, bytes);
         for (y = 0; source && y < o.h * 3 / 2; y++)
             fwrite(picture + (size_t)y * stride, 1, o.w, source);
@@ -418,7 +441,7 @@ int main(int argc, char **argv)
         !(argc >= 3 && !strcmp(argv[1], "encode"))) {
         printf("rkvencrun info | check | encode OUT.h264 [--size WxH] [--count N] [--gop N] [--qp N]\n"
                "          [--bitrate KBIT] [--vbr] [--low-latency] [--fps N] [--profile 66|77|100] [--still]\n"
-               "          [--scene N] [--in PICTURE.nv12] [--save-source SOURCE.nv12] [--log PICTURES.csv]\n");
+               "          [--scene N] [--noise N] [--in PICTURE.nv12] [--save-source SOURCE.nv12] [--log PICTURES.csv]\n");
         return 2;
     }
     dev = CreateFileW(RKVENC_USER_PATH, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);

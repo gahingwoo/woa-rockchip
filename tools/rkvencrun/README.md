@@ -19,6 +19,7 @@ Options of `encode`:
 | `--count N` | N pictures of a moving scene; with `--in`, N times the same |
 | `--gop N` | an IDR picture every N; without it only the first one is |
 | `--scene N` | another scene every N pictures |
+| `--noise N` | new noise of up to N on the brightness of every pixel, for a scene that needs bits |
 | `--bitrate N` | hold N kbit/s instead of a fixed QP |
 | `--vbr` | with `--bitrate`: let the rate vary more |
 | `--low-latency` | with `--bitrate`: pay back large pictures sooner |

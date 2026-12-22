@@ -121,12 +121,12 @@ static int run(const Case *c, double slope)
 
 int main(void)
 {
-    static const double slopes[] = { 5, 6, 8 };
+    static const double slopes[] = { 2, 3, 5, 6, 8 };
     unsigned int i, k;
     int bad = 0;
 
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
-        for (k = 0; k < 3; k++)
+        for (k = 0; k < sizeof(slopes) / sizeof(slopes[0]); k++)
             bad += run(&cases[i], slopes[k]);
 
     /* the rate drops to a quarter in the middle, as a congested call does */

@@ -6,8 +6,10 @@ tests:
 - [rkvenc](../drivers/video/rkvenc), a driver that encodes H.264 on the
   RK3588, and [rkvencrun](../tools/rkvencrun), which runs it. Not in the
   release package. On the TaishanPi 4M it encoded 120 intra pictures without
-  an error: 1080p in 3.7 ms each, 44.8 dB luma PSNR at QP 26. P pictures and
-  bit rate control have not run on a board yet.
+  an error: 1080p in 3.7 ms each, 44.8 dB luma PSNR at QP 26. P pictures
+  ran there too: 540 without an error, 45.8 dB at QP 26 and 879 kbit/s for an
+  easy 720p scene. The time depends on the size only, 1.7 ms for 720p. Bit
+  rate control is still being tested.
 - [rkvencmft](../tools/rkvencmft), the encoder for Media Foundation on top of
   that driver. Tested in CI without the hardware, not on a board yet.
 - "Video encoder (experimental)" in the TaishanPi 4M's firmware setup, off
@@ -184,7 +186,7 @@ project sets it for your browser. Close every Edge window first, or the switch i
 |---|---|---|
 | E0 | Register builder, host test, test driver, firmware option, MFT without hardware. Done | nothing |
 | E1 | Intra pictures on an RK3588 board, decoded by ffmpeg. Done | a board session |
-| E2 | P pictures, rate control, several streams. Written, needs a board test | E1 |
+| E2 | P pictures, rate control, several streams. P pictures done, rate control in test | E1 |
 | E3 | The MFT: ffmpeg and Media Foundation apps record H.264. Written, needs a board test | E2 |
 | E4 | HEVC, zero-copy from GPU textures, the second core, RK3576, RK3566 | E3 |
 
@@ -206,7 +208,9 @@ Board time decides the schedule, so there are no dates here.
   Casanova's driver supports that core and is the place to compare.
 - An encoder MFT without Microsoft's merit certificate may be ranked last or
   skipped by some apps. On the TaishanPi 4M the MP4 writer picked
-  Microsoft's software encoder over `mftenctest`.
+  Microsoft's software encoder over `mftenctest`. The registry's
+  `Preferred` list does not help: its H.264 entry is Microsoft's decoder,
+  and Windows protects the key.
 - Browsers use the encoder only with an unsafe switch. See "Edge" above.
 - The tuning values are undocumented; wrong ones probably
   cost quality, not function.
