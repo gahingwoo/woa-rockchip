@@ -14,6 +14,9 @@ RK3576 exposes SPI0..SPI4 (0x2ACF0000, 0x2AD00000, 0x2AD10000, 0x2AD20000,
 with a `_CID` that keeps Linux's PRP0001 match. SFC0 is the SPI-NOR flash
 controller and is left to UEFI; this driver does not handle it.
 
+On the RK3566 it takes SPI3 (0xFE640000), the SPI bus of the TaishanPi 1M's
+40-pin header.
+
 ## Design (v1)
 
 - **Unified full-duplex (TR) engine** in [hw.c](hw.c): every transfer clocks N

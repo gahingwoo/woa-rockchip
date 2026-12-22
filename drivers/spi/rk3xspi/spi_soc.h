@@ -11,6 +11,9 @@
  *
  *   RK3576  RKCP3003  0x2ACF0000 0x2AD00000 0x2AD10000 0x2AD20000 0x2AD30000
  *           SPI0..SPI4 (edk2-rk3576 Spi.asl, mainline rk3576.dtsi)
+ *   RK3566  RKCP3003  0xFE640000
+ *           SPI3, on the TaishanPi 1M's 40-pin header (mainline
+ *           rk356x-base.dtsi; the same "rockchip,rk3066-spi" block)
  *
  * Plain C with no headers, shared by the driver and tools/socidtest.
  *
@@ -35,6 +38,7 @@ static const SPI_SOC SpiSocTable[] = {
     { "RKCP3003", RkSocRk3576, 0x2AD10000ULL },
     { "RKCP3003", RkSocRk3576, 0x2AD20000ULL },
     { "RKCP3003", RkSocRk3576, 0x2AD30000ULL },
+    { "RKCP3003", RkSocRk3566, 0xFE640000ULL },
 };
 
 #define SPI_SOC_COUNT   (sizeof(SpiSocTable) / sizeof(SpiSocTable[0]))
