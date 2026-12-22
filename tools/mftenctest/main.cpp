@@ -331,12 +331,13 @@ static int List()
 
 /*
  * How MFTEnum2 decides that an encoder belongs to an adapter is not
- * documented. "match" registers the test encoder in every form that seems
- * plausible, one after the other, and asks for each adapter in a new
- * process, the way Edge does.
+ * documented. trace.ps1 shows that it opens MediaFoundation\Transforms in
+ * the driver key of every display adapter. "match" registers the test
+ * encoder there and in every other form that seems plausible, one after
+ * the other, and asks for each adapter in a new process, as Edge does.
  */
 
-#define DISPLAY_CLASS   L"SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}"
+#define CLASS_ROOT      L"SYSTEM\\CurrentControlSet\\Control\\Class\\"
 #define TRANSFORMS      L"MediaFoundation\\Transforms"
 #define HARDWARE_KEY    L"SOFTWARE\\Microsoft\\Windows Media Foundation\\HardwareMFT"
 
@@ -362,10 +363,10 @@ static KMT Kmt(const char *name)
     return reinterpret_cast<KMT>(reinterpret_cast<void *>(GetProcAddress(LoadLibraryW(L"gdi32.dll"), name)));
 }
 
-/* The device's registry keys, without \Registry\Machine\. type 1: hardware, 2: software */
-static std::wstring PnpKey(LUID luid, int type)
+/* The device's instance ID */
+static std::wstring Instance(LUID luid)
 {
-    const std::wstring root = L"\\Registry\\Machine\\";
+    const std::wstring en = L"\\Enum\\", tail = L"\\Device Parameters";
     KMT open = Kmt("D3DKMTOpenAdapterFromLuid"), query = Kmt("D3DKMTQueryAdapterInfo"),
         close = Kmt("D3DKMTCloseAdapter");
     wchar_t text[512] = L"";
@@ -375,13 +376,30 @@ static std::wstring PnpKey(LUID luid, int type)
 
     if (!open || !query || !close || open(&o) < 0)
         return s;
-    KmtPnpKey k = { 0, type, text, &chars };
+    KmtPnpKey k = { 0, 1 /* D3DKMT_PNP_KEY_HARDWARE */, text, &chars };
     KmtQuery q = { o.adapter, 41 /* KMTQAITYPE_PHYSICALADAPTERPNPKEY */, &k, sizeof(k) };
     if (query(&q) >= 0)
         s = text;
     KmtClose c = { o.adapter };
     close(&c);
-    return s.size() > root.size() && !_wcsnicmp(s.c_str(), root.c_str(), root.size()) ? s.substr(root.size()) : L"";
+    size_t at = s.find(en);
+    if (at == std::wstring::npos)
+        return L"";
+    s = s.substr(at + en.size());
+    at = s.rfind(tail);
+    return at != std::wstring::npos && at + tail.size() == s.size() ? s.substr(0, at) : s;
+}
+
+/* A text value of the device, or of a REG_MULTI_SZ the first text */
+static std::wstring EnumText(const std::wstring &instance, const wchar_t *name)
+{
+    wchar_t text[1024] = L"";
+    DWORD size = sizeof(text) - 2 * sizeof(wchar_t);
+
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, (L"SYSTEM\\CurrentControlSet\\Enum\\" + instance).c_str(), name,
+                     RRF_RT_REG_SZ | RRF_RT_REG_MULTI_SZ, nullptr, text, &size) != ERROR_SUCCESS)
+        return L"";
+    return text;
 }
 
 static HRESULT Adapters(std::vector<Adapter> *list)
@@ -393,10 +411,8 @@ static HRESULT Adapters(std::vector<Adapter> *list)
     HRESULT hr = CreateDXGIFactory1(IID_PPV_ARGS(&factory));
 
     for (UINT i = 0; SUCCEEDED(hr) && i < 8 && factory->EnumAdapters1(i, &adapter) == S_OK; i++) {
-        const std::wstring en = L"\\Enum\\";
         DXGI_ADAPTER_DESC1 d;
-        wchar_t text[1024] = L"";
-        DWORD size = sizeof(text) - 2 * sizeof(wchar_t);
+        wchar_t links[1024] = L"";
         Adapter a = {};
 
         if (SUCCEEDED(adapter->GetDesc1(&d))) {
@@ -404,18 +420,14 @@ static HRESULT Adapters(std::vector<Adapter> *list)
             a.vendor = d.VendorId;
             a.device = d.DeviceId;
             a.name = d.Description;
-            a.instance = PnpKey(a.luid, 1);
-            a.software = PnpKey(a.luid, 2);
-            /* a class key of its own only: nothing else is written to */
-            if (_wcsnicmp(a.software.c_str(), DISPLAY_CLASS L"\\", wcslen(DISPLAY_CLASS) + 1))
-                printf("adapter %u: no display class key (\"%ls\")\n", i, a.software.c_str());
-            if (!a.instance.empty())
-                RegGetValueW(HKEY_LOCAL_MACHINE, a.instance.c_str(), L"HardwareID", RRF_RT_REG_MULTI_SZ, nullptr, text,
-                             &size);
-            a.hardware_id = text;       /* the first and most exact one */
-            size_t at = a.instance.find(en);
-            a.instance = at == std::wstring::npos ? L"" : a.instance.substr(at + en.size());
-            wchar_t links[1024] = L"";
+            a.instance = Instance(a.luid);
+            if (!a.instance.empty()) {
+                std::wstring driver = EnumText(a.instance, L"Driver");
+
+                a.hardware_id = EnumText(a.instance, L"HardwareID");
+                if (!driver.empty())
+                    a.software = CLASS_ROOT + driver;
+            }
             if (!a.instance.empty() &&
                 CM_Get_Device_Interface_ListW(&arrival, const_cast<wchar_t *>(a.instance.c_str()), links, 1024,
                                               CM_GET_DEVICE_INTERFACE_LIST_PRESENT) == CR_SUCCESS)
@@ -437,26 +449,31 @@ struct Form {
 
 static void RemoveSoftwareKeys()
 {
-    HKEY c;
-    wchar_t sub[256];
+    /* display adapters; system devices, where the Basic Render Driver is */
+    const std::wstring classes[] = { CLASS_ROOT L"{4d36e968-e325-11ce-bfc1-08002be10318}",
+                                     CLASS_ROOT L"{4d36e97d-e325-11ce-bfc1-08002be10318}" };
 
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, DISPLAY_CLASS, 0, KEY_READ, &c) != ERROR_SUCCESS)
-        return;
-    for (DWORD i = 0, n = 256; RegEnumKeyExW(c, i, sub, &n, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
-         i++, n = 256) {
-        std::wstring t = std::wstring(DISPLAY_CLASS) + L"\\" + sub + L"\\" TRANSFORMS;
+    for (const auto &name : classes) {
+        HKEY c;
+        wchar_t sub[256];
 
-        if (RegDeleteTreeW(HKEY_LOCAL_MACHINE, (t + L"\\" CLSID_KEY).c_str()) != ERROR_SUCCESS)
-            continue;                   /* never written here */
-        RegDeleteTreeW(HKEY_LOCAL_MACHINE, (t + L"\\Categories\\" CATEGORY_KEY L"\\" CLSID_KEY).c_str());
-        /* the parents, if nothing else is in them; RegDeleteKey refuses otherwise */
-        RegDeleteKeyW(HKEY_LOCAL_MACHINE, (t + L"\\Categories\\" CATEGORY_KEY).c_str());
-        RegDeleteKeyW(HKEY_LOCAL_MACHINE, (t + L"\\Categories").c_str());
-        RegDeleteKeyW(HKEY_LOCAL_MACHINE, t.c_str());
-        RegDeleteKeyW(HKEY_LOCAL_MACHINE,
-                      (std::wstring(DISPLAY_CLASS) + L"\\" + sub + L"\\MediaFoundation").c_str());
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, name.c_str(), 0, KEY_READ, &c) != ERROR_SUCCESS)
+            continue;
+        for (DWORD i = 0, n = 256; RegEnumKeyExW(c, i, sub, &n, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
+             i++, n = 256) {
+            const std::wstring key = name + L"\\" + sub + L"\\", mf = key + L"MediaFoundation", t = key + TRANSFORMS;
+
+            if (RegDeleteTreeW(HKEY_LOCAL_MACHINE, (t + L"\\" CLSID_KEY).c_str()) != ERROR_SUCCESS)
+                continue;               /* never written here */
+            RegDeleteTreeW(HKEY_LOCAL_MACHINE, (t + L"\\Categories\\" CATEGORY_KEY L"\\" CLSID_KEY).c_str());
+            /* the parents; RegDeleteKey refuses if another key is in them */
+            RegDeleteKeyW(HKEY_LOCAL_MACHINE, (t + L"\\Categories\\" CATEGORY_KEY).c_str());
+            RegDeleteKeyW(HKEY_LOCAL_MACHINE, (t + L"\\Categories").c_str());
+            RegDeleteKeyW(HKEY_LOCAL_MACHINE, t.c_str());
+            RegDeleteKeyW(HKEY_LOCAL_MACHINE, mf.c_str());
+        }
+        RegCloseKey(c);
     }
-    RegCloseKey(c);
 }
 
 static HRESULT CopyKey(const std::wstring &from, const std::wstring &to)
@@ -584,6 +601,17 @@ static std::vector<Form> Forms(const std::vector<Adapter> &adapters)
             ven + Hex(L"&DEV_%04X", a.device), Hex(L"PCI\\VEN_%04X", a.vendor), a.hardware_id,
         };
         size_t at = a.hardware_id.find(L"VEN_");
+        bool other = false;
+
+        for (const auto &b : adapters)
+            other |= b.vendor != a.vendor;
+        /* leave Microsoft's software adapter alone when there is a real one */
+        if (!a.software.empty() && !(a.vendor == 0x1414 && other)) {
+            forms.push_back({ L"only in the adapter's driver key" + for_a, RKT_VENDOR, RKT_URL, nullptr, a.software,
+                              true });
+            forms.push_back({ L"also in the adapter's driver key" + for_a, RKT_VENDOR, RKT_URL, nullptr, a.software,
+                              false });
+        }
 
         if (at != std::wstring::npos)
             vendors.push_back(a.hardware_id.substr(at, a.hardware_id.find(L'&', at) - at));
@@ -600,11 +628,6 @@ static std::vector<Form> Forms(const std::vector<Adapter> &adapters)
         if (!a.instance.empty())
             forms.push_back({ L"URL: the adapter's instance" + for_a, ven, a.instance, nullptr, L"", false });
         forms.push_back({ L"LUID attribute" + for_a, ven, RKT_URL, &a.luid, L"", false });
-        if (!_wcsnicmp(a.software.c_str(), DISPLAY_CLASS L"\\", wcslen(DISPLAY_CLASS) + 1)) {
-            forms.push_back({ L"also in the adapter's software key" + for_a, ven, RKT_URL, nullptr, a.software,
-                              false });
-            forms.push_back({ L"only in the adapter's software key" + for_a, ven, RKT_URL, nullptr, a.software, true });
-        }
     }
     return forms;
 }
@@ -660,7 +683,7 @@ static int Match()
         const Adapter &a = adapters[i];
 
         printf("adapter %u \"%ls\" vendor 0x%08x device 0x%08x\n  instance     %ls\n  hardware ID  %ls\n"
-               "  software key %ls\n  interface    %ls\n",
+               "  driver key   %ls\n  interface    %ls\n",
                (unsigned)i, a.name.c_str(), a.vendor, a.device, a.instance.c_str(), a.hardware_id.c_str(),
                a.software.c_str(), a.link.c_str());
     }
