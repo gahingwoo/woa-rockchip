@@ -82,6 +82,7 @@ codeql	cpp/microsoft/public/likely-bugs/unguardednullreturndereference	1	drivers
 codeql	cpp/paddingbyteinformationdisclosure	1	drivers/net/bcmwlsdio/wdicore.cpp	noise	ExAllocatePool2 zeroes; the block never leaves the driver	PBWL_WIFI W = (PBWL_WIFI)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(BWL_WIFI), BWL_WIFI_TAG);
 codeql	cpp/paddingbyteinformationdisclosure	1	drivers/net/bcmwlsdio/wdital.c	noise	ExAllocatePool2 zeroes; the block never leaves the driver	t = (PBWL_TAL)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(BWL_TAL), BWL_TAL_TAG);
 codeql	cpp/paddingbyteinformationdisclosure	1	drivers/net/rtw8852be/rtwwifi.cpp	noise	ExAllocatePool2 zeroes; the block never leaves the driver	W = (PRTW_WIFI)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(RTW_WIFI), RTW_WIFI_TAG);
+codeql	cpp/paddingbyteinformationdisclosure	1	drivers/video/rkvenc/driver.c	noise	ExAllocatePool2 zeroes; the block never leaves the driver	a = (PVENC_ALLOC)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*a), VENC_POOL_TAG);
 codeql	cpp/paddingbyteinformationdisclosure	1	drivers/video/vdpu383/driver.c	noise	ExAllocatePool2 zeroes; the block never leaves the driver	a = (PV383_ALLOC)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*a), V383_POOL_TAG);
 codeql	cpp/suspicious-pointer-scaling	1	drivers/video/vdpu383/driver.c	noise	the upper half of the entry, on purpose	WRITE_REGISTER_ULONG((volatile ULONG *)Ctx->PtaVa + 1, 0);
 prefast	C26495	1	drivers/audio/csaudiork3x/Source/Main/common.cpp	noise	operator new zeroes the object	DEFINE_STD_CONSTRUCTOR(CAdapterCommon);

@@ -137,7 +137,8 @@ Chromium's sources, read in December 2026, set these conditions:
   software or when a blocklist entry matches; none matches our vendor.
 - The GPU process searches after it has entered its sandbox. From then on it
   loads only DLLs signed by Microsoft (`MicrosoftSignedOnly`), unless Edge
-  runs with `--allow-third-party-modules`.
+  runs with `--allow-third-party-modules`. Edge 159 on Windows on
+  Arm has this rule in force.
 - It then activates the encoder. If that fails, it lists no H.264 profile.
 
 A DLL with our own certificate is therefore expected to be refused, without
