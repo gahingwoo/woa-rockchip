@@ -35,6 +35,14 @@ JLCLab (LCKFB) TaishanPi 3M 的 RTC 里没有有效时间。
 
 时间没校准之前，`pnputil` 会拒绝签名时间晚于板子当前时间的驱动（"not within its validity period"）。`install.cmd /online` 会在安装前先校正这样的时钟。手动校正：`net start w32time`，再运行 `w32tm /resync /force`，或者在“设置”里改日期。
 
+## 运行 `install.cmd /online` 后 Windows 起不来
+
+存储驱动换成了新文件。用能看到这块盘的 WinPE 启动（TaishanPi 4M 的 NVMe 要用带 `rk3xnvme11` 的），按 Windows 所在的盘符运行：
+
+    W:\ProgramData\RK3576\drivers\undo-storage.cmd W:
+
+它会换回旧文件。然后重启。
+
 ## 在 WinPE 里加了驱动，设备仍然没有驱动（代码 28）
 
 Windows 在更早的一次启动里已经找过驱动，不会再找。在这个 Windows 里运行 `install.cmd /online <板子>`，然后重启。

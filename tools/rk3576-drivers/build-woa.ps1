@@ -212,6 +212,9 @@ foreach ($d in $dirs) {
         if ($sig.Status -eq 'NotSigned') { throw "$($sig.Path) came out unsigned" }
     }
     if (-not (Get-ChildItem $p -Filter *.inf)) { throw "${d}: no .inf" }
+    # Two builds of one day with the same version: Windows keeps the old one
+    # (rk3xi2c, rk3xgpio and pl330dma had 1.0.0.0 in every package).
+    if ($Build -gt 0 -and (Select-String -Path (Join-Path $p '*.inf') -Pattern '^\s*DriverVer\s*=.*,\s*1\.0\.0(\.0)?\s*$')) { throw "${d}: DriverVer without the run number (TimeStamp in its project)" }
     if (-not (Get-ChildItem $p -Filter *.cat)) { throw "${d}: no .cat" }
     if (($infOnly -notcontains $d) -and -not (Get-ChildItem $p -Filter *.sys)) { throw "${d}: no .sys" }
 }

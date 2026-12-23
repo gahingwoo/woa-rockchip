@@ -33,7 +33,8 @@
 # while it is still absent, and checked like the others once it is back.
 # 2a. The storage hosts' services install-online.ps1 pointed at a new image
 #    (expected.json "services"): `sc qc <service>` BINARY_PATH_NAME must
-#    still be that path and the file must be there. Otherwise it says so
+#    still be that path and the file must be there (the log has its
+#    version: Device Manager shows the old INF's). Otherwise it says so
 #    (log and an Application event); it does not change the service or
 #    restart for it (install.cmd /online again sets it).
 # 2b. The audio devices an older package left behind (expected.json
@@ -63,10 +64,14 @@
 #    reads from maliwddm's trace whether the GPU has a temperature and tells
 #    the signed-in users when it has none (the driver then keeps the
 #    firmware's GPU clock). Only says so, changes nothing.
-# Never re-marked whatever expected.json says: the SD/eMMC hosts (dwcsdhc,
-# dwcmshc), and the Ethernet adapter (dwc_eqos, dwc_eqos10) once it has any
-# driver.
-# It never installs a driver or restarts a device itself.
+# 2c. The Ethernet adapter (expected.json "fallback"): when it has no driver
+#    now, or does not start on the new one, takes the new package out of
+#    the driver store (pnputil /delete-driver /uninstall), so that Windows
+#    goes back to the old one, which is still there. Only when that INF is
+#    still the one install-online.ps1 staged; not for a disabled adapter.
+# Never re-marked whatever expected.json says: the storage hosts (dwcsdhc,
+# dwcmshc, rk3xnvme11).
+# Apart from 2c it never installs a driver or restarts a device itself.
 #
 #   verify-bound.ps1                      the boot check
 #   verify-bound.ps1 -Notice              shows notice.txt (the sign-in task)
@@ -115,8 +120,7 @@ $out = New-Object System.Collections.ArrayList
 function Say([string]$t) { [void]$script:out.Add($t); Write-Host $t }
 function Save-Log { try { $script:out | Out-File -FilePath $script:logFile -Encoding utf8 -Append } catch { } }
 
-$NeverMark = @('dwcsdhc', 'dwcmshc')
-$MarkOnlyIfNoDriver = @('dwc_eqos', 'dwc_eqos10')
+$NeverMark = @('dwcsdhc', 'dwcmshc', 'rk3xnvme11')
 
 # PnP's order between two packages for one device: the later date wins,
 # then the higher version. $a and $b: @{ Date = [DateTime]; Version = [version] }.
@@ -256,6 +260,29 @@ function Show-GpuTemp {
 function Act([string]$what, [scriptblock]$do) {
     if ($sim) { Say "WOULD $what"; return }
     try { & $do } catch { Say "  failed: $what ($_)" }
+}
+
+# 2c. Back to the old package: $e as in expected.json. True when the
+# adapter has a driver afterwards.
+function Restore-Old($e) {
+    $new = "$($e.fallback.new)"
+    if (-not $sim) {
+        if ($new -notmatch '^oem\d+\.inf$') { Say "  no name of the new package; not changed"; return $false }
+        $f = Join-Path $env:SystemRoot "INF\$new"
+        $dv = if (Test-Path -LiteralPath $f) { @(Get-Content -LiteralPath $f | Where-Object { $_ -match '^\s*DriverVer\s*=' })[0] }
+        if ("$dv" -notlike "*,*$($e.version)*") { Say "  $new is not the package of $($e.version) any more; not changed"; return $false }
+        if (-not (Test-Path -LiteralPath (Join-Path $env:SystemRoot "INF\$($e.fallback.old)"))) { Say "  the old package $($e.fallback.old) is gone; not changed"; return $false }
+    }
+    Act "go back: pnputil /delete-driver $new /uninstall /force, then /scan-devices" {
+        $pn = Join-Path $Sys 'pnputil.exe'
+        & $pn /delete-driver $new /uninstall /force | ForEach-Object { Say "  $_" }
+        & $pn /scan-devices | Out-Null
+        [void][Rk3576.Cfg]::CMP_WaitNoPendingInstallEvents(120000)
+    }
+    if ($sim) { return $true }
+    $b = Get-Bound $e.id
+    Say "  now: $(if ($b -and $b.Inf) { "$($b.Inf) $($b.Version), problem $($b.Problem)" } else { 'no driver' })"
+    return [bool]($b -and $b.Inf)
 }
 
 function Remove-Tasks {
@@ -422,7 +449,8 @@ try {
         if (-not $now) { Say "${tag}: not installed; wants $($sv.image)"; $svcBad += $sv.service; continue }
         if ((Get-ImageRel $now) -ine (Get-ImageRel $sv.image)) { Say "${tag}: BINARY_PATH_NAME is $now, wants $($sv.image) (the $($sv.inf) $($sv.date),$($sv.version) package); not changed here, install.cmd /online sets it again"; $svcBad += $sv.service; continue }
         if (-not $sim -and -not (Test-Path -LiteralPath (Resolve-ImageFile $now))) { Say "${tag}: BINARY_PATH_NAME $now, but there is no such file"; $svcBad += $sv.service; continue }
-        Say "${tag}: done, BINARY_PATH_NAME $now"
+        $fv = if (-not $sim) { ", file version $((Get-Item -LiteralPath (Resolve-ImageFile $now)).VersionInfo.FileVersionRaw)" }
+        Say "${tag}: done, BINARY_PATH_NAME $now, from the $($sv.inf) $($sv.date),$($sv.version) package$fv"
     }
     if ($svcBad.Count) {
         Write-Event 'WARNING' "RK3576 drivers $($exp.package): the service(s) $($svcBad -join ', ') do not run the image this package set up. See $logFile."
@@ -433,6 +461,7 @@ try {
     }
 
     $bad = New-Object System.Collections.ArrayList
+    $back = @()
     foreach ($e in @($exp.devices | Where-Object { $_ }) + $found) {
         $want = ConvertTo-Ver $e.date $e.version
         $wtext = '{0} {1},{2}' -f $e.inf, $e.date, $e.version
@@ -444,16 +473,28 @@ try {
         }
         $btext = if ($b.Inf) { '{0} {1:yyyy-MM-dd},{2}' -f $b.Inf, $b.Date, $b.Version } else { 'no driver' }
         if ($b.Problem) { $btext += ", problem $($b.Problem)" }
+        # Not 14 (wants a restart) and 22 (disabled by the user).
+        if ($e.PSObject.Properties['fallback'] -and $e.fallback -and
+            (-not $b.Inf -or ($b.Problem -and $b.Problem -notin 14, 22 -and -not (Test-Older $b $want)))) {
+            Say "$($e.id) ($($e.dir)): does not work with $wtext, has [$btext]"
+            $ok = Restore-Old $e
+            $back += $e.dir
+            $t = "RK3576 drivers $($exp.package): the network adapter did not start with the new $($e.dir) $($e.version). $(if ($ok) { 'It is back on the driver it had.' } else { 'Going back to the old driver did not work: run install.cmd /online again.' }) See $logFile."
+            Write-Event 'WARNING' $t
+            continue
+        }
         if ($b.Inf -and -not (Test-Older $b $want)) { Say "$($e.id) ($($e.dir)): done [$btext]"; continue }
         if ($NeverMark -contains $e.dir) { Say "$($e.id) ($($e.dir)): wants $wtext, has [$btext]; storage host, not re-marked"; continue }
-        if ($MarkOnlyIfNoDriver -contains $e.dir -and $b.Inf) { Say "$($e.id) ($($e.dir)): wants $wtext, has [$btext]; network adapter with a driver, not re-marked"; continue }
         Say "$($e.id) ($($e.dir)): wants $wtext, has [$btext]; NOT BOUND"
         [void]$bad.Add($e.id)
     }
 
     if (-not $bad.Count) {
-        Say 'every device took its new driver'
-        Write-Event 'INFORMATION' "RK3576 drivers $($exp.package): every updated device took its new driver."
+        if ($back.Count) { Say "every device but the network adapter ($($back -join ', ')) took its new driver" }
+        else {
+            Say 'every device took its new driver'
+            Write-Event 'INFORMATION' "RK3576 drivers $($exp.package): every updated device took its new driver."
+        }
         if ($exp.board -eq 'rk3588') { Show-GpuTemp }
         Remove-Tasks
     } elseif ([int]$st.retries -ge [int]$st.max) {

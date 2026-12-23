@@ -51,6 +51,16 @@ the board believes it is ("not within its validity period"). `install.cmd
 /online` corrects such a clock before it installs. By hand:
 `net start w32time`, then `w32tm /resync /force`, or set the date in Settings.
 
+## Windows does not start after `install.cmd /online`
+
+The storage drivers were switched to the new files. From a WinPE that sees the
+disk (for NVMe on the TaishanPi 4M one with `rk3xnvme11`), with the letter of
+the Windows drive:
+
+    W:\ProgramData\RK3576\drivers\undo-storage.cmd W:
+
+It puts the old files back. Then restart.
+
 ## A device has no driver (code 28) although it was added from WinPE
 
 Windows had already looked for a driver at an earlier start and does not look
