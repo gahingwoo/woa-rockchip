@@ -28,6 +28,8 @@ next to it.  Run it from anywhere inside the repository:
   check.py                        the tracked files
   check.py --commits BASE..HEAD   also the commit messages of that range
   check.py --commits ci           the range of the push or pull request
+  check.py --hints spdx,dash      these rules only remark, they do not fail
+  check.py --changed-since REV    only the files that differ from REV
   check.py --write-baseline       accept today's files without a licence line
   check.py --web                  only the web links; always exits 0
 
@@ -470,9 +472,14 @@ HOW = {
 def main():
     parser = argparse.ArgumentParser(description="Repository rules check")
     parser.add_argument("--commits", metavar="RANGE")
+    parser.add_argument("--hints", metavar="RULES", default="")
+    parser.add_argument("--changed-since", metavar="REV")
     parser.add_argument("--write-baseline", action="store_true")
     parser.add_argument("--web", action="store_true")
     options = parser.parse_args()
+    hints = {rule for rule in re.split(r"[,\s]+", options.hints) if rule}
+    if hints - set(RULES):
+        parser.error("--hints: no such rule: " + ", ".join(sorted(hints - set(RULES))))
 
     root = git("-C", HERE, "rev-parse", "--show-toplevel").strip()
     with open(CONFIG, "rb") as handle:
@@ -496,17 +503,26 @@ def main():
     if options.commits:
         check.commits(options.commits)
 
+    findings = set(check.findings)
+    if options.changed_since:
+        changed = set(git("-C", root, "diff", "--name-only", "-z",
+                          options.changed_since, "HEAD").split("\0"))
+        findings = {f for f in findings if f[0] in changed or f[0].startswith("commit ")}
+
     where = posixpath.relpath(CONFIG, root)
-    for path, line, rule, text in sorted(set(check.findings)):
+    for path, line, rule, text in sorted(findings):
         how = HOW.get(rule) or (f"[[allow]] rule = \"{rule}\" in {where}" + (
             f", or \"repo-policy: allow {rule}\" on the line" if line else ""))
         print(f"{path}:{line}: {rule}: {text}\n    to allow: {how}")
         if os.environ.get("GITHUB_ACTIONS") and not path.startswith("commit "):
-            print(f"::error file={path},line={max(line, 1)},title={rule}::{text}")
+            level = "notice" if rule in hints else "error"
+            print(f"::{level} file={path},line={max(line, 1)},title={rule}::{text}")
     if not check.private:
         print("note: REPO_POLICY_PRIVATE is not set, so no private names were looked for")
-    print(f"{len(check.files)} files, {len(set(check.findings))} findings")
-    return 1 if check.findings else 0
+    blocking = sum(rule not in hints for _, _, rule, _ in findings)
+    print(f"{len(check.files)} files, {len(findings)} findings"
+          + (f", {blocking} of them block" if hints else ""))
+    return 1 if blocking else 0
 
 
 if __name__ == "__main__":

@@ -1,0 +1,23 @@
+name: full test
+
+# The whole CI for a pull request, when a maintainer sets the label
+# "full-test", and again for each later push to it.  The code of a fork runs
+# with a read-only token and without secrets.  Not a required check.
+on:
+  pull_request:
+    types: [labeled, synchronize, reopened]
+
+permissions:
+  contents: read
+
+# Another label must not end a running test, so it gets a group of its own.
+concurrency:
+  group: full-test-${{ github.event.action == 'labeled' && github.event.label.name != 'full-test' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    if: >-
+      github.event.action == 'labeled' && github.event.label.name == 'full-test' ||
+      github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'full-test')
+    uses: ./.github/workflows/ci.yml

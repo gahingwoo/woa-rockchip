@@ -1,0 +1,37 @@
+name: contributor
+
+# The check for every branch and pull request: under 10 minutes, one job, and
+# what to do is written in the run's summary.  The steps are shared with the
+# other repositories: docs/contributor-ci.md in gahingwoo/edk2-extras.
+
+on:
+  pull_request:
+  push:
+    branches-ignore: [main, 'rel-[0-9]*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: contributor-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contributor:
+    # @main once contributor-ci is merged there
+    uses: gahingwoo/edk2-extras/.github/workflows/contributor-check.yml@contributor-ci
+    with:
+      # Only what must not become public blocks: secrets, private names, home
+      # folder paths, unknown binaries.  The rest is a remark.
+      always: |
+        python3 .github/repo-policy/check.py --commits "$BASE..$HEAD_COMMIT" --changed-since "$BASE" --hints licence,spdx,large,email,address,link,dash,trailer
+      hints: |
+        python3 tools/check-docs
+      code: |
+        bash .github/scripts/check-structure.sh
+        python3 .github/scripts/check-sdport-miniport.py
+        make -C drivers/usb/rkusbcpd/test run
+      run-it-yourself: |
+        bash .github/scripts/check-structure.sh
+        python3 .github/scripts/check-sdport-miniport.py
+        make -C drivers/usb/rkusbcpd/test run

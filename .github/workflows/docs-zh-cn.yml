@@ -8,7 +8,9 @@ name: docs-zh-cn
 
 on:
   push:
+    paths: ['**.md']
   pull_request:
+    paths: ['**.md']
   workflow_dispatch:
 
 permissions:
