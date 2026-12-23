@@ -67,6 +67,7 @@ Return Value:
     RtlZeroMemory(this->evLast, sizeof(this->evLast));
     this->diagPdo = NULL;
 
+    this->busPowered = FALSE;
     this->dmaTarget = NULL;
     this->dmaReady = FALSE;
     this->dmaGone = FALSE;
@@ -173,7 +174,10 @@ NTSTATUS CCsAudioRk3xHW::rk3x_init() {
 #if USERKHW
     this->initCalls++;
 
-    this->m_rkdspInterface.SetDSPPowerState(this->m_rkdspInterface.Context, PowerDeviceD0);
+    if (!this->busPowered) {
+        this->busPowered = (BOOLEAN)NT_SUCCESS(
+            this->m_rkdspInterface.SetDSPPowerState(this->m_rkdspInterface.Context, PowerDeviceD0));
+    }
 
     if (this->isSai) {
         NTSTATUS saiStatus = sai_init();
@@ -264,11 +268,21 @@ NTSTATUS CCsAudioRk3xHW::rk3x_init() {
 
 NTSTATUS CCsAudioRk3xHW::rk3x_deinit() {
 #if USERKHW
+    // Already in D3 (3 s without sound), or never up: the destructor of the
+    // adapter calls here in every case.
+    if (!this->busPowered) {
+        return STATUS_SUCCESS;
+    }
+
     if (this->isSai) {
         sai_deinit();
     }
 
-    this->m_rkdspInterface.SetDSPPowerState(this->m_rkdspInterface.Context, PowerDeviceD3);
+    NTSTATUS status = this->m_rkdspInterface.SetDSPPowerState(this->m_rkdspInterface.Context, PowerDeviceD3);
+    this->busPowered = FALSE;
+    if (!NT_SUCCESS(status)) {
+        DbgPrint("csaudiork3x: bus power reference not given back 0x%x\n", status);
+    }
 
     return STATUS_SUCCESS;
 #else

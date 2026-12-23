@@ -216,6 +216,10 @@ protected:
     NTSTATUS connectDMA();
     void disconnectDMA();
 
+    // The reference that keeps the SAI's bus device in D0 (rk3xi2sbus:
+    // WdfDeviceStopIdle, WdfDeviceResumeIdle): taken once, given back once.
+    BOOLEAN busPowered;
+
     // SAI (RK3576), hw.cpp
     BOOLEAN sai_poll(UINT32 reg, UINT32 mask, UINT32 want);
     NTSTATUS sai_init();

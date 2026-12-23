@@ -283,6 +283,28 @@ static void test_position(eDeviceType dir)
     delete_hw(hw);
 }
 
+/* The bus device outlives the audio device: every reference comes back. */
+static void test_power(void)
+{
+    CCsAudioRk3xHW *hw;
+
+    powered = 0;
+    hw = new_hw();
+    CHECK(powered == 1, "D0: %d references", powered);
+    hw->rk3x_deinit();
+    CHECK(powered == 0 && regs[SAI_XFER / 4] == 0, "D3: %d references", powered);
+    hw->rk3x_init();
+    CHECK(powered == 1 && regs[SAI_XFER / 4] == (SAI_XFER_CLK | SAI_XFER_FSS), "D0 again: %d", powered);
+    delete_hw(hw);
+    CHECK(powered == 0, "removed in D0: %d references left", powered);
+
+    /* nothing played for 3 s, then the device is disabled */
+    hw = new_hw();
+    hw->rk3x_deinit();
+    delete_hw(hw);
+    CHECK(powered == 0, "removed in D3: %d references left", powered);
+}
+
 /* pl330dma disabled and enabled again, or replaced by an update */
 static void test_dma_gone(void)
 {
@@ -314,6 +336,7 @@ int main(void)
     test_position(eOutputDevice);
     test_position(eInputDevice);
     test_dma_gone();
+    test_power();
     printf("audiotest: %lu checks, %d failed\n", checks, failures);
     return failures != 0;
 }
