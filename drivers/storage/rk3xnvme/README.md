@@ -55,6 +55,12 @@ logs event 11 from `rk3xnvme11` (unique id 0x100 or 0x200).
 
 On this board the installer also disables the `stornvme` service.
 
+Board test, TaishanPi 4M, Windows 11 26300, SSSTC CL1-3D128 (2026-12-23):
+five restarts with the drive in, 4 GiB written and read back after a restart
+with the same SHA-256, ten minutes of four writers with every file compared,
+TRIM, chkdsk clean, no storage event. The interrupt guard logged nothing.
+Reading was about 396 MiB/s including the hash.
+
 ## Write protection
 
 `reg add HKLM\SYSTEM\CurrentControlSet\Services\rk3xnvme11\Parameters\Device /v ReadOnly /t REG_DWORD /d 1`

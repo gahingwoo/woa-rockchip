@@ -27,6 +27,7 @@ TaishanPi 4M（RK3588）上的 Windows 11，装在 eMMC 上，从 0.8.0 正式�
 |---|---|---|---|
 | eMMC（系统盘） | dwcsdhc | 板测 | |
 | SD 卡 | worproject dwcmshc | 板测 | 我们的版本不接受 RK3588 的卡槽 |
+| NVMe（PCIe 3.0 插槽） | [rk3xnvme11](../../drivers/storage/rk3xnvme) | 板测 | 作为数据盘。系统自带的 stornvme 会让 Windows 在启动时卡死；`install.cmd` 会停用它 |
 | 以太网 | dwc_eqos | 板测 | |
 | USB 3 口 | 自带 usbxhci | 板测 | |
 | USB 2.0 口 | rkcp0d20-ehci（自带 usbehci）、rkohci | 板测 | 24H2 及以上。rkohci：键盘、鼠标等 USB 1.1 设备。0.8.0 的驱动包漏了 rkcp0d20-ehci，没有它时以及在 23H2 上，键盘和鼠标只能用下面那个蓝色 USB 口 |
