@@ -569,7 +569,16 @@ typedef struct rtw_rx_stats {
     /* W4b: every good 802.11 frame (beacons too), after the above; NULL: none */
     void (*frame_fn)(void *ctx, const rtw_rx_pkt *p);
     void *frame_ctx;
+    /* the signal of the AP we are linked to, from the PPDU status after its frames */
+    u8 link_on;
+    u8 link_bssid[6];
+    u8 ppdu_link[8];        /* the last frame with this PPDU counter was the AP's */
+    u32 link_rssis;         /* reports taken since rtw_rx_link */
+    int link_rssi16;        /* running average, 1/16 dBm */
 } rtw_rx_stats;
+
+/* follow this AP's signal; NULL: stop */
+void rtw_rx_link(rtw_rx_stats *s, const u8 *bssid);
 
 void rtw_rx_handle(rtw_rx_stats *s, const u8 *buf, u32 size);
 

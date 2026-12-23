@@ -220,6 +220,7 @@ PutRecords(_In_ PRTW_WIFI W)
                  W->ScanTasks, W->ScanDone, W->ScanAborted, W->LastScanBss, W->LastScanMs, W->LastScanDropped,
                  W->ScanChErrors, W->ScanDwellMs, W->BssIndicated);
     RtwRegULong(ctx, L"NetTxDrops", ctx->TxDrops);
+    RtwRegULong(ctx, L"LinkRssi", ctx->Linked ? (ULONG)W->ConnRssi : 0);
     RtwRegString(ctx, L"W4Link", L"linked %u, connected %u, ch %u, AKM %u, step '%S'; joins %u (failed %u), auth tries %u "
                                  L"(last status %u), assoc tries %u (last status %u), H2C %u (errors %u)",
                  ctx->Linked, W->Connected, W->ConnChannel, W->ConnAkm, W->ConnStep, W->Joins, W->JoinFailures,
@@ -897,6 +898,7 @@ Join(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ UCHAR Channel, _In
     WdfInterruptAcquireLock(ctx->Interrupt);
     RtlZeroMemory(&ctx->RxDup, sizeof(ctx->RxDup));
     RtlZeroMemory(&ctx->RxPn, sizeof(ctx->RxPn));
+    rtw_rx_link(&ctx->W2, Bssid);
     WdfInterruptReleaseLock(ctx->Interrupt);
     ctx->LastBeaconMs = NowMs();
     RtwNetFlush(ctx);
@@ -1057,6 +1059,13 @@ Leave(_In_ PRTW_WIFI W, _In_ BOOLEAN SendDeauth, _In_ WDI_ASSOC_STATUS Reason)
         RtwDelayMs(10);
     }
     InterlockedExchange(&ctx->Linked, 0);
+    if (RtwInterruptConnected(ctx)) {
+        WdfInterruptAcquireLock(ctx->Interrupt);
+        rtw_rx_link(&ctx->W2, NULL);
+        WdfInterruptReleaseLock(ctx->Interrupt);
+    } else {
+        rtw_rx_link(&ctx->W2, NULL);
+    }
     ctx->RaOn = FALSE;
     RtlZeroMemory(W->BaTid, sizeof(W->BaTid));
     InterlockedExchange(&ctx->BaTxState, 0);
@@ -1375,20 +1384,32 @@ LinkEvents(_In_ PRTW_WIFI W)
             W->BaTxNextMs = NowMs() + 10000;
         }
     }
-    /* the rate the firmware's RA settled on, up to Windows when it changes */
+    /* the rate the firmware's RA settled on and the signal, up to Windows when they change */
     if (!gone && W->Connected && NowMs() - W->LastLinkMs > 5000) {
         rtw_ra_rpt r;
         u8 raw[16];
-        ULONG nrpt;
+        ULONG nrpt, nrssi;
+        LONG rssi;
+        BOOLEAN changed = FALSE;
 
         W->LastLinkMs = NowMs();
         WdfInterruptAcquireLock(ctx->Interrupt);
         nrpt = ctx->W2.ra_rpts;
         RtlCopyMemory(raw, ctx->W2.ra_rpt, sizeof(raw));
+        nrssi = ctx->W2.link_rssis;
+        rssi = ctx->W2.link_rssi16 / 16;
         WdfInterruptReleaseLock(ctx->Interrupt);
+        /* the signal: the scan's value would stay for the whole connection */
+        if (nrssi != 0 && (rssi - W->ConnRssi > 3 || W->ConnRssi - rssi > 3)) {
+            W->ConnRssi = rssi;
+            changed = TRUE;
+        }
         if (nrpt != W->LastRaRpts && rtw_parse_ra_rpt(raw, sizeof(raw), &r) == RTW_OK && r.kbps != 0 &&
             r.kbps != W->LastRaKbps) {
             W->LastRaKbps = r.kbps;
+            changed = TRUE;
+        }
+        if (changed) {
             IndicateLinkState(W);
         }
         W->LastRaRpts = nrpt;

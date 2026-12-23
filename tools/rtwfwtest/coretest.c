@@ -1375,6 +1375,42 @@ test_scan_store(void)
     CHECK(st.e[0].heard == 1 && rx.beacons == 2, "store written without a scan");
 }
 
+/* linked: the signal follows the AP's frames, and only those */
+static void
+test_link(void)
+{
+    static const u8 ap[6] = { 0x02, 0x10, 0x20, 0x30, 0x40, 0x50 }, other[6] = { 0x02, 0x10, 0x20, 0x30, 0x40, 0x51 };
+    static rtw_rx_stats rx;
+    static u8 buf[RTW_RX_BUF_SIZE];
+    u8 frame[256], ppdu[128];
+    u32 n, i, k;
+
+    memset(&rx, 0, sizeof(rx));
+    rx.chan_idx = RTW_RX_CHANNELS_MAX;
+    rtw_rx_link(&rx, ap);
+    for (i = 0; i < 80; i++) {
+        /* 10 at -50 dBm, then the AP moves away to -80; a neighbour at -30 all the time */
+        k = i & 7;
+        n = make_beacon(frame, (i & 1) ? other : ap, "Link", 36);
+        memset(frame + n, 0xEE, 4);
+        rtw_rx_handle(&rx, buf, build_rx2(buf, RTW89_CORE_RX_TYPE_WIFI, frame, n + 4, k, 0));
+        n = make_ppdu(ppdu, 1, 2 * (110 - ((i & 1) ? 30 : i < 20 ? 50 : 80)));
+        rtw_rx_handle(&rx, buf, build_rx2(buf, RTW89_CORE_RX_TYPE_PPDU_STAT, ppdu, n, k, 1));
+        if (i == 19) {
+            CHECK(rx.link_rssis == 10 && rx.link_rssi16 / 16 == -50, "link: %u reports, %d", rx.link_rssis,
+                  rx.link_rssi16 / 16);
+        }
+    }
+    CHECK(rx.link_rssis == 40 && rx.link_rssi16 / 16 <= -78 && rx.link_rssi16 / 16 >= -80, "link: %u reports, %d",
+          rx.link_rssis, rx.link_rssi16 / 16);
+    rtw_rx_link(&rx, NULL);
+    n = make_beacon(frame, ap, "Link", 36);
+    rtw_rx_handle(&rx, buf, build_rx2(buf, RTW89_CORE_RX_TYPE_WIFI, frame, n + 4, 1, 0));
+    n = make_ppdu(ppdu, 1, 100);
+    rtw_rx_handle(&rx, buf, build_rx2(buf, RTW89_CORE_RX_TYPE_PPDU_STAT, ppdu, n, 1, 1));
+    CHECK(rx.link_rssis == 0, "link: a report after the link ended");
+}
+
 /*
  * W4b groundwork: TX descriptors bit for bit against rtw89's layout, the
  * WD page, the pool and the CH8 ring on the simulated chip, release
@@ -1893,6 +1929,8 @@ main(int argc, char **argv)
     test_w3_sim(buf, (u32)n, img, info.image_size);
     printf("W4 scan store\n");
     test_scan_store();
+    printf("linked: the signal\n");
+    test_link();
     printf("W4b TX descriptors, pool and frames\n");
     test_tx(img, info.image_size);
     printf("W4b station, frames and FIFO\n");

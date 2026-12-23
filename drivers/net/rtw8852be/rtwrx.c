@@ -411,6 +411,33 @@ rtw_scan_store_set_rssi(rtw_scan_store *s, int idx, int rssi)
 /* ---------------------------------------------------- the RXQ handler */
 
 void
+rtw_rx_link(rtw_rx_stats *s, const u8 *bssid)
+{
+    u32 i;
+
+    s->link_on = (u8)(bssid != 0);
+    s->link_rssis = 0;
+    s->link_rssi16 = 0;
+    for (i = 0; i < 8; i++) {
+        s->ppdu_link[i] = 0;
+    }
+    for (i = 0; i < 6 && bssid != 0; i++) {
+        s->link_bssid[i] = bssid[i];
+    }
+}
+
+/* one report, averaged over about eight: beacons alone make that a second */
+static void
+link_rssi_add(rtw_rx_stats *s, int rssi)
+{
+    if (s->link_rssis++ == 0) {
+        s->link_rssi16 = rssi * 16;
+    } else {
+        s->link_rssi16 += (rssi * 16 - s->link_rssi16) / 8;
+    }
+}
+
+void
 rtw_rx_handle(rtw_rx_stats *s, const u8 *buf, u32 size)
 {
     rtw_rx_pkt p;
@@ -447,6 +474,9 @@ rtw_rx_handle(rtw_rx_stats *s, const u8 *buf, u32 size)
             s->crc++;
             break;
         }
+        /* data or management with the AP as transmitter (address 2) */
+        s->ppdu_link[p.ppdu_cnt & 7u] = (u8)(s->link_on && p.len >= RTW_80211_HDR && (p.data[0] & 0x04u) == 0 &&
+                                             mac_eq(p.data + 10, s->link_bssid));
         if (rtw_beacon_parse(p.data, p.len, s->channel, &b) == RTW_OK) {
             s->beacons++;
             if (s->chan_idx < RTW_RX_CHANNELS_MAX) {
@@ -469,6 +499,11 @@ rtw_rx_handle(rtw_rx_stats *s, const u8 *buf, u32 size)
             rtw_scan_store_set_rssi(s->scan, s->ppdu_scan[p.ppdu_cnt & 7u] - 1, rssi);
         }
         s->ppdu_scan[p.ppdu_cnt & 7u] = 0;
+        if (s->ppdu_link[p.ppdu_cnt & 7u] &&
+            rtw_ppdu_rssi(p.data, p.len, p.mac_info_valid, &rssi) == RTW_OK) {
+            link_rssi_add(s, rssi);
+        }
+        s->ppdu_link[p.ppdu_cnt & 7u] = 0;
         idx = s->ppdu_bss[p.ppdu_cnt & 7u] - 1;
         if (idx < 0) {
             s->ppdu_unmatched++;
