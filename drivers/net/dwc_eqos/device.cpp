@@ -105,6 +105,10 @@ struct DeviceContext
     ChannelStatus_t interruptStatus;    // Channel0 + InterruptLinkStatus. Interlocked update.
     char updateLinkStateBusy;           // 0 = idle, 1 = busy. Interlocked update.
 
+    // Receive filter at the last D0 exit, for the software reset at the next D0 entry.
+    MacPacketFilter_t savedPacketFilter;
+    MacAddressRegisters savedMacAddress[ARRAYSIZE(MacRegisters::Mac_Address)];
+
     InterruptsWanted interruptsWanted;  // Guarded by interrupt lock.
     NETPACKETQUEUE rxQueue;             // Guarded by queueLock.
     NETPACKETQUEUE txQueue;             // Guarded by queueLock.
@@ -184,13 +188,10 @@ SetOneMacAddress(_Inout_ MacRegisters* regs, unsigned index, _In_reads_(6) UINT8
 // Perform a software reset, then set mac address 0 to the specified value.
 // Returns either STATUS_SUCCESS or STATUS_TIMEOUT.
 _IRQL_requires_(PASSIVE_LEVEL)
-__declspec(code_seg("PAGE"))
 static NTSTATUS
 DeviceReset(_Inout_ MacRegisters* regs, _In_reads_(6) UINT8 const* mac0)
 {
-    // PASSIVE_LEVEL
-    PAGED_CODE();
-
+    // PASSIVE_LEVEL, nonpaged (resume path)
     Write32(&regs->Dma_Mode, 1); // Software reset.
 
     // This loop counted down from 0 (retry -= 1), so it gave up only after
@@ -1150,6 +1151,62 @@ AdapterOffloadSetGso(
 // address registers are covered by passing all multicast.
 static constexpr ULONG MulticastListMaximum = 32;
 
+// Software reset, then the settings that hold until the next reset or power
+// loss: the bus mode, the descriptor stride, the counter interrupt masks. The
+// rest is written at every D0 entry.
+_IRQL_requires_(PASSIVE_LEVEL)
+static NTSTATUS
+DeviceInitMac(_Inout_ DeviceContext* context)
+{
+    // PASSIVE_LEVEL, nonpaged (resume path)
+    auto const regs = context->regs;
+
+    auto const status = DeviceReset(regs, context->currentMacAddress);
+    if (!NT_SUCCESS(status))
+    {
+        return status;
+    }
+
+    Write32(&regs->Axi_Lpi_Entry_Interval, 15); // AutoAxiLpi after (interval + 1) * 64 clocks. Max value is 15.
+
+    auto busMode = Read32(&regs->Dma_SysBus_Mode);
+    busMode.EnableLpi = true;       // true = allow LPI, honor AXI LPI request.
+    busMode.UnlockOnPacket = false; // false = Wake for any received packet, true = only wake for magic packet.
+    busMode.AxiMaxWriteOutstanding = context->config.wr_osr_lmt;
+    busMode.AxiMaxReadOutstanding = context->config.rd_osr_lmt;
+    busMode.Reserved14 = context->config.mixed_burst; // ??? This is what the NetBSD driver does.
+    busMode.AddressAlignedBeats = true; // Seemed to have fewer Rx FIFO overflows with this set to true.
+    busMode.AutoAxiLpi = true;      // true = enter LPI after (Axi_Lpi_Entry_Interval + 1) * 64 idle clocks.
+    busMode.BurstLengths = context->config.blen;
+    busMode.FixedBurst = context->config.fixed_burst;
+    // The DMA enabler and the descriptors use addresses wider than 32 bits
+    // whenever the hardware supports them, but the DMA only decodes the
+    // high bits with EAME set (mainline stmmac: dma_cfg->eame). Without
+    // it a buffer above 4 GB is truncated; on RK3576, where DRAM starts at
+    // 0x40000000, that lands outside DRAM and the DMA takes a fatal bus
+    // error on the first descriptor.
+    busMode.EnhancedAddressMode = context->feature1.AddressWidth != AddressWidth_32;
+    Write32(&regs->Dma_SysBus_Mode, busMode);
+
+    Write32(&regs->Mac_1us_Tic_Counter, DefaultCsrRate / 1'000'000u - 1);
+
+    static_assert(QueueDescriptorSize % BusBytes == 0,
+        "QueueDescriptorSize must be a multiple of bus width.");
+    ChannelDmaControl_t dmaControl = {};
+    dmaControl.DescriptorSkipLength = (QueueDescriptorSize - 16) / BusBytes;
+    dmaControl.PblX8 = context->config.pblX8;
+    Write32(&regs->Dma_Ch[0].Control, dmaControl);
+
+    // Disable MMC counter interrupts.
+    Write32(&regs->Mmc_Rx_Interrupt_Mask, 0xFFFFFFFF);  // RXWDOGP,RXFOVP,RXPAUSP,RXLENERP,RXOSIZEGP,RXCRCERP,RXMCGP,RXGOCT,RXGBOCT,RXGBPKT
+    Write32(&regs->Mmc_Tx_Interrupt_Mask, 0xFFFFFFFF);  // TXPAUSP,TXGPKT,TXGOCT,TXCARERP,TXUFLOWERP,TXGBPKT,TXGBOCT
+    Write32(&regs->Mmc_Ipc_Rx_Interrupt_Mask, 0xFFFFFFFF);
+    Write32(&regs->Mmc_Fpe_Tx_Interrupt_Mask, 0xFFFFFFFF);
+    Write32(&regs->Mmc_Fpe_Rx_Interrupt_Mask, 0xFFFFFFFF);
+
+    return STATUS_SUCCESS;
+}
+
 static EVT_WDF_DEVICE_D0_ENTRY DeviceD0Entry;
 static NTSTATUS
 DeviceD0Entry(
@@ -1159,6 +1216,28 @@ DeviceD0Entry(
     // PASSIVE_LEVEL, nonpaged (resume path)
     NTSTATUS status = STATUS_SUCCESS;
     auto const context = DeviceGetContext(device);
+
+    // Back from sleep or hibernation, not a start: PrepareHardware did not run
+    // again, and the MAC may have lost its power or been used by the firmware.
+    // Without EnhancedAddressMode and the descriptor stride the DMA reads the
+    // wrong addresses.
+    if (previousState != WdfPowerDeviceD3Final)
+    {
+        status = DeviceInitMac(context);
+        if (!NT_SUCCESS(status))
+        {
+            TraceWrite("DeviceD0Entry-reset-failed", LEVEL_ERROR,
+                TraceLoggingNTStatus(status));
+            return status;
+        }
+
+        for (unsigned i = 0; i < ARRAYSIZE(context->savedMacAddress) && i < context->feature0.MacAddrCount; i += 1)
+        {
+            Write32(&context->regs->Mac_Address[i].High, context->savedMacAddress[i].High);
+            Write32(&context->regs->Mac_Address[i].Low, context->savedMacAddress[i].Low);
+        }
+        Write32(&context->regs->Mac_Packet_Filter, context->savedPacketFilter);
+    }
 
     // TX configuration.
 
@@ -1295,6 +1374,13 @@ DeviceD0Exit(
 
     NT_ASSERT(context->txQueue == nullptr);
     NT_ASSERT(context->rxQueue == nullptr);
+
+    for (unsigned i = 0; i < ARRAYSIZE(context->savedMacAddress) && i < context->feature0.MacAddrCount; i += 1)
+    {
+        context->savedMacAddress[i].High = Read32(&context->regs->Mac_Address[i].High);
+        context->savedMacAddress[i].Low = Read32(&context->regs->Mac_Address[i].Low);
+    }
+    context->savedPacketFilter = Read32(&context->regs->Mac_Packet_Filter);
 
     auto macConfig = Read32(&context->regs->Mac_Configuration);
     macConfig.ReceiverEnable = false;
@@ -2067,53 +2153,14 @@ DevicePrepareHardware(
     // Initialize adapter.
 
     {
-        auto const regs = context->regs;
-
 #if DWC_EQOS_NETCX20
         DeviceDump20(context, "prepare, before reset");
 #endif
-        status = DeviceReset(regs, context->currentMacAddress);
+        status = DeviceInitMac(context);
         if (!NT_SUCCESS(status))
         {
             goto Done;
         }
-
-        Write32(&regs->Axi_Lpi_Entry_Interval, 15); // AutoAxiLpi after (interval + 1) * 64 clocks. Max value is 15.
-
-        auto busMode = Read32(&regs->Dma_SysBus_Mode);
-        busMode.EnableLpi = true;       // true = allow LPI, honor AXI LPI request.
-        busMode.UnlockOnPacket = false; // false = Wake for any received packet, true = only wake for magic packet.
-        busMode.AxiMaxWriteOutstanding = context->config.wr_osr_lmt;
-        busMode.AxiMaxReadOutstanding = context->config.rd_osr_lmt;
-        busMode.Reserved14 = context->config.mixed_burst; // ??? This is what the NetBSD driver does.
-        busMode.AddressAlignedBeats = true; // Seemed to have fewer Rx FIFO overflows with this set to true.
-        busMode.AutoAxiLpi = true;      // true = enter LPI after (Axi_Lpi_Entry_Interval + 1) * 64 idle clocks.
-        busMode.BurstLengths = context->config.blen;
-        busMode.FixedBurst = context->config.fixed_burst;
-        // The DMA enabler and the descriptors use addresses wider than 32 bits
-        // whenever the hardware supports them, but the DMA only decodes the
-        // high bits with EAME set (mainline stmmac: dma_cfg->eame). Without
-        // it a buffer above 4 GB is truncated; on RK3576, where DRAM starts at
-        // 0x40000000, that lands outside DRAM and the DMA takes a fatal bus
-        // error on the first descriptor.
-        busMode.EnhancedAddressMode = context->feature1.AddressWidth != AddressWidth_32;
-        Write32(&regs->Dma_SysBus_Mode, busMode);
-
-        Write32(&regs->Mac_1us_Tic_Counter, DefaultCsrRate / 1'000'000u - 1);
-
-        static_assert(QueueDescriptorSize % BusBytes == 0,
-            "QueueDescriptorSize must be a multiple of bus width.");
-        ChannelDmaControl_t dmaControl = {};
-        dmaControl.DescriptorSkipLength = (QueueDescriptorSize - 16) / BusBytes;
-        dmaControl.PblX8 = context->config.pblX8;
-        Write32(&regs->Dma_Ch[0].Control, dmaControl);
-
-        // Disable MMC counter interrupts.
-        Write32(&regs->Mmc_Rx_Interrupt_Mask, 0xFFFFFFFF);  // RXWDOGP,RXFOVP,RXPAUSP,RXLENERP,RXOSIZEGP,RXCRCERP,RXMCGP,RXGOCT,RXGBOCT,RXGBPKT
-        Write32(&regs->Mmc_Tx_Interrupt_Mask, 0xFFFFFFFF);  // TXPAUSP,TXGPKT,TXGOCT,TXCARERP,TXUFLOWERP,TXGBPKT,TXGBOCT
-        Write32(&regs->Mmc_Ipc_Rx_Interrupt_Mask, 0xFFFFFFFF);
-        Write32(&regs->Mmc_Fpe_Tx_Interrupt_Mask, 0xFFFFFFFF);
-        Write32(&regs->Mmc_Fpe_Rx_Interrupt_Mask, 0xFFFFFFFF);
     }
 
     // Start adapter.
