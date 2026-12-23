@@ -303,6 +303,8 @@ typedef struct _OHCI_DEFERRED {
 } OHCI_DEFERRED;
 
 #define OHCI_DEFERRED_COUNT 64
+/* Of these, kept for transfers in flight: one per pipe with a bounce page. */
+#define OHCI_DEFERRED_ACTIVE OHCI_BOUNCE_COUNT
 
 /* Port event ring, DiagPortHistory (REG_BINARY, pairs of ULONGs). */
 #define OHCI_HIST_COUNT              32

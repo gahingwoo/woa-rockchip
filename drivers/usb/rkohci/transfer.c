@@ -622,14 +622,24 @@ OhciEvtIoCanceledOnQueue(WDFQUEUE Queue, WDFREQUEST Request)
 {
     POHCI_CONTROLLER Hc = OhciQueueContext(Queue)->Hc;
     WDF_REQUEST_PARAMETERS params;
+    BOOLEAN deferred = FALSE;
 
-    /* Completed from a DPC, not on the thread that cancelled it. */
+    /*
+     * Completed from a DPC, not on the thread that cancelled it. A program
+     * may have queued any number on one pipe, and they are all cancelled at
+     * once: with no room left they are completed here, never dropped.
+     */
     WDF_REQUEST_PARAMETERS_INIT(&params);
     WdfRequestGetParameters(Request, &params);
     WdfSpinLockAcquire(Hc->Lock);
-    OhciDefer(Hc, Request, (PURB)params.Parameters.Others.Arg1,
-              STATUS_CANCELLED, USBD_STATUS_CANCELED);
+    if (Hc->DeferredCount < OHCI_DEFERRED_COUNT - OHCI_DEFERRED_ACTIVE) {
+        OhciDefer(Hc, Request, (PURB)params.Parameters.Others.Arg1,
+                  STATUS_CANCELLED, USBD_STATUS_CANCELED);
+        deferred = TRUE;
+    }
     WdfSpinLockRelease(Hc->Lock);
+    if (!deferred)
+        OhciFailUrb(Request, (PURB)params.Parameters.Others.Arg1, USBD_STATUS_CANCELED);
 }
 
 VOID
