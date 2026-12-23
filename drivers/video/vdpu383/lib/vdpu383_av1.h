@@ -137,6 +137,14 @@ unsigned int v383_av1_synth_stream(const V383_DXVA_PicParams_AV1 *pp, const V383
                                    unsigned int num_tiles, const unsigned char *data, unsigned int mode,
                                    unsigned int frame_header_bytes, unsigned char *out, unsigned int out_cap);
 
+/*
+ * V383_OK when the parameters are ones AV1 has: the tile grid inside the
+ * frame, order hint bits, superres denominator, film grain points, global
+ * motion in the range the format can code; else V383_E_INVALID. The two
+ * AV1 builders check it (vpu981_av1.c too).
+ */
+int v383_av1_check_params(const V383_DXVA_PicParams_AV1 *pp);
+
 /* Build the register file and the global record, and advance the state.
  * V383_E_UNSUPPORTED: not 4:2:0, more than 10 bits. */
 int v383_av1_build(const V383_Av1Input *in, V383_RegFile *out);

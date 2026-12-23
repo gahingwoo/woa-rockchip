@@ -2760,6 +2760,10 @@ static int cmd_selftest(void)
         char hex[33];
 
         av1_kat_pp(&ap, &as);
+        CHECK(v383_av1_check_params(&ap) == V383_E_INVALID);    /* 20 superblocks of 128 across 1280 */
+        for (k = 0; k < 4; k++)
+            ap.tiles.widths[k] = k < 2 ? 3 : 2;
+        ap.tiles.heights[0] = ap.tiles.heights[1] = 3;
         v981_av1_reset(st);
         memcpy(&st->v383, &as, sizeof(as));
         for (k = 0; k < 10; k++) {
@@ -2828,6 +2832,11 @@ static int cmd_selftest(void)
         bi.pic_width = 352;
         bi.pic_height = 288;
         bi.out_stride = 704;
+        ap.tiles.cols = 2;                              /* 3 x 3 superblocks */
+        ap.tiles.rows = 1;
+        ap.tiles.widths[0] = 2;
+        ap.tiles.widths[1] = 1;
+        ap.tiles.context_update_id = 1;
         CHECK(v981_av1_build(&bi, &rf) == V383_OK);
         CHECK(rf.regs[65] == sf[8].ref_dma && rf.regs[99] == sf[8].ref_dma + 448 * 288);
         printf("av1 981: 10-bit reference rows 400 bytes at 320 wide, 448 at 352\n");
