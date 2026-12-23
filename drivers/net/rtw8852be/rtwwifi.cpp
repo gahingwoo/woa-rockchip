@@ -244,11 +244,11 @@ PutRecords(_In_ PRTW_WIFI W)
         rtw_ra_rpt r;
         u8 raw[16];
         ULONG nrpt;
+        BOOLEAN locked = RtwInterruptLock(ctx);     /* the worker's first record is before D0 entry */
 
-        WdfInterruptAcquireLock(ctx->Interrupt);
         nrpt = ctx->W2.ra_rpts;
         RtlCopyMemory(raw, ctx->W2.ra_rpt, sizeof(raw));
-        WdfInterruptReleaseLock(ctx->Interrupt);
+        RtwInterruptUnlock(ctx, locked);
         RtlZeroMemory(&r, sizeof(r));
         if (nrpt != 0) {
             (VOID)rtw_parse_ra_rpt(raw, sizeof(raw), &r);

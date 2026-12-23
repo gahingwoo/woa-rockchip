@@ -104,6 +104,7 @@ RtwEvtIntEnable(_In_ WDFINTERRUPT Interrupt, _In_ WDFDEVICE Device)
     PRTW_DEVICE_CONTEXT ctx = RtwGetContext(Device);
 
     UNREFERENCED_PARAMETER(Interrupt);
+    InterlockedExchange(&ctx->IntConnected, 1);
     if (ctx->Core.powered) {
         rtw_pci_enable_intr(&ctx->Core);
     }
@@ -116,10 +117,30 @@ RtwEvtIntDisable(_In_ WDFINTERRUPT Interrupt, _In_ WDFDEVICE Device)
     PRTW_DEVICE_CONTEXT ctx = RtwGetContext(Device);
 
     UNREFERENCED_PARAMETER(Interrupt);
+    /* the worker is stopped before this (self-managed I/O suspend) */
+    InterlockedExchange(&ctx->IntConnected, 0);
     if (ctx->Core.powered) {
         rtw_pci_disable_intr(&ctx->Core);
     }
     return STATUS_SUCCESS;
+}
+
+BOOLEAN
+RtwInterruptLock(_In_ PRTW_DEVICE_CONTEXT Ctx)
+{
+    if (Ctx->Interrupt == NULL || !Ctx->IntConnected) {
+        return FALSE;
+    }
+    WdfInterruptAcquireLock(Ctx->Interrupt);
+    return TRUE;
+}
+
+VOID
+RtwInterruptUnlock(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ BOOLEAN Locked)
+{
+    if (Locked) {
+        WdfInterruptReleaseLock(Ctx->Interrupt);
+    }
 }
 
 NTSTATUS
