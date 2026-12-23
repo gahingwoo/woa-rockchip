@@ -168,7 +168,8 @@ BwlWifiReportCapabilities(_In_ PBWL_DEVICE_CONTEXT Ctx)
     PBWL_WIFI W = Ctx->Wifi;
     const bwl_wlan *w = &Ctx->Bwl.Wlan;
     WIFI_DEVICE_CAPABILITIES dev;
-    WIFI_STATION_CAPABILITIES sta;
+    ULONG64 staMem[(sizeof(WIFI_STATION_CAPABILITIES) + 0x100) / sizeof(ULONG64)];     /* zeros behind it, see below */
+    WIFI_STATION_CAPABILITIES &sta = *(WIFI_STATION_CAPABILITIES *)staMem;
     WIFI_BAND_CAPABILITIES bandCaps;
     WIFI_PHY_CAPABILITIES phyCaps;
     WIFI_BAND_INFO bands[2];
@@ -215,7 +216,18 @@ BwlWifiReportCapabilities(_In_ PBWL_DEVICE_CONTEXT Ctx)
     unicast[1].CipherAlgoId = DOT11_CIPHER_ALGO_CCMP;
     mgmt[0].AuthAlgoId = DOT11_AUTH_ALGO_80211_OPEN;
     mgmt[0].CipherAlgoId = DOT11_CIPHER_ALGO_NONE;
-    RtlZeroMemory(&sta, sizeof(sta));
+    /*
+     * WiFiCx of Windows 11 26100 (seen in wificx.sys 10.0.26100.4202) reads
+     * past the end of this structure. For a driver that declares WDI 2.0.5
+     * or later it takes NumAkmsSupported and AkmsList, offsets 0x88 and
+     * 0x90 of the WiFiCx 1.2 structure, without looking at Size, and copies
+     * the list. The 1.0 structure ends at 0x88, so that was whatever lay
+     * next to it on this stack: a bugcheck inside WifiDeviceSetStation-
+     * Capabilities. 10.0.26100.9549 checks Size first. Size stays that of the
+     * 1.0 structure, and zeros follow it: no AKM list.
+     */
+    static_assert(sizeof(staMem) >= 0xB8, "the WiFiCx 1.2 structure");
+    RtlZeroMemory(staMem, sizeof(staMem));
     sta.Size = sizeof(sta);
     sta.ScanSSIDListSize = 1;
     sta.DesiredSSIDListSize = 1;
