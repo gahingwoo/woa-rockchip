@@ -110,7 +110,10 @@ driver ([release notes](https://github.com/gahingwoo/woa-rockchip/releases/tag/0
 
 ## For developers
 
-[Architecture](docs/dev/architecture.md), [building](docs/dev/building.md),
+Want to fix something? [CONTRIBUTING](CONTRIBUTING.md): build, test and send it in
+one evening, without a Windows computer.
+
+[Overview](docs/dev/overview.md), [architecture](docs/dev/architecture.md), [building](docs/dev/building.md),
 [debugging](docs/dev/debugging.md), [crash dumps](docs/dev/crashdump.md),
 [audio](docs/dev/audio.md), [display](docs/dev/display.md),
 [wireless](docs/dev/wireless.md), [video decode](docs/dev/video-decode.md),

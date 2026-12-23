@@ -82,7 +82,9 @@ Windows 11 23H2（22631）。板测：在该板上实际跑通。仅 CI：CI 能
 
 ## 开发文档
 
-[架构](docs/dev/architecture.zh-CN.md)、[编译](docs/dev/building.zh-CN.md)、[调试](docs/dev/debugging.zh-CN.md)、[崩溃转储](docs/dev/crashdump.md)、[音频](docs/dev/audio.zh-CN.md)、[显示](docs/dev/display.zh-CN.md)、[无线](docs/dev/wireless.zh-CN.md)、[视频解码](docs/dev/video-decode.zh-CN.md)、[EC20 4G](docs/dev/ec20.zh-CN.md)。
+想修点什么？看[参与进来](CONTRIBUTING.zh-CN.md)：不需要 Windows 电脑，一个晚上就能编译、测试并提交。
+
+[总览](docs/dev/overview.md)（英文）、[架构](docs/dev/architecture.zh-CN.md)、[编译](docs/dev/building.zh-CN.md)、[调试](docs/dev/debugging.zh-CN.md)、[崩溃转储](docs/dev/crashdump.md)、[音频](docs/dev/audio.zh-CN.md)、[显示](docs/dev/display.zh-CN.md)、[无线](docs/dev/wireless.zh-CN.md)、[视频解码](docs/dev/video-decode.zh-CN.md)、[EC20 4G](docs/dev/ec20.zh-CN.md)。
 
 ## 致谢
 
