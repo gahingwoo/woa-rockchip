@@ -233,7 +233,7 @@ The PL330 programs are 32-bit: the audio buffer must be below 4 GB.
 1. Firmware: edk2-rk3576 0.5.0 or later.
 2. The signed packages are on the WinPE media in `woa-audio\`, next to the
    run's test certificate. They are not injected by the deploy script.
-   Install them as in [drivers](../drivers.md): trust the certificate, then
+   Install them as in [drivers](drivers.md): trust the certificate, then
    `pnputil /add-driver ...` (stage only, no `/install`) for rk3xi2sbus,
    csaudiork3x and es8323, and restart.
    `pl330dma` is already installed from `woa-drivers\`. The CI workflow's

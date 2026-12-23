@@ -13,8 +13,8 @@ all three RK3576 boards; the [test plan](#test-plan) says how to check one.
 |---|---|---|
 | Setup option "40-pin UART (experimental)" | edk2-rk3576 | off by default. Switches the header's UART TX/RX pins to their UARTs, clocks them at 24 MHz and installs an SSDT with one `RKCP3006` device per UART |
 | Setup option "40-pin GPIO/I2C/SPI for apps (experimental)" | edk2-rk3576 | off by default. Switches the header's I2C and SPI pins to those buses and installs an SSDT with `\_SB.RHPX` (`MSFT8000`) |
-| [rk3xuart](../drivers/serial/rk3xuart) | this repository | SerCx2 driver for the UARTs. New |
-| rk3xgpio, rk3xi2c, [rk3xspi](../drivers/spi/rk3xspi) | this repository | the controllers RhProxy hands to applications. Already installed with the other drivers |
+| [rk3xuart](../../drivers/serial/rk3xuart) | this repository | SerCx2 driver for the UARTs. New |
+| rk3xgpio, rk3xi2c, [rk3xspi](../../drivers/spi/rk3xspi) | this repository | the controllers RhProxy hands to applications. Already installed with the other drivers |
 | `rhproxy.sys` | Windows | inbox. Microsoft documents it for Windows IoT and Windows Enterprise (build 15063 on); check that it is there (below) |
 
 Both options are under Setup, ACPI / Device Tree, and take effect at the
@@ -40,7 +40,7 @@ registers four bytes apart. rk3xuart is a SerCx2 driver (PIO, no DMA). It
 publishes a `GUID_DEVINTERFACE_COMPORT` interface (from the firmware's
 `"SerCx-FriendlyName"`), which `Windows.Devices.SerialCommunication` finds,
 and also creates `COMn` for UARTn in `HKLM\HARDWARE\DEVICEMAP\SERIALCOMM`.
-Details: the driver's [README](../drivers/serial/rk3xuart/README.md).
+Details: the driver's [README](../../drivers/serial/rk3xuart/README.md).
 
 ## Pin maps
 
@@ -164,12 +164,12 @@ serialtest COM5 --baud 115200 --bytes 65536
 Windows picks each UART's COM number (one no other device holds, so not
 necessarily COM4 for UART4); `serialtest list` shows it.
 
-[serialtest](../tools/serialtest) is in the CI artifact `rk3576-woa-serialtest-arm64`.
+[serialtest](../../tools/serialtest) is in the CI artifact `rk3576-woa-serialtest-arm64`.
 Any terminal program that takes a COM name works too.
 
 GPIO, I2C and SPI, from Windows PowerShell 5.1 (`powershell.exe`, not
 PowerShell 7, which cannot load WinRT types), with the scripts in
-[tools/pin40](../tools/pin40):
+[tools/pin40](../../tools/pin40):
 
 ```
 powershell -ExecutionPolicy Bypass -File gpio-blink.ps1 -List

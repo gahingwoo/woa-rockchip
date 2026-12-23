@@ -5,7 +5,7 @@ English | [简体中文](README.zh-CN.md)
 Two Windows PowerShell 5.1 scripts for the 40-pin header through
 `Windows.Devices.Gpio` and `Windows.Devices.I2c` (RhProxy). They need the
 firmware's "40-pin GPIO/I2C/SPI for apps" option and the pin numbers and
-bus names in [docs/pin40.md](../../docs/pin40.md).
+bus names in [docs/dev/pin40.md](../../docs/dev/pin40.md).
 
 ```
 powershell -ExecutionPolicy Bypass -File gpio-blink.ps1 -List

@@ -176,7 +176,7 @@ function Remove-NpuPath {
 # rknpu.sys lets only SYSTEM and administrators open \\.\RKNPU unless its
 # Device Parameters\UserAccess is 1 (and the IOMMU is on), which it reads
 # when the device starts, so it takes effect at the next restart. charsiu's
-# own installer sets it by default as well (woa-rockchip-npu docs/charsiu.md,
+# own installer sets it by default as well (woa-rockchip-npu docs/use.md,
 # "Who may use the NPU", with what it means on a machine with several
 # users). This sets it only where no value exists: a UserAccess = 0 that
 # someone chose (charsiu-install.ps1 --admin-only) stays. The Enum keys are

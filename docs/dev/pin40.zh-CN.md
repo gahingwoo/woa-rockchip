@@ -11,8 +11,8 @@
 |---|---|---|
 | 设置项 "40-pin UART (experimental)" | edk2-rk3576 | 默认关闭。把排针上 UART 的 TX/RX 引脚切到 UART，给这些 UART 提供 24 MHz 时钟，并安装一个 SSDT，每个 UART 一个 `RKCP3006` 设备 |
 | 设置项 "40-pin GPIO/I2C/SPI for apps (experimental)" | edk2-rk3576 | 默认关闭。把排针上的 I2C 和 SPI 引脚切到这些总线，并安装一个带 `\_SB.RHPX`（`MSFT8000`）的 SSDT |
-| [rk3xuart](../drivers/serial/rk3xuart) | 本仓库 | UART 的 SerCx2 驱动。新加的 |
-| rk3xgpio、rk3xi2c、[rk3xspi](../drivers/spi/rk3xspi) | 本仓库 | RhProxy 交给应用的控制器。已经随其他驱动一起安装 |
+| [rk3xuart](../../drivers/serial/rk3xuart) | 本仓库 | UART 的 SerCx2 驱动。新加的 |
+| rk3xgpio、rk3xi2c、[rk3xspi](../../drivers/spi/rk3xspi) | 本仓库 | RhProxy 交给应用的控制器。已经随其他驱动一起安装 |
 | `rhproxy.sys` | Windows | 系统自带。微软的文档说 Windows IoT 和 Windows 企业版（15063 起）都有；请先确认（见下文） |
 
 两个选项都在 Setup 的 ACPI / Device Tree 页，下次启动生效。需要 ACPI 模式（默认就是）。对使用设备树的
@@ -30,7 +30,7 @@ Linux 没有任何作用。
 
 ## 为什么要自己写 UART 驱动
 
-系统自带的 `serial.sys` 只支持寄存器间隔 1 字节的 16550，也不会清 DesignWare 的 busy detect 中断；RK3576 的 UART 是 32 位寄存器、间隔 4 字节。rk3xuart 是一个 SerCx2 驱动（PIO，不用 DMA）。它发布 `GUID_DEVINTERFACE_COMPORT` 接口（来自固件的 `"SerCx-FriendlyName"`），`Windows.Devices.SerialCommunication` 找的就是它；它还为 UARTn 建立 `COMn`，写入 `HKLM\HARDWARE\DEVICEMAP\SERIALCOMM`。详见驱动的 [README](../drivers/serial/rk3xuart/README.zh-CN.md)。
+系统自带的 `serial.sys` 只支持寄存器间隔 1 字节的 16550，也不会清 DesignWare 的 busy detect 中断；RK3576 的 UART 是 32 位寄存器、间隔 4 字节。rk3xuart 是一个 SerCx2 驱动（PIO，不用 DMA）。它发布 `GUID_DEVINTERFACE_COMPORT` 接口（来自固件的 `"SerCx-FriendlyName"`），`Windows.Devices.SerialCommunication` 找的就是它；它还为 UARTn 建立 `COMn`，写入 `HKLM\HARDWARE\DEVICEMAP\SERIALCOMM`。详见驱动的 [README](../../drivers/serial/rk3xuart/README.zh-CN.md)。
 
 ## 引脚表
 
@@ -138,10 +138,10 @@ serialtest COM5 --baud 115200 --bytes 65536
 
 每个 UART 的 COM 编号由 Windows 分配（不会和别的设备重复，所以 UART4 不一定是 COM4），`serialtest list` 会显示。
 
-[serialtest](../tools/serialtest) 在 CI 产物 `rk3576-woa-serialtest-arm64` 里。任何接受 COM 名的终端程序也能用。
+[serialtest](../../tools/serialtest) 在 CI 产物 `rk3576-woa-serialtest-arm64` 里。任何接受 COM 名的终端程序也能用。
 
 GPIO、I2C 和 SPI：在 Windows PowerShell 5.1（`powershell.exe`，不是 PowerShell 7，后者加载不了 WinRT
-类型）里运行 [tools/pin40](../tools/pin40) 的脚本：
+类型）里运行 [tools/pin40](../../tools/pin40) 的脚本：
 
 ```
 powershell -ExecutionPolicy Bypass -File gpio-blink.ps1 -List

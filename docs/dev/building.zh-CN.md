@@ -31,9 +31,9 @@ msbuild drivers\bluetooth\bcm4345bt\bcm4345bt.vcxproj /p:Configuration=Release /
 板子需要打开测试签名：`bcdedit /set testsigning on`，然后重启。这样，证书链不到受信任根证书的签名也会被接受；
 但没有签名的驱动仍然不行。
 
-- 新安装：`tools/woa-deploy/deploy-windows.cmd` 会注入驱动。见[安装 Windows](../INSTALL.zh-CN.md)。
+- 新安装：`tools/woa-deploy/deploy-windows.cmd` 会注入驱动。见[安装 Windows](INSTALL.zh-CN.md)。
 - 已有的系统，在 WinPE 下离线安装：`tools/woa-deploy/add-drivers.cmd`。
-- 已有的系统，在线安装单个驱动：见[驱动](../drivers.zh-CN.md)。
+- 已有的系统，在线安装单个驱动：见[驱动](drivers.zh-CN.md)。
 
 ## 没有 WDK 时查看头文件
 

@@ -3,8 +3,9 @@
 English | [简体中文](README.zh-CN.md)
 
 HDMI capture for the JLCLab (LCKFB) TaishanPi 4M. An AVStream video capture
-driver: the Camera app, Teams and browsers see it through Media Foundation,
-OBS through DirectShow.
+driver: programs see it through Media Foundation (browsers) or DirectShow
+(OBS). Tried in OBS, ffmpeg and Edge. Not in the Camera app yet: it needs
+D3D11 video in the GPU driver.
 
 **Stage 4.** The driver serves an EDID ("TaishanPi 4M": 1080p60 preferred,
 common 60 Hz modes, up to 4K30), drives HPD, locks to the source and
@@ -81,6 +82,19 @@ PNG with the `Capture*` values:
 ```
 python3 tools/hdmirx/raw2png.py hdmirx-frame.raw frame.png W H PIXFMT STRIDEY STRIDEUV UVOFFSET
 ```
+
+## Known limit: a source that changes to a larger picture
+
+The driver checks the picture size in the interrupt at the start of a frame.
+Until that interrupt has run, a source that switches to a larger picture is
+still written into buffers of the old size: by calculation up to about 1 MB
+past the end, from 640x480 4:2:0 to 1080p RGB for example. That memory is not
+the driver's. Buffers for the largest picture would close it, but need about
+44 MB of contiguous memory instead of about 12 MB.
+
+Not seen on a board, and not looked for yet. The test: a TaishanPi 4M with a
+source that switches modes while a capture runs. Until then, do not connect a
+source you do not trust.
 
 ## Camera app
 

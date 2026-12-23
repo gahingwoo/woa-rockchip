@@ -62,6 +62,7 @@ run wificx-sizes  both tools/checks/cxstruct.py $K drivers
 }
 run structure     bash .github/scripts/check-structure.sh
 run sd-miniport   python3 .github/scripts/check-sdport-miniport.py
+run status-table  python3 -I tools/status-table.py --check
 run package-lists python3 -I tools/rk3576-drivers/test_assemble.py
 run saradc-logic  host saradc drivers/adc/rk3xsaradc/test/saradc_logic_test.c drivers/adc/rk3xsaradc/saradc_logic.c
 run usbc-pd       make -s -C drivers/usb/rkusbcpd/test run

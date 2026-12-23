@@ -4,7 +4,7 @@
 
 两个 Windows PowerShell 5.1 脚本，通过 `Windows.Devices.Gpio` 和 `Windows.Devices.I2c`（RhProxy）
 使用 40 针排针。需要打开固件的 "40-pin GPIO/I2C/SPI for apps" 选项；引脚号和总线名见
-[docs/pin40.zh-CN.md](../../docs/pin40.zh-CN.md)。
+[docs/dev/pin40.zh-CN.md](../../docs/dev/pin40.zh-CN.md)。
 
 ```
 powershell -ExecutionPolicy Bypass -File gpio-blink.ps1 -List

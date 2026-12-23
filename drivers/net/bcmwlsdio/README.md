@@ -11,7 +11,7 @@ board-tested on the TaishanPi 3M and the CM5-IO, see
 [wireless](../../../docs/dev/wireless.md).
 
 The BCM43430 (AMPAK AP6212, JLCLab TaishanPi 1M on RK3566, SDIO ID
-`02D0:A9A6`) is supported in code and **not board-tested**: an ARM CM3 with
+`02D0:A9A6`) runs as a Wi-Fi adapter on the board (2026-12-12, Windows 11 22631): an ARM CM3 with
 SOCRAM (RAM at 0, 64 KB of save/restore RAM at the top) where the others
 have an ARM CR4 with TCM; 1x1 802.11n, 2.4 GHz only (the firmware's band
 list decides, so no 5 GHz band is offered); firmware 7.45.98.118, the same

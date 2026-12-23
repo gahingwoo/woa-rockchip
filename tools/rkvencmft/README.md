@@ -34,7 +34,7 @@ program, the program goes on to another encoder.
   Windows chose.
 - Edge and Chrome refuse it, because Microsoft did not sign it. How to test
   them anyway, and what that costs, is in
-  [VIDEO-ENCODE.md](../../docs/VIDEO-ENCODE.md#edge).
+  [VIDEO-ENCODE.md](../../docs/dev/VIDEO-ENCODE.md#edge).
 
 `rkvencmft-tool log on` makes every program that loads the encoder write down
 what it asks for, `log show` prints it, `log off` ends it.

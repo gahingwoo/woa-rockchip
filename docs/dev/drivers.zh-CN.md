@@ -8,7 +8,7 @@
 
 ## 一次装全部
 
-[驱动包](../tools/rk3576-drivers/README.zh-CN.md)（[最新正式版](https://github.com/gahingwoo/woa-rockchip/releases/latest)里的 `rockchip-drivers-arm64-<版本>.zip`）里有五块板子的全部驱动，
+[驱动包](../../tools/rk3576-drivers/README.zh-CN.md)（[最新正式版](https://github.com/gahingwoo/woa-rockchip/releases/latest)里的 `rockchip-drivers-arm64-<版本>.zip`）里有五块板子的全部驱动，
 它的 `install.cmd` 会装好这块板子要的那些。
 
 ## 先校准时钟

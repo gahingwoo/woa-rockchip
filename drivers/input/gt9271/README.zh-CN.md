@@ -40,6 +40,6 @@ ACPI\RKCP9271   gt9271.sys  (this driver; class HIDClass)
 
 ## 状态
 
-已在 TaishanPi 3M 上板测试：支持十点触摸（[硬件功能](../../../docs/features.zh-CN.md)）。如果它启动不了，日志行（`DbgPrintEx`，IHV driver 组件）以 `gt9271:` 开头。
+已在 TaishanPi 3M 上板测试：支持十点触摸（[硬件功能](../../../docs/dev/features.zh-CN.md)）。如果它启动不了，日志行（`DbgPrintEx`，IHV driver 组件）以 `gt9271:` 开头。
 
 依据 Goodix GT9xx 寄存器说明和微软的 VHF、SPB 及触摸屏 HID 文档编写。没有使用 Linux goodix 驱动的代码。

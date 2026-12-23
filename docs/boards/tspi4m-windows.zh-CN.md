@@ -1,67 +1,39 @@
-# JLCLab (LCKFB) TaishanPi 4M 上的 Windows
+# TaishanPi 4M 上的 Windows
 
 [English](tspi4m-windows.md) | 简体中文
 
-TaishanPi 4M（RK3588）上的 Windows 11，装在 eMMC 上，从 0.8.0 正式版起支持。
-在 Windows 11 IoT Enterprise 26H2（26300）上测过。GPU 和 NPU 驱动仍在开发中。
-
-## 需要
-
-- eMMC 上装好 4M UEFI 固件 [edk2-rk3588 v1.1-tspi4m.2](https://github.com/gahingwoo/edk2-rk3588/releases/tag/v1.1-tspi4m.2)（预发布版）。v1.1-tspi4m.1 也能用，但没有[固件选项](#固件选项)里新增的几项。
-- Windows 11 23H2（22631）或更新版本。NPU 驱动按版本选择：23H2 上是 rknpu（KMDF），24H2 及更新版本上是 rknpumcdm（MCDM，任务管理器里能看到）。
-- 打开测试签名（`bcdedit /set testsigning on`）。
-
-## 安装驱动
-
-用 [0.9.0 正式版](https://github.com/gahingwoo/woa-rockchip/releases/tag/0.9.0)或更新版本的驱动包（`rockchip-drivers-arm64-<版本>.zip`），在有网络时以管理员身份运行，然后重启：
-
-    install.cmd /online tspi4m
-
-它还会从 linux-firmware 下载 GPU 固件（`mali_csffw.bin`）以及 Wi-Fi 和蓝牙固件（RTL8852B）。
-
-## 固件选项
-
-在 Device Manager > Rockchip Platform Configuration > ACPI / Device Tree 里。v1.1-tspi4m.1 里只有 NPU 和
-视频解码两个选项，其余的需要更新的固件。没打开对应选项时，NPU 和视频驱动什么也不做。
-
-| 选项 | 给 Windows 什么 |
-|---|---|
-| NPU (experimental)、NPU Clock | NPU，750 MHz 或 1 GHz |
-| Video decoder (experimental) | 硬件解码 |
-| Video encoder (experimental) | [H.264 和 HEVC 编码器](../video-encoder.zh-CN.md) |
-| eMMC HS200 in Windows (experimental) | 更快的 eMMC。先备份 eMMC；如果 Windows 起不来或报磁盘错误，把它关掉 |
-| Hardware watchdog (experimental) | Windows 卡死约 3 分钟后自动复位 |
+JLCLab (LCKFB) TaishanPi 4M：RK3588。用装在 eMMC 上的 Windows 11 26H2（26300）测试。GPU 和 NPU 驱动仍在开发中。
 
 ## 状态
 
-板测：在这块板上看到能用。未试：在驱动包里，但没在这块板上跑过。
+[能用什么](../status.zh-CN.md)，看最后一列。
 
-| 功能 | 驱动 | 状态 | 说明 |
-|---|---|---|---|
-| eMMC（系统盘） | dwcsdhc | 板测 | HS200（实验性，固件选项，默认关闭）：板测，读 44 提到 136 MB/s，写 22 提到 121 MB/s |
-| SD 卡 | worproject dwcmshc | 板测 | 我们的版本不接受 RK3588 的卡槽 |
-| NVMe（PCIe 3.0 插槽） | [rk3xnvme11](../../drivers/storage/rk3xnvme) | 板测 | 作为数据盘；Windows 也能从它启动（26100）。系统自带的 stornvme 会让 Windows 在启动时卡死；`install.cmd` 会停用它 |
-| 以太网 | dwc_eqos | 板测 | |
-| USB 3 口 | 自带 usbxhci | 板测 | |
-| USB 2.0 口 | rkcp0d20-ehci（自带 usbehci）、rkohci | 板测 | Windows 24H2 及以上，0.9.0 正式版起。rkohci：键盘、鼠标等 USB 1.1 设备。在 23H2 上，键盘和鼠标只能用下面那个蓝色 USB 口 |
-| Wi-Fi | rtw8852bewifi | 板测 | M.2 E-key 槽里的 RTL8852BE 网卡 |
-| 触摸（10.1 寸 DSI 屏） | gt9271 | 板测 | |
-| GPIO、I2C、DMA | rk3xgpio、rk3xi2c、pl330dma | 板测 | 触摸和音频依赖它们 |
-| GPU | [wddm-mali](https://github.com/gahingwoo/wddm-mali)（Mali-G610） | 板测，开发中 | |
-| 显示：DSI 屏、HDMI0、HDMI1 | wddm-mali | 板测 | 两个 HDMI 口都支持热插拔；屏幕和 HDMI 默认组成扩展桌面，触摸留在屏幕上。0.9.0 起：接了第二个显示器时屏幕也能旋转，屏幕支持复制模式（注册表 `HdmiDuplicate` 1） |
-| USB-C DisplayPort | wddm-mali | 板测 | 默认关闭（注册表 `UsbcDp` 1，[设置](https://github.com/gahingwoo/wddm-mali/blob/main/docs/SETTINGS.md)）；开机前插好转接器。热插拔：`UsbcDp` 2，配合 [rkusbcpd](../dev/usbc-pd.zh-CN.md) 和比 v1.1-tspi4m.1 更新的固件 |
-| NPU，24H2 及更新版本 | [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu) rknpumcdm | 板测，开发中 | 任务管理器里能看到；三个核心。固件比 v1.1-tspi4m.1 新时最高 1 GHz（固件选项 *NPU Clock*），否则 750 MHz；0.8.0 和 0.8.1 的驱动包固定 750 MHz |
-| NPU，23H2 | woa-rockchip-npu rknpu（KMDF） | 未试 | 同一个驱动在这块板的 26H2 上跑过 |
-| HDMI 音频、耳机口 | worproject rk3xi2sbus、csaudiork3x、es8323 | 板测 | |
-| Recovery 键 | rk3xsaradc | 板测 | 电源键（System Power Down） |
-| 状态 LED | rkled | 板测 | 心跳闪烁 |
-| HDMI IN | [rk3xhdmirx](../../drivers/video/rk3xhdmirx) | 板测 | 在 OBS、ffmpeg、Edge 中作为摄像头：1080p60 和 2160p30；相机应用暂不可用（需要 GPU 驱动支持 D3D11 视频）；不支持 4K60、隔行信号和音频 |
-| 蓝牙 | rtkbtusb（挂在自带 BthUsb 下的过滤驱动） | 板测 | RTL8852BE 网卡；耳机音频、BLE 鼠标和键盘；0.9.0 起才有 |
-| 视频解码 | vdpu383、[wddm-mali](https://github.com/gahingwoo/wddm-mali)（D3D11） | 板测 | 0.9.0 起才有。Edge、Chrome、ffmpeg：H.264、HEVC Main、VP9 profile 0，固件比 v1.1-tspi4m.1 新时还有 AV1；10 bit 需设 `UmdVideo10Bit` 1。需打开它的固件选项。小于 32x32 像素的 VP9 走软件解码 |
-| H.264、HEVC 视频编码 | [rkvenc](../video-encoder.zh-CN.md) | 板测，实验性 | 默认关闭：要开固件选项，加 `/optional` 安装，再运行 `encoder.ps1 -On`。ffmpeg 可用。芯片编码速度：1080p 每秒 260 帧，2160p（HEVC）66 帧 |
-| 硬件看门狗 | 系统自带（固件 WDAT） | 板测 | 固件选项，默认关闭 |
+0.9.0 之前的驱动包里，Wi-Fi 驱动在 Windows 26100（24H2）上会蓝屏。
 
-## 维护说明
+## 安装
 
-驱动包里这块板的 id 是 `tspi4m`。它不会在这块板上装我们的 `dwcmshc`、`rk3xspi`、`rk3xi2sbus`、`csaudiork3x`
-和 `es8323`：它们面向 RK3576，又和 worproject 的驱动共用 ID（[drivers.zh-CN.md](../drivers.zh-CN.md#装了-worproject-驱动的-rk3588-板子)）。
+1. 把最新的 `tspi4m` [固件](https://github.com/gahingwoo/edk2-rk3588/releases)写到 eMMC。
+2. 按[安装 Windows](../INSTALL.zh-CN.md) 装 Windows 11 23H2。安装环境里只有一个 USB-A 口能用。没有键盘时：在 U 盘的 `woa-deploy\AUTODEPLOY.txt` 里写上 Windows 版本的编号，它会自己安装。**这时它不会询问，直接清空 eMMC。**
+3. 插着网线安装[驱动包](../update.zh-CN.md)，板子名是 `tspi4m`。
+4. 升级到 26H2：在 23H2 上 USB 2.0 口不能用，键盘只能插下面那个蓝色口。板子没有 TPM，所以先以管理员身份运行一次：
+
+       reg add HKLM\SYSTEM\Setup\MoSetup /v AllowUpgradesWithUnsupportedTPMOrCPU /t REG_DWORD /d 1 /f
+
+   然后打开官方的 26H2 ARM64 映像，运行里面的 `setup.exe`。
+5. 再装一次驱动包：26H2 的 NPU 和 USB 2.0 口用的是另外的驱动。
+
+## 固件选项
+
+设置里的 *Device Manager > Rockchip Platform Configuration > ACPI / Device Tree*。带 * 的需要比 v1.1-tspi4m.1 更新的固件。
+
+| 选项 | 默认 | 打开它的理由 |
+|---|---|---|
+| NPU (experimental) | 开 | [NPU](../npu.zh-CN.md) |
+| NPU Clock * | 1 GHz | 选 750 MHz 会凉一些 |
+| Video decoder (experimental) | 关 | 用芯片[播放视频](../video.zh-CN.md) |
+| Video encoder (experimental) * | 关 | [视频编码器](../video-encoder.zh-CN.md) |
+| CPU Frequency Scaling | 关 | 空闲时降低 CPU 频率。v1.1-tspi4m.1 里频率可能卡住，要重启才恢复 |
+| eMMC HS200 in Windows (experimental) * | 关 | eMMC 约快三倍。先备份；如果 Windows 起不来，把它关掉 |
+| Hardware watchdog (experimental) * | 关 | Windows 卡死约 3 分钟后自动重启 |
+
+用了哪些驱动、为什么：[详细说明](../dev/boards/tspi4m-windows.zh-CN.md)。

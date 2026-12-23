@@ -11,6 +11,7 @@ It needs bash, python3 and gcc, takes under a minute and prints a table. `tools/
 | `inf.py` | an INF that names a section, file or text that is not there, a DriverVer Windows cannot rank, a board's device that no driver takes |
 | `scripts.py` | `.cmd` files with Unix line ends, a `goto` without its label, a script that changes one of the two driver databases only |
 | `isr.py` | a kernel routine that an interrupt routine may not call |
+| `tools/status-table.py --check` | a status page that differs from `docs/dev/status.toml`, a board that "works" without getting the driver |
 | `cxstruct.py` | a structure for WiFiCx without zeros behind it, which Windows 11 26100 reads too far |
 | `real-image.ps1` | drivers that do not get into a real Windows image; nightly, `image-tests.yml` |
 

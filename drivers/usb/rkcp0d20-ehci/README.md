@@ -11,4 +11,4 @@ Install on a running 24H2: `pnputil /add-driver rkcp0d20-ehci.inf /install`
 (trust the signer certificate first, as for the other test-signed packages).
 
 Windows 11 22H2/23H2 need worproject's `usbehci_nointerlocked` instead, which
-this repository does not ship; see [INSTALL.md](../../../docs/INSTALL.md).
+this repository does not ship; see [INSTALL.md](../../../docs/dev/INSTALL.md).
