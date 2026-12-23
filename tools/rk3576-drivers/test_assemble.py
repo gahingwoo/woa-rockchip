@@ -178,6 +178,9 @@ class Assemble(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(root, 'drivers', 'rkcp0d20-ehci', 'rkcp0d20-ehci.inf')))
             for f in ('install.cmd', 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'win10-nvme.cmd', 'install-firmware.ps1', 'install-gpu-firmware.ps1', 'rk3588.ps1', 'uninstall-online.ps1', 'VERSION.txt', 'SHA256SUMS.txt'):
                 self.assertTrue(os.path.isfile(os.path.join(root, f)), f)
+            for f in ('install.cmd', 'win10-nvme.cmd'):
+                with open(os.path.join(root, f), 'rb') as x:
+                    self.assertNotIn(b'\n', x.read().replace(b'\r\n', b''), f)
             self.assertTrue(os.path.isfile(os.path.join(root, 'drivers', 'rk3576-null', 'rk3576-null.inf')))
             self.assertFalse(os.path.exists(os.path.join(root, 'drivers', 'rk3576-null', 'rk3576-null.pdb')))
             with zipfile.ZipFile(os.path.join(out, 'rk3576-drivers-arm64.zip')) as z:

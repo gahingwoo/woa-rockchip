@@ -1,0 +1,137 @@
+# nvme-next.ps1 - TaishanPi 4M, from the Windows on the eMMC, as administrator.
+#   -Step Unlock  -Serial <s>                      allow writing (then restart)
+#   -Step Write   -Serial <s>                      ERASES the drive, write test
+#   -Step Install -Serial <s> -Image <wim or esd>  ERASES the drive, puts Windows on it
+# <s> is the drive's serial number (Get-Disk | ft Number, SerialNumber).
+# keep.txt beside this script: serial numbers of drives never to be written.
+# -VirtualDisk <n> instead of -Serial: a mounted VHD, asked nothing (CI).
+#
+# Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+# SPDX-License-Identifier: GPL-2.0-only
+param(
+    [Parameter(Mandatory = $true)][ValidateSet('Unlock', 'Write', 'Install')][string]$Step,
+    [string]$Serial, [int]$VirtualDisk = -1,
+    [string]$Image, [string]$Edition = 'Windows 11 Pro', [int]$Minutes = 10
+)
+$ErrorActionPreference = 'Stop'
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$Keep = @(Get-Content (Join-Path $here 'keep.txt') -ErrorAction SilentlyContinue | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+$Serial = $Serial.Trim()
+if (-not $Serial -and $VirtualDisk -lt 0) { throw 'say which drive: -Serial' }
+if ($Serial -and $Keep -contains $Serial) { throw "$Serial is in keep.txt and stays read only." }
+$param = 'HKLM:\SYSTEM\CurrentControlSet\Services\rk3xnvme11\Parameters\Device'
+
+function Get-Target {
+    if ($VirtualDisk -ge 0) {
+        $v = Get-Disk -Number $VirtualDisk
+        if ($v.BusType -ne 'File Backed Virtual') { throw "disk $VirtualDisk is no virtual disk" }
+        return $v
+    }
+    $all = @(Get-Disk | Where-Object { "$($_.SerialNumber)".Trim() -eq $Serial })
+    if ($all.Count -ne 1) { throw "$($all.Count) disks with serial $Serial" }
+    $d = $all[0]
+    $pnp = (Get-CimInstance Win32_DiskDrive -Filter "Index=$($d.Number)").PNPDeviceID
+    $parent = (Get-PnpDeviceProperty -InstanceId $pnp -KeyName DEVPKEY_Device_Parent).Data
+    $svc = (Get-PnpDevice -InstanceId $parent).Service
+    if ($svc -ne 'rk3xnvme11') { throw "disk $($d.Number) is on $svc, not rk3xnvme11" }
+    if ($d.IsBoot -or $d.IsSystem) { throw 'this Windows runs from that disk' }
+    $d
+}
+function Confirm-Erase($d) {
+    Write-Host "Disk $($d.Number): $($d.FriendlyName), $([int]($d.Size / 1e9)) GB, serial $Serial. EVERYTHING on it will be erased."
+    if ($VirtualDisk -lt 0 -and (Read-Host 'Type ERASE to go on') -cne 'ERASE') { throw 'stopped, nothing written' }
+    if ($d.IsReadOnly) { Set-Disk -Number $d.Number -IsReadOnly $false }
+    if ($d.IsOffline) { Set-Disk -Number $d.Number -IsOffline $false }
+    if ((Get-Disk -Number $d.Number).IsReadOnly) { throw 'still read only: run -Step Unlock and restart first' }
+    if ((Get-Disk -Number $d.Number).PartitionStyle -ne 'RAW') { Clear-Disk -Number $d.Number -RemoveData -RemoveOEM -Confirm:$false }
+    if ((Get-Disk -Number $d.Number).PartitionStyle -eq 'RAW') { Initialize-Disk -Number $d.Number -PartitionStyle GPT }
+}
+function Show-Events($from) {
+    $e = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; StartTime = $from } -ErrorAction SilentlyContinue |
+        Where-Object { $_.ProviderName -match 'rk3xnvme|stornvme|storport|^disk$|Ntfs' -and $_.Level -in 1, 2, 3 })
+    "storage errors and warnings: $($e.Count)"
+    $e | ForEach-Object { "  $($_.TimeCreated) $($_.ProviderName) $($_.Id) $(($_.Message -split "`n")[0])" }
+}
+
+if ($Step -eq 'Unlock') {
+    $d = Get-Target
+    Set-ItemProperty $param ReadOnly 0 -Type DWord
+    "Disk $($d.Number) can be written after a restart. Put no other drive in. To protect again: ReadOnly 1 in $param."
+    exit 0
+}
+
+$start = Get-Date
+$d = Get-Target
+if ($Step -eq 'Write') {
+    foreach ($l in 'N') { if (Test-Path "${l}:\") { throw "${l}: is in use" } }
+    Confirm-Erase $d
+    New-Partition -DiskNumber $d.Number -UseMaximumSize -DriveLetter N | Format-Volume -FileSystem NTFS -NewFileSystemLabel NVMETEST -Confirm:$false | Out-Null
+    # 1: 4 GiB of random data, read back after the disk went off line, so not from the cache.
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create(); $b = New-Object byte[] 4194304
+    $sha = [Security.Cryptography.SHA256]::Create(); $t = [Diagnostics.Stopwatch]::StartNew()
+    $f = New-Object IO.FileStream 'N:\big.bin', 'Create', 'Write', 'None', 4194304, 'WriteThrough'
+    for ($i = 0; $i -lt 1024; $i++) { $rng.GetBytes($b); [void]$sha.TransformBlock($b, 0, $b.Length, $null, 0); $f.Write($b, 0, $b.Length) }
+    $f.Flush($true); $f.Close(); [void]$sha.TransformFinalBlock($b, 0, 0); $want = [BitConverter]::ToString($sha.Hash) -replace '-'
+    "4 GiB written in $([int]$t.Elapsed.TotalSeconds) s"
+    Set-Disk -Number $d.Number -IsOffline $true; Start-Sleep 3; Set-Disk -Number $d.Number -IsOffline $false; Start-Sleep 5
+    if (-not (Test-Path N:\big.bin)) { Get-Partition -DiskNumber $d.Number | Where-Object Type -eq Basic | Set-Partition -NewDriveLetter N; Start-Sleep 3 }
+    $got = (Get-FileHash N:\big.bin).Hash
+    "big file: $(if ($got -eq $want) { 'PASS' } else { "FAIL $got, want $want" })"
+    # 2: four writers and readers at once.
+    "load for $Minutes minutes..."
+    $jobs = 1..4 | ForEach-Object {
+        Start-Job -ArgumentList $_, $Minutes -ScriptBlock {
+            param($n, $min)
+            $end = (Get-Date).AddMinutes($min); $r = New-Object Random $n; $bad = 0; $rounds = 0
+            while ((Get-Date) -lt $end) {
+                $b = New-Object byte[] ($r.Next(1, 64) * 1048576); $r.NextBytes($b); $p = "N:\load-$n-$($rounds % 8).bin"
+                [IO.File]::WriteAllBytes($p, $b)
+                $h = [Security.Cryptography.SHA256]::Create(); $w = [BitConverter]::ToString($h.ComputeHash($b))
+                if ([BitConverter]::ToString($h.ComputeHash([IO.File]::ReadAllBytes($p))) -ne $w) { $bad++ }
+                $rounds++
+            }
+            "writer ${n}: $rounds files, $bad bad"
+        }
+    }
+    $jobs | Wait-Job | Receive-Job; $jobs | Remove-Job
+    # 3: TRIM.
+    Remove-Item N:\load-*.bin
+    Optimize-Volume -DriveLetter N -ReTrim -Verbose 4>&1 | Select-Object -Last 3
+    "big file again: $(if ((Get-FileHash N:\big.bin).Hash -eq $want) { 'PASS' } else { 'FAIL' })"
+    Show-Events $start
+    "Expected hash after a restart: $want  (Get-FileHash N:\big.bin)"
+    exit 0
+}
+
+# Install
+$pkg = Join-Path $here 'rk3576-drivers\install.cmd'     # the driver package, unpacked beside this script
+if (-not (Test-Path $pkg)) { throw "no $pkg" }
+if (-not $Image -or -not (Test-Path $Image)) { throw 'no -Image' }
+$ix = @(Get-WindowsImage -ImagePath $Image | Where-Object ImageName -eq $Edition)
+if ($ix.Count -ne 1) { Get-WindowsImage -ImagePath $Image | Format-Table ImageIndex, ImageName; throw "no '$Edition' in $Image" }
+foreach ($l in 'S', 'W') { if (Test-Path "${l}:\") { throw "${l}: is in use" } }
+Confirm-Erase $d
+Get-Partition -DiskNumber $d.Number -ErrorAction SilentlyContinue | Remove-Partition -Confirm:$false
+New-Partition -DiskNumber $d.Number -Size 260MB -GptType '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}' -DriveLetter S | Format-Volume -FileSystem FAT32 -NewFileSystemLabel ESP -Confirm:$false | Out-Null
+New-Partition -DiskNumber $d.Number -Size 16MB -GptType '{e3c9e316-0b5c-4db8-817d-f92df00215ae}' | Out-Null
+New-Partition -DiskNumber $d.Number -UseMaximumSize -DriveLetter W | Format-Volume -FileSystem NTFS -NewFileSystemLabel WinNVMe -Confirm:$false | Out-Null
+$ErrorActionPreference = 'Continue'
+dism /English /Apply-Image /ImageFile:"$Image" /Index:$($ix[0].ImageIndex) /ApplyDir:W:\ ; if ($LASTEXITCODE) { throw "apply: $LASTEXITCODE" }
+cmd /c "`"$pkg`" W:\ tspi4m"; if ($LASTEXITCODE) { throw "install.cmd: $LASTEXITCODE" }
+bcdboot W:\Windows /s S: /f UEFI; if ($LASTEXITCODE) { throw 'bcdboot' }
+bcdedit /store S:\EFI\Microsoft\Boot\BCD /set '{default}' testsigning on; if ($LASTEXITCODE) { throw 'testsigning' }
+New-Item -ItemType Directory -Force S:\EFI\Boot | Out-Null
+Copy-Item S:\EFI\Microsoft\Boot\bootmgfw.efi S:\EFI\Boot\bootaa64.efi -Force
+reg load HKLM\NVSW W:\Windows\System32\config\SOFTWARE | Out-Null
+reg add HKLM\NVSW\Microsoft\Windows\CurrentVersion\OOBE /v BypassNRO /t REG_DWORD /d 1 /f | Out-Null
+reg unload HKLM\NVSW | Out-Null
+reg load HKLM\NVSY W:\Windows\System32\config\SYSTEM | Out-Null
+$ok = $true
+foreach ($x in @(@('rk3xnvme11', 0), @('stornvme', 4))) {
+    $v = (Get-ItemProperty "HKLM:\NVSY\ControlSet001\Services\$($x[0])" -ErrorAction SilentlyContinue).Start
+    "$($x[0]) Start $v, wants $($x[1])"; if ($v -ne $x[1]) { $ok = $false }
+}
+[gc]::Collect(); [gc]::WaitForPendingFinalizers(); reg unload HKLM\NVSY | Out-Null
+Get-Partition -DiskNumber $d.Number | Where-Object DriveLetter -eq 'S' | Remove-PartitionAccessPath -AccessPath 'S:\'
+Show-Events $start
+if ($ok) { 'READY: restart, and in the boot menu choose the NVMe drive (not "Windows Boot Manager" of the eMMC).' } else { 'NOT READY: do not start from it.'; exit 1 }

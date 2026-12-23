@@ -386,9 +386,14 @@ def main():
         f.write('\n')
     with open(os.path.join(root, 'VERSION.txt'), 'w', newline='\r\n') as f:
         f.write(a.version + '\n')
-    shutil.copy2(a.install, os.path.join(root, 'install.cmd'))
-    for rd in a.readme + a.script:
-        shutil.copy2(rd, os.path.join(root, os.path.basename(rd)))
+    for f, n in [(a.install, 'install.cmd')] + [(f, os.path.basename(f)) for f in a.readme + a.script]:
+        shutil.copy2(f, os.path.join(root, n))
+        if n.endswith('.cmd'):
+            # cmd.exe can miss a label in a file with LF line ends.
+            with open(f, 'rb') as x:
+                data = x.read().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
+            with open(os.path.join(root, n), 'wb') as x:
+                x.write(data)
     shutil.rmtree(npu_tmp)
 
     # Inside the package too: every file's SHA-256, for a check after copying it around.

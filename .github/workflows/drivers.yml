@@ -660,7 +660,6 @@ jobs:
           New-Item -ItemType Directory C:\img | Out-Null
           dism /English /Apply-Image /ImageFile:C:\w.esd /Index:$i /ApplyDir:C:\img | Select-Object -Last 2
           if ($LASTEXITCODE) { throw 'apply' }
-          Remove-Item C:\w.esd
       - name: install.cmd, then both hives
         shell: pwsh
         run: |
@@ -692,6 +691,25 @@ jobs:
           # Windows starts from an NVMe drive only with these two in the SYSTEM hive.
           if ($on -ne 0) { throw 'rk3xnvme11 is no boot driver' }
           if (-not ($b | Where-Object { $_.Hive -eq 'SYSTEM' -and ($_.Infs -like 'oem*.inf') })) { throw 'rk3xnvme11 is not in the boot driver database' }
+      - uses: actions/checkout@v4
+        with:
+          path: src
+          sparse-checkout: tools/nvme-test
+      - name: The board test's scripts, on a virtual disk
+        shell: powershell
+        run: |
+          cmd /c 'rd /s /q C:\img 2>nul'
+          Copy-Item src\tools\nvme-test\nvme-next.ps1 C:\p\
+          'create vdisk file=C:\t.vhdx maximum=60000 type=expandable', 'attach vdisk' | Set-Content -Encoding ascii C:\dp.txt
+          diskpart /s C:\dp.txt | Out-Null
+          $n = @(Get-Disk | Where-Object BusType -eq 'File Backed Virtual')
+          if ($n.Count -ne 1) { throw "$($n.Count) virtual disks" }
+          $o = @(powershell -NoProfile -ExecutionPolicy Bypass -File C:\p\nvme-next.ps1 -Step Write -VirtualDisk $n[0].Number -Minutes 1)
+          $rc = $LASTEXITCODE; $o
+          if ($rc -or @($o -match ': PASS$').Count -ne 2 -or @($o -match ' files, 0 bad$').Count -ne 4) { throw "Write: exit $rc" }
+          powershell -NoProfile -ExecutionPolicy Bypass -File C:\p\nvme-next.ps1 -Step Install -VirtualDisk $n[0].Number -Image C:\w.esd | Tee-Object -Variable o
+          if ($LASTEXITCODE -or -not ($o -match '^READY')) { throw "Install: exit $LASTEXITCODE" }
+          $global:LASTEXITCODE = 0
 
   online-rk3588:
     name: install.cmd /online rk3588 and /uninstall, for real on Windows on ARM
