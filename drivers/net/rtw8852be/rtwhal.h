@@ -779,6 +779,11 @@ u32 rtw_tx_data_prepare(rtw_sta *s, const u8 *f, u32 len, u8 *out, u32 cap, u16 
 int rtw_is_eapol(const u8 *f, u32 len);
 /* an EAPOL-Key frame (the 4-way and group handshakes), not EAP */
 int rtw_is_eapol_key(const u8 *f, u32 len);
+/*
+ * Nothing heard for more than Limit ms? The DPC may write Heard after the
+ * worker read Now; then Heard is the later one, not 49 days old.
+ */
+int rtw_link_lost(u32 heard, u32 now, u32 limit);
 
 #define RTW_FQ_SLOT 2432
 typedef struct rtw_fq {

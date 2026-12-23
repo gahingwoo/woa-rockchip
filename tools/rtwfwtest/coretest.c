@@ -1410,6 +1410,11 @@ test_link(void)
     rtw_rx_handle(&rx, buf, build_rx2(buf, RTW89_CORE_RX_TYPE_PPDU_STAT, ppdu, n, 1, 1));
     CHECK(rx.link_rssis == 0, "link: a report after the link ended");
 
+    /* beacon loss: a beacon written after the clock was read is not 49 days of silence */
+    CHECK(rtw_link_lost(1000, 9001, 8000) && !rtw_link_lost(1000, 9000, 8000), "link lost: limit");
+    CHECK(!rtw_link_lost(1001, 1000, 8000) && !rtw_link_lost(1016, 1000, 8000), "link lost: crossed clocks");
+    CHECK(!rtw_link_lost(0xFFFFFFF0u, 0x10, 8000) && rtw_link_lost(0xFFFFFFF0u, 9000, 8000), "link lost: wrap");
+
     /* EAPOL-Key, not EAP: only the first gets exactly one answer */
     memset(frame, 0, sizeof(frame));
     frame[0] = 0x08;
@@ -1941,7 +1946,7 @@ main(int argc, char **argv)
     test_w3_sim(buf, (u32)n, img, info.image_size);
     printf("W4 scan store\n");
     test_scan_store();
-    printf("linked: signal, key frames\n");
+    printf("linked: signal, beacon loss, key frames\n");
     test_link();
     printf("W4b TX descriptors, pool and frames\n");
     test_tx(img, info.image_size);

@@ -1420,7 +1420,7 @@ LinkEvents(_In_ PRTW_WIFI W)
     if (gone) {
         W->PeerDeauths++;
         Leave(W, FALSE, WDI_ASSOC_STATUS_PEER_DEAUTHENTICATED);
-    } else if (NowMs() - ctx->LastBeaconMs > W->BeaconLossMs) {
+    } else if (rtw_link_lost(ctx->LastBeaconMs, NowMs(), W->BeaconLossMs)) {
         W->BeaconLosses++;
         Leave(W, FALSE, WDI_ASSOC_STATUS_DISASSOCIATE_UNABLE_TO_MAINTAIN);
     }

@@ -641,6 +641,14 @@ rtw_is_eapol_key(const u8 *f, u32 len)
     return rtw_is_eapol(f, len) && len >= hdr + 10 && f[hdr + 9] == 3;     /* version, type */
 }
 
+int
+rtw_link_lost(u32 heard, u32 now, u32 limit)
+{
+    u32 silent = now - heard;
+
+    return silent < 0x80000000u && silent > limit;
+}
+
 /* ------------------------------------------------------------ FIFO */
 
 void
