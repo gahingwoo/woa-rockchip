@@ -3,15 +3,16 @@
 Sometimes during system shutdown, the system will crash with a WHEA memory
 error.
 
-Issue partially understood:
+Cause:
 
-- Windows is trying to read from the ACPI FACS table.
-- For some reason, this triggers a memory read abort. (Exact root cause
-  unknown.)
-- The same issue has been reported on other boards, so it's not specific to
-  RK3588.
+- Hibernation and Fast Startup read the hardware signature from the ACPI
+  FACS table (`PopGetHwConfigurationSignature`), at the 32-bit address in the
+  FADT, without checking that address.
+- The firmware has no FACS, so the address is 0. Physical address 0 is not
+  readable memory for the OS on these SoCs, and the read aborts.
+- The same happens on any board whose firmware has no FACS.
 
-Workaround:
+Workaround (bit 0x40 skips that read):
 
 - Add a DWORD registry value PowerSimulateHiberBugcheck set to 0x40 to registry
   key `HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager`.

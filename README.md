@@ -109,6 +109,7 @@ that is only on `main`. Maskrom Studio's CI tier uses it.
 
 [Architecture](docs/dev/architecture.md), [building](docs/dev/building.md),
 [debugging](docs/dev/debugging.md), [crash dumps](docs/dev/crashdump.md),
+[sleep and hibernation](docs/dev/power-states.md),
 [audio](docs/dev/audio.md), [display](docs/dev/display.md),
 [wireless](docs/dev/wireless.md), [video decode](docs/dev/video-decode.md),
 [EC20 4G](docs/dev/ec20.md).
