@@ -250,7 +250,7 @@ RtkReadEvent(_In_ PRTK_CTX Ctx, _Out_ PULONG Len)
 {
     WDF_MEMORY_DESCRIPTOR md;
     WDF_REQUEST_SEND_OPTIONS opts;
-    ULONG have = 0, got, want = 2;
+    ULONG have = 0, got, want = 2, empty = 0;
     NTSTATUS status;
 
     *Len = 0;
@@ -264,6 +264,9 @@ RtkReadEvent(_In_ PRTK_CTX Ctx, _Out_ PULONG Len)
             return status;
         }
         if (got == 0) {
+            if (++empty > 16) {
+                return STATUS_DEVICE_PROTOCOL_ERROR;    /* nothing but empty packets */
+            }
             continue;
         }
         if (have + got > sizeof(Ctx->evt)) {
