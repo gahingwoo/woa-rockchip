@@ -742,8 +742,8 @@ static VOID ScsiModeSense(PRKNVME_DEVEXT dx, PSCSI_REQUEST_BLOCK srb, BOOLEAN te
     if (page == 0x08 || page == 0x3F) {     /* caching */
         b[n + 0] = 0x08;
         b[n + 1] = 0x12;
-        if (dx->VolatileCache && (cdb[2] >> 6) != 1u) {
-            b[n + 2] = 0x04;                /* WCE; as "changeable value" (1) it is not */
+        if (dx->VolatileCache && (cdb[2] & 0xC0u) != 0x40u) {
+            b[n + 2] = 0x04;                /* WCE; as "changeable value" it is not */
         }
         n += 20;
     }
