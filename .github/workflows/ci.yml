@@ -2336,6 +2336,7 @@ jobs:
           - { name: wifi-rtw8852bewifi, proj: drivers/net/rtw8852be/rtw8852bewifi.vcxproj }
           - { name: pageverify, proj: tools/pageverify/pageverify.vcxproj }
           - { name: nvme, proj: drivers/storage/rk3xnvme/rk3xnvme.vcxproj }
+          - { name: nvme-rk3588, proj: drivers/storage/rk3xnvme11/rk3xnvme11.vcxproj }
           - { name: ohci, proj: drivers/usb/rkohci/rkohci.vcxproj }
           - { name: usbc-pd, proj: drivers/usb/rkusbcpd/rkusbcpd.vcxproj }
           - { name: hdmirx, proj: drivers/video/rk3xhdmirx/rk3xhdmirx.vcxproj }

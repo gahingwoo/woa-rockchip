@@ -1,8 +1,11 @@
-# rk3xnvme: NVMe on Windows 10
+# rk3xnvme: NVMe where the inbox driver does not work
 
-Storport miniport for NVMe drives on the RK3576 boards (ROCK 4D, CM5-IO),
-for Windows 10 build 19041 to 19045 only. Windows 11 keeps the inbox
-`stornvme.sys`. Not run on hardware yet.
+Storport miniport for NVMe drives, in two packages of the same source:
+
+| Package | Boards | Windows |
+|---|---|---|
+| `rk3xnvme` | RK3576: ROCK 4D, CM5-IO | 10, build 19041 to 19045 (11 keeps `stornvme.sys`) |
+| `../rk3xnvme11` | RK3588: TaishanPi 4M | 11, build 22000 and later; not run on hardware yet |
 
 ## Why
 
@@ -31,6 +34,32 @@ shows it as an SSD and Optimize Drives trims instead of defragmenting. If the
 controller has Dataset Management (Identify ONCS bit 2), it also reports VPD
 B0 and B2 and LBPME, and SCSI UNMAP becomes one DSM deallocate of up to 256
 ranges, one UNMAP at a time.
+
+## RK3588
+
+With an NVMe drive in the PCIe 3.0 slot of the TaishanPi 4M, Windows 11
+freezes at the spinner with `stornvme.sys`. Known for other RK3588 boards:
+[worproject #6](https://github.com/worproject/Rockchip-Windows-Drivers/issues/6).
+
+What `stornvme.sys` (22621.5697 and 26100.9974) does that does not fit this
+SoC: it asks for cached memory for its I/O queues, while the PCIe controller
+does not snoop the caches; and its line interrupt routine returns without
+touching the controller when it sees no completion, so a level interrupt that
+stays active repeats for ever. Which of the two freezes this board is not
+measured.
+
+rk3xnvme keeps its queues in uncached memory. After 10 interrupts in a row
+without a completion it writes the completion doorbells again, after 20 it
+masks the interrupt and polls for 10 ms. The first time each happens it
+logs event 11 from `rk3xnvme11` (unique id 0x100 or 0x200).
+
+On this board the installer also disables the `stornvme` service.
+
+## Write protection
+
+`reg add HKLM\SYSTEM\CurrentControlSet\Services\rk3xnvme11\Parameters\Device /v ReadOnly /t REG_DWORD /d 1`
+(or `rk3xnvme`), then restart: the driver refuses every write and TRIM.
+Delete the value and restart to write again.
 
 ## Boot from NVMe
 

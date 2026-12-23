@@ -288,7 +288,7 @@ jobs:
           assert t4 == sorted(['dwcsdhc', 'wp-dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', 'gt9271',
                                'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323', 'rkohci', 'rtw8852bewifi', 'rtkbtusb',
                                'maliwddm', 'rknpumcdm', 'rknpu-kmdf', 'rk3xsaradc', 'rkled', 'rk3xhdmirx',
-                               'vdpu383', 'rkusbcpd', 'rkcp0d20-ehci']), t4
+                               'vdpu383', 'rkusbcpd', 'rkcp0d20-ehci', 'rk3xnvme11']), t4
           # the experimental video encoder comes only with /optional
           assert [d['dir'] for d in m['drivers'] if 'tspi4m' in d['optional']] == ['rkvenc']
           assert sorted(os.listdir('drivers/rkvenc')) == ['encoder.ps1', 'rkvenc.cat', 'rkvenc.inf', 'rkvenc.sys', 'rkvencmft-tool.exe', 'rkvencmft.dll']
@@ -487,12 +487,16 @@ jobs:
                              @('rtw8852bewifi', 'PCI\VEN_10EC&DEV_B852'), @('dwcsdhc', 'ACPI\RKCP0D40'), @('dwc_eqos', 'ACPI\RKCP6543'),
                              @('rk3xsaradc', 'ACPI\RKCP0ADC'), @('rkled', 'ACPI\RKCP1ED0'), @('rk3xhdmirx', 'ACPI\RKCPDEE0'),
                              @('rtkbtusb', 'USB\VID_0BDA&PID_B85B'), @('vdpu383', 'ACPI\RKCP0381'), @('vdpu383', 'ACPI\RKCP0981'),
-                             @('rkusbcpd', 'ACPI\RKCP0302'))) {
+                             @('rkusbcpd', 'ACPI\RKCP0302'), @('rk3xnvme11', 'PCI\CC_010802'))) {
               if (-not ($o | Where-Object { $_ -like "$($d[0]): would stage *$($d[1])*" })) { $o | Out-Host; throw "tspi4m $($case[0]): $($d[0]) not planned for $($d[1])" }
             }
             foreach ($d in 'dwcmshc', 'rk3xspi', 'rk3xi2sbus', 'csaudiork3x', 'es8323', 'rknpu', 'malivop', 'rk3576-null') {
               if ($o | Where-Object { $_ -like "${d}: would stage *" }) { $o | Out-Host; throw "tspi4m $($case[0]): $d planned" }
             }
+            # NVMe: rk3xnvme11 only, stornvme off the ID and disabled
+            if (-not ($o | Where-Object { $_ -like 'Would remove stornvme.inf from the DriverDatabase entry for PCI\CC_010802*' }) -or
+                -not ($o | Where-Object { $_ -like 'rk3xnvme11: would disable the service stornvme*' }) -or
+                ($o | Where-Object { $_ -like 'rk3xnvme: would stage *' })) { $o | Out-Host; throw "tspi4m $($case[0]): NVMe plan" }
             # USB 2.0 hosts: rkcp0d20-ehci from 26100, named as skipped before it
             $stage = [bool]($o | Where-Object { $_ -like 'rkcp0d20-ehci: would stage *ACPI\RKCP0D20*' })
             $skip = [bool]($o | Where-Object { $_ -like 'Skipped rkcp0d20-ehci*' })
@@ -533,6 +537,43 @@ jobs:
           }
           $o = & powershell -NoProfile -ExecutionPolicy Bypass -File pkg\rk3576-drivers\install-online.ps1 -Board nosuch -Plan
           if ($LASTEXITCODE -ne 2) { throw "an unknown board should exit 2, got $LASTEXITCODE" }
+          $global:LASTEXITCODE = 0
+      - name: win10-nvme.cmd on a stand-in Windows
+        shell: pwsh
+        run: |
+          # Made-up hives: build, board, is our driver in the image; then
+          # what the script must have done to stornvme.
+          $n = 0
+          foreach ($c in @(@(26300, 'tspi4m', $true, 0, $false, 4), @(22621, 'tspi4m', $true, 0, $false, 4), @(26300, 'tspi4m', $false, 1, $false, 0),
+                           @(22631, 'cm5io', $true, 0, $true, 0), @(22631, '', $true, 0, $true, 0), @(19045, 'rock4d', $true, 0, $false, 0))) {
+            $n++
+            $t = Join-Path $env:RUNNER_TEMP "nv$n"
+            New-Item -ItemType Directory -Force "$t\Windows\System32\config" | Out-Null
+            reg add 'HKLM\SOFTWARE\NVT\SW\Microsoft\Windows NT\CurrentVersion' /v CurrentBuildNumber /t REG_SZ /d $c[0] /f | Out-Null
+            $id = 'HKLM\SOFTWARE\NVT\DB\DriverDatabase\DeviceIds\PCI\CC_010802'
+            reg add $id /v stornvme.inf /t REG_BINARY /d 01ff0000 /f | Out-Null
+            if ($c[2]) { reg add $id /v oem7.inf /t REG_BINARY /d 01ff0000 /f | Out-Null }
+            reg add 'HKLM\SOFTWARE\NVT\SY\ControlSet001\Services\stornvme' /v Start /t REG_DWORD /d 0 /f | Out-Null
+            reg add 'HKLM\SOFTWARE\NVT\SY\ControlSet001\Services\stornvme\StartOverride' /v 0 /t REG_DWORD /d 0 /f | Out-Null
+            foreach ($h in @(@('SW', 'SOFTWARE'), @('DB', 'DRIVERS'), @('SY', 'SYSTEM'))) {
+              reg save "HKLM\SOFTWARE\NVT\$($h[0])" "$t\Windows\System32\config\$($h[1])" /y | Out-Null
+              if ($LASTEXITCODE) { throw "reg save $($h[1])" }
+            }
+            reg delete 'HKLM\SOFTWARE\NVT' /f | Out-Null
+            cmd /c "pkg\rk3576-drivers\win10-nvme.cmd $t\ $($c[1])"
+            $rc = $LASTEXITCODE
+            reg load HKLM\NVTD "$t\Windows\System32\config\DRIVERS" | Out-Null
+            reg query 'HKLM\NVTD\DriverDatabase\DeviceIds\PCI\CC_010802' /v stornvme.inf 2>$null | Out-Null
+            $inbox = $LASTEXITCODE -eq 0
+            reg unload HKLM\NVTD | Out-Null
+            reg load HKLM\NVTS "$t\Windows\System32\config\SYSTEM" | Out-Null
+            $start = [int]((reg query 'HKLM\NVTS\ControlSet001\Services\stornvme' /v Start | Select-String '0x(\d+)').Matches[0].Groups[1].Value)
+            reg query 'HKLM\NVTS\ControlSet001\Services\stornvme\StartOverride' 2>$null | Out-Null
+            $over = $LASTEXITCODE -eq 0
+            reg unload HKLM\NVTS | Out-Null
+            Write-Host "case ${n}: exit $rc, stornvme.inf listed $inbox, Start $start, StartOverride $over"
+            if ($rc -ne $c[3] -or $inbox -ne $c[4] -or $start -ne $c[5] -or $over -ne ($c[5] -ne 4)) { throw "case ${n}: want exit $($c[3]), listed $($c[4]), Start $($c[5])" }
+          }
           $global:LASTEXITCODE = 0
       - name: Wi-Fi firmware script, twice into a stand-in Windows (Windows PowerShell 5.1)
         shell: powershell

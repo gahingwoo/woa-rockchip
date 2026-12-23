@@ -1,14 +1,21 @@
 /*
  * rk3xnvme - NVMe storport miniport for Windows 10 (build 19041 to 19045)
- * on the RK3576 boards.
+ * on the RK3576 boards, and as rk3xnvme11 for Windows 11 on the RK3588
+ * (JLCLab (LCKFB) TaishanPi 4M).
  *
- * Why it exists: on Windows 10 ARM64 the HAL gives a device whose DMA is not
+ * Why it exists, RK3576: on Windows 10 ARM64 the HAL gives a device whose DMA is not
  * cache coherent (_CCA 0, which is the truth on RK3576) its common buffers
  * with PAGE_NOCACHE, and Windows 10's memory manager maps PAGE_NOCACHE with
  * MAIR index 1, a Device memory type. Device memory faults on any unaligned
  * access. The inbox stornvme.sys reads its identify data with an 8-byte LDP
  * at offset 4 and bugchecks (0x7E, STATUS_DATATYPE_MISALIGNMENT). Windows 11
  * maps PAGE_NOCACHE with index 2 (Normal non-cacheable) and is not affected.
+ *
+ * RK3588: the inbox driver hangs Windows at boot. Its line interrupt routine
+ * returns without touching the controller when it finds no new completion,
+ * so a level interrupt that stays active (a completion doorbell that did not
+ * take, see worproject's storage_fix notes on the RK3588) repeats for ever.
+ * InterruptIdle below ends such a loop.
  *
  * This driver keeps its queues, PRP lists and identify buffer in the storport
  * uncached extension (the HAL's own non-coherent DMA memory, so no cache
@@ -284,6 +291,7 @@ static BOOLEAN InitController(PRKNVME_DEVEXT dx)
 
     dx->Ready = FALSE;
     dx->DsmSlot = -1;
+    dx->IdleRun = 0;
 
     cc = RegRead(dx, NVME_REG_CC);
     if (cc & NVME_CC_EN) {
@@ -291,6 +299,11 @@ static BOOLEAN InitController(PRKNVME_DEVEXT dx)
     }
     if (!WaitCsts(dx, NVME_CSTS_RDY, 0, dx->TimeoutMs)) {
         return FALSE;
+    }
+
+    if (dx->IntMasked) {
+        dx->IntMasked = FALSE;
+        RegWrite(dx, NVME_REG_INTMC, 1);
     }
 
     DmaZero(dx->Dma, RKNVME_OFF_PRP);
@@ -316,7 +329,7 @@ static BOOLEAN InitController(PRKNVME_DEVEXT dx)
         dx->MaxXfer = RKNVME_PAGE << mdts;
     }
     dx->VolatileCache = (IdU8(dx->IdCtrl, 525) & 1u) != 0;
-    dx->Dsm = (IdU32(dx->IdCtrl, 520) & NVME_ONCS_DSM) != 0;
+    dx->Dsm = !dx->ReadOnly && (IdU32(dx->IdCtrl, 520) & NVME_ONCS_DSM) != 0;
     nn = IdU32(dx->IdCtrl, 516);
 
     /* One I/O submission and one completion queue (zero based counts). */
@@ -619,8 +632,10 @@ static VOID ScsiModeSense(PRKNVME_DEVEXT dx, PSCSI_REQUEST_BLOCK srb, BOOLEAN te
     }
     if (ten) {
         PutBe16(b, n - 2);
+        b[3] = dx->ReadOnly ? 0x80u : 0;    /* WP */
     } else {
         b[0] = (UCHAR)(n - 1);
+        b[2] = dx->ReadOnly ? 0x80u : 0;    /* WP */
     }
     Reply(srb, b, n, alloc);
 }
@@ -648,6 +663,52 @@ static LONG SlotTake(PRKNVME_DEVEXT dx, PSCSI_REQUEST_BLOCK srb)
         }
     }
     return -1;
+}
+
+static VOID ArmTimer(PRKNVME_DEVEXT dx);
+
+/*
+ * A line interrupt that found nothing to complete. One now and then is
+ * normal (the timer poll took the completion first). Many in a row mean that
+ * the controller still asserts its level interrupt: write the completion
+ * heads again, in case it missed one, and if that does not end it, mask the
+ * interrupt; the timer then polls and unmasks it. Under the interrupt lock.
+ * Returns TRUE when it did something about it.
+ */
+static BOOLEAN InterruptIdle(PRKNVME_DEVEXT dx)
+{
+    dx->SpuriousCount++;
+    dx->IdleRun++;
+    if (dx->IdleRun < RKNVME_IDLE_RING) {
+        return FALSE;
+    }
+    if (dx->IdleRun < RKNVME_IDLE_MASK) {
+        if (dx->IdleRun == RKNVME_IDLE_RING) {
+            dx->RingCount++;
+        }
+        if (dx->Ready) {
+            QueueAckHead(dx, &dx->Admin);
+            QueueAckHead(dx, &dx->Io);
+        }
+        (VOID)RegRead(dx, NVME_REG_CSTS);   /* the writes have arrived */
+    } else {
+        RegWrite(dx, NVME_REG_INTMS, 1);
+        (VOID)RegRead(dx, NVME_REG_CSTS);
+        dx->IntMasked = TRUE;
+        dx->IdleRun = 0;
+        dx->MaskCount++;
+        ArmTimer(dx);
+    }
+    /* Once each, in the System log (event 11, source rk3xnvme). */
+    if (dx->RingCount == 1 && !(dx->Logged & RKNVME_LOG_RING)) {
+        dx->Logged |= RKNVME_LOG_RING;
+        StorPortLogError(dx, NULL, 0, 0, 0, SP_INTERNAL_ADAPTER_ERROR, RKNVME_LOG_RING);
+    }
+    if (dx->MaskCount == 1 && !(dx->Logged & RKNVME_LOG_MASK)) {
+        dx->Logged |= RKNVME_LOG_MASK;
+        StorPortLogError(dx, NULL, 0, 0, 0, SP_INTERNAL_ADAPTER_ERROR, RKNVME_LOG_MASK);
+    }
+    return TRUE;
 }
 
 static VOID ArmTimer(PRKNVME_DEVEXT dx)
@@ -739,6 +800,10 @@ static VOID IssueIo(PRKNVME_DEVEXT dx, PSCSI_REQUEST_BLOCK srb, UCHAR opcode, UL
         }
         if (lba >= dx->NsBlocks || count > dx->NsBlocks - lba) {
             SetSense(srb, SCSI_SENSE_ILLEGAL_REQUEST, SCSI_ADSENSE_ILLEGAL_BLOCK, 0);
+            return;
+        }
+        if (opcode == NVME_NVM_WRITE && dx->ReadOnly) {
+            SetSense(srb, SCSI_SENSE_DATA_PROTECT, SCSI_ADSENSE_WRITE_PROTECT, 0);
             return;
         }
         bytes = count << dx->BlockShift;
@@ -1012,6 +1077,31 @@ static BOOLEAN PhysOf(PRKNVME_DEVEXT dx, ULONG off, ULONG need, STOR_PHYSICAL_AD
     return pa->QuadPart != 0 && len >= need;
 }
 
+/*
+ * Services\<service>\Parameters\Device, REG_DWORD ReadOnly = 1: every drive is
+ * write protected, for a drive whose data must not change. Off by default.
+ */
+static BOOLEAN ReadOnlyWanted(PRKNVME_DEVEXT dx)
+{
+    ULONG len = sizeof(ULONG);
+    PUCHAR buf = StorPortAllocateRegistryBuffer(dx, &len);
+    BOOLEAN on = FALSE;
+
+    if (buf == NULL) {
+        return FALSE;
+    }
+    if (len >= sizeof(ULONG)) {
+        ULONG got = sizeof(ULONG);
+        RtlZeroMemory(buf, sizeof(ULONG));
+        if (StorPortRegistryRead(dx, (PUCHAR)"ReadOnly", 1, MINIPORT_REG_DWORD, buf, &got) &&
+            got == sizeof(ULONG)) {
+            on = (buf[0] | buf[1] | buf[2] | buf[3]) != 0;
+        }
+    }
+    StorPortFreeRegistryBuffer(dx, buf);
+    return on;
+}
+
 ULONG RkNvmeFindAdapter(PVOID ext, PVOID hwContext, PVOID busInfo, PCHAR argString,
                         PPORT_CONFIGURATION_INFORMATION ci, PBOOLEAN again)
 {
@@ -1038,6 +1128,9 @@ ULONG RkNvmeFindAdapter(PVOID ext, PVOID hwContext, PVOID busInfo, PCHAR argStri
     }
     dx->RegsLength = r->RangeLength;
     dx->DumpMode = ci->DumpMode != 0;
+    if (!dx->DumpMode) {
+        dx->ReadOnly = ReadOnlyWanted(dx);
+    }
 
     caplo = RegRead(dx, NVME_REG_CAP_LO);
     caphi = RegRead(dx, NVME_REG_CAP_HI);
@@ -1181,9 +1274,9 @@ BOOLEAN RkNvmeInterrupt(PVOID ext)
     PRKNVME_DEVEXT dx = (PRKNVME_DEVEXT)ext;
     ULONG n = ProcessIo(dx);
     if (n == 0) {
-        dx->SpuriousCount++;
-        return FALSE;   /* a shared line: not ours */
+        return InterruptIdle(dx);   /* FALSE: a shared line, not ours */
     }
+    dx->IdleRun = 0;
     dx->InterruptCount++;
     return TRUE;
 }
@@ -1205,6 +1298,11 @@ BOOLEAN RkNvmeSyncPoll(PVOID ext, PVOID context)
     PRKNVME_DEVEXT dx = (PRKNVME_DEVEXT)ext;
     UNREFERENCED_PARAMETER(context);
     (VOID)ProcessIo(dx);
+    if (dx->IntMasked) {
+        dx->IntMasked = FALSE;
+        dx->IdleRun = 0;
+        RegWrite(dx, NVME_REG_INTMC, 1);
+    }
     /* Decided under the interrupt lock, as ArmTimer is: no request is
        left without a poll behind it. */
     dx->TimerArmed = (dx->Outstanding != 0 && dx->Ready) ? 1u : 0u;

@@ -121,10 +121,11 @@ for %%L in (%LISTS%) do (
     )
   )
 )
-rem rk3xnvme in the selection (Windows 10): win10-nvme.cmd keeps stornvme off
-rem the NVMe controller, where it faults (bugcheck 0x7E).
+rem rk3xnvme (Windows 10) or rk3xnvme11 (TaishanPi 4M) in the selection:
+rem win10-nvme.cmd keeps stornvme off the NVMe controller, where it faults
+rem (bugcheck 0x7E) or hangs. find, not findstr: WinPE has no findstr.
 set NV=
-for %%L in (%LISTS%) do findstr /x /i "rk3xnvme" %%L >nul 2>&1 && set NV=1
+for %%L in (%LISTS%) do find /i "rk3xnvme" %%L >nul 2>&1 && set NV=1
 rem bcmwlwdi, bcmwlwifi or bcm4345bt in the selection: the module's firmware,
 rem Wi-Fi files and Bluetooth patchram (see the top).
 set WIFI=
@@ -141,7 +142,7 @@ if /i "%B%"=="tspi4m" for %%L in (%LISTS%) do findstr /x /i "rtkbtusb" %%L >nul 
 if exist "%SEL%" del "%SEL%" >nul 2>&1
 if not "%E%"=="0" exit /b 1
 if defined NV (
-  call "%HERE%win10-nvme.cmd" %T%\ || exit /b 1
+  call "%HERE%win10-nvme.cmd" %T%\ %B% || exit /b 1
 )
 if defined WIFI call :wifi_firmware
 if defined FWG610 call :script_firmware "install-gpu-firmware.ps1" "Mali-G610 firmware mali_csffw.bin"

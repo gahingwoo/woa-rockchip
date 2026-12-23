@@ -1,5 +1,6 @@
 /*
- * rk3xnvme - NVMe storport miniport for Windows 10 on the RK3576 boards.
+ * rk3xnvme - NVMe storport miniport for Windows 10 on the RK3576 boards and
+ * Windows 11 on the RK3588 (rk3xnvme11).
  *
  * Windows 10 ARM64 maps the DMA common buffers of a non-coherent device
  * (_CCA 0) as Device memory, where any unaligned access faults. So every
@@ -90,6 +91,14 @@
 #define RKNVME_SQE_BYTES      64u
 #define RKNVME_CQE_BYTES      16u
 #define RKNVME_IO_QID         1u
+
+/* Line interrupts in a row without a completion: from the first number on
+   the doorbells are written again, at the second the interrupt is masked. */
+#define RKNVME_IDLE_RING      10u
+#define RKNVME_IDLE_MASK      20u
+/* Unique ids of the two event log entries. */
+#define RKNVME_LOG_RING       0x100u
+#define RKNVME_LOG_MASK       0x200u
 
 /*
  * The DMA area, one storport uncached extension, page aligned:
@@ -199,6 +208,13 @@ typedef struct _RKNVME_DEVEXT {
     BOOLEAN VolatileCache;  /* VWC */
     BOOLEAN Dsm;            /* ONCS: Dataset Management, so UNMAP (TRIM) */
     BOOLEAN ReadsZero;      /* DLFEAT: deallocated blocks read as zeroes */
+
+    BOOLEAN ReadOnly;       /* Parameters\Device ReadOnly: refuse every write */
+    BOOLEAN IntMasked;      /* INTMS set by InterruptIdle, the timer clears it */
+    ULONG IdleRun;          /* line interrupts in a row with no completion */
+    ULONG RingCount;        /* times the doorbells were written again */
+    ULONG MaskCount;        /* times the interrupt was masked */
+    ULONG Logged;           /* RKNVME_LOG_* already in the event log */
 
     ULONG InterruptCount;
     ULONG SpuriousCount;

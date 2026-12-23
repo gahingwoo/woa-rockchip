@@ -6,7 +6,7 @@
 # script (lines "<device id key> <inf>", for example
 # "PCI\CC_010802 stornvme.inf"), it first deletes value <inf> under
 # HKLM\DRIVERS\DriverDatabase\DeviceIds\<device id key>, so Plug and Play
-# no longer offers that INF for the ID (rk3xnvme on Windows 10, see
+# no longer offers that INF for the ID (rk3xnvme, see
 # rk3xnvme README). With images.txt next to this script (lines
 # "<service><TAB><ImagePath>"), it sets each service's ImagePath
 # (REG_EXPAND_SZ, the 64-bit registry view) to that path: install-online.ps1

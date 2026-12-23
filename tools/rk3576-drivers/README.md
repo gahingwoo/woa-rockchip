@@ -26,6 +26,9 @@ has the untested build of `main`).
   offline, the SYSTEM task online), see
   [its README](../../drivers/storage/rk3xnvme/README.md). A tool that runs
   DISM itself instead of `install.cmd` runs `win10-nvme.cmd W:\` after it.
+- TaishanPi 4M: NVMe (`rk3xnvme11`, the same driver for Windows 11; the inbox
+  stornvme hangs Windows there and is disabled). Offline it is
+  `win10-nvme.cmd W:\ tspi4m`.
 - TaishanPi 3M and CM5-IO: Wi-Fi, with the lower filter `bwlsdflt.sys`:
   `bcmwlwdi` (WDI) on Windows 10, `bcmwlwifi` (WiFiCx) on Windows 11 up to
   23H2.
