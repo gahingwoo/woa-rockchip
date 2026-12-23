@@ -8,7 +8,7 @@ JLCLab (LCKFB) TaishanPi 4M 的 HDMI 采集。这是一个 AVStream 视频采集
 
 ## 需要
 
-带 `\_SB.HDRX`（`ACPI\RKCPDEE0`）的固件：edk2-rk3588 的 `tspi4m-hdmirx` 分支。固件负责设置引脚、时钟和复位。
+带 `\_SB.HDRX`（`ACPI\RKCPDEE0`）的固件：edk2-rk3588 v1.1-tspi4m.1 或更新。固件负责设置引脚、时钟和复位。
 
 ## 安装
 

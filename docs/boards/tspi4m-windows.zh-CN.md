@@ -13,7 +13,7 @@ TaishanPi 4M（RK3588）上的 Windows 11，装在 eMMC 上，从 0.8.0 正式�
 
 ## 安装驱动
 
-用 [0.8.0 正式版](https://github.com/gahingwoo/woa-rockchip/releases/tag/0.8.0)或更新版本的驱动包（`rockchip-drivers-arm64-<版本>.zip`；0.8.0 是 `rk3576-drivers-arm64-0.8.0.zip`），在有网络时以管理员身份运行，然后重启：
+用 [0.8.1 正式版](https://github.com/gahingwoo/woa-rockchip/releases/tag/0.8.1)或更新版本的驱动包（`rockchip-drivers-arm64-<版本>.zip`），在有网络时以管理员身份运行，然后重启：
 
     install.cmd /online tspi4m
 
@@ -22,6 +22,8 @@ TaishanPi 4M（RK3588）上的 Windows 11，装在 eMMC 上，从 0.8.0 正式�
 ## 状态
 
 板测：在这块板上看到能用。未试：在驱动包里，但没在这块板上跑过。
+
+0.8.1 就是 0.8.0 加一个安全修复，表里关于 0.8.0 驱动包的说明对 0.8.1 同样适用。这两个版本都还没有 HDMI 热插拔、第二个显示器、USB-C DisplayPort，也没有视频解码和编码：这些在 `main` 和 [`ci`](https://github.com/gahingwoo/woa-rockchip/releases/tag/ci) 构建里。
 
 | 功能 | 驱动 | 状态 | 说明 |
 |---|---|---|---|

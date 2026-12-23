@@ -6,8 +6,9 @@ the CM5-IO), on the RK3576 SDIO controller. Both boards wire the module to
 the same controller and the same GPIOs. Stages 0 to 2 (W3 of [docs/dev/wifi.md](../../../docs/dev/wifi.md)) talk
 to the chip over SDIO, identify it, start its firmware and read its
 version; on the TaishanPi 3M they passed on the board on 2026-11-26.
-Stage 3 makes it a WiFiCx 1.0 Wi-Fi adapter (scan, connect, data) and
-**has not run on a board yet**.
+Stage 3 makes it a WiFiCx 1.0 Wi-Fi adapter (scan, connect, data);
+board-tested on the TaishanPi 3M and the CM5-IO, see
+[wireless](../../../docs/dev/wireless.md).
 
 The BCM43430 (AMPAK AP6212, JLCLab TaishanPi 1M on RK3566, SDIO ID
 `02D0:A9A6`) is supported in code and **not board-tested**: an ARM CM3 with
