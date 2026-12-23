@@ -88,6 +88,16 @@ jobs:
           # a truncated file must be refused
           head -c 1000 ampak.hcd > trunc.hcd
           if ./hcdcheck trunc.hcd; then exit 1; fi
+  hdmirx-audio-host:
+    name: HDMI IN sound, arithmetic and PL330 programs (Linux, gcc)
+    # tools/hdmirx/audiotest: rates from N and CTS, the clock's fraction and
+    # its trim, the sample rate conversion, fades at rate changes, and the
+    # capture channel's PL330 program; playback's has to stay as it was.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: tools/hdmirx/audiotest/run.sh
+
   video-encode-host:
     name: H.264 and HEVC encoder register builders and test streams (Linux, gcc)
     # tools/rkvenctest: the RK3588 encoder's register images against eight
