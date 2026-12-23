@@ -9,13 +9,15 @@
 # give it as -Erase '...': it must name the disk exactly, or nothing is written.
 # -Unattend: an answer file for the new Windows. The new Windows writes
 # C:\nvme-boot.txt at its first start (SetupComplete.cmd).
+#   -Step Reset -Serial <s>                        that Windows back to before its first start
+# Fewer drivers: shorten rk3576-drivers\boards\tspi4m-builds.txt before Install.
 # keep.txt beside this script: serial numbers of drives never to be written.
 # -VirtualDisk <n> instead of -Serial: a mounted VHD, asked nothing (CI).
 #
 # Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
 # SPDX-License-Identifier: GPL-2.0-only
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('Show', 'Card', 'Unlock', 'Write', 'Install')][string]$Step,
+    [Parameter(Mandatory = $true)][ValidateSet('Show', 'Card', 'Unlock', 'Write', 'Install', 'Reset')][string]$Step,
     [string]$Serial, [int]$VirtualDisk = -1,
     [string]$Image, [string]$Edition = 'Windows 11 Pro', [int]$Minutes = 10,
     [string]$Erase, [string]$Unattend
@@ -111,6 +113,20 @@ if ($Step -eq 'Unlock') {
 
 $start = Get-Date
 $d = Get-Target
+if ($Step -eq 'Reset') {
+    # The registry of before the first start; the files setup added stay and do no harm.
+    if ($d.IsReadOnly) { throw 'the disk is read only' }
+    $p = @(Get-Partition -DiskNumber $d.Number | Where-Object Type -eq 'Basic' | Sort-Object Size -Descending)[0]
+    if (-not $p.DriveLetter -or $p.DriveLetter -eq [char]0) { $p | Set-Partition -NewDriveLetter W; $w = 'W:' } else { $w = "$($p.DriveLetter):" }
+    if (-not (Test-Path "$w\fresh-config\SYSTEM")) { throw "no $w\fresh-config: install again" }
+    $cfg = "$w\Windows\System32\config"
+    Get-ChildItem $cfg -File -Force | Where-Object { $_.Name -match '^(SYSTEM|SOFTWARE|DRIVERS|SAM|SECURITY|DEFAULT|COMPONENTS|BBI|ELAM)(\.LOG\d?|\{.*)?$' } | Remove-Item -Force
+    Copy-Item "$w\fresh-config\*" $cfg -Force
+    if (Test-Path "$w\Windows\Panther") { Rename-Item "$w\Windows\Panther" "Panther-$(Get-Date -Format HHmmss)" }
+    if ((Get-FileHash "$cfg\SYSTEM").Hash -ne (Get-FileHash "$w\fresh-config\SYSTEM").Hash) { throw 'the SYSTEM hive was not put back' }
+    'READY: that Windows is as before its first start. An answer file has to be copied again.'
+    exit 0
+}
 if ($Step -eq 'Write') {
     foreach ($l in 'N') { if (Test-Path "${l}:\") { throw "${l}: is in use" } }
     Confirm-Erase $d
@@ -209,7 +225,14 @@ foreach ($x in @(@('rk3xnvme11', 0), @('stornvme', 4))) {
     $v = (Get-ItemProperty "HKLM:\NVSY\ControlSet001\Services\$($x[0])" -ErrorAction SilentlyContinue).Start
     "$($x[0]) Start $v, wants $($x[1])"; if ($v -ne $x[1]) { $ok = $false }
 }
+# A blue screen stays on the screen, with its parameters.
+foreach ($x in @(@('AutoReboot', 0), @('DisplayParameters', 1))) { reg add HKLM\NVSY\ControlSet001\Control\CrashControl /v $x[0] /t REG_DWORD /d $x[1] /f | Out-Null }
 [gc]::Collect(); [gc]::WaitForPendingFinalizers(); reg unload HKLM\NVSY | Out-Null
+if ($LASTEXITCODE) { throw 'the SYSTEM hive stayed loaded' }
+# For -Step Reset.
+New-Item -ItemType Directory -Force W:\fresh-config | Out-Null
+Copy-Item W:\Windows\System32\config\* W:\fresh-config -Force -ErrorAction SilentlyContinue
+if (-not (Test-Path W:\fresh-config\SYSTEM)) { throw 'no copy of the hives' }
 Get-Partition -DiskNumber $d.Number | Where-Object DriveLetter -eq 'S' | Remove-PartitionAccessPath -AccessPath 'S:\'
 Show-Events $start
 if ($ok) { "all done in $([int]$t.Elapsed.TotalMinutes) min"; 'READY: restart, and in the boot menu choose the NVMe drive (not "Windows Boot Manager" of the eMMC).' } else { 'NOT READY: do not start from it.'; exit 1 }

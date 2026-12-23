@@ -728,6 +728,8 @@ jobs:
           if (${{ matrix.build }} -lt 26100) { $global:LASTEXITCODE = 0; exit 0 }
           powershell -NoProfile -ExecutionPolicy Bypass -File C:\p\nvme-next.ps1 -Step Install -VirtualDisk $n[0].Number -Image C:\w.esd | Tee-Object -Variable o
           if ($LASTEXITCODE -or -not ($o -match '^READY')) { throw "Install: exit $LASTEXITCODE" }
+          powershell -NoProfile -ExecutionPolicy Bypass -File C:\p\nvme-next.ps1 -Step Reset -VirtualDisk $n[0].Number | Tee-Object -Variable o
+          if ($LASTEXITCODE -or -not ($o -match '^READY')) { throw "Reset: exit $LASTEXITCODE" }
           $global:LASTEXITCODE = 0
 
   online-rk3588:
