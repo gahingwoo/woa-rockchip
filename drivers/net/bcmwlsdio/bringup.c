@@ -199,6 +199,7 @@ BwlPutCounters(_In_ PBWL_DEVICE_CONTEXT Ctx)
     BwlPutULong(Ctx, L"LastEvent", s->LastEvent);
     BwlPutULong(Ctx, L"RxErrors", s->RxErrors);
     BwlPutULong(Ctx, L"RxAborts", s->RxAborts);
+    BwlPutULong(Ctx, L"TxAborts", s->TxAborts);
     BwlPutULong(Ctx, L"GlomRx", s->GlomRx);
     BwlPutULong(Ctx, L"GlomPkts", s->GlomPkts);
     BwlPutULong(Ctx, L"GlomErrors", s->GlomErrors);

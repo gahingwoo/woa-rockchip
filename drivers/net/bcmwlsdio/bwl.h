@@ -126,6 +126,7 @@ typedef struct bwl_stats {
     u32 GlomErrors;     /* superframes dropped: no descriptor, bad lengths, bad subframe */
     u32 RxErrors;
     u32 RxAborts;
+    u32 TxAborts;       /* frames cut off by a failed CMD53 */
     u32 LastEvent;      /* event type of the last firmware event */
     u32 LastEventStatus;
     u32 MailboxData;    /* last to-host mailbox data */
@@ -295,6 +296,7 @@ typedef struct bwl_dev {
     u8   TxSeq;
     u8   TxMaxSeq;
     u16  ReqId;
+    u8   RxPending;             /* frames may be waiting although intstatus says nothing (bwl_ctl.c) */
     bwl_stats Stats;
 
     /* Where it stopped, for the breadcrumbs. */

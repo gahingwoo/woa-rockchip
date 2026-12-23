@@ -82,6 +82,8 @@
 #define F1_SDIOPULLUP           0x1000F
 #define F1_RFRAMEBCLO           0x10019
 #define F1_RFRAMEBCHI           0x1001A
+#define F1_WFRAMEBCLO           0x1001B
+#define F1_WFRAMEBCHI           0x1001C
 #define F1_MESBUSYCTRL          0x1001D    /* brcmfmac SBSDIO_FUNC1_MESBUSYCTRL */
 #define  MESBUSYCTRL_ENAB               0x80
 #define F1_WAKEUPCTRL           0x1001E
