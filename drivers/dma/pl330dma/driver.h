@@ -78,6 +78,8 @@ typedef struct _PL330DMA_THREAD {
     int ev;
     /* If the channel isn't in use yet */
     BOOLEAN Free;
+    /* Given back while it did not stop: nobody's, but not free either */
+    BOOLEAN Stuck;
     /* Parent Device */
     struct _PL330DMA_CONTEXT *Device;
     /* Only 1 at a time */

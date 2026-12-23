@@ -7,14 +7,19 @@ CFLAGS = -std=gnu11 $(SAN)
 D = ../../drivers
 A = $(D)/audio/csaudiork3x/Source
 
-run: pl330test policytest audiotest
+run: pl330test dmactest policytest audiotest
 	./pl330test
+	./dmactest
 	./policytest
 	./audiotest
 
 # insn.c without the WDK (wdkstub.h); it has emitters nobody calls
 pl330test: pl330test.c wdkstub.h $(D)/dma/pl330dma/insn.c $(D)/dma/pl330dma/opcodes.h $(D)/audio/csaudiork3x/Source/Inc/dmabuffer.h
 	$(CC) $(CFLAGS) -Wno-unused-function -include wdkstub.h -o $@ pl330test.c $(D)/dma/pl330dma/insn.c
+
+dmactest: dmactest.c $(wildcard dmastub/*.h) $(wildcard $(D)/dma/pl330dma/*.[ch]) $(D)/include/pl330dma.h
+	$(CC) $(CFLAGS) -Wno-unused-variable -Wno-unused-function -Wno-unused-but-set-variable -Wno-unknown-pragmas -Wno-multichar -Wno-sign-compare \
+		-Idmastub -I$(D)/dma/pl330dma -I$(D)/include -D_start=pl330_start -o $@ dmactest.c $(D)/dma/pl330dma/dmacontroller.c $(D)/dma/pl330dma/threads.c
 
 policytest: policytest.c $(D)/video/vdpu383/vdpu383_policy.h $(D)/video/rk3xhdmirx/hdmirx_guard.h $(D)/net/dwc_eqos/rxlength.h
 	$(CC) $(CFLAGS) -o $@ policytest.c
@@ -26,5 +31,5 @@ audiotest: audiotest.cpp $(wildcard audiostub/*.h) $(wildcard $(A)/Utilities/*) 
 		-Iaudiostub -I$(A)/Utilities -I$(A)/Main -I$(A)/Inc -I$(D)/include -o $@ audiotest.cpp
 
 clean:
-	rm -f pl330test policytest audiotest
+	rm -f pl330test dmactest policytest audiotest
 .PHONY: run clean
