@@ -17,19 +17,19 @@ $ErrorActionPreference = 'Stop'
 $config = Join-Path $Image 'Windows\System32\config'
 $script:bad = 0
 function Bad($t) { $script:bad++; Write-Host "::error::$Board, build ${build}: $t" }
-function Mount($hive) {
+function LoadHive($hive) {
     & reg.exe load HKLM\RKIMG (Join-Path $config $hive) | Out-Null
     if ($LASTEXITCODE) { throw "reg load $hive" }
 }
-function Unmount {
+function UnloadHive {
     [gc]::Collect(); [gc]::WaitForPendingFinalizers()
     & reg.exe unload HKLM\RKIMG | Out-Null
     if ($LASTEXITCODE) { throw 'reg unload' }
 }
 
-Mount SOFTWARE
+LoadHive SOFTWARE
 $build = [int](Get-ItemProperty 'HKLM:\RKIMG\Microsoft\Windows NT\CurrentVersion').CurrentBuildNumber
-Unmount
+UnloadHive
 
 # What install.cmd had to add for this build, and what the image has.
 $dirs = @(Get-Content (Join-Path $Package "boards\$Board-builds.txt") | ForEach-Object {
@@ -53,14 +53,14 @@ $rows = @(Get-Content $Ids | Where-Object { $_ -match '\S' -and $_ -notmatch '^#
 if (-not $rows) { throw "board-ids.tsv has no line for $Board on build $build" }
 $found = @{}
 foreach ($h in 'DRIVERS', 'SYSTEM') {
-    Mount $h
+    LoadHive $h
     foreach ($id in @($rows.Id) + 'PCI\CC_010802') {
         $k = Get-Item -LiteralPath "HKLM:\RKIMG\DriverDatabase\DeviceIds\$id" -ErrorAction SilentlyContinue
         $names = @(if ($k) { $k.GetValueNames() | Where-Object { $_ -like '*.inf' }; $k.Close() })
         foreach ($n in $names) { $found[$id] = @($found[$id]) + "${h}:$n" }
     }
     $k = $null
-    Unmount
+    UnloadHive
 }
 foreach ($r in $rows) {
     $f = @($found[$r.Id] | Where-Object { $_ })
