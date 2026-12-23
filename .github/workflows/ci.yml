@@ -528,6 +528,9 @@ jobs:
           g++ -std=c++14 -Wall -Wextra -Werror -I. -x c++ -c inc.c -o /dev/null
           ./idmactest
           ./idmactest-asan
+      # the driver's own functions, taken out of dwcmshc.cpp
+      - name: A card that stays busy after a write
+        run: tools/mshcbusytest/run.sh
 
   nvmetest:
     name: rk3xnvme against a model of an NVMe drive (Linux, gcc)
