@@ -84,7 +84,7 @@ typedef struct _V383_DOMAIN {
 typedef struct _V383_FILE {
     BOOLEAN         Session;
     BOOLEAN         Closed;         /* cleanup ran: nothing may be added (AllocLock) */
-    BOOLEAN         CountedUser;    /* a user-mode open counted against UserAccess 0's one handle */
+    BOOLEAN         CountedUser;    /* a user-mode open, of which there is one at a time */
     HANDLE          Pid;
     PV383_DOMAIN    Dom;            /* session: its directory, NULL with the IOMMU off */
 } V383_FILE, *PV383_FILE;
@@ -174,7 +174,6 @@ typedef struct _DEVICE_CONTEXT {
     volatile LONG   StepSeq;
     ULONG           WarmupAtD0;     /* Device Parameters WarmupAtD0, default 1: at D0 entry and after an IP reset */
     ULONG           WarmRuns;       /* warm-ups the driver ran by itself */
-    ULONG           UserAccess;     /* Device Parameters UserAccess, default 0 (EvtDeviceAdd) */
 
     /* warm-up */
     PVOID           WarmVa;

@@ -1949,8 +1949,8 @@ V383EvtFileCleanup(
  * A new file object. From kernel mode: a session (vdpu383_check.h) for
  * the process the opener runs in (maliwddm opens it in its escape, in the
  * caller's context), with a directory of its own when the IOMMU is on; at
- * most V383_MAX_SESSIONS at once. From user mode with UserAccess 0: one
- * handle at a time, as the exclusive device was before sessions.
+ * most V383_MAX_SESSIONS at once. From user mode (SYSTEM and administrators):
+ * one handle at a time, as the exclusive device was before sessions.
  */
 VOID
 V383EvtFileCreate(
@@ -1989,7 +1989,7 @@ V383EvtFileCreate(
             V383DomainTablesFree(dom);
             ExFreePoolWithTag(dom, V383_POOL_TAG);
         }
-    } else if (ctx->UserAccess == 0) {
+    } else {
         WdfWaitLockAcquire(ctx->AllocLock, NULL);
         if (ctx->UserOpens)
             status = STATUS_SHARING_VIOLATION;
@@ -2125,8 +2125,8 @@ V383RunGated(
         return STATUS_SUCCESS;
     }
 
-    /* With users let in, nobody may skip the check; a session never. */
-    if (!(in->flags & VDPU383_RUN_NO_ADDR_CHECK) || Ctx->UserAccess || f->Session) {
+    /* An administrator may skip the check; a session never. */
+    if (!(in->flags & VDPU383_RUN_NO_ADDR_CHECK) || f->Session) {
         V383_LOOKUP_CTX l;
         unsigned bad = 0;
 
@@ -2753,7 +2753,7 @@ V383EvtIoDeviceControl(
         o->sessions_made = ctx->SessionsMade;
         o->session_refused = ctx->SessionRefused;
         o->domain_switches = ctx->DomainSwitches;
-        o->user_access = ctx->UserAccess;
+        o->user_access = 0;         /* the setting is gone, the field stays */
         if (GetFileContext(WdfRequestGetFileObject(Request))->Session)
             v383_session_scrub_info(o);
         if (olen > sizeof(*o))
@@ -2827,10 +2827,6 @@ V383EvtIoDeviceControl(
     case IOCTL_VDPU383_WRITE_REGS: {
         VDPU383_WRITE_REGS_IN *in;
         size_t len;
-        if (!v383_raw_write_ok(ctx->UserAccess)) {
-            status = STATUS_ACCESS_DENIED;
-            break;
-        }
         status = WdfRequestRetrieveInputBuffer(Request, sizeof(*in), (PVOID *)&in, &len);
         if (!NT_SUCCESS(status))
             break;
@@ -2884,35 +2880,10 @@ V383EvtDeviceAdd(
     DECLARE_CONST_UNICODE_STRING(link981, VPU981_DOS_NAME);
     ULONG ip;
     DECLARE_CONST_UNICODE_STRING(sddl, L"D:P(A;;GA;;;SY)(A;;GA;;;BA)");
-    /* UserAccess 1: users may open the device too, so that a video
-     * player's process (the display driver's user-mode part decoding for
-     * D3D11 video) reaches it; 2: also low-integrity processes (a browser's
-     * GPU process). Off by default: the bring-up interface lets the caller
-     * program the decoder's registers, checked only as far as V383Run's
-     * address check goes. 2 also grants RESTRICTED (RC) and ALL
-     * APPLICATION PACKAGES (AC): Chromium's GPU process runs with a
-     * restricted token (the restricting SIDs are checked too) and may run
-     * in an AppContainer. */
-    DECLARE_CONST_UNICODE_STRING(sddl_users, L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;WD)");
-    DECLARE_CONST_UNICODE_STRING(sddl_low,
-        L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;WD)(A;;GRGW;;;RC)(A;;GRGW;;;AC)S:(ML;;NW;;;LW)");
-    ULONG userAccess = 0;
 
     UNREFERENCED_PARAMETER(Driver);
 
     ip = V38xIpFromInit(DeviceInit);
-    {
-        WDFKEY key;
-        DECLARE_CONST_UNICODE_STRING(n, L"UserAccess");
-        if (NT_SUCCESS(WdfFdoInitOpenRegistryKey(DeviceInit, PLUGPLAY_REGKEY_DEVICE, KEY_READ,
-                                                 WDF_NO_OBJECT_ATTRIBUTES, &key))) {
-            if (!NT_SUCCESS(WdfRegistryQueryULong(key, &n, &userAccess)))
-                userAccess = 0;
-            WdfRegistryClose(key);
-        }
-        if (userAccess > 2)
-            userAccess = 0;
-    }
 
     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pnp);
     pnp.EvtDevicePrepareHardware = V383EvtPrepareHardware;
@@ -2927,17 +2898,14 @@ V383EvtDeviceAdd(
     WdfDeviceInitSetFileObjectConfig(DeviceInit, &fcfg, &attr);
     WdfDeviceInitSetIoInCallerContextCallback(DeviceInit, V383EvtIoInCallerContext);
     /* Not exclusive: the display driver opens a session for each process
-     * that decodes. With UserAccess 0 V383EvtFileCreate still lets one
-     * user-mode handle (the test tool) in at a time; with UserAccess every
-     * player process opens it for itself. */
+     * that decodes. V383EvtFileCreate still lets one user-mode handle (the
+     * test tool) in at a time. */
     WdfDeviceInitSetExclusive(DeviceInit, FALSE);
 
     status = WdfDeviceInitAssignName(DeviceInit, ip == V38X_IP_VPU981 ? &name981 : &name);
     if (!NT_SUCCESS(status))
         return status;
-    status = WdfDeviceInitAssignSDDLString(DeviceInit,
-                                           userAccess == 2 ? &sddl_low :
-                                           userAccess == 1 ? &sddl_users : &sddl);
+    status = WdfDeviceInitAssignSDDLString(DeviceInit, &sddl);
     if (!NT_SUCCESS(status))
         return status;
 
@@ -2949,7 +2917,6 @@ V383EvtDeviceAdd(
 
     ctx = GetContext(device);
     ctx->Device = device;
-    ctx->UserAccess = userAccess;
     V38xSetVariant(ctx, ip);
     ctx->ActiveDom = &ctx->Dom0;
     InitializeListHead(&ctx->Allocs);

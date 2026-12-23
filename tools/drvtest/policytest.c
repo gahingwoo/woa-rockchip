@@ -22,7 +22,6 @@ int main(void)
     CHECK(v383_run_timeout_ms(10001) == 10000 && v383_run_timeout_ms(0xFFFFFFFFu) == 10000);
     CHECK(v383_buffer_usable(1, 1) && v383_buffer_usable(0, 0));
     CHECK(!v383_buffer_usable(1, 0) && !v383_buffer_usable(0, 1));
-    CHECK(v383_raw_write_ok(0) && !v383_raw_write_ok(1) && !v383_raw_write_ok(2));
     CHECK(v383_paging_ok(0, 0) && v383_paging_ok(1, 1) && !v383_paging_ok(1, 0));
 
     CHECK(hrx_same_picture(p1080, 0x20, p1080, 0x20));
