@@ -1577,6 +1577,7 @@ BOOLEAN RkNvmeInterrupt(PVOID ext)
     if (dx->DumpMode) {
         return (BOOLEAN)(n != 0);   /* called in a loop, not by an interrupt */
     }
+    dx->LineIrq = TRUE;
     if (n == 0) {
         return InterruptIdle(dx);   /* FALSE: a shared line, not ours */
     }
@@ -1680,6 +1681,15 @@ static VOID StopAdapter(PRKNVME_DEVEXT dx)
             break;
         }
         StorPortStallExecution(1000);
+    }
+    /*
+     * A line interrupt that stays on would now repeat for ever: the routine
+     * leaves the registers alone from here on. InitAdvance unmasks it again.
+     */
+    if (dx->LineIrq && RegRead(dx, NVME_REG_CSTS) != 0xFFFFFFFFu) {
+        RegWrite(dx, NVME_REG_INTMS, 1);
+        (VOID)RegRead(dx, NVME_REG_CSTS);   /* the write has arrived */
+        dx->IntMasked = TRUE;
     }
     if (dx->Outstanding != 0) {
         /* It does not answer: switched off, not shut down. */

@@ -1046,6 +1046,52 @@ static void testStuckLine(void)
     freePages(pg, 34);
 }
 
+/*
+ * Stopped for hibernation, a restart or a power off with the level interrupt
+ * still on: the routine leaves the controller alone by then, so the line has
+ * to be masked before, or the processor never leaves it.
+ */
+static void testStopStuckLine(void)
+{
+    UCHAR **pg = newPages(34);
+    REQ *r;
+    int msi;
+
+    for (msi = 0; msi < 2; msi++) {
+        defaults();
+        up();
+        r = rw(0, 0, 8, pg, 0, 0);
+        start(r);
+        if (msi) {
+            enter();
+            (void)RkNvmeMsiInterrupt(dev, 0);
+            leave();
+        } else {
+            run(0, 1);
+        }
+        CHECK(r->done, "I/O before the stop");
+        free(r);
+        hw.stuckLine = !msi;
+        CHECK(control(ScsiStopAdapter) == ScsiAdapterControlSuccess, "stop");
+        CHECK(hw.shutdownDone, "not shut down");
+        CHECK(hw.intms == (msi ? 0u : 1u), "INTMS %u after the stop, msi %d", hw.intms, msi);
+        interrupts();
+        hw.stuckLine = 0;
+        CHECK(control(ScsiRestartAdapter) == ScsiAdapterControlSuccess, "restart");
+        CHECK(hw.intms == 0, "still masked after the restart");
+        r = rw(0, 0, 8, pg, 0, 0);
+        start(r);
+        if (!msi) {
+            run(0, 1);
+            CHECK(r->done && ST(r) == SRB_STATUS_SUCCESS, "no interrupt after the restart");
+        } else {
+            run(20000, 0);
+        }
+        free(r);
+    }
+    freePages(pg, 34);
+}
+
 int main(void)
 {
     if (posix_memalign((void **)&disk, 4096, DISK_BYTES)) {
@@ -1074,6 +1120,7 @@ int main(void)
     testDump();
     testNamespaces();
     testStuckLine();
+    testStopStuckLine();
     free(dev);
     free(extRaw);
     free(disk);
