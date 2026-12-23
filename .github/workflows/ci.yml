@@ -396,10 +396,10 @@ jobs:
           LTRPSPS_A_Qualcomm_1 500
           SLIST_D_Sony_9 65
           LIST
-          # Main 10: the VDPU381 builder only (the VDPU383's is Main)
+          # Main 10
           while read -r name frames; do
             curl -sfL --retry 3 -o "$name.bit" "https://fate-suite.ffmpeg.org/hevc-conformance/$name.bit"
-            for mode in "--ip 381" "--ip 381 --dxva-only"; do
+            for mode in "" --dxva-only "--ip 381" "--ip 381 --dxva-only"; do
               out=$(../vdpu383test --null --session decode "$name.bit" $mode)
               echo "$out" | grep -E '^(rps check|pictures)' | sed "s/^/$name $mode: /"
               echo "$out" | grep -q "frames out $frames," || { echo "$name: expected $frames frames"; fail=1; }
