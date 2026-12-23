@@ -39,7 +39,7 @@
  *   sdhci_dwcmshc_rk3588_pdata), so the same modes are offered.
  *
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
- * SPDX-License-Identifier: GPL-2.0-only
+ * SPDX-License-Identifier: GPL-2.0-or-later OR MS-PL
  */
 
 #ifndef RK_EMMC_SOC_H

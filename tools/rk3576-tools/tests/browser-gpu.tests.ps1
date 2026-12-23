@@ -11,7 +11,7 @@
 # the switch. Exit 0 when everything passed, 1 otherwise.
 #
 # Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: GPL-2.0-or-later
 
 param([string]$Script = (Join-Path $PSScriptRoot '..\setup\rk3576-browser-gpu.ps1'))
 

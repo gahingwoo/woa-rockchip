@@ -22,10 +22,10 @@ Each driver keeps its own licence and copyright lines. The texts are in
 | `drivers/audio/csaudiork3x` | Microsoft "Simple Audio Sample", CoolStar | The sample is MS-PL ([Windows-driver-samples](https://github.com/microsoft/Windows-driver-samples), audio/simpleaudiosample). No licence is stated for CoolStar's changes |
 | `drivers/net/dwc_eqos` | Doug Cook | MIT upstream (`LICENSE`); distributed here as GPL-2.0-only (`LICENSING.md`) |
 | `drivers/sd/dwcmshc` | Mario Bălănică, Microsoft sample | MIT upstream (SPDX headers); distributed here as GPL-2.0-only (`LICENSING.md`) |
-| `drivers/sd/dwcsdhc` | Microsoft sdhc sample, Greg Garbern, Mario Bălănică | The sample is MS-PL (Windows-driver-samples, sd/miniport/sdhc). No licence is stated for the changes by worproject. It includes `rk_emmc_soc.h`, `rk_soc.h` and `rk_soc_km.h`, written here, which say GPL-2.0-only |
+| `drivers/sd/dwcsdhc` | Microsoft sdhc sample, Greg Garbern, Mario Bălănică | The sample is MS-PL (Windows-driver-samples, sd/miniport/sdhc). No licence is stated for the changes by worproject. It includes `rk_emmc_soc.h`, `rk_soc.h` and `rk_soc_km.h`, written here, GPL-2.0-or-later OR MS-PL |
 | `drivers/sd/rk_sip_sdmmc_lib` | Mario Bălănică | MIT (SPDX headers) |
 | `drivers/lib/arm_smc_lib` | ARM Limited, Microsoft | BSD (file headers) |
-| `drivers/shared`, `drivers/include` | Mario Bălănică, Microsoft, NXP, DataCore | MIT / BSD-3-Clause (file headers); `pl330dma.h` as the pl330dma driver. The `rk_*.h` headers were written here and are GPL-2.0-only |
+| `drivers/shared`, `drivers/include` | Mario Bălănică, Microsoft, NXP, DataCore | MIT / BSD-3-Clause (file headers); `pl330dma.h` as the pl330dma driver. The `rk_*.h` headers and `cx_padded.h` were written here: GPL-2.0-only, `rk_soc.h` and `rk_soc_km.h` GPL-2.0-or-later OR MS-PL |
 
 Not from worproject. The vendor code is dual licensed; the option used is named:
 
@@ -55,8 +55,14 @@ Not from worproject. The vendor code is dual licensed; the option used is named:
 code cannot be combined. `es8323` also has two files (`spb.c`, `spb.h`) with
 Microsoft's sample copyright line and no licence statement.
 
-Code written for this repository is GPL-2.0-only (see [LICENSE](LICENSE)),
-except `tools/rkvencmft`, which is MIT.
+Code written for this repository is GPL-2.0-only (see [LICENSE](LICENSE)), or
+GPL-2.0-or-later where the file says so, as `tools/rkvencmft` does. A file
+of ours inside a driver under another licence is GPL-2.0-or-later OR that
+licence, and the driver uses it under the second.
+As a special exception, the copyright holder of that code permits linking it
+with the static libraries of Microsoft's Windows Driver Kit
+(`WificxTLVGenParse.lib`, `TLVGeneratorParser.lib` and the like) and
+distributing the result.
 Where a ported driver's licence allows it, the driver is distributed here
 under GPL-2.0-only: `dwc_eqos` and `dwcmshc`, both MIT upstream. Their
 upstream notices are kept, and each has a `LICENSING.md` saying so.
@@ -64,13 +70,15 @@ upstream notices are kept, and each has a `LICENSING.md` saying so.
 The rest stay under their own licences, and changes made here to them are
 made under that licence:
 
-- **The Apache-2.0 drivers.** Apache-2.0 code cannot be combined with GPL-2.0
-  code, so those drivers and every change to them stay Apache-2.0.
+- **The Apache-2.0 drivers.** Apache-2.0 code cannot be combined with
+  GPL-2.0-only code, so those drivers and every change to them stay
+  Apache-2.0. `es8388_*.c` in `es8323` are GPL-2.0-or-later OR Apache-2.0.
 - **The shared libraries and headers** (`drivers/shared`, `drivers/include`,
   `drivers/lib`, `rk_sip_sdmmc_lib`). They stay permissive because the
   Apache-2.0 drivers build against them too.
 - **`dwcsdhc` and `csaudiork3x`.** They stay under the MS-PL of the samples
-  they come from.
+  they come from. `dmabuffer.h` in `csaudiork3x`, written here, is
+  GPL-2.0-or-later OR MS-PL.
 
 Each driver is built as its own binary, so the repository only distributes
 them side by side.
@@ -96,7 +104,7 @@ package names the commit or release of each.
 | In the package | From | Licence |
 |---|---|---|
 | `wp-dwcmshc`, `wp-rk3xi2sbus`, `wp-csaudiork3x`, `wp-es8323`, `certs/worproject.cer` | worproject's release v0.2, unchanged | as the rows of the same name above |
-| `maliwddm`, `malivop` | [wddm-mali](https://github.com/gahingwoo/wddm-mali) | GPL-2.0; its DLLs contain Mesa (MIT). `malicl_arm64.dll` also contains LLVM, Clang and libclc (Apache-2.0 with LLVM exceptions), SPIRV-Tools (Apache-2.0) and SPIRV-LLVM-Translator (NCSA). `OpenCL.dll` is the Khronos ICD loader (Apache-2.0). See its THIRD_PARTY.md |
+| `maliwddm`, `malivop` | [wddm-mali](https://github.com/gahingwoo/wddm-mali) | GPL-2.0; its DLLs contain Mesa (MIT). `malicl_arm64.dll` also contains LLVM, Clang and libclc (Apache-2.0 with LLVM exceptions), SPIRV-Tools (Apache-2.0) and SPIRV-LLVM-Translator (NCSA), so it goes out as a whole under GPL-3.0-or-later. `OpenCL.dll` is the Khronos ICD loader (Apache-2.0). See its THIRD_PARTY.md |
 | `rknpu`, `rknpu-kmdf`, `rknpumcdm` | [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu) | GPL-2.0-only |
 | `RK3576/npu` in the tools bundle | woa-rockchip-npu and [charsiu](https://github.com/gahingwoo/charsiu) | GPL-2.0-only; Arm optimized-routines, used as MIT; the texts are in `RK3576/npu/licenses`. The programs hold the MinGW-w64 and LLVM runtimes ([LICENSES.txt](LICENSES.txt)) |
 

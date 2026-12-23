@@ -32,7 +32,7 @@
  * it: it is an interface, constants and structures only.
  *
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
- * SPDX-License-Identifier: MIT
+ * SPDX-License-Identifier: GPL-2.0-or-later OR Apache-2.0
  */
 
 #ifndef RK3X_SARADC_IOCTL_H

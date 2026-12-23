@@ -55,7 +55,8 @@ Cook (Ethernet), building on Microsoft's driver samples.
 
 ## License
 
-Code written for this repository is GPL-2.0-only ([LICENSE](LICENSE)).
+Code written for this repository is GPL-2.0-only ([LICENSE](LICENSE)), or
+GPL-2.0-or-later where a file says so.
 Releases before this change were MIT and stay MIT. The ported drivers keep
 their own licences, and RK3576 changes to them are made under the same
 licence as the driver they change; see [THIRD_PARTY.md](THIRD_PARTY.md).

@@ -20,10 +20,10 @@
 | `drivers/audio/csaudiork3x` | Microsoft "Simple Audio Sample"，CoolStar | 该示例是 MS-PL（[Windows-driver-samples](https://github.com/microsoft/Windows-driver-samples)，audio/simpleaudiosample）。CoolStar 的修改没有写明许可证 |
 | `drivers/net/dwc_eqos` | Doug Cook | 上游为 MIT（`LICENSE`）；在这里以 GPL-2.0-only 分发（`LICENSING.md`） |
 | `drivers/sd/dwcmshc` | Mario Bălănică，Microsoft 示例 | 上游为 MIT（SPDX 头）；在这里以 GPL-2.0-only 分发（`LICENSING.md`） |
-| `drivers/sd/dwcsdhc` | Microsoft sdhc 示例，Greg Garbern，Mario Bălănică | 该示例是 MS-PL（Windows-driver-samples，sd/miniport/sdhc）。worproject 的修改没有写明许可证。它包含本仓库编写的 `rk_emmc_soc.h`、`rk_soc.h` 和 `rk_soc_km.h`，这三个文件写的是 GPL-2.0-only |
+| `drivers/sd/dwcsdhc` | Microsoft sdhc 示例，Greg Garbern，Mario Bălănică | 该示例是 MS-PL（Windows-driver-samples，sd/miniport/sdhc）。worproject 的修改没有写明许可证。它包含本仓库编写的 `rk_emmc_soc.h`、`rk_soc.h` 和 `rk_soc_km.h`，这三个文件为 GPL-2.0-or-later OR MS-PL |
 | `drivers/sd/rk_sip_sdmmc_lib` | Mario Bălănică | MIT（SPDX 头） |
 | `drivers/lib/arm_smc_lib` | ARM Limited，Microsoft | BSD（文件头） |
-| `drivers/shared`、`drivers/include` | Mario Bălănică，Microsoft，NXP，DataCore | MIT / BSD-3-Clause（文件头）；`pl330dma.h` 与 pl330dma 驱动相同。`rk_*.h` 是本仓库编写的，为 GPL-2.0-only |
+| `drivers/shared`、`drivers/include` | Mario Bălănică，Microsoft，NXP，DataCore | MIT / BSD-3-Clause（文件头）；`pl330dma.h` 与 pl330dma 驱动相同。`rk_*.h` 和 `cx_padded.h` 是本仓库编写的，为 GPL-2.0-only，其中 `rk_soc.h` 和 `rk_soc_km.h` 为 GPL-2.0-or-later OR MS-PL |
 
 以下不是来自 worproject。厂商代码是双许可证的，这里注明了所采用的那一项：
 
@@ -51,16 +51,18 @@
 
 `dwcsdhc` 和 `csaudiork3x` 来自 MS-PL 的示例，而 MS-PL 代码不能和 GPL-2.0 代码合并。`es8323` 中也有两个文件（`spb.c`、`spb.h`）带有 Microsoft 示例的版权声明，没有写明许可证。
 
-为本仓库编写的代码为 GPL-2.0-only（见 [LICENSE](LICENSE)），`tools/rkvencmft` 除外，它是 MIT。
+为本仓库编写的代码为 GPL-2.0-only（见 [LICENSE](LICENSE)）；文件头写明 GPL-2.0-or-later 的按文件头，例如 `tools/rkvencmft`。
+放在其他许可证的驱动里的自有文件为 GPL-2.0-or-later OR 该驱动的许可证，驱动按后者使用。
+作为特别例外，这些代码的版权人允许把它们与 Microsoft Windows Driver Kit 的静态库（`WificxTLVGenParse.lib`、`TLVGeneratorParser.lib` 等）链接，并分发所得结果。
 如果移植来的驱动的许可证允许，该驱动在这里以 GPL-2.0-only 分发：`dwc_eqos` 和 `dwcmshc`，两者上游都是 MIT。
 它们的上游声明都保留着，并且各有一个 `LICENSING.md` 说明这一点。
 
 其余的保持各自的许可证，在这里对它们做的修改也按该许可证进行：
 
-- **Apache-2.0 驱动。** Apache-2.0 代码不能和 GPL-2.0 代码合并，所以这些驱动及对它们的每处修改都保持 Apache-2.0。
+- **Apache-2.0 驱动。** Apache-2.0 代码不能和 GPL-2.0-only 代码合并，所以这些驱动及对它们的每处修改都保持 Apache-2.0。`es8323` 中的 `es8388_*.c` 为 GPL-2.0-or-later OR Apache-2.0。
 - **共享库和头文件**（`drivers/shared`、`drivers/include`、`drivers/lib`、`rk_sip_sdmmc_lib`）。它们保持宽松许可证，因为
   Apache-2.0 驱动也要用它们来构建。
-- **`dwcsdhc` 和 `csaudiork3x`。** 它们保持所来自示例的 MS-PL。
+- **`dwcsdhc` 和 `csaudiork3x`。** 它们保持所来自示例的 MS-PL。`csaudiork3x` 中由本仓库编写的 `dmabuffer.h` 为 GPL-2.0-or-later OR MS-PL。
 
 每个驱动都构建成独立的二进制文件，所以本仓库只是把它们并排分发。
 
@@ -80,7 +82,7 @@ OpenBSD 的 `bwfm`（Copyright Broadcom Corporation 和 Patrick Wildt，ISC 许�
 | 包中的内容 | 来源 | 许可证 |
 |---|---|---|
 | `wp-dwcmshc`、`wp-rk3xi2sbus`、`wp-csaudiork3x`、`wp-es8323`、`certs/worproject.cer` | worproject 的 v0.2 版本，未改动 | 与上面同名的各行相同 |
-| `maliwddm`、`malivop` | [wddm-mali](https://github.com/gahingwoo/wddm-mali) | GPL-2.0；其中的 DLL 包含 Mesa（MIT）。`malicl_arm64.dll` 还包含 LLVM、Clang 和 libclc（Apache-2.0 with LLVM exceptions）、SPIRV-Tools（Apache-2.0）和 SPIRV-LLVM-Translator（NCSA）。`OpenCL.dll` 是 Khronos ICD loader（Apache-2.0）。见该仓库的 THIRD_PARTY.md |
+| `maliwddm`、`malivop` | [wddm-mali](https://github.com/gahingwoo/wddm-mali) | GPL-2.0；其中的 DLL 包含 Mesa（MIT）。`malicl_arm64.dll` 还包含 LLVM、Clang 和 libclc（Apache-2.0 with LLVM exceptions）、SPIRV-Tools（Apache-2.0）和 SPIRV-LLVM-Translator（NCSA），所以它作为整体按 GPL-3.0-or-later 分发。`OpenCL.dll` 是 Khronos ICD loader（Apache-2.0）。见该仓库的 THIRD_PARTY.md |
 | `rknpu`、`rknpu-kmdf`、`rknpumcdm` | [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu) | GPL-2.0-only |
 | 工具包中的 `RK3576/npu` | woa-rockchip-npu 和 [charsiu](https://github.com/gahingwoo/charsiu) | GPL-2.0-only；Arm optimized-routines，按 MIT 使用；许可证全文在 `RK3576/npu/licenses`。这些程序包含 MinGW-w64 和 LLVM 的运行时（[LICENSES.txt](LICENSES.txt)） |
 

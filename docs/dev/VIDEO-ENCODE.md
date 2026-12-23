@@ -84,7 +84,7 @@ The kernel driver is GPL-2.0-only.
 | TRM | copyrighted text | facts only |
 
 The MFT is a separate program that talks to the driver through ioctls. It
-gets the MIT licence and contains only our own code. H.264 is also covered
+is GPL-2.0-or-later and contains only our own code. H.264 is also covered
 by patents, which none of these licences settle.
 
 ## Register blocks (VEPU580)

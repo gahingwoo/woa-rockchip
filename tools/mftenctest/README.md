@@ -36,5 +36,5 @@ mftenctest unregister
   The files are in `C:\ProgramData\rkenctest`.
 - `unregister` removes the encoder, its folder and its logs.
 
-The encoder is MIT licensed. `run.sh` checks the grey stream on Linux with
+The encoder is GPL-2.0-or-later. `run.sh` checks the grey stream on Linux with
 ffmpeg.

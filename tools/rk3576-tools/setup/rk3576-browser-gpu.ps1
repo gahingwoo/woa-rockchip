@@ -47,7 +47,7 @@
 # to get the functions without running anything; the tests do that.
 #
 # Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: GPL-2.0-or-later
 
 [CmdletBinding()]
 param(
