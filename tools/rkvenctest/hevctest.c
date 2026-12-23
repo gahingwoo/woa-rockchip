@@ -65,6 +65,21 @@ static V580_HevcPicture picture_of(const V580_HevcStream *s)
     return p;
 }
 
+/* The core's sum of QP, over these sizes at a fixed QP on the board
+ * (2026-12-23), is the QP times this many blocks. */
+static void test_qp_blocks(void)
+{
+    static const unsigned int sizes[][3] = {
+        { 176, 144, 396 }, { 322, 182, 943 }, { 1280, 720, 14400 }, { 1920, 1080, 32400 }, { 3840, 2160, 129600 },
+    };
+    unsigned int i;
+
+    for (i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++)
+        CHECK(v580_hevc_qp_blocks(sizes[i][0], sizes[i][1]) == sizes[i][2], "%ux%u: %u blocks", sizes[i][0],
+              sizes[i][1], v580_hevc_qp_blocks(sizes[i][0], sizes[i][1]));
+    CHECK(!v580_hevc_qp_blocks(62, 64), "a size the builder refuses");
+}
+
 static void test_limits(void)
 {
     V580_HevcStream s = stream_of(1920, 1080), t;
@@ -311,6 +326,7 @@ int main(int argc, char **argv)
     if (argc == 3 && !strcmp(argv[1], "--stream")) {
         write_streams(argv[2]);
     } else {
+        test_qp_blocks();
         test_limits();
         test_vectors();
     }

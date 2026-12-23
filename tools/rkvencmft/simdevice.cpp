@@ -153,7 +153,7 @@ HRESULT RkDevice::Encode(const RKVENC_ENCODE_IN &in, RKVENC_ENCODE_OUT *out)
     s->level = in.level_idc;
     out->result = RKVENC_OK;
     out->idr = idr;
-    out->qp_blocks = hevc ? ((in.width + 63) / 64) * ((in.height + 63) / 64) * 64 :
+    out->qp_blocks = hevc ? ((in.width + 7) / 8) * ((in.height + 7) / 8) :
                             ((in.width + 15) / 16) * ((in.height + 15) / 16);
     out->qp_sum = in.qp * out->qp_blocks;
     out->elapsed_us = 1000;

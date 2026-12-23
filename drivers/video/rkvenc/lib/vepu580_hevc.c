@@ -108,7 +108,8 @@ unsigned int v580_hevc_thumb_size(unsigned int width, unsigned int height)
 
 unsigned int v580_hevc_qp_blocks(unsigned int width, unsigned int height)
 {
-    return size_ok(width, height) ? ctu_cols(width) * ctu_rows(height) * 64 : 0;
+    /* only blocks inside the picture count, not the rest of the last CTUs */
+    return size_ok(width, height) ? align_up(width, 8) / 8 * (align_up(height, 8) / 8) : 0;
 }
 
 unsigned int v580_hevc_ctu_bits_x16(unsigned int width, unsigned int height,
