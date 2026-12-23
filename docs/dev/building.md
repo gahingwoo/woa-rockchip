@@ -11,9 +11,9 @@ in CI, not on Linux.
   `rk3xspi`, `gt9271`, `bcm4345bt` and `tools/pageverify` on every push with
   WDK 10.0.26100 and fails on any error. Its packages are not signed.
 - [winpe.yml](../../.github/workflows/winpe.yml) builds the same drivers,
-  test-signs them with a throwaway certificate, injects them into an ADK 22621
-  WinPE and uploads the image. The signed packages are in its `woa-drivers\`
-  folder. That is the set to install.
+  test-signs them with a throwaway certificate, and makes the
+  [WinPE kit](../../tools/winpe-kit/README.md). The signed packages are in its
+  `media/woa-drivers` folder. That is the set to install.
 
 ## Locally
 
@@ -73,7 +73,7 @@ which `/WX` turns into an error in every file.
 driver table or the workflow itself.
 
 On `main`, both put their result on the rolling `ci` pre-release:
-`winpe.yml` the WinPE image, `ci.yml` the RK3576 tools bundle as
+`winpe.yml` the WinPE kit, `ci.yml` the RK3576 tools bundle as
 `rk3576-tools-arm64.zip`. Both go through `.github/scripts/ci-release.sh`,
 which uploads the new files first, keeps the other workflow's files and
 their `SHA256SUMS.txt` lines, moves the tag, and only then removes the files
@@ -106,10 +106,10 @@ about 6 minutes, and fails on a finding that
    the tag, and `release.yml` makes a **draft** release with the files.
 3. Add the notes to the draft, check it, publish it by hand.
 
-`.github/scripts/make-release.sh` makes the files: the WinPE image, the driver
-package and the tools, each a second time under its name from before 0.9.0
-(`woa-rk3576-winpe-`, `rk3576-drivers-arm64-`, `rk3576-tools-arm64-`; Maskrom
-Studio looks for those), and `SHA256SUMS.txt` with all six.
+`.github/scripts/make-release.sh` makes the files: the WinPE kit, the driver
+package and the tools, the last two a second time under their names from before
+0.9.0 (`rk3576-drivers-arm64-`, `rk3576-tools-arm64-`), and `SHA256SUMS.txt`
+with all five.
 
 The GPU and NPU drivers come from the latest successful `main` builds of
 wddm-mali and woa-rockchip-npu at the time `drivers.yml` runs. For a board

@@ -1,7 +1,7 @@
 name: Release files
 
 # The files of a release, put together from the builds of the same commit:
-# the WinPE image (winpe.yml), the driver package (drivers.yml) and the
+# the WinPE kit (winpe.yml), the driver package (drivers.yml) and the
 # tools bundle (ci.yml). make-release.sh says which files and checks them.
 #
 #   a tag like 0.9.0        waits for the three workflows of that tag, then
@@ -60,10 +60,9 @@ jobs:
         run: |
           set -euo pipefail
           get() { gh run download "$1" -R "$GITHUB_REPOSITORY" -n "$2" -D "in/$2"; }
-          get "${{ steps.runs.outputs.winpe }}" winpe-arm64-22621-img
+          get "${{ steps.runs.outputs.winpe }}" rockchip-winpe-kit
           get "${{ steps.runs.outputs.drivers }}" rk3576-drivers-arm64
           get "${{ steps.runs.outputs.ci }}" rk3576-tools-arm64
-          (cd in/winpe-arm64-22621-img && sha256sum -c winpe.img.sha256)
       - name: Release files
         env:
           SOURCE_SHA: ${{ steps.runs.outputs.ci_sha }}
@@ -71,7 +70,7 @@ jobs:
         run: |
           set -euo pipefail
           .github/scripts/make-release.sh "${{ steps.runs.outputs.version }}" \
-            in/winpe-arm64-22621-img/winpe.img \
+            in/rockchip-winpe-kit/rockchip-winpe-kit-*.zip \
             in/rk3576-drivers-arm64/rk3576-drivers-arm64.zip \
             in/rk3576-tools-arm64 rel
           { echo '```'; cat rel/SHA256SUMS.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

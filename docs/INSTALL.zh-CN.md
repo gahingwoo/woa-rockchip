@@ -2,7 +2,7 @@
 
 [English](INSTALL.md) | 简体中文
 
-最简单的办法是用 [Maskrom Studio](https://github.com/gahingwoo/maskrom-studio)：在电脑上通过 USB 给板子装 Windows。本页是另一种办法：用我们的 WinPE 映像做一个 U 盘。安装会清空 Windows 要装的那块盘。
+最简单的办法是用 [Maskrom Studio](https://github.com/gahingwoo/maskrom-studio)：在电脑上通过 USB 给板子装 Windows。本页是另一种办法：做一个带 WinPE 的 U 盘。安装会清空 Windows 要装的那块盘。
 
 ## 用哪个 Windows 和固件
 
@@ -18,13 +18,13 @@ Windows 11 24H2 及以后的版本在 CM5-IO、TaishanPi 3M 和 ROCK 4D 上启�
 ## 需要准备
 
 - 板子上已写入固件的完整映像：[怎么刷](https://edk2-rk3576.gahingwoo.com/flash.zh-CN.html)。TaishanPi 3M 和 CM5-IO 的固件必须在 eMMC 上。
-- [最新正式版](https://github.com/gahingwoo/woa-rockchip/releases/latest)里的 `woa-rockchip-winpe-<版本>.img.xz`，以及装得下它和 Windows 的 U 盘。
-- Windows ARM64 ISO 里的 `sources\install.wim` 或 `install.esd`。
+- 一个 Windows ARM64 ISO，以及 [Maskrom Studio](https://github.com/gahingwoo/maskrom-studio) 0.5.0 或更新版本：它用这个 ISO 制作 WinPE。
+- 装得下 WinPE（700 MB）和 Windows 的 U 盘。
 - USB 键盘和显示器。
 
 ## 步骤
 
-1. 把 WinPE 映像写进 U 盘（不要用 Ventoy）。
+1. 在 Maskrom Studio 的高级模式里选板子和 **WinPE 启动 U 盘**，再选 U 盘和 ISO。
 2. 在 U 盘的剩余空间里建一个 NTFS 或 exFAT 分区，把 `install.wim` 复制进去。
 3. 取出板子上的 SD 卡，把 U 盘插到 USB-A 口。
 4. 上电，打开启动菜单，从 U 盘启动。

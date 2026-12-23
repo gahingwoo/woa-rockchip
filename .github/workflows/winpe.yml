@@ -15,6 +15,10 @@ on:
         description: 'TaishanPi 1M board test: also build the unmerged branch drivers listed in winpe.yml into woa-drivers-branch (deploy-windows.cmd /branch-drivers)'
         type: boolean
         default: false
+      adk_image:
+        description: 'Also build the whole WinPE image from the ADK (for a board test; do not publish it)'
+        type: boolean
+        default: false
       nvme_rk3588:
         description: 'For the TaishanPi 4M (RK3588): NVMe with rk3xnvme11 instead of stornvme, which hangs Windows there'
         type: boolean
@@ -23,6 +27,7 @@ on:
     paths:
       - 'tools/woa-debug/**'
       - 'tools/woa-deploy/**'
+      - 'tools/winpe-kit/**'
       - 'tools/rk3576-drivers/drivers.tsv'
       - '.github/workflows/winpe.yml'
       # every driver on the media and in the image is built from these
@@ -461,7 +466,77 @@ jobs:
             }
           }
 
+      # --- the WinPE kit (tools/winpe-kit): our half of WinPE, without Microsoft's ---
+      - name: NVMe drivers that go only into boot.wim
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.drivers }}
+        shell: pwsh
+        run: |
+          $kits = 'C:\Program Files (x86)\Windows Kits\10'
+          $st   = Join-Path $kits "bin\$env:WDK_VERSION\x86\signtool.exe"
+          $i2c  = Join-Path $kits "bin\$env:WDK_VERSION\x86\inf2cat.exe"
+          foreach ($n in 'rk3xnvme', 'rk3xnvme11') {
+            $pj = "drivers\storage\$n\$n.vcxproj"
+            msbuild $pj /p:Configuration=Release /p:Platform=ARM64 `
+                    /p:WindowsTargetPlatformVersion=$env:WDK_VERSION /p:SignMode=Off /m /nologo /v:minimal
+            if ($LASTEXITCODE -ne 0) { throw "msbuild failed for $n" }
+            $out = "C:\kit\offline\$n"
+            New-Item -ItemType Directory -Force -Path $out | Out-Null
+            Get-ChildItem (Join-Path (Split-Path $pj) 'ARM64\Release') -Recurse -File -Include *.sys,*.inf |
+              Where-Object { $_.FullName -notmatch '\\obj\\' } | Copy-Item -Destination $out -Force
+            & $i2c /driver:"$out" /os:10_RS3_ARM64
+            if ($LASTEXITCODE) { throw "inf2cat failed for ${n}: $LASTEXITCODE" }
+            & $st sign /fd sha256 /f C:\rk-test.pfx /p rk3576-test (Get-ChildItem $out -Include *.cat,*.sys -Recurse | Select-Object -ExpandProperty FullName)
+            if ($LASTEXITCODE) { throw "signtool failed for ${n}: $LASTEXITCODE" }
+          }
+
+      - name: What goes onto the medium
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.drivers }}
+        shell: pwsh
+        run: |
+          $m = 'C:\kit\media'
+          foreach ($d in 'woa-debug', 'woa-licenses', 'woa-tools', 'woa-deploy') { New-Item -ItemType Directory -Force -Path "$m\$d" | Out-Null }
+          New-Item -ItemType Directory -Force -Path C:\kit\image | Out-Null
+          Copy-Item tools\woa-debug\startnet.cmd C:\kit\image\ -Force
+          Copy-Item tools\woa-debug\collect.cmd, tools\woa-debug\load-drivers.cmd, tools\woa-debug\*-debug.cmd, tools\woa-debug\*-debug.ps1, `
+                    tools\woa-debug\net-update.cmd, tools\woa-debug\net-update.ps1 "$m\woa-debug\" -Force
+          Copy-Item LICENSE, LICENSES.txt, THIRD_PARTY.md "$m\woa-licenses\" -Force
+          Copy-Item C:\rk-tools\* "$m\woa-tools\" -Force
+          Copy-Item tools\woa-deploy\*.cmd "$m\woa-deploy\" -Force
+          Copy-Item $env:DRIVER_STAGE "$m\woa-drivers" -Recurse -Force
+          Copy-Item C:\rk-rk3566 "$m\woa-drivers-rk3566" -Recurse -Force
+          foreach ($x in @('C:\rk-ehci24h2', 'woa-drivers-24h2'), @('C:\rk-branch', 'woa-drivers-branch')) {
+            if (Test-Path $x[0]) { Copy-Item $x[0] "$m\$($x[1])" -Recurse -Force }
+          }
+          Copy-Item $env:AUDIO_STAGE "$m\woa-audio" -Recurse -Force
+          Copy-Item C:\rk-test.cer "$m\woa-audio\woa-test-signing.cer" -Force
+
+      - name: What DISM writes for the storage drivers, per Windows release
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.drivers }}
+        shell: pwsh
+        run: tools\winpe-kit\registry.ps1 -Kit C:\kit
+
+      - name: The kit
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.drivers }}
+        shell: pwsh
+        run: |
+          $v = if ('${{ github.ref_type }}' -eq 'tag') { '${{ github.ref_name }}' } else { "ci-$('${{ github.sha }}'.Substring(0, 7))" }
+          New-Item -ItemType Directory -Force -Path C:\kit-out | Out-Null
+          python tools\winpe-kit\make-kit.py $v C:\kit "C:\kit-out\rockchip-winpe-kit-$v.zip"
+          if ($LASTEXITCODE) { throw 'make-kit.py' }
+
+      - name: Upload the kit
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.drivers }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: rockchip-winpe-kit
+          path: C:\kit-out\
+          retention-days: 30
+          compression-level: 0
+          if-no-files-found: error
+
+      # --- the whole image from the ADK, only when it is asked for: Microsoft's terms do not let it be published ---
       - name: Download the WinPE add-on payload
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.adk_image }}
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path C:\adk-dl | Out-Null
@@ -473,6 +548,7 @@ jobs:
             Select-Object FullName, Length | Format-Table -AutoSize | Out-String | Write-Host
 
       - name: Extract the payload without installing it
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.adk_image }}
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path C:\pe-extract | Out-Null
@@ -488,6 +564,7 @@ jobs:
             Select-Object -ExpandProperty FullName | Write-Host
 
       - name: Locate the ARM64 WinPE pieces
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.adk_image }}
         id: find
         shell: pwsh
         run: |
@@ -506,6 +583,7 @@ jobs:
           "ocs=$ocs"              | Out-File -Append $env:GITHUB_OUTPUT
 
       - name: Lay out the media tree
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.adk_image }}
         shell: pwsh
         run: |
           # This is what copype.cmd does, minus its dependency on an installed
@@ -518,6 +596,7 @@ jobs:
           Get-ChildItem "$env:PE_ROOT\media"
 
       - name: Pick a DISM new enough to service the image
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.adk_image }}
         id: dism
         shell: pwsh
         run: |
@@ -543,6 +622,7 @@ jobs:
           "exe=$best" | Out-File -Append $env:GITHUB_OUTPUT
 
       - name: Assert the image is 10.0.${{ env.ADK_BUILD }} and ARM64
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.adk_image }}
         shell: pwsh
         run: |
           $info = & '${{ steps.dism.outputs.exe }}' /English /Get-WimInfo /WimFile:"$env:PE_ROOT\media\sources\boot.wim" /Index:1
@@ -564,6 +644,7 @@ jobs:
           Write-Host "OK: WinPE $ver $arch"
 
       - name: Mount, add components, inject the collector, commit
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.adk_image }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -653,7 +734,7 @@ jobs:
           if ($LASTEXITCODE) { throw "unmount failed: $LASTEXITCODE" }
 
       - name: Let the media load unsigned drivers
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.drivers }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.adk_image && inputs.drivers }}
         shell: pwsh
         run: |
           # Staging an unsigned driver is not the same as being allowed to load
@@ -670,7 +751,7 @@ jobs:
           & bcdedit.exe /store $bcd /enum '{default}' | Write-Host
 
       - name: Enable the kernel debugger on the media
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.kd }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.adk_image && inputs.kd }}
         shell: pwsh
         run: |
           # WinPE has no serial console, so a driver's DbgPrint only leaves the
@@ -724,15 +805,16 @@ jobs:
           # installed Windows: woa-drivers\<driver>\*.inf, and woa-tools.
           name: woa-drivers-signed-arm64
           path: |
-            C:\WinPE_arm64\media\woa-drivers\**
-            C:\WinPE_arm64\media\woa-tools\**
-            C:\WinPE_arm64\media\woa-drivers-24h2\**
-            C:\WinPE_arm64\media\woa-drivers-rk3566\**
-            C:\WinPE_arm64\media\woa-drivers-branch\**
+            C:\kit\media\woa-drivers\**
+            C:\kit\media\woa-tools\**
+            C:\kit\media\woa-drivers-24h2\**
+            C:\kit\media\woa-drivers-rk3566\**
+            C:\kit\media\woa-drivers-branch\**
           retention-days: 30
           if-no-files-found: error
 
       - name: Show what came out
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.adk_image }}
         shell: pwsh
         run: |
           Get-ChildItem "$env:PE_ROOT\media" -Recurse -File |
@@ -744,6 +826,7 @@ jobs:
           }
 
       - name: Upload the FAT32 media tree
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.adk_image }}
         uses: actions/upload-artifact@v4
         with:
           # Extract this onto a FAT32 stick; the board's UEFI boots
@@ -756,6 +839,7 @@ jobs:
   image:
     name: Flashable disk image
     needs: winpe
+    if: github.event_name == 'workflow_dispatch' && inputs.adk_image
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -828,17 +912,15 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-  # A rolling release tagged "ci" with the WinPE image of the latest
-  # successful build of main, for Maskrom Studio's CI tier (and anyone who
-  # wants it without logging in to download Actions artifacts). A
-  # pre-release, never "latest", replaced by every successful build, its
-  # notes saying it is untested. The image is named as the releases name it
-  # (woa-rk3576-winpe-<tag>.img.xz) with "ci-<sha>" as the tag part. The
-  # release also carries ci.yml's rk3576-tools-arm64.zip; ci-release.sh
+  # A rolling release tagged "ci" with the WinPE kit of the latest successful
+  # build of main, for Maskrom Studio's CI tier. A pre-release, never
+  # "latest", replaced by every successful build, its notes saying it is
+  # untested. The kit is named rockchip-winpe-kit-ci-<sha>.zip. The release
+  # also carries ci.yml's tools and drivers.yml's package; ci-release.sh
   # replaces only this job's files and never deletes the release.
   ci-release:
     name: Rolling "ci" release
-    needs: image
+    needs: winpe
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -853,15 +935,9 @@ jobs:
           sparse-checkout: .github/scripts
       - uses: actions/download-artifact@v4
         with:
-          name: winpe-arm64-${{ env.ADK_BUILD }}-img
-          path: img
-      - name: Image
-        run: |
-          set -eu
-          mkdir rel
-          xz -T0 -6 -c img/winpe.img > "rel/woa-rk3576-winpe-ci-${GITHUB_SHA::7}.img.xz"
-          ls -la rel
+          name: rockchip-winpe-kit
+          path: rel
       - name: Update the ci release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: .github/scripts/ci-release.sh '^woa-rk3576-winpe-ci-.*\.img\.xz$' rel/*
+        run: .github/scripts/ci-release.sh '^rockchip-winpe-kit-ci-.*\.zip$' rel/*

@@ -42,9 +42,8 @@ boot. So the image is applied with DISM from this repository's WinPE.
   partition the script checks for). From the browser:
   [flash.gahingwoo.com](https://flash.gahingwoo.com/), "UEFI firmware, whole
   image". How: [edk2-rk3576 flashing](https://edk2-rk3576.gahingwoo.com/flash.html).
-- The WinPE image from this repository's
-  [latest release](https://github.com/gahingwoo/woa-rockchip/releases/latest)
-  (`woa-rockchip-winpe-<version>.img.xz`), and a USB stick large enough for it and `install.wim`.
+- A WinPE stick from [Maskrom Studio](https://github.com/gahingwoo/maskrom-studio) 0.5.0 or later
+  (Advanced mode, **WinPE USB stick**), large enough for `install.wim` too.
 - `install.wim` or `install.esd` from a Windows 11 23H2 ARM64 ISO.
 - A USB keyboard. On the TaishanPi 3M, an HDMI monitor or LCKFB's DSI screen.
 
@@ -60,7 +59,7 @@ rest of the eMMC, any NVMe untouched.
 
 ## Steps
 
-1. Write the WinPE image to the USB stick. It has one 515 MB FAT32
+1. Write WinPE to the USB stick. It has one 700 MB FAT32
    partition, `WINPE`, with `woa-deploy\`, `woa-debug\` and the signed drivers
    in `woa-drivers\`; the rest of the stick is unallocated.
 2. In the unallocated space, create an exFAT or NTFS partition and copy

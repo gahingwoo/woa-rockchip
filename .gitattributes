@@ -9,3 +9,4 @@ tools/rk3576-tools/**/*.cmd -text
 tools/woa-debug/*.cmd -text
 tools/woa-deploy/*.cmd -text
 tools/woa-deploy/soc-drivers.cmd text eol=crlf
+tools/woa-debug/load-drivers.cmd text eol=crlf

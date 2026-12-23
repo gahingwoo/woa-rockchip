@@ -15,9 +15,9 @@ the eMMC from a WinPE stick.
   [quartz64_uefi](https://github.com/gahingwoo/quartz64_uefi/releases)
   v2.3-tspi1m.4 or later (the touch screen needs .2, HDMI next to the
   screen needs .4).
-- The WinPE image `woa-rockchip-winpe-<version>.img.xz` from the
-  [latest release](https://github.com/gahingwoo/woa-rockchip/releases/latest) on a USB stick, with an NTFS or exFAT
-  partition for the Windows image.
+- A WinPE stick from [Maskrom Studio](https://github.com/gahingwoo/maskrom-studio) 0.5.0 or later
+  (Advanced mode, **WinPE USB stick**), with an NTFS or exFAT partition for the
+  Windows image.
 - An official Windows 11 ARM64 image: 23H2 (22631; IoT Enterprise is tested).
   24H2 and later should work, not tried. On 23H2 the USB-A port needs
   worproject's usbehci_nointerlocked: put it on the stick with

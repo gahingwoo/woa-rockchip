@@ -27,7 +27,7 @@
 - [edk2-rk3576](https://github.com/gahingwoo/edk2-rk3576/releases/latest) 的固件，**以完整映像**写到 eMMC
   （这样才会建立脚本要检查的固件分区）。用浏览器：[flash.gahingwoo.com](https://flash.gahingwoo.com/)，选
   "UEFI firmware, whole image"。方法见 [edk2-rk3576 刷写固件](https://edk2-rk3576.gahingwoo.com/flash.zh-CN.html)。
-- 本仓库[最新正式版](https://github.com/gahingwoo/woa-rockchip/releases/latest)的 WinPE 映像（`woa-rockchip-winpe-<版本>.img.xz`），以及一个装得下它和 `install.wim` 的 U 盘。
+- 用 [Maskrom Studio](https://github.com/gahingwoo/maskrom-studio) 0.5.0 或更新版本（高级模式，**WinPE 启动 U 盘**）做的 WinPE U 盘，要装得下 `install.wim`。
 - Windows 11 23H2 ARM64 ISO 里的 `install.wim` 或 `install.esd`。
 - 一个 USB 键盘。TaishanPi 3M 还需要 HDMI 显示器或立创的 DSI 屏。
 
@@ -39,7 +39,7 @@
 
 ## 步骤
 
-1. 把 WinPE 映像写进 U 盘。它只有一个 515 MB 的 FAT32 分区 `WINPE`，里面有 `woa-deploy\`、`woa-debug\` 和放已签名驱动的 `woa-drivers\`；U 盘其余空间未分配。
+1. 把 WinPE 写进 U 盘。它只有一个 700 MB 的 FAT32 分区 `WINPE`，里面有 `woa-deploy\`、`woa-debug\` 和放已签名驱动的 `woa-drivers\`；U 盘其余空间未分配。
 2. 在未分配的空间里建一个 exFAT 或 NTFS 分区，把 `sources\install.wim`（或 `.esd`）复制进去。FAT32 放不下它。
 3. 取出板子上的 SD 卡。脚本看到不止一个 SD/eMMC 磁盘就会停下。
 4. 把 U 盘插到 USB-A 口。（TaishanPi 3M 的 USB-C 口只对上电前插好的设备有效。）
