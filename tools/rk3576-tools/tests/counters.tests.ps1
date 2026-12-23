@@ -9,7 +9,7 @@ $cmd = (Resolve-Path (Join-Path $PSScriptRoot '..\setup\rk3576-counters.cmd')).P
 $state = 'HKLM:\SOFTWARE\RK3576\Counters'
 $svc = 'HKLM:\SYSTEM\CurrentControlSet\Services\maliwddm'
 $old = 'HKLM:\SOFTWARE\WOW6432Node\RK3576'
-$dir = Join-Path $env:SystemRoot 'System32\DriverStore\FileRepository\maliwddm.inf_test (1)'
+$dir = Join-Path $env:SystemRoot 'Temp\maliwddm.inf_test (1)'     # the driver store is not an administrator's to write
 $script:bad = 0
 function Check([string]$what, [int]$want) {
     & $env:ComSpec /d /c "`"`"$cmd`" /check`"" | Out-Null
@@ -22,7 +22,7 @@ $guid = @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Perf
 try {
     Check 'no driver, nothing registered' 0
     New-Item $svc -Force | Out-Null
-    New-ItemProperty $svc -Name ImagePath -PropertyType ExpandString -Value '\SystemRoot\System32\DriverStore\FileRepository\maliwddm.inf_test (1)\maliwddm.sys' | Out-Null
+    New-ItemProperty $svc -Name ImagePath -PropertyType ExpandString -Value '\SystemRoot\Temp\maliwddm.inf_test (1)\maliwddm.sys' | Out-Null
     Check 'a driver without a manifest' 0
     New-Item -ItemType Directory -Force $dir | Out-Null
     Set-Content (Join-Path $dir 'maliwddm.man') '<x/>'
