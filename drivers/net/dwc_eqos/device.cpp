@@ -2154,8 +2154,19 @@ DeviceReleaseHardware(
         DeviceDump20(context, "release");
 #endif
         DeviceReset(context->regs, context->permanentMacAddress);
-        MmUnmapIoSpace(context->regs, sizeof(*context->regs));
+
+        // The performance counter callback reads them under this lock.
+        auto const regs = context->regs;
+        if (g_devicesLock != nullptr)
+        {
+            WdfWaitLockAcquire(g_devicesLock, nullptr);
+        }
         context->regs = nullptr;
+        if (g_devicesLock != nullptr)
+        {
+            WdfWaitLockRelease(g_devicesLock);
+        }
+        MmUnmapIoSpace(regs, sizeof(*regs));
     }
 
     if (context->cruSpeedClk != nullptr)
@@ -2502,6 +2513,11 @@ PerfCallback(
         {
             auto const device = static_cast<WDFDEVICE>(WdfCollectionGetItem(g_devices, i));
             auto const context = DeviceGetContext(device);
+
+            if (context->regs == nullptr)
+            {
+                continue; // Not started yet, or stopped.
+            }
 
             if (type == PcwCallbackCollectData)
             {
