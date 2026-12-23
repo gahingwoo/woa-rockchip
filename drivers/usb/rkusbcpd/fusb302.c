@@ -897,6 +897,12 @@ void RkPortInit(RK_PORT *p, const FUSB_OPS *Ops, upd_u32 VbusMilliAmps, int Vcon
     (void)UdpTypecMap(0, 2, &p->Map);
 }
 
+void RkPortSetUsbOnly(RK_PORT *p)
+{
+    p->UsbOnly = 1;
+    p->VconnSupply = 0;
+}
+
 void RkPortSetPhyMap(RK_PORT *p, const UDP_TYPEC_MAP *Map, int Valid)
 {
     if (Valid)
@@ -916,6 +922,8 @@ static upd_u32 WantMap(RK_PORT *p)
     upd_u32 lanes = (p->State == RkPortSinkDp) ? p->Dp.DpLanes : 2;
 
     (void)UdpTypecMap(!p->Probe.Cc1, lanes, &p->Map);
+    if (p->UsbOnly)
+        return 0;           /* the PHY is the firmware's */
     if (!p->PhyMapValid || !MapsEqual(&p->Map, &p->PhyMap))
         return RK_PORT_EV_MAP;
     return 0;
@@ -954,6 +962,11 @@ static upd_u32 Attach(RK_PORT *p, int MayCycleVbus)
             SetVbus(p, 1);
             Us(o, T_VBUS_SINK_BOOT);
         }
+        if (p->UsbOnly) {
+            p->State = RkPortSinkUsb;
+            p->Attaches++;
+            break;
+        }
         FusbDpAltMode(o, &p->Probe, p->VbusMilliAmps, p->VconnSupply, MayCycleVbus, 0, &p->Dp);
         p->State = (p->Dp.Configured && (p->Dp.DpLanes == 2 || p->Dp.DpLanes == 4)) ?
                    RkPortSinkDp : RkPortSinkUsb;
@@ -979,6 +992,25 @@ static upd_u32 Attach(RK_PORT *p, int MayCycleVbus)
     p->GoneCount = 0;
     p->Generation++;
     return ev;
+}
+
+/*
+ * What the RK3576 firmware leaves at ExitBootServices for a sink: our Rp and
+ * the measure block on its line (Rk3576Fusb302Lib), the 5 V on, no PD.
+ */
+static int FirmwareSink(RK_PORT *p, int *Cc1)
+{
+    upd_u8 sw0;
+    int pu1, pu2;
+
+    if (!Rd(p->Ops, REG_SWITCHES0, &sw0))
+        return 0;
+    pu1 = (sw0 & (SW0_PU_EN1 | SW0_MEAS_CC1)) == (SW0_PU_EN1 | SW0_MEAS_CC1);
+    pu2 = (sw0 & (SW0_PU_EN2 | SW0_MEAS_CC2)) == (SW0_PU_EN2 | SW0_MEAS_CC2);
+    if (pu1 == pu2 || (sw0 & (SW0_PDWN1 | SW0_PDWN2)))
+        return 0;
+    *Cc1 = pu1;
+    return FusbSinkPresent(p->Ops) > 0;
 }
 
 /*
@@ -1014,7 +1046,18 @@ upd_u32 RkPortStart(RK_PORT *p)
         return RK_PORT_EV_CHANGED;
     }
     p->Probe.DeviceId = id;
-    if (FirmwareSession(p, &cc1)) {
+    if (p->UsbOnly && FirmwareSink(p, &cc1)) {
+        p->Probe.Partner = FusbSink;
+        p->Probe.Cc1 = cc1;
+        p->Probe.RpPresented = 1;
+        SetVbus(p, 1);
+        LOG(o, "a USB device on CC%d, powered by the firmware", cc1 ? 1 : 2);
+        p->State = RkPortSinkUsb;
+        p->Adoptions++;
+        p->Generation++;
+        return RK_PORT_EV_CHANGED | WantMap(p);
+    }
+    if (!p->UsbOnly && FirmwareSession(p, &cc1)) {
         /* The PHY's DP lane count tells which pin family the firmware set. */
         lanes = (p->PhyMapValid && (p->PhyMap.DpLanes == 2 || p->PhyMap.DpLanes == 4)) ?
                 p->PhyMap.DpLanes : 2;

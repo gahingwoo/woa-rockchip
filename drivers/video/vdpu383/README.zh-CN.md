@@ -25,7 +25,7 @@ RK3576 H.264/HEVC/VP9/AV1 解码器（RKVDEC，Rockchip 的叫法是 VDPU383）�
 | 路径 | 内容 |
 |---|---|
 | [lib/vdpu383_h264.c](lib/vdpu383_h264.c), [lib/v383_dxva.h](lib/v383_dxva.h) | H.264：把 DXVA_PicParams_H264 + DXVA_Qmatrix_H264 + 码流转换成寄存器 0..383 和辅助缓冲区（来自 Rockchip MPP，按 MIT 使用）；DXVA 结构体在编译时对照 dxva.h 检查 |
-| [lib/vdpu383_hevc.c](lib/vdpu383_hevc.c), [lib/v383_dxva_hevc.h](lib/v383_dxva_hevc.h) | HEVC Main，来自 MPP，对照主线 rkvdec-vdpu383-hevc.c 核对；重建 DXVA 不携带的 SPS 参考图像集 |
+| [lib/vdpu383_hevc.c](lib/vdpu383_hevc.c), [lib/v383_dxva_hevc.h](lib/v383_dxva_hevc.h) | HEVC Main 和 Main 10（RK3576 的 Main 10 没上过板），来自 MPP，对照主线 rkvdec-vdpu383-hevc.c 核对；重建 DXVA 不携带的 SPS 参考图像集 |
 | [lib/vdpu383_vp9.c](lib/vdpu383_vp9.c), [lib/vdpu383_vp9_probs.c](lib/vdpu383_vp9_probs.c), [lib/v383_dxva_vp9.h](lib/v383_dxva_vp9.h) | VP9 profile 0 和 2：寄存器来自 MPP hal_vp9d_vdpu383.c（MIT），打包代码按 MPP 的布局重新编写（输出逐字节相同），默认概率表来自主线 v4l2-vp9.c（GPL-2.0）。在帧之间保留帧上下文、分段图和运动矢量（V383_Vp9State） |
 | [lib/vdpu383_av1.c](lib/vdpu383_av1.c), [lib/vdpu383_av1_cdf.c](lib/vdpu383_av1_cdf.c), [lib/v383_dxva_av1.h](lib/v383_dxva_av1.h) | AV1 Main 8/10 bit：DXVA_PicParams_AV1 转换成寄存器和 672 字节的全局记录，来自 MPP（MIT）；按 surface 保存参考槽状态（V383_Av1State），可以把 DXVA 的 tile 数据包进 OBU |
 | [driver.c](driver.c), [warmup.c](warmup.c), [vdpu383_ioctl.h](vdpu383_ioctl.h) | KMDF 驱动和它的接口 `\\.\VDPU383` |

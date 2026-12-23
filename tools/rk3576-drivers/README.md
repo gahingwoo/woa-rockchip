@@ -52,6 +52,10 @@ has the untested build of `main`).
   (`rk3xsaradc`, as the power button) and the status LED (`rkled`). Only with
   `/optional`: the experimental [video encoder](../../docs/video-encoder.md)
   (`rkvenc`), which stays off until `encoder.ps1 -On`.
+- TaishanPi 3M, CM5-IO and ROCK 4D with `/optional`: `rkvenc` for the
+  RK3576's encoder (H.264) and, not on the ROCK 4D, `rkusbcpd` for the 5 V of
+  the USB-C port. Neither was tried on a board, and both need devices that no
+  firmware publishes yet.
 - Any other RK3588 or RK3588S board (`rk3588`): the GPU, the video decoders,
   the NPU and the USB 2.0 ports, see [below](#any-other-rk3588-board).
 

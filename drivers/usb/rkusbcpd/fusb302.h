@@ -141,6 +141,7 @@ typedef struct {
     upd_u32 VbusMilliAmps;
     int VconnSupply;
     int UseIrq;
+    int UsbOnly;            /* set after RkPortInit: see RkPortSetUsbOnly */
     RK_PORT_STATE State;
     FUSB_PROBE Probe;
     FUSB_DP Dp;
@@ -162,6 +163,13 @@ typedef struct {
 #define RK_PORT_EV_DETACHED     0x10u
 
 void RkPortInit(RK_PORT *Port, const FUSB_OPS *Ops, upd_u32 VbusMilliAmps, int VconnSupply, int UseIrq);
+/*
+ * A host port with no DisplayPort (the RK3576 boards): 5 V for a sink, off
+ * again when it leaves, and nothing else. No PD message is sent, no lane
+ * mapping is asked for, and a sink the firmware already powers keeps its
+ * 5 V without being probed again. Call between RkPortInit and RkPortStart.
+ */
+void RkPortSetUsbOnly(RK_PORT *Port);
 /* What the PHY carries now (read from the hardware by the driver); Valid 0
  * when it could not be read (the PMA held in reset). */
 void RkPortSetPhyMap(RK_PORT *Port, const UDP_TYPEC_MAP *Map, int Valid);

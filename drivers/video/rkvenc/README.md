@@ -1,4 +1,4 @@
-# rkvenc: RK3588 video encoder
+# rkvenc: RK3588 and RK3576 video encoder
 
 Experimental. To use it from Windows programs:
 [video-encoder.md](../../../docs/video-encoder.md). Encodes H.264 and HEVC I and P pictures on the first encoder core
@@ -21,6 +21,32 @@ Experimental. To use it from Windows programs:
 3. `rkvencrun info`, `rkvencrun check`, then `rkvencrun encode out.h264`.
 
 To remove it: `encoder.ps1 -Remove`, and turn the option off.
+
+## RK3576
+
+`ACPI\RKCP0510`, the first of its two VEPU510 cores, H.264 only. Not run on a
+board: no firmware publishes the device yet. It has to power PD_VEPU0, set the
+clocks and reset the core as for the RK3588 (`CRST`), and give one memory
+range (0x27A00000, 64 KiB) and two interrupts (342 the core, 343 its IOMMU).
+
+What is known: the registers of an I and two P pictures equal, all 621 of
+each, what Rockchip's own library writes on that chip
+(`tools/rkvenctest/vepu510test.c`). A Linux driver with the same values
+([RFC](https://lore.kernel.org/all/20260722073417.2064667-1-gahing@gahingwoo.com/))
+encoded I pictures on a ROCK 4D, and every P picture stopped the core. Three
+things that Rockchip's kernel does and that driver did not are done here;
+none is known to be the cause:
+
+- the IOMMU's cache is emptied before every picture (the RFC's attempt had no
+  effect: the mainline IOMMU driver has no such operation)
+- IO address 0 leads to a page nobody reads, because the core writes there
+  and the first picture after a page fault runs into the watchdog
+- after an error the next picture runs without the watchdog interrupt; the
+  driver's own time limit stays
+
+`Hold` = 0 (REG_DWORD, `Device Parameters`, read when the device starts)
+leaves out Rockchip's hold at the end of a picture. The stream says level 2.1
+or higher.
 
 ## Who may use it
 
@@ -66,6 +92,9 @@ says STOPPED and nothing is encoded until a restart.
 
 ## Sources
 
+- RK3576: register values traced on a board and field names from the RFC
+  above, GPL-2.0; start and end of a picture from Rockchip's kernel,
+  `mpp_rkvenc2.c`, GPL-2.0+ OR MIT.
 - Register values, start and error sequences: "media: rockchip: Add a
   VEPU580 stateless video encoder driver" by Arun Iyengar, GPL-2.0
   ([linux-media, 2026-11-10](https://lore.kernel.org/all/20261110-rkvenc-v1-0-ea8b47122d8c@gmail.com/)).

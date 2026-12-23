@@ -29,7 +29,7 @@ History: `git log -- drivers/video/vdpu383 tools/vdpu383test`.
 | Path | What |
 |---|---|
 | [lib/vdpu383_h264.c](lib/vdpu383_h264.c), [lib/v383_dxva.h](lib/v383_dxva.h) | H.264: DXVA_PicParams_H264 + DXVA_Qmatrix_H264 + bitstream to registers 0..383 and the auxiliary buffer (from Rockchip MPP, used as MIT); DXVA structures checked against dxva.h at compile time |
-| [lib/vdpu383_hevc.c](lib/vdpu383_hevc.c), [lib/v383_dxva_hevc.h](lib/v383_dxva_hevc.h) | HEVC Main, from MPP, checked against mainline rkvdec-vdpu383-hevc.c; rebuilds the SPS reference picture sets, which DXVA does not carry |
+| [lib/vdpu383_hevc.c](lib/vdpu383_hevc.c), [lib/v383_dxva_hevc.h](lib/v383_dxva_hevc.h) | HEVC Main and Main 10, from MPP, checked against mainline rkvdec-vdpu383-hevc.c; rebuilds the SPS reference picture sets, which DXVA does not carry |
 | [lib/vdpu383_vp9.c](lib/vdpu383_vp9.c), [lib/vdpu383_vp9_probs.c](lib/vdpu383_vp9_probs.c), [lib/v383_dxva_vp9.h](lib/v383_dxva_vp9.h) | VP9 profile 0 and 2: registers from MPP hal_vp9d_vdpu383.c (MIT), packers written fresh to MPP's layout (byte equal output), default probabilities from mainline v4l2-vp9.c (GPL-2.0). Keeps frame contexts, segment maps and motion vectors between frames (V383_Vp9State) |
 | [lib/vdpu383_av1.c](lib/vdpu383_av1.c), [lib/vdpu383_av1_cdf.c](lib/vdpu383_av1_cdf.c), [lib/v383_dxva_av1.h](lib/v383_dxva_av1.h) | AV1 Main 8/10 bit: DXVA_PicParams_AV1 to registers and the 672-byte global record, from MPP (MIT); keeps reference slot state per surface (V383_Av1State) and can wrap DXVA tile data in OBUs |
 | [driver.c](driver.c), [warmup.c](warmup.c), [vdpu383_ioctl.h](vdpu383_ioctl.h), [vdpu383_check.h](vdpu383_check.h) | the KMDF driver, its interface `\\.\VDPU383`, and what a session may do (shared with wddm-mali) |
@@ -256,6 +256,9 @@ VP9 sets as on the RK3576 (`hevc-conformance.ps1`, `vp9-conformance.ps1`;
 skip the 10-bit stream). VP9 A/B flags if a stream fails: `--vp9-mpp`,
 `--vp9-exact-lasttile`, `--vp9-intra-default-coef`, `--vp9-surface-colmv`, `--stride mpp`. VP9 frames under 32 px are refused on the VDPU381 (board: their inter frames decode wrong; `--vp9-allow-tiny` decodes them anyway; the runners count them as SKIPPED). Board 2026-12-20: HEVC 75/75 (parser and DXVA-only), VP9 168/215 with every remaining failure under 32 px but one: vp90-2-16-intra-only, known issue (its fifth frame times out). Rerun 2026-12-21: 161/215, the same output from the older tool, so not a regression; the 54 not matching are the refused tiny sizes, vp90-2-16-intra-only and five sizes from 32 to 34 px wide (32x34, 32x66, 34x34, 34x64, 34x66). AV1 is not this decoder: the RK3588 decodes AV1 in a
 separate block (`av1d`, a Verisilicon design); see the AV1 section below.
+
+HEVC Main 10 on the RK3576 (VDPU383): the register builder takes it since
+2026-12-24, checked without a device only, not on a board.
 
 10 bit: HEVC Main 10 and VP9 profile 2 on the VDPU381. Board 2026-12-21
 (`r88-10bit-conformance.ps1`): 18/18 streams bit exact, parser and

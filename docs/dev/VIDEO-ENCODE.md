@@ -61,7 +61,8 @@ What is described well enough to program:
   not describe the tuning and scaling tables (0x1700, 0x2000, 0x2200),
   whose values come from the RFC below. The version register reads
   0x50603312 on a TaishanPi 4M; the TRM gives 0x5060030B.
-- VEPU510: no manual. A GPL-2.0
+- VEPU510: no manual. rkvenc has it since 2026-12-24, H.264 only, not run
+  on a board ([README](../../drivers/video/rkvenc/README.md#rk3576)). A GPL-2.0
   [RFC for the RK3576](https://lore.kernel.org/all/20260722073417.2064667-1-gahing@gahingwoo.com/)
   encodes intra pictures on a ROCK 4D; its P pictures hang the core.
 - RK3566: no manual found. A GPL-2.0
@@ -218,8 +219,9 @@ Board time decides the schedule, so there are no dates here.
 
 ## Risks
 
-- P pictures hang the RK3576 core for a reason not yet known.
-  Casanova's driver supports that core and is the place to compare.
+- P pictures hang the RK3576 core under the Linux RFC, for a reason not yet
+  known. The [README](../../drivers/video/rkvenc/README.md#rk3576) says what
+  rkvenc does otherwise.
 - An encoder MFT without Microsoft's merit certificate may be ranked last or
   skipped by some apps. On the TaishanPi 4M the MP4 writer picked
   Microsoft's software encoder over `mftenctest` and over `rkvencmft`. The registry's

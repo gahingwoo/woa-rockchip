@@ -56,7 +56,7 @@
  *                   the RK3588's VDPU381 decodes H.264, HEVC Main and VP9
  *                   profile 0
  *
- * HEVC Main 10 (VDPU381) as VP9 10 bit below. VP9: output is I420 (yuv420p), or with 16-bit samples (yuv420p10le) for
+ * HEVC Main 10 as VP9 10 bit below. VP9: output is I420 (yuv420p), or with 16-bit samples (yuv420p10le) for
  * 10 bit, each frame at its own size, as FFmpeg writes them with
  * -autoscale 0. --dxva-only hands frame_context_idx on as FFmpeg and
  * Chromium do (0 on intra frames). Every frame's address registers are
