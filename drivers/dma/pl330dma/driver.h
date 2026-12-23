@@ -163,6 +163,15 @@ NTSTATUS SubmitAudioDMA(
     UINT32 len, UINT32 periodLen
 );
 
+NTSTATUS SubmitAudioDMAFrom(
+    PPL330DMA_CONTEXT pDevice,
+    PPL330DMA_THREAD Thread,
+    BOOLEAN fromDevice,
+    UINT32 srcAddr, UINT32 dstAddr,
+    UINT32 len, UINT32 periodLen,
+    UINT32 startOffset
+);
+
 NTSTATUS RegisterNotificationCallback(
     PPL330DMA_CONTEXT pDevice,
     PPL330DMA_THREAD Thread,

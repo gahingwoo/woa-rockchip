@@ -481,6 +481,7 @@ IN PWDFDEVICE_INIT DeviceInit
 		Pl330DMAInterface.StopDMA = StopThread;
 		Pl330DMAInterface.GetThreadRegisters = GetThreadRegisters;
 		Pl330DMAInterface.SubmitAudioDMA = SubmitAudioDMA;
+		Pl330DMAInterface.SubmitAudioDMAFrom = SubmitAudioDMAFrom;
 
 		Pl330DMAInterface.RegisterNotificationCallback = RegisterNotificationCallback;
 		Pl330DMAInterface.UnregisterNotificationCallback = UnregisterNotificationCallback;
