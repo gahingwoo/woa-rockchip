@@ -2,6 +2,7 @@
 <!--
   WDK / EWDK storport miniport project for rk3xnvme11: the driver in
   ..\rk3xnvme, packaged for Windows 11 on the RK3588 (TaishanPi 4M).
+  check-structure: sources in ../rk3xnvme
 
   Build (EWDK prompt, after LaunchBuildEnv.cmd):
       msbuild rk3xnvme11.vcxproj /p:Configuration=Release /p:Platform=ARM64
