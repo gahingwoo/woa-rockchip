@@ -827,7 +827,7 @@ jobs:
         with:
           path: src
           sparse-checkout: tools
-      - name: Windows ranks rk3xnvme11 before stornvme
+      - name: Windows ranks rk3xnvme11 before stornvme, rtkbtusb before bth
         shell: powershell
         run: |
           # With stornvme.inf still registered, as after a Windows update.
@@ -846,6 +846,13 @@ jobs:
           }
           $oem = [regex]::Match($b[0], 'oem\d+\.inf').Value
           pnputil /delete-driver $oem /force | Out-Null
+          # TaishanPi 4M, 2026-12-23: without the trust Windows took bth.inf
+          # (00FF2003 against 80FF0001), and Bluetooth ran without its patch.
+          pnputil /add-driver "$p\drivers\rtkbtusb\rtkbtusb.inf"; if ($LASTEXITCODE) { throw 'pnputil rtkbtusb' }
+          $b = @(powershell -NoProfile -ExecutionPolicy Bypass -File src\tools\nvme-test\rank.ps1 -Class e0cbf06c-cd8b-4647-bb8a-263b43f0f974 -Hw 'USB\VID_0BDA&PID_B85B&REV_0000;USB\VID_0BDA&PID_B85B' -Compat 'USB\Class_E0&SubClass_01&Prot_01;USB\Class_E0&SubClass_01;USB\Class_E0'); $b
+          if (-not ($b -match ' bth\.inf')) { throw 'no bth.inf in the list: the test shows nothing' }
+          if ($b[0] -notmatch '^00.* oem\d+\.inf\\RTKBT_Inst') { throw 'bth.inf is not behind rtkbtusb' }
+          pnputil /delete-driver ([regex]::Match($b[0], 'oem\d+\.inf').Value) /force | Out-Null
           foreach ($c in Get-ChildItem "$p\certs" -Filter *.cer) {
             $tp = (New-Object Security.Cryptography.X509Certificates.X509Certificate2 $c.FullName).Thumbprint
             foreach ($st in 'ROOT', 'TrustedPublisher') { Remove-Item "HKLM:\SOFTWARE\Microsoft\SystemCertificates\$st\Certificates\$tp" -Recurse -Force }
