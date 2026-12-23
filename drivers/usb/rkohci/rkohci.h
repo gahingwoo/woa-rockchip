@@ -416,14 +416,23 @@ typedef struct _OHCI_QUEUE_CONTEXT {
 } OHCI_QUEUE_CONTEXT, *POHCI_QUEUE_CONTEXT;
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(OHCI_QUEUE_CONTEXT, OhciQueueContext)
 
-/* ---- Accessors ---- */
+/*
+ * ---- Accessors ----
+ * Regs is NULL before PrepareHardware maps it and after ReleaseHardware: an
+ * endpoint that is cleaned up, or a root hub request that comes in, then
+ * reads all ones like a removed controller instead of faulting.
+ */
 static __forceinline ULONG OhciRead(POHCI_CONTROLLER Hc, ULONG Reg)
 {
+    if (Hc->Regs == NULL)
+        return 0xFFFFFFFF;
     return READ_REGISTER_ULONG((volatile ULONG *)(Hc->Regs + Reg));
 }
 
 static __forceinline void OhciWrite(POHCI_CONTROLLER Hc, ULONG Reg, ULONG Value)
 {
+    if (Hc->Regs == NULL)
+        return;
     WRITE_REGISTER_ULONG((volatile ULONG *)(Hc->Regs + Reg), Value);
 }
 
