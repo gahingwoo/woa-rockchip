@@ -51,7 +51,7 @@ run here.
 |---|---|---|---|
 | eMMC (boot disk) | dwcsdhc | board-tested | HS200 (experimental, firmware option, off by default): board-tested, read 44 to 136 MB/s, write 22 to 121 MB/s |
 | SD card | worproject dwcmshc | board-tested | ours refuses the RK3588 slot |
-| NVMe (PCIe 3.0 slot) | [rk3xnvme11](../../drivers/storage/rk3xnvme) | board-tested | as a data drive. The inbox stornvme freezes Windows at boot; `install.cmd` turns it off |
+| NVMe (PCIe 3.0 slot) | [rk3xnvme11](../../drivers/storage/rk3xnvme) | board-tested | as a data drive, and Windows starts from it (26100). The inbox stornvme freezes Windows at boot; `install.cmd` turns it off |
 | Ethernet | dwc_eqos | board-tested | |
 | USB 3 ports | inbox usbxhci | board-tested | |
 | USB 2.0 ports | rkcp0d20-ehci (inbox usbehci), rkohci | board-tested | Windows 24H2 and later, release 0.9.0 and later. rkohci: keyboards, mice and other USB 1.1 devices. On 23H2, keyboards and mice work only in the lower blue USB port |
