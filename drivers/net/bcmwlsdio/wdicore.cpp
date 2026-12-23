@@ -277,7 +277,7 @@ BwlWifiScanBss(_In_ void *C, _In_ const bwl_bss *Bss, _In_reads_(Len) const u8 *
     BWL_WIFI_BSS *e = NULL;
     ULONG i;
 
-    if (W == NULL || !W->Scan.Active || W->Scan.Aborted || Len < 12 || Len > 2304 || Bss->Channel == 0) {
+    if (W == NULL || !W->Scan.Active || W->Scan.Aborted || Len < 12 || Len > BWL_WIFI_CONN_BODY || Bss->Channel == 0) {
         return;
     }
     for (i = W->BssSent; i < W->BssCount; i++) {
