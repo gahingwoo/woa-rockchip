@@ -199,7 +199,7 @@ Rk3xSpiEvtIoSequence(
         ULONG len;
         BOOLEAN write;
         (VOID)Rk3xSpiMapTransfer(SpbRequest, i, &len, &write);
-        if (len > MAXULONG - total) {
+        if (len > RK3XSPI_MAX_SEQUENCE - total) {
             SpbRequestComplete(SpbRequest, STATUS_INVALID_PARAMETER);
             return;
         }
@@ -264,6 +264,36 @@ Cleanup:
     SpbRequestComplete(SpbRequest, status);
 }
 
+//
+// SpbCx does not look at the transfer list of an "other" request: it has to
+// be captured here, in the caller's context, before the list or its buffers
+// may be used.
+//
+_Use_decl_annotations_
+VOID
+Rk3xSpiEvtIoOtherInCallerContext(
+    WDFDEVICE Controller,
+    WDFREQUEST Request
+    )
+{
+    WDF_REQUEST_PARAMETERS params;
+    NTSTATUS status = STATUS_NOT_SUPPORTED;
+
+    WDF_REQUEST_PARAMETERS_INIT(&params);
+    WdfRequestGetParameters(Request, &params);
+    if ((params.Type == WdfRequestTypeDeviceControl ||
+         params.Type == WdfRequestTypeDeviceControlInternal) &&
+        params.Parameters.DeviceIoControl.IoControlCode == IOCTL_SPB_FULL_DUPLEX) {
+        status = SpbRequestCaptureIoOtherTransferList((SPBREQUEST)Request);
+        if (NT_SUCCESS(status)) {
+            status = WdfDeviceEnqueueRequest(Controller, Request);
+        }
+    }
+    if (!NT_SUCCESS(status)) {
+        WdfRequestComplete(Request, status);
+    }
+}
+
 _Use_decl_annotations_
 VOID
 Rk3xSpiEvtIoOther(
@@ -281,7 +311,9 @@ Rk3xSpiEvtIoOther(
     PVOID rxBuf;
     ULONG txLen;
     ULONG rxLen;
-    BOOLEAN write;
+    BOOLEAN txWrite;
+    BOOLEAN rxWrite;
+    SPB_REQUEST_PARAMETERS params;
     NTSTATUS status;
 
     UNREFERENCED_PARAMETER(OutputBufferLength);
@@ -296,9 +328,16 @@ Rk3xSpiEvtIoOther(
         return;
     }
 
-    txBuf = Rk3xSpiMapTransfer(SpbRequest, 0, &txLen, &write);
-    rxBuf = Rk3xSpiMapTransfer(SpbRequest, 1, &rxLen, &write);
-    if (txBuf == NULL || rxBuf == NULL || txLen != rxLen) {
+    SPB_REQUEST_PARAMETERS_INIT(&params);
+    SpbRequestGetParameters(SpbRequest, &params);
+    if (params.SequenceTransferCount != 2) {
+        SpbRequestComplete(SpbRequest, STATUS_INVALID_PARAMETER);
+        return;
+    }
+
+    txBuf = Rk3xSpiMapTransfer(SpbRequest, 0, &txLen, &txWrite);
+    rxBuf = Rk3xSpiMapTransfer(SpbRequest, 1, &rxLen, &rxWrite);
+    if (txBuf == NULL || rxBuf == NULL || txLen != rxLen || !txWrite || rxWrite) {
         SpbRequestComplete(SpbRequest, STATUS_INVALID_PARAMETER);
         return;
     }

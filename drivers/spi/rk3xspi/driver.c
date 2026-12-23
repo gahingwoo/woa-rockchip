@@ -108,7 +108,8 @@ Rk3xSpiEvtDeviceAdd(
     // takes the "other" callback through its own setter, after the controller
     // has been initialized.
     //
-    SpbControllerSetIoOtherCallback(device, Rk3xSpiEvtIoOther, NULL);
+    SpbControllerSetIoOtherCallback(device, Rk3xSpiEvtIoOther,
+                                    Rk3xSpiEvtIoOtherInCallerContext);
 
     return STATUS_SUCCESS;
 }

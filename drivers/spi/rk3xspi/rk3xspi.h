@@ -64,6 +64,7 @@ typedef struct _PNP_SPI_SERIAL_BUS_DESCRIPTOR {
 #define RK3XSPI_DEFAULT_HZ      1000000UL
 
 #define RK3XSPI_XFER_TIMEOUT_US 1000000UL    // 1 s per transfer
+#define RK3XSPI_MAX_SEQUENCE    (16UL * 1024 * 1024)  // more does not fit in 1 s
 
 #define RK_DBG_ERROR            DPFLTR_ERROR_LEVEL
 #define RK_DBG_INFO             DPFLTR_INFO_LEVEL
@@ -111,6 +112,7 @@ EVT_SPB_CONTROLLER_READ      Rk3xSpiEvtIoRead;
 EVT_SPB_CONTROLLER_WRITE     Rk3xSpiEvtIoWrite;
 EVT_SPB_CONTROLLER_SEQUENCE  Rk3xSpiEvtIoSequence;
 EVT_SPB_CONTROLLER_OTHER     Rk3xSpiEvtIoOther;
+EVT_WDF_IO_IN_CALLER_CONTEXT Rk3xSpiEvtIoOtherInCallerContext;
 
 //
 // hw.c — rockchip SPI engine.
