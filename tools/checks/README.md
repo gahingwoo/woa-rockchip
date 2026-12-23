@@ -13,6 +13,7 @@ It needs bash, python3 and gcc, takes under a minute and prints a table. `tools/
 | `isr.py` | a kernel routine that an interrupt routine may not call |
 | `tools/status-table.py --check` | a status page that differs from `docs/dev/status.toml`, a board that "works" without getting the driver |
 | `cxstruct.py` | a structure for WiFiCx without zeros behind it, which Windows 11 26100 reads too far |
+| `drivers/input/test` | a touch driver that loses the lift of a finger, or breaks a Windows rule for touch reports, when the I2C bus, an interrupt or a report fails |
 | `real-image.ps1` | drivers that do not get into a real Windows image; nightly, `image-tests.yml` |
 
 **A line "known: ..."** is a fault that is known and does not fail the run; `known.txt` says who fixes it. Take the line out when the fix is in.
