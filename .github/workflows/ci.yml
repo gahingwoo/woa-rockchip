@@ -519,6 +519,23 @@ jobs:
           ./idmactest
           ./idmactest-asan
 
+  nvmetest:
+    name: rk3xnvme against a model of an NVMe drive (Linux, gcc)
+    # tools/nvmetest compiles the NVMe miniport itself with a small stand-in
+    # for storport and a controller model: data through PRP lists, lost
+    # interrupts, resets, sleep, the dump stack.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and check
+        run: |
+          set -eux
+          W="-std=gnu11 -Wall -Wextra -Werror -Wno-multichar -Wno-unknown-pragmas -Itools/nvmetest/stub"
+          gcc $W -O2 -o nvmetest tools/nvmetest/main.c
+          gcc $W -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -o nvmetest-asan tools/nvmetest/main.c
+          ./nvmetest
+          ./nvmetest-asan
+
   socidtest:
     name: SoC identity tables (Linux, gcc)
     # dwcsdhc, dwcmshc, rk3xsaradc and rk3xspi tell the SoC from the
@@ -2335,6 +2352,7 @@ jobs:
           - { name: wifi-rtw8852bewifi, proj: drivers/net/rtw8852be/rtw8852bewifi.vcxproj }
           - { name: pageverify, proj: tools/pageverify/pageverify.vcxproj }
           - { name: nvme, proj: drivers/storage/rk3xnvme/rk3xnvme.vcxproj }
+          - { name: nvme-rk3588, proj: drivers/storage/rk3xnvme11/rk3xnvme11.vcxproj }
           - { name: ohci, proj: drivers/usb/rkohci/rkohci.vcxproj }
           - { name: usbc-pd, proj: drivers/usb/rkusbcpd/rkusbcpd.vcxproj }
           - { name: hdmirx, proj: drivers/video/rk3xhdmirx/rk3xhdmirx.vcxproj }

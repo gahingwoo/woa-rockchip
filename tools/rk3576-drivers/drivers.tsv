@@ -42,6 +42,7 @@ dwcsdhc      all,tspi1m,tspi4m -      woa    eMMC (dwcsdhc)
 dwcmshc      all,tspi1m     -         woa    SD card and SDIO (dwcmshc)
 wp-dwcmshc   tspi4m         -         wp     SD card of the TaishanPi 4M (worproject dwcmshc, RK3588 build)
 rk3xnvme     cm5io,rock4d   -         woa    19041-21999  NVMe for Windows 10 (rk3xnvme; Windows 11 keeps stornvme)
+rk3xnvme11   tspi4m         -         woa    22000-  NVMe of the TaishanPi 4M (rk3xnvme for the RK3588; stornvme hangs Windows there)
 rk3xgpio     all,tspi1m,tspi4m -      woa    GPIO
 rk3xi2c      all,tspi1m,tspi4m -      woa    I2C
 pl330dma     all,tspi1m,tspi4m -      woa    DMA (PL330)

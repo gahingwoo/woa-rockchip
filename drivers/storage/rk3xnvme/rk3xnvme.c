@@ -1,14 +1,21 @@
 /*
  * rk3xnvme - NVMe storport miniport for Windows 10 (build 19041 to 19045)
- * on the RK3576 boards.
+ * on the RK3576 boards, and as rk3xnvme11 for Windows 11 on the RK3588
+ * (JLCLab (LCKFB) TaishanPi 4M).
  *
- * Why it exists: on Windows 10 ARM64 the HAL gives a device whose DMA is not
+ * Why it exists, RK3576: on Windows 10 ARM64 the HAL gives a device whose DMA is not
  * cache coherent (_CCA 0, which is the truth on RK3576) its common buffers
  * with PAGE_NOCACHE, and Windows 10's memory manager maps PAGE_NOCACHE with
  * MAIR index 1, a Device memory type. Device memory faults on any unaligned
  * access. The inbox stornvme.sys reads its identify data with an 8-byte LDP
  * at offset 4 and bugchecks (0x7E, STATUS_DATATYPE_MISALIGNMENT). Windows 11
  * maps PAGE_NOCACHE with index 2 (Normal non-cacheable) and is not affected.
+ *
+ * RK3588: the inbox driver hangs Windows at boot. Its line interrupt routine
+ * returns without touching the controller when it finds no new completion,
+ * so a level interrupt that stays active (a completion doorbell that did not
+ * take, see worproject's storage_fix notes on the RK3588) repeats for ever.
+ * InterruptIdle below ends such a loop.
  *
  * This driver keeps its queues, PRP lists and identify buffer in the storport
  * uncached extension (the HAL's own non-coherent DMA memory, so no cache
@@ -180,30 +187,6 @@ static ULONG CqeStatus(const NVME_CQE *cqe)
     return (cqe->Status >> 1) & 0x7FFFu;    /* SC [7:0], SCT [10:8], CRD, M, DNR */
 }
 
-/* Runs one admin command to completion by polling. PASSIVE or DIRQL. */
-static BOOLEAN AdminSync(PRKNVME_DEVEXT dx, NVME_SQE *sqe, NVME_CQE *out, ULONG ms)
-{
-    USHORT cid = dx->AdminCid++;
-    ULONG i;
-    NVME_CQE cqe;
-
-    sqe->Cdw0 = (sqe->Cdw0 & 0xFFFFu) | ((ULONG)cid << 16);
-    QueueSubmit(dx, &dx->Admin, sqe);
-    for (i = 0; i < ms * 100u; i++) {
-        while (QueuePeek(&dx->Admin, &cqe)) {
-            QueueAckHead(dx, &dx->Admin);
-            if (cqe.Cid == cid) {
-                if (out != NULL) {
-                    *out = cqe;
-                }
-                return CqeStatus(&cqe) == 0;
-            }
-        }
-        StorPortStallExecution(10);
-    }
-    return FALSE;
-}
-
 static VOID IdentBufferCopy(PRKNVME_DEVEXT dx, ULONG64 *dst)
 {
     const UCHAR *src = dx->Dma + RKNVME_OFF_IDENT;
@@ -211,23 +194,6 @@ static VOID IdentBufferCopy(PRKNVME_DEVEXT dx, ULONG64 *dst)
     for (i = 0; i < RKNVME_PAGE / 8; i++) {
         dst[i] = Ld64(src + i * 8);
     }
-}
-
-static BOOLEAN Identify(PRKNVME_DEVEXT dx, ULONG cns, ULONG nsid, ULONG64 *dst)
-{
-    NVME_SQE sqe;
-
-    DmaZero(dx->Dma + RKNVME_OFF_IDENT, RKNVME_PAGE);
-    RtlZeroMemory(&sqe, sizeof(sqe));
-    sqe.Cdw0 = NVME_ADMIN_IDENTIFY;
-    sqe.Nsid = nsid;
-    sqe.Prp1 = (ULONG64)dx->IdentPhys.QuadPart;
-    sqe.Cdw10 = cns;
-    if (!AdminSync(dx, &sqe, NULL, 10000)) {
-        return FALSE;
-    }
-    IdentBufferCopy(dx, dst);
-    return TRUE;
 }
 
 static ULONG IdU32(const ULONG64 *id, ULONG off)
@@ -246,134 +212,303 @@ static UCHAR IdU8(const ULONG64 *id, ULONG off)
     return ((const UCHAR *)id)[off];
 }
 
-static BOOLEAN ReadNamespace(PRKNVME_DEVEXT dx, ULONG nsid)
+/* Takes the namespace in the identify buffer if the driver can use it. */
+static BOOLEAN ParseNamespace(PRKNVME_DEVEXT dx, ULONG nsid)
 {
-    ULONG flbas, lbaf, lbads;
+    ULONG fmt, lbaf, lbads;
+    ULONG64 blocks;
 
-    if (!Identify(dx, NVME_CNS_NAMESPACE, nsid, dx->IdNs)) {
+    IdentBufferCopy(dx, dx->IdNs);
+    blocks = IdU64(dx->IdNs, 0);
+    if (blocks == 0) {
         return FALSE;
     }
-    dx->NsBlocks = IdU64(dx->IdNs, 0);
-    if (dx->NsBlocks == 0) {
-        return FALSE;
+    fmt = IdU8(dx->IdNs, 26) & 0x0Fu;
+    if (IdU8(dx->IdNs, 25) > 15) {
+        /* More than 16 formats: FLBAS [6:5] are the upper index bits. */
+        fmt |= ((ULONG)(IdU8(dx->IdNs, 26) >> 5) & 3u) << 4;
     }
-    flbas = IdU8(dx->IdNs, 26) & 0x0Fu;
-    lbaf = IdU32(dx->IdNs, 128 + flbas * 4);
+    lbaf = IdU32(dx->IdNs, 128 + fmt * 4);
     lbads = (lbaf >> 16) & 0xFFu;
     if (lbads < 9 || lbads > 12 || (lbaf & 0xFFFFu) != 0) {
         /* Only 512 B to 4 KiB blocks without inline metadata. */
         return FALSE;
     }
+    if (dx->Known && (nsid != dx->Nsid || blocks != dx->NsBlocks || lbads != dx->BlockShift)) {
+        return FALSE;       /* not the disk Windows has mounted */
+    }
+    dx->NsBlocks = blocks;
     dx->BlockShift = lbads;
     dx->Nsid = nsid;
-    /* DLFEAT [2:0] = 1: a deallocated block reads back as zeroes. */
-    dx->ReadsZero = (IdU8(dx->IdNs, 33) & 0x7u) == 1u;
     return TRUE;
 }
 
 /*
- * Brings the controller from any state (UEFI leaves it enabled) to an
- * admin queue, one I/O queue pair and a namespace. Polled: callable from
- * HwFindAdapter, the reset path and ScsiRestartAdapter.
+ * Bytes 0 to 63 of the controller data: vendor, serial and model number. A
+ * drive that was exchanged while the board slept must not get the writes
+ * Windows still holds for the old one.
  */
-static BOOLEAN InitController(PRKNVME_DEVEXT dx)
+static BOOLEAN SameDrive(PRKNVME_DEVEXT dx)
 {
-    NVME_SQE sqe;
-    NVME_CQE cqe;
-    ULONG cc, mdts, nn;
-
-    dx->Ready = FALSE;
-    dx->DsmSlot = -1;
-
-    cc = RegRead(dx, NVME_REG_CC);
-    if (cc & NVME_CC_EN) {
-        RegWrite(dx, NVME_REG_CC, cc & ~NVME_CC_EN);
+    ULONG i;
+    for (i = 0; i < 8; i++) {
+        if (Ld64(dx->Dma + RKNVME_OFF_IDENT + i * 8) != dx->IdCtrl[i]) {
+            return FALSE;
+        }
     }
-    if (!WaitCsts(dx, NVME_CSTS_RDY, 0, dx->TimeoutMs)) {
-        return FALSE;
-    }
+    return TRUE;
+}
 
-    DmaZero(dx->Dma, RKNVME_OFF_PRP);
-    QueueReset(&dx->Admin);
-    QueueReset(&dx->Io);
+static VOID ParseController(PRKNVME_DEVEXT dx)
+{
+    ULONG mdts, us;
 
-    RegWrite(dx, NVME_REG_AQA, ((RKNVME_ADMIN_DEPTH - 1) << 16) | (RKNVME_ADMIN_DEPTH - 1));
-    RegWrite64(dx, NVME_REG_ASQ_LO, (ULONG64)dx->Admin.SqPhys.QuadPart);
-    RegWrite64(dx, NVME_REG_ACQ_LO, (ULONG64)dx->Admin.CqPhys.QuadPart);
-    cc = NVME_CC_IOCQES_16 | NVME_CC_IOSQES_64 | NVME_CC_AMS_RR | NVME_CC_MPS_4K | NVME_CC_CSS_NVM;
-    RegWrite(dx, NVME_REG_CC, cc);
-    RegWrite(dx, NVME_REG_CC, cc | NVME_CC_EN);
-    if (!WaitCsts(dx, NVME_CSTS_RDY | NVME_CSTS_CFS, NVME_CSTS_RDY, dx->TimeoutMs)) {
-        return FALSE;
-    }
-
-    if (!Identify(dx, NVME_CNS_CONTROLLER, 0, dx->IdCtrl)) {
-        return FALSE;
-    }
+    IdentBufferCopy(dx, dx->IdCtrl);
     mdts = IdU8(dx->IdCtrl, 77);
     dx->MaxXfer = RKNVME_MAX_XFER;
     if (mdts != 0 && mdts < 20 && (RKNVME_PAGE << mdts) < dx->MaxXfer) {
         dx->MaxXfer = RKNVME_PAGE << mdts;
     }
     dx->VolatileCache = (IdU8(dx->IdCtrl, 525) & 1u) != 0;
-    dx->Dsm = (IdU32(dx->IdCtrl, 520) & NVME_ONCS_DSM) != 0;
-    nn = IdU32(dx->IdCtrl, 516);
+    dx->Dsm = !dx->ReadOnly && (IdU32(dx->IdCtrl, 520) & NVME_ONCS_DSM) != 0;
 
-    /* One I/O submission and one completion queue (zero based counts). */
-    RtlZeroMemory(&sqe, sizeof(sqe));
-    sqe.Cdw0 = NVME_ADMIN_SET_FEATURES;
-    sqe.Cdw10 = NVME_FEAT_NUM_QUEUES;
-    sqe.Cdw11 = 0;
-    if (!AdminSync(dx, &sqe, &cqe, 5000)) {
-        return FALSE;
+    /* RTD3E: microseconds the drive may need for a normal shutdown. */
+    us = IdU32(dx->IdCtrl, 88);
+    dx->ShutdownMs = us / 1000u;
+    if (dx->ShutdownMs < RKNVME_SHUTDOWN_MIN_MS) {
+        dx->ShutdownMs = RKNVME_SHUTDOWN_MIN_MS;
     }
+    if (dx->ShutdownMs > RKNVME_SHUTDOWN_MAX_MS) {
+        dx->ShutdownMs = RKNVME_SHUTDOWN_MAX_MS;
+    }
+}
 
-    RtlZeroMemory(&sqe, sizeof(sqe));
-    sqe.Cdw0 = NVME_ADMIN_CREATE_CQ;
-    sqe.Prp1 = (ULONG64)dx->Io.CqPhys.QuadPart;
-    sqe.Cdw10 = ((dx->Io.Depth - 1) << 16) | RKNVME_IO_QID;
-    sqe.Cdw11 = (0u << 16) | 0x2u | 0x1u;  /* vector 0, IEN, PC */
-    if (!AdminSync(dx, &sqe, NULL, 5000)) {
-        return FALSE;
-    }
+/* Begins an admin step: sends its command. */
+static VOID InitSubmit(PRKNVME_DEVEXT dx, RKNVME_INIT_STEP step)
+{
+    NVME_SQE sqe;
 
     RtlZeroMemory(&sqe, sizeof(sqe));
-    sqe.Cdw0 = NVME_ADMIN_CREATE_SQ;
-    sqe.Prp1 = (ULONG64)dx->Io.SqPhys.QuadPart;
-    sqe.Cdw10 = ((dx->Io.Depth - 1) << 16) | RKNVME_IO_QID;
-    sqe.Cdw11 = (RKNVME_IO_QID << 16) | 0x1u;  /* CQ 1, priority 0, PC */
-    if (!AdminSync(dx, &sqe, NULL, 5000)) {
-        return FALSE;
-    }
-
-    if (!ReadNamespace(dx, 1)) {
-        /* Namespace 1 is not active: take the first one that is. The
-           list lands in IdNs, which ReadNamespace then overwrites. */
-        ULONG first;
-        if (nn < 2 || !Identify(dx, NVME_CNS_ACTIVE_NS_LIST, 0, dx->IdNs)) {
-            return FALSE;
+    switch (step) {
+    case RkInitQueues:      /* one I/O submission and one completion queue (zero based) */
+        sqe.Cdw0 = NVME_ADMIN_SET_FEATURES;
+        sqe.Cdw10 = NVME_FEAT_NUM_QUEUES;
+        break;
+    case RkInitCq:
+        sqe.Cdw0 = NVME_ADMIN_CREATE_CQ;
+        sqe.Prp1 = (ULONG64)dx->Io.CqPhys.QuadPart;
+        sqe.Cdw10 = ((dx->Io.Depth - 1) << 16) | RKNVME_IO_QID;
+        sqe.Cdw11 = (0u << 16) | 0x2u | 0x1u;       /* vector 0, IEN, PC */
+        break;
+    case RkInitSq:
+        sqe.Cdw0 = NVME_ADMIN_CREATE_SQ;
+        sqe.Prp1 = (ULONG64)dx->Io.SqPhys.QuadPart;
+        sqe.Cdw10 = ((dx->Io.Depth - 1) << 16) | RKNVME_IO_QID;
+        sqe.Cdw11 = (RKNVME_IO_QID << 16) | 0x1u;   /* CQ 1, priority 0, PC */
+        break;
+    default:                /* Identify */
+        DmaZero(dx->Dma + RKNVME_OFF_IDENT, RKNVME_PAGE);
+        sqe.Cdw0 = NVME_ADMIN_IDENTIFY;
+        sqe.Prp1 = (ULONG64)dx->IdentPhys.QuadPart;
+        if (step == RkInitCtrl) {
+            sqe.Cdw10 = NVME_CNS_CONTROLLER;
+        } else if (step == RkInitNsList) {
+            sqe.Cdw10 = NVME_CNS_ACTIVE_NS_LIST;
+        } else {
+            sqe.Cdw10 = NVME_CNS_NAMESPACE;
+            sqe.Nsid = dx->InitNsid;
         }
-        first = IdU32(dx->IdNs, 0);
-        if (first == 0 || first == 1 || !ReadNamespace(dx, first)) {
-            return FALSE;
+        break;
+    }
+    dx->InitStep = step;
+    dx->InitUsLeft = RKNVME_ADMIN_MS * 1000u;
+    dx->InitCid = dx->AdminCid++;
+    sqe.Cdw0 |= (ULONG)dx->InitCid << 16;
+    QueueSubmit(dx, &dx->Admin, &sqe);
+}
+
+/* The command of an admin step has completed. */
+static RKNVME_INIT_RESULT InitAdminDone(PRKNVME_DEVEXT dx, BOOLEAN ok)
+{
+    ULONG i, id;
+
+    switch (dx->InitStep) {
+    case RkInitCtrl:
+        if (!ok) {
+            return RkInitFailed;
+        }
+        if (dx->Known && !SameDrive(dx)) {
+            dx->DeadStatus = SRB_STATUS_NO_DEVICE;
+            return RkInitFailed;
+        }
+        ParseController(dx);
+        InitSubmit(dx, RkInitQueues);
+        return RkInitMoved;
+    case RkInitQueues:
+    case RkInitCq:
+        if (!ok) {
+            return RkInitFailed;
+        }
+        InitSubmit(dx, dx->InitStep == RkInitQueues ? RkInitCq : RkInitSq);
+        return RkInitMoved;
+    case RkInitSq:
+        if (!ok) {
+            return RkInitFailed;
+        }
+        dx->InitNsid = dx->Known ? dx->Nsid : 1;
+        InitSubmit(dx, RkInitNs);
+        return RkInitMoved;
+    case RkInitNs:
+        if (ok && ParseNamespace(dx, dx->InitNsid)) {
+            dx->Known = TRUE;
+            dx->DeadStatus = 0;
+            dx->InitStep = RkInitIdle;
+            dx->Ready = TRUE;
+            return RkInitDone;
+        }
+        if (dx->Known) {
+            dx->DeadStatus = SRB_STATUS_NO_DEVICE;
+            return RkInitFailed;
+        }
+        if (dx->InitNsid != 1 || IdU32(dx->IdCtrl, 516) < 2) {
+            return RkInitFailed;
+        }
+        /* Namespace 1 is not active or not usable: take the first other. */
+        InitSubmit(dx, RkInitNsList);
+        return RkInitMoved;
+    case RkInitNsList:
+        if (!ok) {
+            return RkInitFailed;
+        }
+        IdentBufferCopy(dx, dx->IdNs);
+        for (i = 0; i < 2; i++) {
+            id = IdU32(dx->IdNs, i * 4);
+            if (id != 0 && id != 1) {
+                dx->InitNsid = id;
+                InitSubmit(dx, RkInitNs);
+                return RkInitMoved;
+            }
+        }
+        return RkInitFailed;
+    default:
+        return RkInitFailed;
+    }
+}
+
+static VOID FailOutstanding(PRKNVME_DEVEXT dx, UCHAR status);
+
+/*
+ * Brings the controller from any state (UEFI leaves it enabled) to an admin
+ * queue, one I/O queue pair and a namespace. InitBegin starts it, InitAdvance
+ * takes it one step on and never waits: a reset at run time holds the
+ * interrupt lock, and a drive may take CAP.TO, up to 127 s, for one step.
+ */
+static VOID InitBegin(PRKNVME_DEVEXT dx)
+{
+    ULONG cc = RegRead(dx, NVME_REG_CC);
+
+    dx->Ready = FALSE;
+    dx->IdleRun = 0;
+    dx->DeadStatus = 0;
+    dx->InitStep = RkInitDisable;
+    dx->InitUsLeft = dx->TimeoutMs * 1000u;
+    if (cc != 0xFFFFFFFFu && (cc & NVME_CC_EN)) {
+        RegWrite(dx, NVME_REG_CC, cc & ~NVME_CC_EN);
+    }
+}
+
+/* us: time since the last call that passed one. Under the interrupt lock. */
+static RKNVME_INIT_RESULT InitAdvance(PRKNVME_DEVEXT dx, ULONG us)
+{
+    NVME_CQE cqe;
+    ULONG csts, cc;
+
+    if (dx->InitStep == RkInitDisable || dx->InitStep == RkInitEnable) {
+        csts = RegRead(dx, NVME_REG_CSTS);
+        if (csts == 0xFFFFFFFFu) {
+            dx->DeadStatus = SRB_STATUS_NO_DEVICE;  /* gone from the bus */
+            return RkInitFailed;
+        }
+        if (dx->InitStep == RkInitDisable && !(csts & NVME_CSTS_RDY)) {
+            /* The controller holds no command and does no DMA any more. */
+            FailOutstanding(dx, SRB_STATUS_BUS_RESET);
+            if (dx->IntMasked) {
+                dx->IntMasked = FALSE;
+                RegWrite(dx, NVME_REG_INTMC, 1);
+            }
+            DmaZero(dx->Dma, RKNVME_OFF_PRP);
+            QueueReset(&dx->Admin);
+            QueueReset(&dx->Io);
+            RegWrite(dx, NVME_REG_AQA, ((RKNVME_ADMIN_DEPTH - 1) << 16) | (RKNVME_ADMIN_DEPTH - 1));
+            RegWrite64(dx, NVME_REG_ASQ_LO, (ULONG64)dx->Admin.SqPhys.QuadPart);
+            RegWrite64(dx, NVME_REG_ACQ_LO, (ULONG64)dx->Admin.CqPhys.QuadPart);
+            cc = NVME_CC_IOCQES_16 | NVME_CC_IOSQES_64 | NVME_CC_AMS_RR | NVME_CC_MPS_4K | NVME_CC_CSS_NVM;
+            RegWrite(dx, NVME_REG_CC, cc);
+            RegWrite(dx, NVME_REG_CC, cc | NVME_CC_EN);
+            dx->InitStep = RkInitEnable;
+            dx->InitUsLeft = dx->TimeoutMs * 1000u;
+            return RkInitMoved;
+        }
+        if (dx->InitStep == RkInitEnable && (csts & (NVME_CSTS_RDY | NVME_CSTS_CFS)) == NVME_CSTS_RDY) {
+            InitSubmit(dx, RkInitCtrl);
+            return RkInitMoved;
+        }
+    } else {
+        while (QueuePeek(&dx->Admin, &cqe)) {
+            QueueAckHead(dx, &dx->Admin);
+            if (cqe.Cid == dx->InitCid) {
+                return InitAdminDone(dx, (BOOLEAN)(CqeStatus(&cqe) == 0));
+            }
         }
     }
+    if (dx->InitUsLeft <= us) {
+        return RkInitFailed;
+    }
+    dx->InitUsLeft -= us;
+    return RkInitWait;
+}
 
-    dx->Ready = TRUE;
-    return TRUE;
+/*
+ * The same, waiting for the end: for HwFindAdapter, ScsiRestartAdapter and
+ * the dump stack, which has no timer.
+ */
+static BOOLEAN InitController(PRKNVME_DEVEXT dx)
+{
+    RKNVME_INIT_RESULT r;
+
+    InitBegin(dx);
+    for (;;) {
+        r = InitAdvance(dx, 100);
+        if (r == RkInitDone) {
+            return TRUE;
+        }
+        if (r == RkInitFailed) {
+            break;
+        }
+        if (r == RkInitWait) {
+            StorPortStallExecution(100);
+        }
+    }
+    dx->InitStep = RkInitIdle;
+    if (dx->DeadStatus == 0) {
+        dx->DeadStatus = SRB_STATUS_ERROR;
+    }
+    FailOutstanding(dx, SRB_STATUS_BUS_RESET);
+    return FALSE;
 }
 
 static VOID ShutdownController(PRKNVME_DEVEXT dx)
 {
     ULONG cc = RegRead(dx, NVME_REG_CC);
-    ULONG ms = dx->TimeoutMs < 5000 ? dx->TimeoutMs : 5000;
 
     dx->Ready = FALSE;
     if (cc == 0xFFFFFFFFu || !(cc & NVME_CC_EN)) {
         return;
     }
     RegWrite(dx, NVME_REG_CC, (cc & ~NVME_CC_SHN_MASK) | NVME_CC_SHN_NORMAL);
-    (VOID)WaitCsts(dx, NVME_CSTS_SHST_MASK, NVME_CSTS_SHST_DONE, ms);
+    if (!WaitCsts(dx, NVME_CSTS_SHST_MASK, NVME_CSTS_SHST_DONE, dx->ShutdownMs)) {
+        dx->DeadStatus = SRB_STATUS_ERROR;      /* its cache may not be empty */
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -527,9 +662,7 @@ static VOID ScsiInquiry(PRKNVME_DEVEXT dx, PSCSI_REQUEST_BLOCK srb)
         b[1] = 0xB2;
         b[3] = 4;
         b[5] = 0x80;            /* LBPU: UNMAP */
-        if (dx->ReadsZero) {
-            b[5] |= 0x04;       /* LBPRZ */
-        }
+        /* No LBPRZ: deallocate is a hint, the drive may keep the old data. */
         b[6] = 0x01;            /* resource provisioned, not thin */
         Reply(srb, b, 8, alloc);
         return;
@@ -592,9 +725,6 @@ static VOID ScsiReadCapacity(PRKNVME_DEVEXT dx, PSCSI_REQUEST_BLOCK srb, BOOLEAN
     PutBe32(b + 8, bs);
     if (dx->Dsm) {
         b[14] = 0x80;           /* LBPME */
-        if (dx->ReadsZero) {
-            b[14] |= 0x40;      /* LBPRZ */
-        }
     }
     Reply(srb, b, 32, GetBe32(srb->Cdb + 10));
 }
@@ -612,15 +742,17 @@ static VOID ScsiModeSense(PRKNVME_DEVEXT dx, PSCSI_REQUEST_BLOCK srb, BOOLEAN te
     if (page == 0x08 || page == 0x3F) {     /* caching */
         b[n + 0] = 0x08;
         b[n + 1] = 0x12;
-        if (dx->VolatileCache) {
-            b[n + 2] = 0x04;                /* WCE */
+        if (dx->VolatileCache && (cdb[2] & 0xC0u) != 0x40u) {
+            b[n + 2] = 0x04;                /* WCE; as "changeable value" it is not */
         }
         n += 20;
     }
     if (ten) {
         PutBe16(b, n - 2);
+        b[3] = dx->ReadOnly ? 0x80u : 0;    /* WP */
     } else {
         b[0] = (UCHAR)(n - 1);
+        b[2] = dx->ReadOnly ? 0x80u : 0;    /* WP */
     }
     Reply(srb, b, n, alloc);
 }
@@ -650,11 +782,57 @@ static LONG SlotTake(PRKNVME_DEVEXT dx, PSCSI_REQUEST_BLOCK srb)
     return -1;
 }
 
+static VOID ArmTimer(PRKNVME_DEVEXT dx);
+
+/*
+ * A line interrupt that found nothing to complete. One now and then is
+ * normal (the timer poll took the completion first). Many in a row mean that
+ * the controller still asserts its level interrupt: write the completion
+ * heads again, in case it missed one, and if that does not end it, mask the
+ * interrupt; the timer then polls and unmasks it. Under the interrupt lock.
+ * Returns TRUE when it did something about it.
+ */
+static BOOLEAN InterruptIdle(PRKNVME_DEVEXT dx)
+{
+    dx->SpuriousCount++;
+    dx->IdleRun++;
+    if (dx->IdleRun < RKNVME_IDLE_RING) {
+        return FALSE;
+    }
+    if (dx->IdleRun < RKNVME_IDLE_MASK) {
+        if (dx->IdleRun == RKNVME_IDLE_RING) {
+            dx->RingCount++;
+        }
+        if (dx->Ready) {
+            QueueAckHead(dx, &dx->Admin);
+            QueueAckHead(dx, &dx->Io);
+        }
+        (VOID)RegRead(dx, NVME_REG_CSTS);   /* the writes have arrived */
+    } else {
+        RegWrite(dx, NVME_REG_INTMS, 1);
+        (VOID)RegRead(dx, NVME_REG_CSTS);
+        dx->IntMasked = TRUE;
+        dx->IdleRun = 0;
+        dx->MaskCount++;
+        ArmTimer(dx);
+    }
+    /* Once each, in the System log (event 11, source rk3xnvme). */
+    if (dx->RingCount == 1 && !(dx->Logged & RKNVME_LOG_RING)) {
+        dx->Logged |= RKNVME_LOG_RING;
+        StorPortLogError(dx, NULL, 0, 0, 0, SP_INTERNAL_ADAPTER_ERROR, RKNVME_LOG_RING);
+    }
+    if (dx->MaskCount == 1 && !(dx->Logged & RKNVME_LOG_MASK)) {
+        dx->Logged |= RKNVME_LOG_MASK;
+        StorPortLogError(dx, NULL, 0, 0, 0, SP_INTERNAL_ADAPTER_ERROR, RKNVME_LOG_MASK);
+    }
+    return TRUE;
+}
+
 static VOID ArmTimer(PRKNVME_DEVEXT dx)
 {
     if (!dx->DumpMode && !dx->TimerArmed) {
         dx->TimerArmed = 1;
-        StorPortNotification(RequestTimerCall, dx, RkNvmeTimer, 10000);
+        StorPortNotification(RequestTimerCall, dx, RkNvmeTimer, RKNVME_TICK_US);
     }
 }
 
@@ -739,6 +917,10 @@ static VOID IssueIo(PRKNVME_DEVEXT dx, PSCSI_REQUEST_BLOCK srb, UCHAR opcode, UL
         }
         if (lba >= dx->NsBlocks || count > dx->NsBlocks - lba) {
             SetSense(srb, SCSI_SENSE_ILLEGAL_REQUEST, SCSI_ADSENSE_ILLEGAL_BLOCK, 0);
+            return;
+        }
+        if (opcode == NVME_NVM_WRITE && dx->ReadOnly) {
+            SetSense(srb, SCSI_SENSE_DATA_PROTECT, SCSI_ADSENSE_WRITE_PROTECT, 0);
             return;
         }
         bytes = count << dx->BlockShift;
@@ -1012,6 +1194,31 @@ static BOOLEAN PhysOf(PRKNVME_DEVEXT dx, ULONG off, ULONG need, STOR_PHYSICAL_AD
     return pa->QuadPart != 0 && len >= need;
 }
 
+/*
+ * Services\<service>\Parameters\Device, REG_DWORD ReadOnly = 1: every drive is
+ * write protected, for a drive whose data must not change. Off by default.
+ */
+static BOOLEAN ReadOnlyWanted(PRKNVME_DEVEXT dx)
+{
+    ULONG len = sizeof(ULONG);
+    PUCHAR buf = StorPortAllocateRegistryBuffer(dx, &len);
+    BOOLEAN on = FALSE;
+
+    if (buf == NULL) {
+        return FALSE;
+    }
+    if (len >= sizeof(ULONG)) {
+        ULONG got = sizeof(ULONG);
+        RtlZeroMemory(buf, sizeof(ULONG));
+        if (StorPortRegistryRead(dx, (PUCHAR)"ReadOnly", 1, MINIPORT_REG_DWORD, buf, &got) &&
+            got == sizeof(ULONG)) {
+            on = (buf[0] | buf[1] | buf[2] | buf[3]) != 0;
+        }
+    }
+    StorPortFreeRegistryBuffer(dx, buf);
+    return on;
+}
+
 ULONG RkNvmeFindAdapter(PVOID ext, PVOID hwContext, PVOID busInfo, PCHAR argString,
                         PPORT_CONFIGURATION_INFORMATION ci, PBOOLEAN again)
 {
@@ -1023,6 +1230,10 @@ ULONG RkNvmeFindAdapter(PVOID ext, PVOID hwContext, PVOID busInfo, PCHAR argStri
     UNREFERENCED_PARAMETER(busInfo);
     UNREFERENCED_PARAMETER(argString);
     *again = FALSE;
+    dx->Known = FALSE;
+    dx->ShutDown = FALSE;
+    dx->TimerArmed = 0;
+    dx->DsmSlot = -1;
 
     if (ci->NumberOfAccessRanges < 1) {
         return SP_RETURN_NOT_FOUND;
@@ -1038,6 +1249,9 @@ ULONG RkNvmeFindAdapter(PVOID ext, PVOID hwContext, PVOID busInfo, PCHAR argStri
     }
     dx->RegsLength = r->RangeLength;
     dx->DumpMode = ci->DumpMode != 0;
+    if (!dx->DumpMode) {
+        dx->ReadOnly = ReadOnlyWanted(dx);
+    }
 
     caplo = RegRead(dx, NVME_REG_CAP_LO);
     caphi = RegRead(dx, NVME_REG_CAP_HI);
@@ -1087,10 +1301,12 @@ ULONG RkNvmeFindAdapter(PVOID ext, PVOID hwContext, PVOID busInfo, PCHAR argStri
     ci->InitialLunQueueDepth = dx->Slots;
 
     /* After the DMA fields: storport makes its DMA adapter from them here. */
-    dx->Dma = (PUCHAR)StorPortGetUncachedExtension(dx, ci, RKNVME_DMA_BYTES);
-    if (dx->Dma == NULL || ((ULONG_PTR)dx->Dma & (RKNVME_PAGE - 1)) != 0) {
+    dx->Dma = (PUCHAR)StorPortGetUncachedExtension(dx, ci, RKNVME_EXT_BYTES);
+    if (dx->Dma == NULL) {
         return SP_RETURN_ERROR;
     }
+    /* Physically contiguous, so an aligned address is aligned on the bus too. */
+    dx->Dma += (RKNVME_PAGE - ((ULONG_PTR)dx->Dma & (RKNVME_PAGE - 1))) & (RKNVME_PAGE - 1);
     if (!PhysOf(dx, RKNVME_OFF_ASQ, RKNVME_PAGE, &dx->Admin.SqPhys) ||
         !PhysOf(dx, RKNVME_OFF_ACQ, RKNVME_PAGE, &dx->Admin.CqPhys) ||
         !PhysOf(dx, RKNVME_OFF_IOSQ, RKNVME_PAGE, &dx->Io.SqPhys) ||
@@ -1132,95 +1348,6 @@ BOOLEAN RkNvmeInitialize(PVOID ext)
     return dx->Ready;
 }
 
-BOOLEAN RkNvmeStartIo(PVOID ext, PSCSI_REQUEST_BLOCK srb)
-{
-    PRKNVME_DEVEXT dx = (PRKNVME_DEVEXT)ext;
-
-    switch (srb->Function) {
-    case SRB_FUNCTION_EXECUTE_SCSI:
-        if (srb->PathId != 0 || srb->TargetId != 0) {
-            srb->SrbStatus = SRB_STATUS_SELECTION_TIMEOUT;
-        } else if (srb->Lun != 0) {
-            srb->SrbStatus = SRB_STATUS_INVALID_LUN;
-        } else if (!dx->Ready) {
-            srb->SrbStatus = dx->ShutDown ? SRB_STATUS_NO_DEVICE : SRB_STATUS_BUSY;
-        } else {
-            ScsiExecute(dx, srb);
-        }
-        break;
-    case SRB_FUNCTION_FLUSH:
-    case SRB_FUNCTION_SHUTDOWN:
-        if (dx->Ready && dx->VolatileCache) {
-            IssueIo(dx, srb, NVME_NVM_FLUSH, 0, 0, FALSE);
-        } else {
-            srb->SrbStatus = SRB_STATUS_SUCCESS;
-        }
-        break;
-    case SRB_FUNCTION_RESET_BUS:
-    case SRB_FUNCTION_RESET_DEVICE:
-    case SRB_FUNCTION_RESET_LOGICAL_UNIT:
-        (VOID)ProcessIo(dx);
-        srb->SrbStatus = SRB_STATUS_SUCCESS;
-        break;
-    case SRB_FUNCTION_ABORT_COMMAND:
-    case SRB_FUNCTION_POWER:
-        srb->SrbStatus = SRB_STATUS_SUCCESS;
-        break;
-    default:
-        srb->SrbStatus = SRB_STATUS_INVALID_REQUEST;
-        break;
-    }
-    if (srb->SrbStatus != SRB_STATUS_PENDING) {
-        StorPortNotification(RequestComplete, dx, srb);
-    }
-    return TRUE;
-}
-
-BOOLEAN RkNvmeInterrupt(PVOID ext)
-{
-    PRKNVME_DEVEXT dx = (PRKNVME_DEVEXT)ext;
-    ULONG n = ProcessIo(dx);
-    if (n == 0) {
-        dx->SpuriousCount++;
-        return FALSE;   /* a shared line: not ours */
-    }
-    dx->InterruptCount++;
-    return TRUE;
-}
-
-BOOLEAN RkNvmeMsiInterrupt(PVOID ext, ULONG messageId)
-{
-    PRKNVME_DEVEXT dx = (PRKNVME_DEVEXT)ext;
-    UNREFERENCED_PARAMETER(messageId);
-    if (ProcessIo(dx) == 0) {
-        dx->SpuriousCount++;
-    } else {
-        dx->InterruptCount++;
-    }
-    return TRUE;
-}
-
-BOOLEAN RkNvmeSyncPoll(PVOID ext, PVOID context)
-{
-    PRKNVME_DEVEXT dx = (PRKNVME_DEVEXT)ext;
-    UNREFERENCED_PARAMETER(context);
-    (VOID)ProcessIo(dx);
-    /* Decided under the interrupt lock, as ArmTimer is: no request is
-       left without a poll behind it. */
-    dx->TimerArmed = (dx->Outstanding != 0 && dx->Ready) ? 1u : 0u;
-    return TRUE;
-}
-
-VOID RkNvmeTimer(PVOID ext)
-{
-    PRKNVME_DEVEXT dx = (PRKNVME_DEVEXT)ext;
-
-    StorPortSynchronizeAccess(dx, RkNvmeSyncPoll, NULL);
-    if (dx->TimerArmed) {
-        StorPortNotification(RequestTimerCall, dx, RkNvmeTimer, 10000);
-    }
-}
-
 /* Gives every request the controller still holds back to storport. */
 static VOID FailOutstanding(PRKNVME_DEVEXT dx, UCHAR status)
 {
@@ -1237,21 +1364,229 @@ static VOID FailOutstanding(PRKNVME_DEVEXT dx, UCHAR status)
     dx->DsmSlot = -1;
 }
 
+/* Status for a request that can not be served and will not be by waiting. */
+static UCHAR NotReadyStatus(PRKNVME_DEVEXT dx)
+{
+    if (dx->ShutDown || dx->DeadStatus == 0) {
+        return SRB_STATUS_NO_DEVICE;
+    }
+    return dx->DeadStatus;
+}
+
+/*
+ * Starts a controller reset, unless nothing is stuck. It runs from the timer
+ * and the interrupt, a step at a time; the requests the drive holds are given
+ * back once it is disabled, new ones wait in Held. FALSE: nothing to do.
+ */
+static BOOLEAN ResetBegin(PRKNVME_DEVEXT dx)
+{
+    if (dx->Resetting) {
+        return TRUE;
+    }
+    (VOID)ProcessIo(dx);
+    if (dx->ShutDown || (dx->Ready && dx->Outstanding == 0)) {
+        return FALSE;
+    }
+    dx->Resetting = TRUE;
+    InitBegin(dx);
+    dx->TimerArmed = 0;     /* ask for it again, in case it was lost */
+    ArmTimer(dx);
+    return TRUE;
+}
+
+/* The end of a reset, good or bad: every request gets its turn or its answer. */
+static VOID ResetEnd(PRKNVME_DEVEXT dx, BOOLEAN ok)
+{
+    PSCSI_REQUEST_BLOCK srb = dx->ResetSrb;
+    ULONG i, n = dx->HeldCount;
+
+    dx->Resetting = FALSE;
+    dx->InitStep = RkInitIdle;
+    dx->ResetSrb = NULL;
+    dx->HeldCount = 0;
+    if (!ok) {
+        if (dx->DeadStatus == 0) {
+            dx->DeadStatus = SRB_STATUS_ERROR;
+        }
+        FailOutstanding(dx, SRB_STATUS_BUS_RESET);
+    }
+    if (srb != NULL) {
+        srb->SrbStatus = (UCHAR)(ok ? SRB_STATUS_SUCCESS : SRB_STATUS_ERROR);
+        StorPortNotification(RequestComplete, dx, srb);
+    }
+    for (i = 0; i < n; i++) {
+        /* Not Resetting any more, so this does not touch Held. */
+        srb = dx->Held[i];
+        dx->Held[i] = NULL;
+        (VOID)RkNvmeStartIo(dx, srb);
+    }
+}
+
+/* One step of a running reset. TRUE when it got on. */
+static BOOLEAN ResetAdvance(PRKNVME_DEVEXT dx, ULONG us)
+{
+    RKNVME_INIT_RESULT r = InitAdvance(dx, us);
+
+    if (r == RkInitDone || r == RkInitFailed) {
+        ResetEnd(dx, (BOOLEAN)(r == RkInitDone));
+    }
+    return (BOOLEAN)(r != RkInitWait);
+}
+
+BOOLEAN RkNvmeStartIo(PVOID ext, PSCSI_REQUEST_BLOCK srb)
+{
+    PRKNVME_DEVEXT dx = (PRKNVME_DEVEXT)ext;
+
+    if (dx->Resetting && (srb->Function == SRB_FUNCTION_EXECUTE_SCSI ||
+                          srb->Function == SRB_FUNCTION_FLUSH ||
+                          srb->Function == SRB_FUNCTION_SHUTDOWN)) {
+        /* Kept until the reset ends: BUSY would come straight back. */
+        if (dx->HeldCount < RKNVME_SLOTS) {
+            srb->SrbStatus = SRB_STATUS_PENDING;
+            dx->Held[dx->HeldCount++] = srb;
+            return TRUE;
+        }
+        srb->SrbStatus = SRB_STATUS_BUSY;
+        StorPortNotification(RequestComplete, dx, srb);
+        return TRUE;
+    }
+
+    switch (srb->Function) {
+    case SRB_FUNCTION_EXECUTE_SCSI:
+        if (srb->PathId != 0 || srb->TargetId != 0) {
+            srb->SrbStatus = SRB_STATUS_SELECTION_TIMEOUT;
+        } else if (srb->Lun != 0) {
+            srb->SrbStatus = SRB_STATUS_INVALID_LUN;
+        } else if (!dx->Ready) {
+            srb->SrbStatus = NotReadyStatus(dx);
+        } else {
+            ScsiExecute(dx, srb);
+        }
+        break;
+    case SRB_FUNCTION_FLUSH:
+    case SRB_FUNCTION_SHUTDOWN:
+        if (dx->ShutDown && dx->DeadStatus == 0) {
+            srb->SrbStatus = SRB_STATUS_SUCCESS;    /* the shutdown emptied the cache */
+        } else if (!dx->Ready) {
+            srb->SrbStatus = NotReadyStatus(dx);
+        } else if (dx->VolatileCache) {
+            IssueIo(dx, srb, NVME_NVM_FLUSH, 0, 0, FALSE);
+        } else {
+            srb->SrbStatus = SRB_STATUS_SUCCESS;
+        }
+        break;
+    case SRB_FUNCTION_RESET_BUS:
+    case SRB_FUNCTION_RESET_DEVICE:
+    case SRB_FUNCTION_RESET_LOGICAL_UNIT:
+        /* Storport sends this first after a timeout, and stops there if it
+           succeeds: only success when no command is left behind. */
+        if (!ResetBegin(dx)) {
+            srb->SrbStatus = SRB_STATUS_SUCCESS;
+        } else if (dx->ResetSrb == NULL) {
+            dx->ResetSrb = srb;
+            srb->SrbStatus = SRB_STATUS_PENDING;
+        } else {
+            srb->SrbStatus = SRB_STATUS_ERROR;
+        }
+        break;
+    case SRB_FUNCTION_ABORT_COMMAND:
+        srb->SrbStatus = SRB_STATUS_ABORT_FAILED;   /* the drive still has it */
+        break;
+    case SRB_FUNCTION_POWER:
+        srb->SrbStatus = SRB_STATUS_SUCCESS;
+        break;
+    default:
+        srb->SrbStatus = SRB_STATUS_INVALID_REQUEST;
+        break;
+    }
+    if (srb->SrbStatus != SRB_STATUS_PENDING) {
+        StorPortNotification(RequestComplete, dx, srb);
+    }
+    return TRUE;
+}
+
+BOOLEAN RkNvmeInterrupt(PVOID ext)
+{
+    PRKNVME_DEVEXT dx = (PRKNVME_DEVEXT)ext;
+    ULONG n;
+
+    if (dx->ShutDown) {
+        return FALSE;       /* powered down: leave its registers alone */
+    }
+    if (dx->Resetting && ResetAdvance(dx, 0)) {
+        dx->IdleRun = 0;
+        return TRUE;
+    }
+    n = ProcessIo(dx);
+    if (dx->DumpMode) {
+        return (BOOLEAN)(n != 0);   /* called in a loop, not by an interrupt */
+    }
+    if (n == 0) {
+        return InterruptIdle(dx);   /* FALSE: a shared line, not ours */
+    }
+    dx->IdleRun = 0;
+    dx->InterruptCount++;
+    return TRUE;
+}
+
+BOOLEAN RkNvmeMsiInterrupt(PVOID ext, ULONG messageId)
+{
+    PRKNVME_DEVEXT dx = (PRKNVME_DEVEXT)ext;
+    UNREFERENCED_PARAMETER(messageId);
+    if (dx->Resetting) {
+        (VOID)ResetAdvance(dx, 0);
+    }
+    if (ProcessIo(dx) == 0) {
+        dx->SpuriousCount++;
+    } else {
+        dx->InterruptCount++;
+    }
+    return TRUE;
+}
+
+BOOLEAN RkNvmeSyncPoll(PVOID ext, PVOID context)
+{
+    PRKNVME_DEVEXT dx = (PRKNVME_DEVEXT)ext;
+    UNREFERENCED_PARAMETER(context);
+    if (dx->Resetting) {
+        (VOID)ResetAdvance(dx, RKNVME_TICK_US);
+    }
+    (VOID)ProcessIo(dx);
+    if (dx->IntMasked && !dx->ShutDown) {
+        dx->IntMasked = FALSE;
+        dx->IdleRun = 0;
+        RegWrite(dx, NVME_REG_INTMC, 1);
+    }
+    /* Decided under the interrupt lock, as ArmTimer is: no request is
+       left without a poll behind it. */
+    dx->TimerArmed = (dx->Resetting || (dx->Outstanding != 0 && dx->Ready)) ? 1u : 0u;
+    return TRUE;
+}
+
+VOID RkNvmeTimer(PVOID ext)
+{
+    PRKNVME_DEVEXT dx = (PRKNVME_DEVEXT)ext;
+
+    StorPortSynchronizeAccess(dx, RkNvmeSyncPoll, NULL);
+    if (dx->TimerArmed) {
+        StorPortNotification(RequestTimerCall, dx, RkNvmeTimer, RKNVME_TICK_US);
+    }
+}
+
 BOOLEAN RkNvmeResetBus(PVOID ext, ULONG pathId)
 {
     PRKNVME_DEVEXT dx = (PRKNVME_DEVEXT)ext;
     UNREFERENCED_PARAMETER(pathId);
 
-    (VOID)ProcessIo(dx);
-    if (dx->Outstanding == 0) {
+    if (!dx->DumpMode) {
+        /* TRUE as well while it still runs; its requests complete later. */
+        (VOID)ResetBegin(dx);
         return TRUE;
     }
-    /* Something is stuck: disable the controller, which drops every
-       command it holds, give the requests back and start over. */
-    dx->Ready = FALSE;
-    RegWrite(dx, NVME_REG_CC, RegRead(dx, NVME_REG_CC) & ~NVME_CC_EN);
-    (VOID)WaitCsts(dx, NVME_CSTS_RDY, 0, dx->TimeoutMs);
-    FailOutstanding(dx, SRB_STATUS_BUS_RESET);
+    (VOID)ProcessIo(dx);
+    if (dx->Ready && dx->Outstanding == 0) {
+        return TRUE;
+    }
     return InitController(dx);
 }
 
@@ -1275,11 +1610,15 @@ SCSI_ADAPTER_CONTROL_STATUS RkNvmeAdapterControl(PVOID ext, SCSI_ADAPTER_CONTROL
     }
     case ScsiStopAdapter:
         (VOID)ProcessIo(dx);
-        ShutdownController(dx);
+        if (dx->Resetting) {
+            ResetEnd(dx, FALSE);
+        }
         dx->ShutDown = TRUE;
+        ShutdownController(dx);
         return ScsiAdapterControlSuccess;
     case ScsiRestartAdapter:
         dx->ShutDown = FALSE;
+        dx->TimerArmed = 0;     /* a timer may have been lost in the sleep */
         FailOutstanding(dx, SRB_STATUS_BUS_RESET);
         return InitController(dx) ? ScsiAdapterControlSuccess : ScsiAdapterControlUnsuccessful;
     default:

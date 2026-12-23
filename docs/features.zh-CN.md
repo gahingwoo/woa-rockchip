@@ -11,6 +11,7 @@
 | eMMC | `dwcsdhc` | CM5-IO 和 JLCLab (LCKFB) TaishanPi 3M 从它启动 Windows |
 | SD 卡 | `dwcmshc` | 可以弹出和重新插入（CM5-IO） |
 | NVMe（CM5-IO、ROCK 4D） | 系统自带 `stornvme` | ROCK 4D 从它启动 Windows |
+| NVMe（TaishanPi 4M） | `rk3xnvme11` | 作为数据盘 |
 | USB-A | 系统自带 `usbxhci` | |
 | USB-C，CM5-IO | 系统自带 `usbxhci` | USB 2.0 |
 | USB-C，TaishanPi 3M | 系统自带 `usbxhci` | 只有上电前插好的设备可用（USB 3，硬盘 329 MB/s）；开机后再插的设备要等下次启动才有电。要接充电器或电脑，先重启 |

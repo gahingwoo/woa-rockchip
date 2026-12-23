@@ -12,6 +12,7 @@ What each feature needs under Windows 11 23H2. Status per board is in the
 | eMMC | `dwcsdhc` | Windows boots from it on the CM5-IO and the JLCLab (LCKFB) TaishanPi 3M |
 | SD card | `dwcmshc` | eject and reinsert work (CM5-IO) |
 | NVMe (CM5-IO, ROCK 4D) | inbox `stornvme` | the ROCK 4D boots Windows from it |
+| NVMe (TaishanPi 4M) | `rk3xnvme11` | as a data drive |
 | USB-A | inbox `usbxhci` | |
 | USB-C, CM5-IO | inbox `usbxhci` | USB 2.0 |
 | USB-C, TaishanPi 3M | inbox `usbxhci` | Only a device plugged in before power-on works (USB 3, 329 MB/s on a disk); one plugged in later gets no power until the next boot. Reboot before connecting a charger or a PC there |
