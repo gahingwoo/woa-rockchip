@@ -1194,6 +1194,12 @@ TaskConnect(_In_ PRTW_WIFI W, _In_ WIFIREQUEST Request, _In_ const WDI_MESSAGE_H
     Complete(Request, STATUS_SUCCESS);              /* M3; the result follows */
 
     for (k = 0; k < nc && ret != RTW_OK && !ctx->WorkerStop; k++) {
+        /* one try takes up to 5 s, and nothing else runs on the worker
+         * meanwhile: WDI gives a connect 10 s, then aborts it and resets
+         * the adapter. Windows comes back with the others. */
+        if (NowMs() - W->Conn.StartMs > RTW_WIFI_JOIN_MS) {
+            break;
+        }
         W->ConnChannel = cand[k].Channel;
         W->ConnAkm = cand[k].Akm;
         W->ConnRssi = cand[k].Rssi;
