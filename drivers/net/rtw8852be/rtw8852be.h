@@ -194,16 +194,14 @@ BOOLEAN RtwW2Check(_In_ PRTW_DEVICE_CONTEXT Ctx);
 VOID RtwW2Run(_In_ PRTW_DEVICE_CONTEXT Ctx);
 
 /*
- * The interrupt lock, for code that can run while the interrupt is not
- * connected: the worker runs from PrepareHardware on and stops in
- * ReleaseHardware when a start fails half way. WdfInterruptAcquireLock takes
- * nothing then, and WdfInterruptReleaseLock, when the interrupt is connected
- * in between, releases a lock nobody took. No ISR or DPC runs before the
- * connect, so there is nothing to lock out. Give the result to
- * RtwInterruptUnlock.
+ * Is there an interrupt to lock out? The worker runs from PrepareHardware on,
+ * and stops in ReleaseHardware when a start fails half way, so it also runs
+ * while the interrupt is not connected. WdfInterruptAcquireLock takes nothing
+ * then, and WdfInterruptReleaseLock, when the interrupt is connected in
+ * between, releases a lock nobody took. No ISR or DPC runs before the
+ * connect. Ask once, and take and drop the lock in the same branch.
  */
-BOOLEAN RtwInterruptLock(_In_ PRTW_DEVICE_CONTEXT Ctx);
-VOID RtwInterruptUnlock(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ BOOLEAN Locked);
+BOOLEAN RtwInterruptConnected(_In_ PRTW_DEVICE_CONTEXT Ctx);
 
 /* w3.c */
 VOID RtwW3Run(_In_ PRTW_DEVICE_CONTEXT Ctx);

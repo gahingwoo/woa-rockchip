@@ -126,21 +126,9 @@ RtwEvtIntDisable(_In_ WDFINTERRUPT Interrupt, _In_ WDFDEVICE Device)
 }
 
 BOOLEAN
-RtwInterruptLock(_In_ PRTW_DEVICE_CONTEXT Ctx)
+RtwInterruptConnected(_In_ PRTW_DEVICE_CONTEXT Ctx)
 {
-    if (Ctx->Interrupt == NULL || !Ctx->IntConnected) {
-        return FALSE;
-    }
-    WdfInterruptAcquireLock(Ctx->Interrupt);
-    return TRUE;
-}
-
-VOID
-RtwInterruptUnlock(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ BOOLEAN Locked)
-{
-    if (Locked) {
-        WdfInterruptReleaseLock(Ctx->Interrupt);
-    }
+    return Ctx->Interrupt != NULL && Ctx->IntConnected != 0;
 }
 
 NTSTATUS

@@ -243,13 +243,16 @@ PutRecords(_In_ PRTW_WIFI W)
     }
     {
         rtw_ra_rpt r;
-        u8 raw[16];
-        ULONG nrpt;
-        BOOLEAN locked = RtwInterruptLock(ctx);     /* the worker's first record is before D0 entry */
+        u8 raw[16] = { 0 };
+        ULONG nrpt = 0;
 
-        nrpt = ctx->W2.ra_rpts;
-        RtlCopyMemory(raw, ctx->W2.ra_rpt, sizeof(raw));
-        RtwInterruptUnlock(ctx, locked);
+        /* the worker's first record is before D0 entry: no interrupt, no report yet */
+        if (RtwInterruptConnected(ctx)) {
+            WdfInterruptAcquireLock(ctx->Interrupt);
+            nrpt = ctx->W2.ra_rpts;
+            RtlCopyMemory(raw, ctx->W2.ra_rpt, sizeof(raw));
+            WdfInterruptReleaseLock(ctx->Interrupt);
+        }
         RtlZeroMemory(&r, sizeof(r));
         if (nrpt != 0) {
             (VOID)rtw_parse_ra_rpt(raw, sizeof(raw), &r);
@@ -1842,9 +1845,18 @@ FillPhy(_Out_ WIFI_PHY_INFO *Info, _In_ WDI_PHY_TYPE Type, _In_reads_(Count) con
     }
 }
 
+/* What WiFiCx is given, together 1.5 KB and more: from the pool, not the stack. */
+typedef struct _RTW_WIFI_CAPS {
+    CX_PADDED<WIFI_DEVICE_CAPABILITIES> Device;
+    CX_PADDED<WIFI_STATION_CAPABILITIES> Station;
+    CX_PADDED<WIFI_BAND_CAPABILITIES> Band;
+    CX_PADDED<WIFI_PHY_CAPABILITIES> Phy;
+    WDI_CHANNEL_MAPPING_ENTRY Channels5[RTW_WIFI_SCAN_CH_MAX];
+} RTW_WIFI_CAPS;
+
 /* PrepareHardware, after W1: the MAC address is known, the radio comes at D0 entry. */
-extern "C" NTSTATUS
-RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
+static NTSTATUS
+ReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx, _Inout_ RTW_WIFI_CAPS *Caps)
 {
     static const UINT16 cck[] = { 2, 4, 11, 22 };
     static const UINT16 erp[] = { 2, 4, 11, 22, 12, 18, 24, 36, 48, 72, 96, 108 };
@@ -1853,16 +1865,13 @@ RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
     static WDI_PHY_TYPE phys24[] = { WDI_PHY_TYPE_HRDSSS, WDI_PHY_TYPE_ERP, WDI_PHY_TYPE_HT };
     static WDI_PHY_TYPE phys5[] = { WDI_PHY_TYPE_OFDM, WDI_PHY_TYPE_HT };
     PRTW_WIFI W = Ctx->Wifi;
-    CX_PADDED<WIFI_DEVICE_CAPABILITIES> devPad;
-    WIFI_DEVICE_CAPABILITIES &dev = devPad.Value;
-    CX_PADDED<WIFI_STATION_CAPABILITIES> staPad;
-    WIFI_STATION_CAPABILITIES &sta = staPad.Value;
-    CX_PADDED<WIFI_BAND_CAPABILITIES> bandPad;
-    WIFI_BAND_CAPABILITIES &bandCaps = bandPad.Value;
-    CX_PADDED<WIFI_PHY_CAPABILITIES> phyPad;
-    WIFI_PHY_CAPABILITIES &phyCaps = phyPad.Value;
+    WIFI_DEVICE_CAPABILITIES &dev = Caps->Device.Value;
+    WIFI_STATION_CAPABILITIES &sta = Caps->Station.Value;
+    WIFI_BAND_CAPABILITIES &bandCaps = Caps->Band.Value;
+    WIFI_PHY_CAPABILITIES &phyCaps = Caps->Phy.Value;
     WIFI_BAND_INFO bands[2];
-    WDI_CHANNEL_MAPPING_ENTRY chans24[14], chans5[RTW_WIFI_SCAN_CH_MAX];
+    WDI_CHANNEL_MAPPING_ENTRY chans24[14];
+    WDI_CHANNEL_MAPPING_ENTRY (&chans5)[RTW_WIFI_SCAN_CH_MAX] = Caps->Channels5;
     DOT11_AUTH_CIPHER_PAIR unicast[3], mgmt[1];
     WIFI_PHY_INFO *phys;
     ULONG i, n24 = 0, n5 = 0;
@@ -1897,7 +1906,7 @@ RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
     unicast[2].AuthAlgoId = DOT11_AUTH_ALGO_RSNA;
     unicast[2].CipherAlgoId = DOT11_CIPHER_ALGO_CCMP;
     mgmt[0] = unicast[0];
-    /* WiFiCx of 26100 reads behind this one: staPad has zeros there (cx_padded.h) */
+    /* WiFiCx of 26100 reads behind this one: CX_PADDED has zeros there (cx_padded.h) */
     sta.Size = sizeof(sta);
     sta.ScanSSIDListSize = RTW_WIFI_SCAN_SSIDS;
     sta.DesiredSSIDListSize = 1;
@@ -1984,6 +1993,22 @@ RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
     }
     W->HwReady = TRUE;
     return STATUS_SUCCESS;
+}
+
+extern "C" NTSTATUS
+RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
+{
+    RTW_WIFI_CAPS *caps;
+    NTSTATUS status;
+
+    /* all zero, as the constructors of CX_PADDED would leave it */
+    caps = (RTW_WIFI_CAPS *)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*caps), RTW_WIFI_TAG);
+    if (caps == NULL) {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    status = ReportCapabilities(Ctx, caps);     /* WiFiCx keeps its own copy */
+    ExFreePoolWithTag(caps, RTW_WIFI_TAG);
+    return status;
 }
 
 /* WiFiCx asks for the station port after PrepareHardware. PASSIVE_LEVEL. */

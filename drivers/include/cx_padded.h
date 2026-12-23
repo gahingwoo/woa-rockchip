@@ -17,6 +17,9 @@
  *
  *     sta.Size = sizeof(sta);
  *
+ * Where several of them meet in one function they go into a block from the
+ * pool: each is more than 256 bytes.
+ *
  * Size stays that of the version the driver is built for; a field read too
  * far is 0: no entries, no list, not supported. tools/checks/cxstruct.py
  * finds one that is not. NetAdapterCx needs none of this: it refuses any
@@ -36,12 +39,13 @@
 template<class T>
 struct CX_PADDED
 {
-    T Value;
-    unsigned char Zeros[CX_PAD_BYTES];
+    T Value = {};
+    unsigned char Zeros[CX_PAD_BYTES] = {};
 
     CX_PADDED()
     {
-        /* volatile: nothing here reads Zeros, and the writes have to stay */
+        /* volatile, once more: nothing here reads Zeros, so the compiler could
+         * leave out the writes above, and the gaps inside T are zero too */
         unsigned char volatile *p = reinterpret_cast<unsigned char volatile *>(this);
 
         static_assert(sizeof(CX_PADDED) >= sizeof(T) + CX_PAD_BYTES, "no zeros behind it");

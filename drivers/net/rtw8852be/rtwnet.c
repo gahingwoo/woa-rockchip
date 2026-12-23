@@ -256,14 +256,17 @@ VOID
 RtwNetFlush(_In_ PRTW_DEVICE_CONTEXT Ctx)
 {
     KIRQL irql;
-    BOOLEAN locked;
 
     KeAcquireSpinLock(&Ctx->DataLock, &irql);
     Ctx->TxData.head = Ctx->TxData.tail;
     KeReleaseSpinLock(&Ctx->DataLock, irql);
-    locked = RtwInterruptLock(Ctx);
-    Ctx->RxData.head = Ctx->RxData.tail;
-    RtwInterruptUnlock(Ctx, locked);
+    if (RtwInterruptConnected(Ctx)) {
+        WdfInterruptAcquireLock(Ctx->Interrupt);
+        Ctx->RxData.head = Ctx->RxData.tail;
+        WdfInterruptReleaseLock(Ctx->Interrupt);
+    } else {
+        Ctx->RxData.head = Ctx->RxData.tail;
+    }
 }
 
 static VOID

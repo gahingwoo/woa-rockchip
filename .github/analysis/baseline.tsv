@@ -226,7 +226,6 @@ prefast	C6262	1	drivers/net/bcmwlsdio/wdicore.cpp	accepted	above the 1 KB guide,
 prefast	C6262	1	drivers/net/dwc_eqos/device.cpp	accepted	above the 1 KB guide, at a shallow place in the stack	DevicePrepareHardware(
 prefast	C6262	1	drivers/net/rtw8852be/probe.c	accepted	above the 1 KB guide, at a shallow place in the stack	RtwProbeFirmware(_In_ PRTW_DEVICE_CONTEXT Ctx)
 prefast	C6262	1	drivers/net/rtw8852be/rtwwifi.cpp	accepted	above the 1 KB guide, at a shallow place in the stack	Join(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ UCHAR Channel, _In_ UINT32 Akm,
-prefast	C6262	1	drivers/net/rtw8852be/rtwwifi.cpp	accepted	above the 1 KB guide, at a shallow place in the stack	RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
 prefast	C6262	1	drivers/sd/dwcmshc/rockchip_ops.cpp	accepted	above the 1 KB guide, at a shallow place in the stack	MshcRockchipExecuteTuning(
 prefast	C6262	1	drivers/usb/rkohci/hc.c	accepted	above the 1 KB guide, at a shallow place in the stack	OhciEvtCompletionDpc(WDFDPC Dpc)
 prefast	C6262	1	drivers/video/vdpu383/driver.c	accepted	above the 1 KB guide, at a shallow place in the stack	V383EvtDeviceAdd(
