@@ -751,9 +751,10 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: |
+          trap { Write-Host "::warning::the cumulative update test: $_"; break }
           $u = 'https://www.catalog.update.microsoft.com'
           $h = (Invoke-WebRequest "$u/Search.aspx?q=KB5063878" -UserAgent 'Mozilla/5.0' -MaximumRetryCount 5 -RetryIntervalSec 20).Content
-          $m = @([regex]::Matches($h, '(?s)id="([0-9a-f-]{36})_link"[^>]*>\s*([^<]+?)\s*<') | Where-Object { $_.Groups[2].Value -match 'Cumulative Update for Windows 11.*24H2.*arm64' -and $_.Groups[2].Value -notmatch 'Dynamic' })
+          $m = @([regex]::Matches($h, '(?s)id=["'']([0-9a-f-]{36})_link["''][^>]*>\s*([^<]+?)\s*<') | Where-Object { $_.Groups[2].Value -match 'Cumulative Update for Windows 11.*24H2.*arm64' -and $_.Groups[2].Value -notmatch 'Dynamic' })
           if (-not $m.Count) { throw 'NOT TESTED: the update is not in the catalog page' }
           $id = $m[0].Groups[1].Value; Write-Host $m[0].Groups[2].Value
           $d = (Invoke-WebRequest "$u/DownloadDialog.aspx" -Method Post -UserAgent 'Mozilla/5.0' -Body @{ updateIDs = "[{`"size`":0,`"languages`":`"`",`"uidInfo`":`"$id`",`"updateID`":`"$id`"}]" }).Content

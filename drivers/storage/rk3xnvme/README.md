@@ -76,8 +76,10 @@ feature update, whose temporary Windows has neither our driver nor the
 certificate, and WinRE.
 
 Crash dump and hibernation: the driver writes the data back from the CPU
-caches itself there. Not run on a board yet; keep hibernation and Fast Startup
-off (`powercfg /h off`) on a Windows that runs from NVMe until it has.
+caches itself there. A crash dump from a Windows on the NVMe drive passed on the
+TaishanPi 4M (2026-12-24, complete `MEMORY.DMP`). Hibernation has not run on a
+board yet: keep it and Fast Startup off (`powercfg /h off`) on a Windows that
+runs from NVMe.
 
 Board test, TaishanPi 4M, Windows 11 26300, SSSTC CL1-3D128 (2026-12-23):
 five restarts with the drive in, 4 GiB written and read back after a restart
