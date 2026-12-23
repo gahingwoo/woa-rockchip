@@ -54,6 +54,12 @@ word per sample. Every SAI endpoint is therefore 48 kHz stereo with 24
 valid bits in a 32-bit container. sclk and LRCK run from start-up to D3, also
 between streams; start and stop gate TX or RX and its DMA.
 
+A paused stream keeps its position and goes on there. Each stream takes its
+PL330 channel at start and gives it back at pause or stop. `pl330dma` cannot
+be removed (disabled, updated in Device Manager) while a stream has one;
+otherwise it can, and the next stream finds the new instance.
+[`tools/drvtest`](../../tools/drvtest) runs this code on the host.
+
 `rockchip,sai-tx-route` and `rockchip,sai-rx-route` are mainline's
 `rockchip,sai-tx-route`/`-rx-route` packed one nibble per lane, lane 0 in bits
 15:12. The TaishanPi 3M's `<2 1 0 3>` is `0x2103`: SDO2 carries lane 0.

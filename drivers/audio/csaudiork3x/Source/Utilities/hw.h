@@ -212,6 +212,8 @@ protected:
     UINT32 i2s_read32(UINT32 reg);
     void i2s_write32(UINT32 reg, UINT32 val);
     void i2s_update32(UINT32 reg, UINT32 mask, UINT32 val);
+    void i2s_update32_isr(UINT32 reg, UINT32 mask, UINT32 val);
+    KSPIN_LOCK regLock;         // i2s_update32
 
     NTSTATUS connectDMA();
     void disconnectDMA();

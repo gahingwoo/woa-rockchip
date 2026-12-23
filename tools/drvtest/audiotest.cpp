@@ -283,6 +283,53 @@ static void test_position(eDeviceType dir)
     delete_hw(hw);
 }
 
+/* Playback and capture started and stopped on two processors: whatever read
+ * of a register the one is at, the other must not lose its bits. */
+static CCsAudioRk3xHW *other_hw;
+static eDeviceType other_dir;
+static int other_after, other_play;
+static void other(void)
+{
+    if (other_after-- > 0) { meanwhile = other; return; }
+    if (other_play) other_hw->rk3x_play(other_dir); else other_hw->rk3x_stop(other_dir);
+}
+
+static void test_both(eDeviceType dir)
+{
+    other_dir = dir == eOutputDevice ? eInputDevice : eOutputDevice;
+    uint32_t mine = dir == eOutputDevice ? SAI_XFER_TXS : SAI_XFER_RXS;
+    uint32_t its = SAI_XFER_TXS + SAI_XFER_RXS - mine;
+    uint32_t my_dma = dir == eOutputDevice ? SAI_DMACR_TDE : SAI_DMACR_RDE;
+    uint32_t its_dma = SAI_DMACR_TDE + SAI_DMACR_RDE - my_dma;
+
+    for (int at = 0; at < 12; at++) {
+        for (int c = 0; c < 4; c++) {
+            int play = c & 1;
+            CCsAudioRk3xHW *hw = new_hw();
+            CMiniportWaveRT w = { hw, dir }, o = { hw, other_dir };
+            CMiniportWaveRTStream *s = new_stream(&w), *t = new_stream(&o);
+
+            other_hw = hw; other_play = c >> 1; other_after = at;
+            w.AcquireDMA(s, 7680, 0);
+            o.AcquireDMA(t, 7680, 0);
+            if (!play) hw->rk3x_play(dir);
+            if (!other_play) hw->rk3x_play(other_dir);
+            meanwhile = other;
+            if (play) hw->rk3x_play(dir); else hw->rk3x_stop(dir);
+            if (meanwhile) { meanwhile = NULL; other_after = 0; other(); }
+
+            uint32_t x = regs[SAI_XFER / 4], d = regs[SAI_DMACR / 4];
+            CHECK(!!(x & mine) == play && !!(x & its) == other_play && !!(d & my_dma) == play && !!(d & its_dma) == other_play,
+                  "%s while the other direction %ss (at read %d): XFER %x DMACR %x",
+                  play ? "start" : "stop", other_play ? "start" : "stop", at, x, d);
+            hw->rk3x_stop(dir);
+            hw->rk3x_stop(other_dir);
+            delete_stream(s); delete_stream(t);
+            delete_hw(hw);
+        }
+    }
+}
+
 /* The bus device outlives the audio device: every reference comes back. */
 static void test_power(void)
 {
@@ -337,6 +384,8 @@ int main(void)
     test_position(eInputDevice);
     test_dma_gone();
     test_power();
+    test_both(eOutputDevice);
+    test_both(eInputDevice);
     printf("audiotest: %lu checks, %d failed\n", checks, failures);
     return failures != 0;
 }

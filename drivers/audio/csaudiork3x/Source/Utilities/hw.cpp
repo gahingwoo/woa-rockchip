@@ -67,6 +67,7 @@ Return Value:
     RtlZeroMemory(this->evLast, sizeof(this->evLast));
     this->diagPdo = NULL;
 
+    KeInitializeSpinLock(&this->regLock);
     this->busPowered = FALSE;
     this->dmaTarget = NULL;
     this->dmaReady = FALSE;
@@ -150,7 +151,23 @@ void CCsAudioRk3xHW::i2s_write32(UINT32 reg, UINT32 val)
     write32(m_MMIO.Base.baseptr + reg, val);
 }
 
+//
+// Playback and capture share XFER, DMACR, CLR and INTCR, and Windows starts
+// and stops the two streams from different threads: a call opens both at
+// once. Without the lock one of them could undo the other's bit. The
+// interrupt handler cannot take it (i2s_update32_isr); it only touches
+// INTCR, where the worst is one more underrun report.
+//
 void CCsAudioRk3xHW::i2s_update32(UINT32 reg, UINT32 mask, UINT32 val)
+{
+    KIRQL irql;
+
+    KeAcquireSpinLock(&this->regLock, &irql);
+    i2s_update32_isr(reg, mask, val);
+    KeReleaseSpinLock(&this->regLock, irql);
+}
+
+void CCsAudioRk3xHW::i2s_update32_isr(UINT32 reg, UINT32 mask, UINT32 val)
 {
     UINT32 tmp = i2s_read32(reg);
     tmp &= ~mask;
@@ -299,18 +316,18 @@ BOOLEAN CCsAudioRk3xHW::rk3x_irq() {
 
     if (val & I2S_INTSR_TXUI_ACT) {
         DbgPrint("TX FIFO Underrun\n");
-        i2s_update32(I2S_INTCR,
+        i2s_update32_isr(I2S_INTCR,
             I2S_INTCR_TXUIC, I2S_INTCR_TXUIC);
-        i2s_update32(I2S_INTCR,
+        i2s_update32_isr(I2S_INTCR,
             I2S_INTCR_TXUIE_MASK,
             I2S_INTCR_TXUIE(0));
     }
 
     if (val & I2S_INTSR_RXOI_ACT) {
         DbgPrint("RX FIFO Overrun\n");
-        i2s_update32(I2S_INTCR,
+        i2s_update32_isr(I2S_INTCR,
             I2S_INTCR_RXOIC, I2S_INTCR_RXOIC);
-        i2s_update32(I2S_INTCR,
+        i2s_update32_isr(I2S_INTCR,
             I2S_INTCR_RXOIE_MASK,
             I2S_INTCR_RXOIE(0));
     }
@@ -381,6 +398,9 @@ NTSTATUS CCsAudioRk3xHW::rk3x_program_dma_inner(eDeviceType deviceType, PMDL mdl
         }
     }
 
+    i2sStream->bufferBaseAddress = stream->GetPhysicalPageAddress(mdl, 0);
+    i2sStream->bufferBytes = byteCount;
+
     // From here until rk3x_stop the channel is ours, and pl330dma stays
     // (dma_query_remove).
     KeAcquireGuardedMutex(&this->dmaLock);
@@ -390,9 +410,6 @@ NTSTATUS CCsAudioRk3xHW::rk3x_program_dma_inner(eDeviceType deviceType, PMDL mdl
     }
 
     PVOID dmaContext = this->m_DMAInterface.InterfaceHeader.Context;
-
-    i2sStream->bufferBaseAddress = stream->GetPhysicalPageAddress(mdl, 0);
-    i2sStream->bufferBytes = byteCount;
     i2sStream->dmaThread = this->m_DMAInterface.GetChannel(dmaContext, dmaIndex);
     KeReleaseGuardedMutex(&this->dmaLock);
 
@@ -860,13 +877,13 @@ BOOLEAN CCsAudioRk3xHW::sai_irq() {
 
     if (val & SAI_INTSR_TXUI_ACT) {
         DbgPrint("csaudiork3x: SAI TX FIFO underrun\n");
-        i2s_update32(SAI_INTCR, SAI_INTCR_TXUIE | SAI_INTCR_TXUIC | SAI_INTCR_RXOIC, SAI_INTCR_TXUIC);
+        i2s_update32_isr(SAI_INTCR, SAI_INTCR_TXUIE | SAI_INTCR_TXUIC | SAI_INTCR_RXOIC, SAI_INTCR_TXUIC);
         handled = TRUE;
     }
 
     if (val & SAI_INTSR_RXOI_ACT) {
         DbgPrint("csaudiork3x: SAI RX FIFO overrun\n");
-        i2s_update32(SAI_INTCR, SAI_INTCR_RXOIE | SAI_INTCR_RXOIC | SAI_INTCR_TXUIC, SAI_INTCR_RXOIC);
+        i2s_update32_isr(SAI_INTCR, SAI_INTCR_RXOIE | SAI_INTCR_RXOIC | SAI_INTCR_TXUIC, SAI_INTCR_RXOIC);
         handled = TRUE;
     }
 
