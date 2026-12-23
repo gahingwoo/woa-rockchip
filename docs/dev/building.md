@@ -112,7 +112,8 @@ package and the tools, each a second time under its name from before 0.9.0
 Studio looks for those), and `SHA256SUMS.txt` with all six.
 
 The GPU and NPU drivers come from the latest successful `main` builds of
-wddm-mali and woa-rockchip-npu at the time `drivers.yml` runs. The NPU tools
+wddm-mali and woa-rockchip-npu at the time `drivers.yml` runs. For a board
+test of another GPU build, run it by hand with the input `gpu_branch`. The NPU tools
 come from the commit in `NPU_REF` in `ci.yml`: set it to the driver's commit
 before a release.
 

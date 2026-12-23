@@ -62,6 +62,10 @@ on:
         description: 'Package version (e.g. 0.6.1); empty for ci-<commit>'
         type: string
         default: ''
+      gpu_branch:
+        description: 'wddm-mali branch to take the GPU driver from, for a board test (a release tag takes main only)'
+        type: string
+        default: main
 
 permissions:
   contents: read
@@ -119,16 +123,29 @@ jobs:
         id: runs
         env:
           GH_TOKEN: ${{ secrets.DRIVER_SOURCES_TOKEN || github.token }}
+          GPU_BRANCH: ${{ github.event.inputs.gpu_branch || 'main' }}
         run: |
           set -euo pipefail
-          latest() {  # repo workflow-file
-            gh run list -R "$1" -w "$2" -b main -s success -L 1 --json databaseId,headSha \
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GPU_BRANCH" != main ]; then
+            echo "::error::a release takes the GPU driver from main, not $GPU_BRANCH"; exit 1
+          fi
+          latest() {  # repo workflow-file branch
+            gh run list -R "$1" -w "$2" -b "$3" -s success -L 1 --json databaseId,headSha \
               -q '.[0] | "\(.databaseId) \(.headSha)"'
           }
-          read -r gpu_run gpu_sha < <(latest gahingwoo/wddm-mali ci.yml)
-          read -r npu_run npu_sha < <(latest gahingwoo/woa-rockchip-npu ci.yml)
+          read -r gpu_run gpu_sha < <(latest gahingwoo/wddm-mali ci.yml "$GPU_BRANCH")
+          read -r npu_run npu_sha < <(latest gahingwoo/woa-rockchip-npu ci.yml main)
           for v in gpu_run npu_run; do
             [ -n "${!v}" ] || { echo "::error::no successful run for $v"; exit 1; }
+          done
+          # The kernel memory fixes of 0.8.1 (wddm-mali 17a2502 and e58347a)
+          # are in the GPU driver of every later package.
+          for fix in 17a250224fa697709979957d16c34565fb6f82ef e58347a3bebe17b94ac3b545e1e257d016e0ee46; do
+            s=$(gh api "repos/gahingwoo/wddm-mali/compare/$fix...$gpu_sha" -q .status)
+            case $s in
+              ahead|identical) echo "wddm-mali $gpu_sha has the fix $fix" ;;
+              *) echo "::error::wddm-mali $gpu_sha does not have the security fix $fix ($s)"; exit 1 ;;
+            esac
           done
           {
             echo "gpu_run=$gpu_run"; echo "gpu_sha=$gpu_sha"
@@ -718,7 +735,8 @@ jobs:
   release:
     name: Rolling "ci" release (driver package)
     needs: [package, online-plan, online-rk3588, online-verify]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    # not a test package with a GPU driver from another branch
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (github.event.inputs.gpu_branch || 'main') == 'main'
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -9,8 +9,9 @@ are work in progress.
 ## You need
 
 - The 4M UEFI firmware
-  [edk2-rk3588 v1.1-tspi4m.1](https://github.com/gahingwoo/edk2-rk3588/releases/tag/v1.1-tspi4m.1)
-  (a pre-release) or later on the eMMC.
+  [edk2-rk3588 v1.1-tspi4m.2](https://github.com/gahingwoo/edk2-rk3588/releases/tag/v1.1-tspi4m.2)
+  (a pre-release) on the eMMC. v1.1-tspi4m.1 works too, without the options
+  named under [Firmware options](#firmware-options).
 - Windows 11 23H2 (22631) or later. The NPU driver follows the build:
   rknpu (KMDF) on 23H2, rknpumcdm (MCDM, in Task Manager) on 24H2 and later.
 - Test signing on (`bcdedit /set testsigning on`).
@@ -18,8 +19,8 @@ are work in progress.
 ## Install the drivers
 
 From the driver package of
-[release 0.8.0](https://github.com/gahingwoo/woa-rockchip/releases/tag/0.8.0)
-or later (`rockchip-drivers-arm64-<version>.zip`; 0.8.0: `rk3576-drivers-arm64-0.8.0.zip`), as administrator, with a
+[release 0.9.0](https://github.com/gahingwoo/woa-rockchip/releases/tag/0.9.0)
+or later (`rockchip-drivers-arm64-<version>.zip`), as administrator, with a
 network, then restart:
 
     install.cmd /online tspi4m
