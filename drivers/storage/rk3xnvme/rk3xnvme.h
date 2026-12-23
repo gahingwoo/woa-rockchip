@@ -91,6 +91,7 @@
 #define RKNVME_SQE_BYTES      64u
 #define RKNVME_CQE_BYTES      16u
 #define RKNVME_IO_QID         1u
+#define RKNVME_CACHE_LINE     64u     /* Cortex-A53, A55, A72, A76 */
 
 /* Line interrupts in a row without a completion: from the first number on
    the doorbells are written again, at the second the interrupt is masked. */

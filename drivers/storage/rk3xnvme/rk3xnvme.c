@@ -902,6 +902,55 @@ static BOOLEAN BuildPrps(PRKNVME_DEVEXT dx, PSCSI_REQUEST_BLOCK srb, ULONG slot,
     return TRUE;
 }
 
+/*
+ * Crash dump and hibernation: writes the request's data back from the CPU
+ * caches, which the PCIe controller does not see, and drops the lines. In the
+ * running Windows storport and the HAL do that; the dump stack is not known
+ * to. A page is taken by its address in the request if that is mapped there,
+ * else by any address Windows has for it.
+ */
+static VOID DumpCleanData(PRKNVME_DEVEXT dx, PSCSI_REQUEST_BLOCK srb)
+{
+    PSTOR_SCATTER_GATHER_LIST sg = StorPortGetScatterGatherList(dx, srb);
+    PUCHAR va = (PUCHAR)srb->DataBuffer;
+    ULONG left = srb->DataTransferLength;
+    ULONG e;
+
+    if (sg == NULL) {
+        return;
+    }
+    for (e = 0; e < sg->NumberOfElements && left != 0; e++) {
+        PHYSICAL_ADDRESS pa = sg->List[e].PhysicalAddress;
+        ULONG n = sg->List[e].Length < left ? sg->List[e].Length : left;
+
+        left -= n;
+        while (n != 0) {
+            ULONG take = RKNVME_PAGE - ((ULONG)pa.QuadPart & (RKNVME_PAGE - 1));
+            PUCHAR p = va;
+
+            if (take > n) {
+                take = n;
+            }
+            if (!MmIsAddressValid(p) || MmGetPhysicalAddress(p).QuadPart != pa.QuadPart) {
+                p = (PUCHAR)MmGetVirtualForPhysical(pa);
+                if (!MmIsAddressValid(p) || MmGetPhysicalAddress(p).QuadPart != pa.QuadPart) {
+                    p = NULL;
+                }
+            }
+            if (p != NULL) {
+                PUCHAR line = (PUCHAR)((ULONG_PTR)p & ~(ULONG_PTR)(RKNVME_CACHE_LINE - 1));
+                for (; line < p + take; line += RKNVME_CACHE_LINE) {
+                    __sys(ARM64_DC_CIVAC, (LONG64)(ULONG_PTR)line);
+                }
+            }
+            va += take;
+            pa.QuadPart += take;
+            n -= take;
+        }
+    }
+    DmaWriteBarrier();
+}
+
 /* Issues an NVM command for srb, or sets the status it completes with now. */
 static VOID IssueIo(PRKNVME_DEVEXT dx, PSCSI_REQUEST_BLOCK srb, UCHAR opcode, ULONG64 lba, ULONG count, BOOLEAN fua)
 {
@@ -950,6 +999,9 @@ static VOID IssueIo(PRKNVME_DEVEXT dx, PSCSI_REQUEST_BLOCK srb, UCHAR opcode, UL
         sqe.Cdw11 = (ULONG)(lba >> 32);
         sqe.Cdw12 = (count - 1) | (fua ? (1u << 30) : 0);
         srb->DataTransferLength = bytes;
+        if (dx->DumpMode) {
+            DumpCleanData(dx, srb);
+        }
     }
     srb->SrbStatus = SRB_STATUS_PENDING;
     QueueSubmit(dx, &dx->Io, &sqe);
@@ -969,6 +1021,10 @@ static VOID CompleteIo(PRKNVME_DEVEXT dx, const NVME_CQE *cqe)
     dx->Outstanding--;
     if (dx->DsmSlot == (LONG)cqe->Cid) {
         dx->DsmSlot = -1;
+    }
+
+    if (dx->DumpMode && srb->Function == SRB_FUNCTION_EXECUTE_SCSI && srb->DataTransferLength != 0) {
+        DumpCleanData(dx, srb);     /* a read: no line filled in the meantime stays */
     }
 
     st = CqeStatus(cqe);
@@ -1533,6 +1589,9 @@ BOOLEAN RkNvmeMsiInterrupt(PVOID ext, ULONG messageId)
 {
     PRKNVME_DEVEXT dx = (PRKNVME_DEVEXT)ext;
     UNREFERENCED_PARAMETER(messageId);
+    if (dx->ShutDown) {
+        return TRUE;
+    }
     if (dx->Resetting) {
         (VOID)ResetAdvance(dx, 0);
     }
@@ -1548,11 +1607,15 @@ BOOLEAN RkNvmeSyncPoll(PVOID ext, PVOID context)
 {
     PRKNVME_DEVEXT dx = (PRKNVME_DEVEXT)ext;
     UNREFERENCED_PARAMETER(context);
+    if (dx->ShutDown) {
+        dx->TimerArmed = 0;
+        return TRUE;
+    }
     if (dx->Resetting) {
         (VOID)ResetAdvance(dx, RKNVME_TICK_US);
     }
     (VOID)ProcessIo(dx);
-    if (dx->IntMasked && !dx->ShutDown) {
+    if (dx->IntMasked) {
         dx->IntMasked = FALSE;
         dx->IdleRun = 0;
         RegWrite(dx, NVME_REG_INTMC, 1);
@@ -1590,6 +1653,49 @@ BOOLEAN RkNvmeResetBus(PVOID ext, ULONG pathId)
     return InitController(dx);
 }
 
+/*
+ * Ends a running reset, lets the drive finish what it holds and shuts it
+ * down. No request goes back while the drive may still use its memory.
+ */
+static VOID StopAdapter(PRKNVME_DEVEXT dx)
+{
+    ULONG i;
+
+    if (dx->Resetting) {
+        RKNVME_INIT_RESULT r;
+        for (;;) {
+            r = InitAdvance(dx, 100);
+            if (r == RkInitDone || r == RkInitFailed) {
+                break;
+            }
+            if (r == RkInitWait) {
+                StorPortStallExecution(100);
+            }
+        }
+        ResetEnd(dx, (BOOLEAN)(r == RkInitDone));
+    }
+    for (i = 0; i < dx->ShutdownMs; i++) {
+        (VOID)ProcessIo(dx);
+        if (!dx->Ready || dx->Outstanding == 0) {
+            break;
+        }
+        StorPortStallExecution(1000);
+    }
+    if (dx->Outstanding != 0) {
+        /* It does not answer: switched off, not shut down. */
+        ULONG cc = RegRead(dx, NVME_REG_CC);
+        dx->Ready = FALSE;
+        dx->DeadStatus = SRB_STATUS_ERROR;
+        if (cc != 0xFFFFFFFFu) {
+            RegWrite(dx, NVME_REG_CC, cc & ~NVME_CC_EN);
+            (VOID)WaitCsts(dx, NVME_CSTS_RDY, 0, dx->TimeoutMs);
+        }
+        FailOutstanding(dx, SRB_STATUS_BUS_RESET);
+        return;
+    }
+    ShutdownController(dx);
+}
+
 SCSI_ADAPTER_CONTROL_STATUS RkNvmeAdapterControl(PVOID ext, SCSI_ADAPTER_CONTROL_TYPE type, PVOID p)
 {
     PRKNVME_DEVEXT dx = (PRKNVME_DEVEXT)ext;
@@ -1609,12 +1715,9 @@ SCSI_ADAPTER_CONTROL_STATUS RkNvmeAdapterControl(PVOID ext, SCSI_ADAPTER_CONTROL
         return ScsiAdapterControlSuccess;
     }
     case ScsiStopAdapter:
-        (VOID)ProcessIo(dx);
-        if (dx->Resetting) {
-            ResetEnd(dx, FALSE);
-        }
+        /* First: the interrupt and the timer leave the controller alone. */
         dx->ShutDown = TRUE;
-        ShutdownController(dx);
+        StopAdapter(dx);
         return ScsiAdapterControlSuccess;
     case ScsiRestartAdapter:
         dx->ShutDown = FALSE;

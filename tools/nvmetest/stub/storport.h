@@ -19,6 +19,7 @@ typedef uint16_t USHORT;
 typedef uint32_t ULONG, *PULONG;
 typedef int32_t LONG;
 typedef uint64_t ULONG64;
+typedef int64_t LONG64;
 typedef uintptr_t ULONG_PTR;
 
 #define TRUE 1
@@ -32,7 +33,15 @@ typedef uintptr_t ULONG_PTR;
 #define __dsb(x) __sync_synchronize()
 #define __dmb(x) __sync_synchronize()
 
-typedef struct { int64_t QuadPart; } STOR_PHYSICAL_ADDRESS;
+typedef struct { int64_t QuadPart; } STOR_PHYSICAL_ADDRESS, PHYSICAL_ADDRESS;
+
+/* Cache lines cleaned by address; "physical" addresses are host pointers. */
+#define ARM64_DC_CIVAC 0x1bf1
+static unsigned cleaned;
+static inline unsigned __sys(int op, int64_t a) { (void)a; if (op == ARM64_DC_CIVAC) cleaned++; return 0; }
+#define MmIsAddressValid(p) ((uintptr_t)(p) > 4096)
+static inline PHYSICAL_ADDRESS MmGetPhysicalAddress(void *p) { PHYSICAL_ADDRESS a; a.QuadPart = (int64_t)(uintptr_t)p; return a; }
+static inline void *MmGetVirtualForPhysical(PHYSICAL_ADDRESS a) { return (void *)(uintptr_t)a.QuadPart; }
 
 typedef struct {
     STOR_PHYSICAL_ADDRESS PhysicalAddress;

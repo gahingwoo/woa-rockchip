@@ -923,11 +923,25 @@ static void testSleep(void)
     enter();
     RkNvmeResetBus(dev, 0);
     leave();
+    hw.shutdownDone = 0;
     control(ScsiStopAdapter);
     CHECK(r->done, "left behind by the stop");
+    CHECK(!r->doneBeforeDisable, "given back by the stop while the drive ran");
+    CHECK(hw.shutdownDone, "stopped in a reset: the drive was not shut down");
+    CHECK(timerAt == NEVER || (run(20000, 0), timerAt == NEVER), "the timer runs on after the stop");
     run(100000, 0);
     hw.hang = 0;
     CHECK(control(ScsiRestartAdapter) == ScsiAdapterControlSuccess, "restart");
+    free(r);
+
+    /* a command still in the drive when Windows stops it */
+    defaults();
+    up();
+    hw.hang = 1;
+    r = rw(1, 0, 8, pg, 0, 0);
+    start(r);
+    control(ScsiStopAdapter);
+    CHECK(r->done && !r->doneBeforeDisable, "a stop with a command in the drive");
     free(r);
     freePages(pg, 34);
 }
@@ -946,13 +960,25 @@ static void testDump(void)
     CHECK(find(&ci, 1) == SP_RETURN_FOUND, "no dump driver");
     memset(pg[0], 0x3C, 4096);
     r = rw(1, 16, 8, pg, 0, 0);
+    r->srb.DataBuffer = pg[0];
+    cleaned = 0;
     start(r);
+    CHECK(cleaned == 4096 / 64, "dump data left in the cache: %u lines cleaned", cleaned);
     for (i = 0; i < 1000; i++) {
         (void)RkNvmeInterrupt(dev);
     }
     CHECK(r->done && ST(r) == SRB_STATUS_SUCCESS && disk[16 * 512] == 0x3C, "dump write");
     CHECK(hw.sameDoorbell == 0 && hw.logs == 0 && !hw.intms, "polling writes registers: %u", hw.sameDoorbell);
     CHECK(timerAt == NEVER, "timer in the dump stack");
+    free(r);
+
+    /* DataBuffer not mapped: by the physical address */
+    r = rw(1, 16, 8, pg, 0, 0);
+    r->srb.DataBuffer = (PVOID)(uintptr_t)16;
+    cleaned = 0;
+    start(r);
+    (void)RkNvmeInterrupt(dev);
+    CHECK(r->done && cleaned == 2 * 4096 / 64, "unmapped dump data: %u lines", cleaned);   /* before and after */
     free(r);
 
     hw.hang = 1;
