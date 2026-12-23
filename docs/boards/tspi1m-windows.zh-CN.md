@@ -10,7 +10,11 @@ JLCLab (LCKFB) TaishanPi 1M：RK3566，2 GB 内存，16 GB eMMC。用 Windows 11
 
 1. 装散热片。
 2. 装固件 [quartz64_uefi v2.3-tspi1m.4](https://github.com/gahingwoo/quartz64_uefi/releases/latest)。
-3. 在固件设置里把 *CPU Clock* 设为 *Custom, 1416 MHz*。默认的 1.99 GHz 在没有散热片时会过热，板子会反复重启。
+3. 进入固件设置（在启动标志画面按 Esc），打开 *RK356x 平台配置*，改下面两项，按 F10 保存并重启：
+   - *系统配置表模式*（System Table Selection）：改为 **ACPI**。固件默认是*设备树*，供 Linux 使用，这时安装程序和 Windows 都启动不了。两个系统都要用时选 *ACPI + 设备树*。
+   - *CPU 频率*（CPU Clock）：改为*自定义*，1416 MHz。默认的 1.99 GHz 在没有散热片时会过热，板子会反复重启。
+
+用过“重置所有设置”或重写整个固件映像后，这两项要重新设置。
 
 ## 安装
 

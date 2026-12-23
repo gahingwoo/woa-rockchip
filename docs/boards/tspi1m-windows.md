@@ -12,9 +12,16 @@ Windows 11 23H2 (22631). [What works](../status.md)
 1. Fit a heatsink.
 2. Install the firmware
    [quartz64_uefi v2.3-tspi1m.4](https://github.com/gahingwoo/quartz64_uefi/releases/latest).
-3. In the firmware setup set *CPU Clock* to *Custom, 1416 MHz*. At the
-   default 1.99 GHz without a heatsink the board overheats and restarts over
-   and over.
+3. In the firmware setup (Esc at the boot logo) open *RK356x Platform
+   Configuration*, change both, save with F10 and restart:
+   - *System Table Selection*: **ACPI**. The firmware comes set to
+     *Devicetree*, for Linux; Windows and the installer do not start with it.
+     *ACPI + Devicetree* serves both.
+   - *CPU Clock*: *Custom, 1416 MHz*. At the default 1.99 GHz without a
+     heatsink the board overheats and restarts over and over.
+
+Set both again after *Reset All Settings* or after writing the whole firmware
+image.
 
 ## Install
 

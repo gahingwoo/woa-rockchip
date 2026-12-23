@@ -2,7 +2,7 @@
 
 English | [简体中文](troubleshooting.zh-CN.md)
 
-The ten most likely problems: [something is wrong](../troubleshooting.md).
+The most likely problems: [something is wrong](../troubleshooting.md).
 
 Firmware problems (MaskROM, flashing, settings) are on edk2-rk3576's
 [troubleshooting](https://edk2-rk3576.gahingwoo.com/troubleshooting.html). To

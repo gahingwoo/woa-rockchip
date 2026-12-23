@@ -5,8 +5,9 @@ English | [简体中文](troubleshooting.zh-CN.md)
 | What you see | Do this |
 |---|---|
 | The installer stops: "exactly one SD/eMMC disk" | Take the SD card out. The firmware has to be on the eMMC, not on a card |
+| Neither the stick nor Windows starts, TaishanPi 1M | Firmware setup, *RK356x Platform Configuration*: set *System Table Selection* to ACPI |
 | Windows does not start and says INACCESSIBLE_BOOT_DEVICE | Start the WinPE stick and run `E:\woa-deploy\add-drivers.cmd`. Nothing is erased |
-| Blue screen or freeze at the start, TaishanPi 4M | Take the Wi-Fi card and the NVMe drive out, then see [Wi-Fi](wifi-bluetooth.md) and [NVMe](nvme.md) |
+| Blue screen or freeze at the start, TaishanPi 4M | Take the Wi-Fi card and the NVMe drive out, start, and install driver package 0.9.0 or later. More: [Wi-Fi](wifi-bluetooth.md), [NVMe](nvme.md) |
 | Black screen after a driver update | Wait two minutes, switch the power off and on. CM5-IO, TaishanPi 3M, ROCK 4D: the next start uses a simpler mode by itself. TaishanPi 4M: [turn the driver off](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.md#6-if-the-screen-stays-black) |
 | A driver is refused: "not within its validity period" | The clock is wrong. Connect a network cable and run `w32tm /resync /force` as administrator, then install again |
 | Device Manager shows a device without a driver | Run `install.cmd /online <board>` from the [driver package](update.md) again and restart |

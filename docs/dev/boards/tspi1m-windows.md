@@ -26,14 +26,22 @@ the eMMC from a WinPE stick.
   (msoobe 0x80070005).
 - A heatsink on the SoC.
 
-## Before you start: CPU clock
+## Before you start: two firmware settings
+
+In the firmware setup (Esc or two fingers at the boot logo) open **RK356x
+Platform Configuration**, change both, save with F10 and restart.
+
+**System Table Selection** to **ACPI**. The firmware comes with
+**Devicetree**, for Linux: it then gives Windows no ACPI tables, and neither
+WinPE nor Windows starts. **ACPI + Devicetree** serves both, if you also start
+Linux. Set it again after "Reset All Settings" or after writing the whole
+firmware image.
+
+**CPU Clock** to **Custom, 1416 MHz**, and fit a heatsink.
 
 Windows has no CPU frequency scaling on this board. At the firmware default
 (1.99 GHz) without a heatsink the SoC reaches 110 C and the thermal reset
 (TSHUT) restarts the board, over and over.
-
-In the firmware setup set **CPU Clock** to **Custom, 1416 MHz** and fit a
-heatsink.
 
 ## Install
 

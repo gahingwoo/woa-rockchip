@@ -2,7 +2,7 @@
 
 [English](troubleshooting.md) | 简体中文
 
-常见的十个问题见[出问题了](../troubleshooting.zh-CN.md)。
+最常见的问题见[出问题了](../troubleshooting.zh-CN.md)。
 
 固件方面的问题（MaskROM、刷写、设置）见 edk2-rk3576 的[故障排查](https://edk2-rk3576.gahingwoo.com/troubleshooting.zh-CN.html)。要从 Windows 收集数据，见[调试](debugging.zh-CN.md)。
 
