@@ -66,12 +66,10 @@ rem newest staged image when they are not on it, and does nothing when they
 rem are.
 rem
 rem The packages are test-signed: the Windows needs test signing on
-rem (bcdedit /set testsigning on). On the TaishanPi 4M they are trusted
-rem offline too (certs\trust-offline.cmd): an untrusted driver ranks behind
-rem any inbox one, and stornvme would come back at the next re-ranking.
-rem Offline on the other boards, the certificates are not trusted
-rem by this script (Maskrom Studio writes them into the image); Windows then
-rem still loads the drivers, Plug and Play may ask about the publisher once.
+rem (bcdedit /set testsigning on). Their certificates are trusted, offline by
+rem certs\trust-offline.cmd: an untrusted driver ranks behind any inbox one,
+rem whatever its ID, and a Windows update that registers stornvme again would
+rem get the NVMe drive back.
 rem
 rem Copyright (c) 2026 Ga Hing Woo ^<gahing@gahingwoo.com^>
 rem SPDX-License-Identifier: GPL-2.0-only
@@ -152,7 +150,7 @@ if not "%E%"=="0" exit /b 1
 if defined NV (
   call "%HERE%win10-nvme.cmd" %T%\ %B% || exit /b 1
 )
-if /i "%B%"=="tspi4m" call :trust || exit /b 1
+call :trust || exit /b 1
 if defined WIFI call :wifi_firmware
 if defined FWG610 call :script_firmware "install-gpu-firmware.ps1" "Mali-G610 firmware mali_csffw.bin"
 if defined FWRTW call :script_firmware "drivers\rtw8852bewifi\install-firmware.ps1" "RTL8852B Wi-Fi firmware"

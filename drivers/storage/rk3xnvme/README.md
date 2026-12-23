@@ -65,17 +65,6 @@ logs event 11 from `rk3xnvme11` (unique id 0x100 or 0x200).
 
 On this board the installer also disables the `stornvme` service.
 
-What keeps `stornvme` from coming back: a cumulative update registers
-`stornvme.inf` again and sets its service back to Start 0 (seen in CI with
-KB5063878 on a 26100 image; our driver and its certificate stay). Windows then picks a driver by
-rank, the signature first. A package whose certificate is not trusted ranks
-behind every inbox driver, whatever its ID (seen in `setupapi.dev.log`). So
-`install.cmd` trusts the package's certificates in the image too, and
-`rk3xnvme11.inf` has a better feature score than `stornvme.inf`. CI asks a
-running Windows for the order (`tools/nvme-test/rank.ps1`). Not covered: a
-feature update, whose temporary Windows has neither our driver nor the
-certificate, and WinRE.
-
 Crash dump and hibernation: the driver writes the data back from the CPU
 caches itself there. A crash dump from a Windows on the NVMe drive passed on the
 TaishanPi 4M (2026-12-24, complete `MEMORY.DMP`). Hibernation has not run on a
@@ -99,16 +88,27 @@ Delete the value and restart to write again.
 The service is boot start (`StartType 0`, group `SCSI Miniport`), so Windows
 can live on the NVMe drive (ROCK 4D has no eMMC).
 
-`stornvme.inf` matches the same ID, `PCI\CC_010802`, and an inbox driver
-always outranks a test-signed one, whatever the ID. So the package does not
-rely on ranking: on Windows 10 the value `stornvme.inf` under
-`DriverDatabase\DeviceIds\PCI\CC_010802` is deleted in the DRIVERS and SYSTEM hives, offline
-by the package's `win10-nvme.cmd W:\` (which `install.cmd W:\` runs; a tool
-that runs DISM itself, such as Maskrom Studio, has to run it after DISM) and
-online by `install.cmd /online`'s SYSTEM task. That leaves rk3xnvme
-the only driver Plug and Play finds for an NVMe controller. `stornvme`'s
-service is left as it is. A Windows update that reinstalls `stornvme.inf`
-can bring the value back: run `install.cmd /online <board>` again after one.
+`stornvme.inf` matches the same ID, `PCI\CC_010802`. Two things keep it off the
+drive, on Windows 10 and on the TaishanPi 4M:
+
+1. The value `stornvme.inf` under `DriverDatabase\DeviceIds\PCI\CC_010802` is
+   deleted in the DRIVERS and SYSTEM hives: offline by the package's
+   `win10-nvme.cmd W:\` (which `install.cmd W:\` runs; a tool that runs DISM
+   itself, such as Maskrom Studio, has to run it after DISM), online by
+   `install.cmd /online`'s SYSTEM task. This does not last: a cumulative update
+   registers `stornvme.inf` again, and on the TaishanPi 4M it also sets the
+   disabled service back to Start 0.
+2. Rank, which does last. Windows compares the signature first: a package whose
+   certificate is not trusted ranks behind every inbox driver, whatever its ID.
+   So `install.cmd` trusts the package's certificates, offline too, and both INFs
+   have a better feature score than `stornvme.inf`.
+
+CI installs into Microsoft's own images, adds a cumulative update that replaces
+`stornvme`, and looks at what is left. It asks a running Windows for the order
+(`tools/nvme-test/rank.ps1`): Windows 11 on Arm for `rk3xnvme11`. For `rk3xnvme`
+there is no Windows 10 on Arm to ask, so it is build 20348 with the same INF for
+x64. Not covered: a feature update, whose temporary Windows has neither our
+driver nor the certificate, and WinRE.
 
 ## Test plan (board)
 

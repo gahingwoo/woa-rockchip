@@ -48,6 +48,9 @@ rk3xnvme.sys = 1
 
 [RKNVME_Inst.NT]
 CopyFiles = RKNVME_CopyFiles
+; Ahead of stornvme.inf (FF) for any drive, once the package's certificate is
+; trusted: only then does Windows rank our signature like Microsoft's.
+FeatureScore = 80
 
 [RKNVME_CopyFiles]
 rk3xnvme.sys

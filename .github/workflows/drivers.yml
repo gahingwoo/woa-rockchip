@@ -396,7 +396,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: tools/rk3576-drivers
+          sparse-checkout: |
+            tools/rk3576-drivers
+            tools/nvme-test
       - uses: actions/download-artifact@v4
         with:
           name: rk3576-drivers-arm64
@@ -568,6 +570,37 @@ jobs:
           $o = & powershell -NoProfile -ExecutionPolicy Bypass -File pkg\rk3576-drivers\install-online.ps1 -Board nosuch -Plan
           if ($LASTEXITCODE -ne 2) { throw "an unknown board should exit 2, got $LASTEXITCODE" }
           $global:LASTEXITCODE = 0
+      - name: Windows ranks rk3xnvme before stornvme
+        shell: powershell
+        run: |
+          # There is no Windows 10 on Arm to run this on. This is build 20348,
+          # the nearest there is above 19041 and below 22000, on x64: the INF
+          # of the package with its models for amd64, signed and trusted here.
+          $ErrorActionPreference = 'Continue'
+          Write-Host "build $([Environment]::OSVersion.Version)"
+          $kit = 'C:\Program Files (x86)\Windows Kits\10\bin'
+          $i2c = (Get-ChildItem $kit -Recurse -Filter inf2cat.exe | Select-Object -Last 1).FullName
+          $st = (Get-ChildItem $kit -Recurse -Filter signtool.exe | Where-Object FullName -like '*\x64\*' | Select-Object -Last 1).FullName
+          $c = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=rank test' -CertStoreLocation Cert:\LocalMachine\My -HashAlgorithm SHA256
+          Export-Certificate -Cert $c -FilePath C:\rank.cer | Out-Null
+          foreach ($s in 'Root', 'TrustedPublisher') { certutil -f -addstore $s C:\rank.cer | Out-Null; if ($LASTEXITCODE) { throw "certutil $s" } }
+          # First as it ships, then without the ranking value: what the date alone does.
+          foreach ($score in $true, $false) {
+            $d = "C:\rank-$score"; Copy-Item pkg\rk3576-drivers\drivers\rk3xnvme $d -Recurse; Remove-Item $d\*.cat
+            $t = (Get-Content $d\rk3xnvme.inf -Raw) -replace '(?i)ntarm64', 'NTamd64'
+            if ($t -notmatch '(?m)^FeatureScore') { throw 'no FeatureScore in rk3xnvme.inf' }
+            if (-not $score) { $t = $t -replace '(?m)^FeatureScore.*$', '' }
+            Set-Content -Encoding ascii $d\rk3xnvme.inf $t
+            & $i2c /driver:$d /os:10_VB_X64,ServerFE_X64; if ($LASTEXITCODE) { throw 'inf2cat' }
+            & $st sign /sm /fd sha256 /sha1 $c.Thumbprint (Get-ChildItem $d\*.cat).FullName; if ($LASTEXITCODE) { throw 'signtool' }
+            pnputil /add-driver $d\rk3xnvme.inf; if ($LASTEXITCODE) { throw 'pnputil' }
+            $r = @(powershell -NoProfile -ExecutionPolicy Bypass -File tools\nvme-test\rank.ps1)
+            Write-Host "FeatureScore ${score}:"; $r
+            if (-not ($r -match 'stornvme\.inf') -or $r[0] -notmatch '^00.* oem\d+\.inf\\RKNVME_Inst') { if ($score) { throw 'stornvme is not behind rk3xnvme' } }
+            pnputil /delete-driver ([regex]::Match(($r -match 'RKNVME_Inst')[0], 'oem\d+\.inf').Value) /force | Out-Null
+          }
+          Remove-Item "Cert:\LocalMachine\My\$($c.Thumbprint)", "Cert:\LocalMachine\Root\$($c.Thumbprint)", "Cert:\LocalMachine\TrustedPublisher\$($c.Thumbprint)" -ErrorAction SilentlyContinue
+          $global:LASTEXITCODE = 0
       - name: win10-nvme.cmd on a stand-in Windows
         shell: pwsh
         run: |
@@ -669,9 +702,10 @@ jobs:
 
 
   real-images:
-    name: install.cmd on Windows 11 ${{ matrix.build }} (a real image)
-    # Microsoft's own ARM64 image, applied to a folder: the 4M's drivers go
-    # in, and stornvme must be gone from both driver databases.
+    name: install.cmd on Windows ${{ matrix.build }} (a real image)
+    # Microsoft's own ARM64 image, applied to a folder: the board's drivers go
+    # in, and stornvme must be gone from both driver databases. Windows 11 for
+    # the TaishanPi 4M (rk3xnvme11), Windows 10 for the ROCK 4D (rk3xnvme).
     needs: package
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.real_images }}
     runs-on: windows-2025
@@ -680,10 +714,24 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - build: 19045
+            board: rock4d
+            driver: rk3xnvme
+            edition: Windows 10 Pro
+            kb: KB5066791
+            sha1: 21d0723b6c8e8be77e332aa44c77c9463ab66d6a
+            url: http://dl.delivery.mp.microsoft.com/filestreamingservice/files/0796d7b4-b59c-4aac-9b29-64666728c3e3/19045.3803.231204-0204.22h2_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_en-us.esd
           - build: 22631
+            board: tspi4m
+            driver: rk3xnvme11
+            edition: Windows 11 Pro
             sha1: f2bdb0b494f7a52697a3b155da7794d28b91914a
             url: http://dl.delivery.mp.microsoft.com/filestreamingservice/files/48c0db41-e529-47bb-8049-b8d2f2708271/22631.2861.231204-0538.23H2_NI_RELEASE_SVC_REFRESH_CLIENTCONSUMER_RET_A64FRE_en-us.esd
           - build: 26100
+            board: tspi4m
+            driver: rk3xnvme11
+            edition: Windows 11 Pro
+            kb: KB5063878
             sha1: c78fd344e845d3b17cb91c40bf4a856459da1b6c
             url: http://dl.delivery.mp.microsoft.com/filestreamingservice/files/37acc189-7f4f-4e07-976c-1cf0a099ec79/26100.4349.250607-1500.ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_en-us.esd
     steps:
@@ -699,7 +747,7 @@ jobs:
           curl.exe -sSfL --retry 5 -o C:\w.esd '${{ matrix.url }}'
           if ($LASTEXITCODE) { throw 'download' }
           if ((Get-FileHash C:\w.esd -Algorithm SHA1).Hash -ne '${{ matrix.sha1 }}') { throw 'not the image Microsoft lists' }
-          $i = (Get-WindowsImage -ImagePath C:\w.esd | Where-Object ImageName -eq 'Windows 11 Pro').ImageIndex
+          $i = (Get-WindowsImage -ImagePath C:\w.esd | Where-Object ImageName -eq '${{ matrix.edition }}').ImageIndex
           New-Item -ItemType Directory $env:BIG\img | Out-Null
           dism /English /Apply-Image /ImageFile:C:\w.esd /Index:$i /ApplyDir:$env:BIG\img | Select-Object -Last 2
           if ($LASTEXITCODE) { throw 'apply' }
@@ -723,16 +771,16 @@ jobs:
           if (-not ($a | Where-Object { $_.Infs -contains 'stornvme.inf' })) { throw 'stornvme.inf in neither hive before: the test shows nothing' }
           # PowerShell 7's module path would hide Get-FileHash from the scripts' Windows PowerShell.
           $env:PSModulePath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules"
-          cmd /c "C:\p\rk3576-drivers\install.cmd $env:BIG\img\ tspi4m"
+          cmd /c "C:\p\rk3576-drivers\install.cmd $env:BIG\img\ ${{ matrix.board }}"
           if ($LASTEXITCODE) { throw "install.cmd: $LASTEXITCODE" }
           $b = @(Hives after)
           if ($b | Where-Object { $_.Infs -contains 'stornvme.inf' }) { throw 'stornvme.inf is still registered' }
           reg load HKLM\RI $env:BIG\img\Windows\System32\config\SYSTEM | Out-Null
-          foreach ($s in 'stornvme', 'rk3xnvme11') { Write-Host "$s Start: $((Get-ItemProperty "HKLM:\RI\ControlSet001\Services\$s" -ErrorAction SilentlyContinue).Start)" }
+          foreach ($s in 'stornvme', '${{ matrix.driver }}') { Write-Host "$s Start: $((Get-ItemProperty "HKLM:\RI\ControlSet001\Services\$s" -ErrorAction SilentlyContinue).Start)" }
           $off = (Get-ItemProperty 'HKLM:\RI\ControlSet001\Services\stornvme').Start
-          $on = (Get-ItemProperty 'HKLM:\RI\ControlSet001\Services\rk3xnvme11' -ErrorAction SilentlyContinue).Start
+          $on = (Get-ItemProperty 'HKLM:\RI\ControlSet001\Services\${{ matrix.driver }}' -ErrorAction SilentlyContinue).Start
           [gc]::Collect(); reg unload HKLM\RI | Out-Null
-          if ($off -ne 4) { throw 'stornvme is not disabled' }
+          if ('${{ matrix.board }}' -eq 'tspi4m' -and $off -ne 4) { throw 'stornvme is not disabled' }
           reg load HKLM\RI "$env:BIG\img\Windows\System32\config\SOFTWARE" | Out-Null
           foreach ($s in 'ROOT', 'TrustedPublisher') {
             foreach ($c in Get-ChildItem C:\p\rk3576-drivers\certs\*.cer) {
@@ -742,19 +790,20 @@ jobs:
           }
           [gc]::Collect(); reg unload HKLM\RI | Out-Null
           # Windows starts from an NVMe drive only with these two in the SYSTEM hive.
-          if ($on -ne 0) { throw 'rk3xnvme11 is no boot driver' }
-          if (-not ($b | Where-Object { $_.Hive -eq 'SYSTEM' -and ($_.Infs -like 'oem*.inf') })) { throw 'rk3xnvme11 is not in the boot driver database' }
-      # What a cumulative update does to it: KB5063878 (2025-08) brings
-      # stornvme 26100.4946 over the image's 4202.
+          if ($on -ne 0) { throw '${{ matrix.driver }} is no boot driver' }
+          if (-not ($b | Where-Object { $_.Hive -eq 'SYSTEM' -and ($_.Infs -like 'oem*.inf') })) { throw '${{ matrix.driver }} is not in the boot driver database' }
+      # What a cumulative update does to it, one that brings another stornvme:
+      # KB5066791 (2025-10) 19041.4355 over 3636, KB5063878 (2025-08)
+      # 26100.4946 over 4202.
       - name: The same after a cumulative update
-        if: matrix.build == 26100
+        if: matrix.kb
         continue-on-error: true
         shell: pwsh
         run: |
           trap { Write-Host "::warning::the cumulative update test: $_"; break }
           $u = 'https://www.catalog.update.microsoft.com'
-          $h = (Invoke-WebRequest "$u/Search.aspx?q=KB5063878" -UserAgent 'Mozilla/5.0' -MaximumRetryCount 5 -RetryIntervalSec 20).Content
-          $m = @([regex]::Matches($h, '(?s)id=["'']([0-9a-f-]{36})_link["''][^>]*>\s*([^<]+?)\s*<') | Where-Object { $_.Groups[2].Value -match 'Cumulative Update for Windows 11.*24H2.*arm64' -and $_.Groups[2].Value -notmatch 'Dynamic' })
+          $h = (Invoke-WebRequest "$u/Search.aspx?q=${{ matrix.kb }}" -UserAgent 'Mozilla/5.0' -MaximumRetryCount 5 -RetryIntervalSec 20).Content
+          $m = @([regex]::Matches($h, '(?s)id=["'']([0-9a-f-]{36})_link["''][^>]*>\s*([^<]+?)\s*<') | Where-Object { $_.Groups[2].Value -match 'Cumulative Update for Windows (11.*24H2|10.*22H2).*arm64' -and $_.Groups[2].Value -notmatch 'Dynamic' })
           if (-not $m.Count) { throw 'NOT TESTED: the update is not in the catalog page' }
           $id = $m[0].Groups[1].Value; Write-Host $m[0].Groups[2].Value
           $d = (Invoke-WebRequest "$u/DownloadDialog.aspx" -Method Post -UserAgent 'Mozilla/5.0' -Body @{ updateIDs = "[{`"size`":0,`"languages`":`"`",`"uidInfo`":`"$id`",`"updateID`":`"$id`"}]" }).Content
@@ -762,7 +811,7 @@ jobs:
           if (-not $f.Count) { throw 'NOT TESTED: no download address' }
           New-Item -ItemType Directory -Force $env:BIG\msu, $env:BIG\scr | Out-Null
           foreach ($x in $f) { $o = "$env:BIG\msu\$(($x -split '/')[-1])"; curl.exe -sSfL --retry 5 -o $o $x; if ($LASTEXITCODE) { throw 'NOT TESTED: download' }; Write-Host "$o $([int]((Get-Item $o).Length / 1e6)) MB" }
-          $k = (Get-ChildItem $env:BIG\msu -Filter *kb5063878*).FullName
+          $k = (Get-ChildItem $env:BIG\msu -Filter *${{ matrix.kb }}*).FullName
           dism /English /Image:$env:BIG\img\ /Add-Package /PackagePath:$k /ScratchDir:$env:BIG\scr | Select-Object -Last 6
           if ($LASTEXITCODE) { throw "NOT TESTED: the update did not go in ($LASTEXITCODE)" }
           Write-Host "stornvme.sys now $((Get-Item $env:BIG\img\Windows\System32\drivers\stornvme.sys).VersionInfo.FileVersionRaw)"
@@ -771,8 +820,8 @@ jobs:
             $v = @(reg query 'HKLM\RI\DriverDatabase\DeviceIds\PCI\CC_010802' 2>$null | Select-String '^\s+(\S+\.inf)' | ForEach-Object { $_.Matches[0].Groups[1].Value })
             Write-Host "after the update: $h hive, NVMe: $($v -join ', ')"
             if ($h -eq 'SYSTEM') {
-              foreach ($s in 'stornvme', 'rk3xnvme11') { Write-Host "after the update: $s Start $((Get-ItemProperty "HKLM:\RI\ControlSet001\Services\$s").Start)" }
-              if (-not ($v -like 'oem*.inf') -or (Get-ItemProperty 'HKLM:\RI\ControlSet001\Services\rk3xnvme11').Start -ne 0) { $bad = $true }
+              foreach ($s in 'stornvme', '${{ matrix.driver }}') { Write-Host "after the update: $s Start $((Get-ItemProperty "HKLM:\RI\ControlSet001\Services\$s").Start)" }
+              if (-not ($v -like 'oem*.inf') -or (Get-ItemProperty 'HKLM:\RI\ControlSet001\Services\${{ matrix.driver }}').Start -ne 0) { $bad = $true }
             }
             [gc]::Collect(); reg unload HKLM\RI | Out-Null
           }
@@ -787,6 +836,7 @@ jobs:
           path: src
           sparse-checkout: tools/nvme-test
       - name: The board test's scripts, on a virtual disk
+        if: matrix.board == 'tspi4m'
         shell: powershell
         run: |
           cmd /c "rd /s /q $env:BIG\img 2>nul"
