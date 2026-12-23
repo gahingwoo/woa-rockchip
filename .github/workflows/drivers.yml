@@ -505,6 +505,21 @@ jobs:
             $hcd = @{ '43456' = 'BCM4345C5.hcd'; '43752' = 'BCM4362A2.hcd'; '43430' = 'BCM43430A1.hcd' }[$chip]
             if (-not (Test-Path "$win\System32\drivers\brcm\$hcd")) { throw "no $hcd" }
           }
+          # Asked for the 43456 on a board with the 43430 (Maskrom Studio up to
+          # 0.4.1 on the TaishanPi 1M): both sets, and on a 43456 board one.
+          foreach ($case in @(@('RKCP4343', 8), @('RKCP4345', 4))) {
+            $enum = "HKCU:\Software\fwtest-$($case[0])"
+            New-Item -Force -Path "$enum\ACPI\$($case[0])" | Out-Null
+            $win2 = Join-Path $env:RUNNER_TEMP "fakewin-$($case[0])\Windows"
+            New-Item -ItemType Directory -Force -Path "$win2\System32\config" | Out-Null
+            Set-Content "$win2\System32\config\SYSTEM" 'x'
+            $o = & powershell -NoProfile -ExecutionPolicy Bypass -File pkg\rk3576-drivers\install-firmware.ps1 -Chip 43456 -WindowsDir $win2 -EnumRoot $enum
+            $rc = $LASTEXITCODE
+            $o | Out-Host
+            $n = @(Get-ChildItem "$win2\System32\drivers\brcm").Count
+            if ($rc -ne 0 -or $n -ne $case[1]) { throw "$($case[0]): exit $rc, $n files, want $($case[1])" }
+          }
+          if (-not (Test-Path "$env:RUNNER_TEMP\fakewin-RKCP4343\Windows\System32\drivers\brcm\BCM43430A1.hcd")) { throw 'no BCM43430A1.hcd on a TaishanPi 1M' }
           $global:LASTEXITCODE = 0
       - name: Follow-up check against the real INFs (Windows PowerShell 5.1)
         shell: powershell
