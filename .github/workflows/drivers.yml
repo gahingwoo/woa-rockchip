@@ -312,6 +312,14 @@ jobs:
                                'vdpu383', 'rkusbcpd', 'rkcp0d20-ehci', 'rk3xnvme11']), t4
           # the experimental video encoder comes only with /optional
           assert [d['dir'] for d in m['drivers'] if 'tspi4m' in d['optional']] == ['rkvenc']
+          # The NVMe driver cleans crash dump data out of the CPU caches: the
+          # instruction must be DC CIVAC, Xt (D50B7E20 + t), nothing else.
+          for d in ('rk3xnvme', 'rk3xnvme11'):
+              b = open(f'drivers/{d}/{d}.sys', 'rb').read()
+              w = [int.from_bytes(b[i:i + 4], 'little') for i in range(0, len(b) - 3, 4)]
+              n = sum(x & 0xFFFFFFE0 == 0xD50B7E20 for x in w)
+              print(d, n, 'dc civac')
+              assert n, f'{d}: no dc civac in the driver'
           assert sorted(os.listdir('drivers/rkvenc')) == ['encoder.ps1', 'rkvenc.cat', 'rkvenc.inf', 'rkvenc.sys', 'rkvencmft-tool.exe', 'rkvencmft.dll']
           # Any other RK3588 board: GPU, video decoders, NPU, USB 2.0 hosts,
           # nothing that depends on the board's wiring (check_ids.py below).

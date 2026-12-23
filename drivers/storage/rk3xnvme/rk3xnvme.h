@@ -92,6 +92,12 @@
 #define RKNVME_CQE_BYTES      16u
 #define RKNVME_IO_QID         1u
 #define RKNVME_CACHE_LINE     64u     /* Cortex-A53, A55, A72, A76 */
+/* DC CIVAC for __sys (wdm.h ARM64_SYSINSTR): clean and invalidate by address
+   to the point of coherency. The number is ARM64_DC_CIVAC of Microsoft's
+   ksarm64.h, which only assembler sources can include; drivers.yml looks for
+   the instruction in the built driver. */
+#define RKNVME_DC_CIVAC       ARM64_SYSINSTR(1, 3, 7, 14, 1)
+C_ASSERT(RKNVME_DC_CIVAC == 0x1BF1);
 
 /* Line interrupts in a row without a completion: from the first number on
    the doorbells are written again, at the second the interrupt is masked. */

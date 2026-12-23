@@ -940,7 +940,7 @@ static VOID DumpCleanData(PRKNVME_DEVEXT dx, PSCSI_REQUEST_BLOCK srb)
             if (p != NULL) {
                 PUCHAR line = (PUCHAR)((ULONG_PTR)p & ~(ULONG_PTR)(RKNVME_CACHE_LINE - 1));
                 for (; line < p + take; line += RKNVME_CACHE_LINE) {
-                    __sys(ARM64_DC_CIVAC, (LONG64)(ULONG_PTR)line);
+                    __sys(RKNVME_DC_CIVAC, (LONG64)(ULONG_PTR)line);
                 }
             }
             va += take;
