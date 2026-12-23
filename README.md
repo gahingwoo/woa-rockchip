@@ -13,7 +13,7 @@ on the eMMC (NVMe on the ROCK 4D). The firmware comes first.
 | Board | SoC | Windows 11 | Firmware | What works |
 |---|---|---|---|---|
 | ArmSoM CM5-IO, TaishanPi 3M, Radxa ROCK 4D | RK3576 | 23H2 at most | [edk2-rk3576 0.6.2](https://github.com/gahingwoo/edk2-rk3576/releases/tag/0.6.2) | [table below](#rk3576-boards) |
-| TaishanPi 4M | RK3588 | 23H2 or later, tested on 26H2 | [edk2-rk3588 v1.1-tspi4m.1](https://github.com/gahingwoo/edk2-rk3588/releases/tag/v1.1-tspi4m.1) (pre-release) | [TaishanPi 4M](docs/boards/tspi4m-windows.md#status) |
+| TaishanPi 4M | RK3588 | 23H2 or later, tested on 26H2 | [edk2-rk3588 v1.1-tspi4m.2](https://github.com/gahingwoo/edk2-rk3588/releases/tag/v1.1-tspi4m.2) (pre-release) | [TaishanPi 4M](docs/boards/tspi4m-windows.md#status) |
 | TaishanPi 1M | RK3566 | 23H2 or later | [quartz64_uefi v2.3-tspi1m.4](https://github.com/gahingwoo/quartz64_uefi/releases/tag/v2.3-tspi1m.4) | [TaishanPi 1M](docs/boards/tspi1m-windows.md) |
 
 ![Windows 11 on the TaishanPi 3M's DSI screen in landscape, reporting 10 touch points](docs/imgs/tspi3m-win11-touch-landscape.png)
@@ -97,7 +97,7 @@ has the same files for all five boards:
 The files with `rk3576` in the name are the same files under the names used
 up to 0.8.0. Take either. Use them with firmware edk2-rk3576 0.6.2 on the RK3576 boards,
 quartz64_uefi v2.3-tspi1m.4 on the TaishanPi 1M and edk2-rk3588
-v1.1-tspi4m.1 (a pre-release) on the TaishanPi 4M.
+v1.1-tspi4m.2 (a pre-release) on the TaishanPi 4M.
 
 The [`ci`](https://github.com/gahingwoo/woa-rockchip/releases/tag/ci)
 pre-release holds the WinPE image (`woa-rk3576-winpe-ci-<sha>.img.xz`), the
