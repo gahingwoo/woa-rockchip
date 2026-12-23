@@ -50,6 +50,11 @@
 #    instance on a SAI with no present one, and gives the two present
 #    devices the endpoint name numbers 0 and 1; on a clean board it does
 #    nothing.
+# 11. A clock behind the certificates (2026-12-24, TaishanPi 4M): the plan
+#    says so; with a made-up clock, a time server's answer is enough, without
+#    one the clock goes to one minute after the certificate, a clock that is
+#    right is not touched, and one that cannot be set stops the install.
+#    An SD host that Windows reports as without a driver (code 28) is marked.
 # 6. -Live only, for a throwaway machine (CI): CHANGES IT. Sets up the
 #    follow-up check with install-online.ps1's own functions in
 #    %ProgramData%\RK3576\drivers for one present device made to look stale
@@ -478,6 +483,38 @@ foreach ($case in @(@{ t = @{ GpuClkR88TempValid = 0; GpuClkR88NoTemp = 1 }; wan
     Check ((Has $r 'WOULD tell the signed-in users about the GPU temperature') -eq $case.tell) "and $(if ($case.tell) { 'tells' } else { 'does not bother' }) the user"
     Check (Has $r 'WOULD delete task rk3576-drivers-verify') 'and removes its task'
 }
+
+Write-Host '--- 11. a clock behind the certificates, an SD host without a driver'
+$src = Join-Path $pkg 'install-online.ps1'
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($src, [ref]$null, [ref]$null)
+foreach ($f in $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Repair-Clock' }, $true)) { Invoke-Expression $f.Extent.Text }
+function Say([string]$t) { $script:said += $t; Write-Host "  | $t" }
+$from = New-Object DateTime 2026, 12, 23, 9, 30, 0, ([DateTimeKind]::Utc)
+$server = $from.AddDays(1)
+foreach ($c in @(
+    @{ what = 'a clock that is right is not touched'; days = 1; answer = $true; canSet = $true; ok = $true; asked = 0; set = 0; end = $from.AddDays(1) },
+    @{ what = 'six days behind, a time server answers'; days = -6; answer = $true; canSet = $true; ok = $true; asked = 1; set = 0; end = $server },
+    @{ what = 'six days behind, no answer: one minute after the signing'; days = -6; answer = $false; canSet = $true; ok = $true; asked = 1; set = 1; end = $from.AddMinutes(1) },
+    @{ what = 'six days behind and the clock cannot be set'; days = -6; answer = $false; canSet = $false; ok = $false; asked = 1; set = 1; end = $from.AddDays(-6) })) {
+    $script:clock = $from.AddDays($c.days); $script:asked = 0; $script:sets = 0; $script:said = @()
+    $ok = Repair-Clock $from { $script:clock } `
+        { $script:asked++; if ($c.answer) { $script:clock = $server } else { throw 'no answer' } } `
+        { param($to) $script:sets++; if (-not $c.canSet) { throw 'not allowed' }; $script:clock = $to }
+    Check ($ok -is [bool] -and $ok -eq $c.ok -and $asked -eq $c.asked -and $sets -eq $c.set -and $clock -eq $c.end) "$($c.what) ($ok, asked $asked, set $sets, $($clock.ToString('s')))"
+}
+if (Test-Path (Join-Path $pkg 'certs\*.cer')) {
+    foreach ($c in @(@('2020-01-01T00:00:00Z', $true), @('2099-01-01T00:00:00Z', $false))) {
+        $r = & powershell -NoProfile -ExecutionPolicy Bypass -File $src -Board $board -Plan -FakeDevices (Join-Path $tmp 'fake.json') -Build 22631 -FakeNow $c[0]
+        Check (($LASTEXITCODE -eq 0) -and ([bool]($r | Where-Object { $_ -like 'The clock is behind the signing of these drivers*' }) -eq $c[1])) "plan at $($c[0]): $(if ($c[1]) { 'says' } else { 'says nothing' })"
+    }
+}
+$bare = @(
+    @{ Id = $SD; Name = 'SD'; Ids = @('ACPI\RKCPFE2C'); Driver = $null; Problem = 'CM_PROB_FAILED_INSTALL' },
+    @{ Id = $SDIO; Name = 'SDIO'; Ids = @('ACPI\RKCPFE2D'); Driver = $null; Problem = 'CM_PROB_NONE' })
+Write-Json $bare (Join-Path $tmp 'bare.json')
+$r = & powershell -NoProfile -ExecutionPolicy Bypass -File $src -Board $board -Plan -FakeDevices (Join-Path $tmp 'bare.json') -FakeServices (Join-Path $tmp 'services.json') -FakeStore $store -Build 22631
+Check ([bool]($r | Where-Object { $_ -like "    $SD *no driver*: marked for reinstall" })) 'an SD host without a driver (code 28) is marked'
+Check ([bool]($r | Where-Object { $_ -like "    $SDIO *not marked (SD/SDIO host*" })) 'one that Windows does not report so is not'
 
 function Invoke-Live {
     $here = $pkg

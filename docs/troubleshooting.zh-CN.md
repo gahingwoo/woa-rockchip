@@ -33,7 +33,11 @@ JLCLab (LCKFB) TaishanPi 3M 的 RTC 里没有有效时间。
 2. 把 Windows Time 服务设为自动启动。
 3. 插着网线：固件启动时会通过 NTP 校时。
 
-时间没校准之前，`pnputil` 会拒绝签名时间晚于板子当前时间的驱动（"not within its validity period"）；先运行 `w32tm /resync /force`。
+时间没校准之前，`pnputil` 会拒绝签名时间晚于板子当前时间的驱动（"not within its validity period"）。`install.cmd /online` 会在安装前先校正这样的时钟。手动校正：`net start w32time`，再运行 `w32tm /resync /force`，或者在“设置”里改日期。
+
+## 在 WinPE 里加了驱动，设备仍然没有驱动（代码 28）
+
+Windows 在更早的一次启动里已经找过驱动，不会再找。在这个 Windows 里运行 `install.cmd /online <板子>`，然后重启。
 
 ## Windows 安装程序看不到 eMMC
 

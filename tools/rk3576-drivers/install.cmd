@@ -160,6 +160,7 @@ if defined FWRTKBT call :script_firmware "drivers\rtkbtusb\install-firmware.ps1"
 if defined ENC echo rkvenc: after the first boot, as administrator: powershell -ExecutionPolicy Bypass -File drivers\rkvenc\encoder.ps1 -On ^(needs "Video encoder (experimental)" on in the firmware setup^).
 echo RK3576 drivers %VER% added to %T%\.
 echo If %T%\ already had RK3576 drivers: after its first boot, run install.cmd /online %B% once, which moves the SD/eMMC host services to the new image if DISM did not and removes the audio devices an older package left behind.
+echo If that Windows has started before: after its next boot, run install.cmd /online %B% once. A device that got no driver at the first start ^(code 28^) does not take one added from outside by itself.
 exit /b 0
 
 :trust

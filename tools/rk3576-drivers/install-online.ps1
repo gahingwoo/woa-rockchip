@@ -9,6 +9,14 @@
 #    changed) with what to do. Then fetches the GPU firmware first and
 #    stops if that fails, and records everything it adds for
 #    uninstall-online.ps1 (install.cmd /uninstall rk3588).
+# 0a. The clock. Windows refuses a driver signed after the time it believes
+#    it is ("not within its validity period"), and a board without an RTC
+#    battery can be days behind (2026-12-24, TaishanPi 4M, six days). Behind
+#    the newest certificate of the package: asks a time server; without an
+#    answer it sets the clock to one minute after that certificate was made.
+#    The real time is later than that in any case, so the clock is less
+#    wrong than before, never ahead, and the next time sync corrects the
+#    rest. Stops, with nothing installed, only when it cannot be set.
 # 1. Trusts certs\*.cer (Root and TrustedPublisher).
 # 2. Stages every driver of boards\<board>.txt (and <board>-optional.txt with
 #    -Optional): pnputil /add-driver, never /install. Nothing is loaded now.
@@ -19,7 +27,8 @@
 #    may write the Enum keys, through a one-shot scheduled task running
 #    mark-reinstall.ps1. At the next boot PnP installs them from the store.
 #    Never marked: the SD/eMMC hosts (dwcsdhc, dwcmshc), which the running
-#    Windows may be booted from, and the Ethernet adapter (dwc_eqos, on
+#    Windows may be booted from (but for one that Windows itself reports as
+#    without a driver, code 28), and the Ethernet adapter (dwc_eqos, on
 #    Windows 10 dwc_eqos10) unless it has no driver at all. Their packages are staged only.
 #    Devices that are not present now (a stored instance in the Enum key,
 #    for example the SDIO host while the firmware's SDIO Wi-Fi is off) are
@@ -92,9 +101,11 @@
 # With -Plan only, for tests: -FakeDevices F.json takes the devices from F
 # instead of this Windows ([{"Id", "Name", "Ids": [...], "Present": true or
 # false (default true), "Parent" (audio devices and endpoints, step 4a),
-# "Driver": null or {"Inf", "Date", "Version"}, "Service" (rk3588)}]),
+# "Driver": null or {"Inf", "Date", "Version"}, "Problem": 28 (without a
+# driver), "Service" (rk3588)}]),
 # -FakeSystem F.json the facts of rk3588's checks ({"Arch", "Admin",
 # "SecureBoot", "TestSigning", "Trace": {...}, "GpuClkR88"}),
+# -FakeNow the time of step 0a,
 # -FakeServices F.json the services' ImagePath ({"<service>": "<path>"}),
 # -FakeStore DIR a folder standing in for DriverStore\FileRepository, and
 # -ExpectedOut F writes the expected.json step 4 would write.
@@ -116,6 +127,7 @@ param(
     [string]$FakeServices,
     [string]$FakeStore,
     [string]$FakeSystem,
+    [string]$FakeNow,
     [switch]$SkipChecks,
     # The Windows build to pick the drivers for; 0 (the default) is this
     # Windows'. For -Plan runs of another build.
@@ -349,10 +361,46 @@ function Set-AdminOnly([string]$dir) {
     Set-Acl -LiteralPath $dir -AclObject $acl
 }
 
+# Step 0a. $from: when the newest certificate was made (UTC); $now, $sync and
+# $set: read the clock (UTC), ask a time server, set the clock (UTC).
+# test_online.ps1 runs it with a made-up clock. $false: still behind.
+function Repair-Clock([DateTime]$from, [scriptblock]$now, [scriptblock]$sync, [scriptblock]$set) {
+    $t = & $now
+    if ($t -ge $from) { return $true }
+    $f = 'yyyy-MM-dd HH:mm'
+    Say "The clock is behind: $($t.ToString($f)) UTC, and these drivers were signed on $($from.ToString($f)) UTC. Asking a time server..."
+    try { & $sync | Out-Null } catch { }
+    $t = & $now
+    if ($t -ge $from) { Say "  the clock is now $($t.ToString($f)) UTC."; return $true }
+    try { & $set $from.AddMinutes(1) | Out-Null } catch { Say "  $($_.Exception.Message)" }
+    $t = & $now
+    if ($t -ge $from) {
+        Say "  no answer: set the clock to $($t.ToString($f)) UTC, one minute after the signing. It is still behind the real time until Windows reaches a time server."
+        return $true
+    }
+    return $false
+}
+# When the newest certificate of the package was made, in UTC; $null without any.
+function Get-SignedFrom {
+    $all = @(Get-ChildItem (Join-Path $here 'certs') -Filter *.cer -ErrorAction SilentlyContinue | ForEach-Object {
+        (New-Object Security.Cryptography.X509Certificates.X509Certificate2 $_.FullName).NotBefore.ToUniversalTime()
+    })
+    if ($all.Count) { return ($all | Sort-Object)[-1] }
+    return $null
+}
+$SyncClock = {
+    # w32tm /resync fails while the service is stopped (0x80070426), which
+    # is how Windows leaves it on a PC that is in no domain.
+    $ErrorActionPreference = 'Continue'
+    Start-Service w32time -ErrorAction SilentlyContinue
+    & (Native 'w32tm.exe') /resync /force | Out-Null
+    for ($n = 0; $n -lt 10 -and [DateTime]::UtcNow -lt $signedFrom; $n++) { Start-Sleep -Seconds 1 }
+}
+
 $fake = @{}
 $fakeSvc = $null
-if ($FakeDevices -or $ExpectedOut -or $FakeServices -or $FakeStore -or $FakeSystem) {
-    if (-not $Plan) { Write-Host '-FakeDevices, -FakeServices, -FakeStore, -FakeSystem and -ExpectedOut go with -Plan only.'; exit 2 }
+if ($FakeDevices -or $ExpectedOut -or $FakeServices -or $FakeStore -or $FakeSystem -or $FakeNow) {
+    if (-not $Plan) { Write-Host '-FakeDevices, -FakeServices, -FakeStore, -FakeSystem, -FakeNow and -ExpectedOut go with -Plan only.'; exit 2 }
 }
 if ($FakeDevices) {
     # Windows PowerShell 5.1 passes a JSON array down the pipeline as one object.
@@ -440,6 +488,17 @@ Say "Windows build $build$(if ($osk) { ': the Windows 10 drivers' } else { ': th
 foreach ($m in $skippedMsgs) { Say $m }
 
 $failed = 0
+$signedFrom = Get-SignedFrom
+function Step-Clock {
+    if (-not $signedFrom) { return }
+    if (Repair-Clock $signedFrom { [DateTime]::UtcNow } $SyncClock { param($t) Set-Date -Date $t.ToLocalTime() -ErrorAction Stop }) { return }
+    Write-Host "Set the date and time of this Windows (it is before $($signedFrom.ToString('yyyy-MM-dd')), when these drivers were signed) and run this again. Nothing was installed."
+    exit 1
+}
+if ($Plan -and $signedFrom) {
+    $t = if ($FakeNow) { ([DateTimeOffset]::Parse($FakeNow, [Globalization.CultureInfo]::InvariantCulture)).UtcDateTime } else { [DateTime]::UtcNow }
+    if ($t -lt $signedFrom) { Say "The clock is behind the signing of these drivers ($($signedFrom.ToString('yyyy-MM-dd HH:mm')) UTC): would ask a time server, or set the clock to one minute after it." }
+}
 # Step 0: rk3588 only.
 $r88 = $Board -eq 'rk3588'
 if ($r88) {
@@ -490,6 +549,7 @@ if ($r88) {
     $r88Temp = @(Get-R88TempNote $trace $clk "$(if ($gpu) { $gpu.Id } else { "$R88Gpu\0" })")
     if ($Plan) { Say 'maliwddm: would run install-gpu-firmware.ps1 (Mali-G610 firmware, mali_csffw.bin, downloaded: not in the package) before anything else.' }
     else {
+        Step-Clock      # before the download too: TLS
         # The record, before the first change.
         $rec = Read-R88Record
         $top = Split-Path -Parent $R88State
@@ -527,9 +587,7 @@ if ($r88) {
     }
 }
 if (-not $Plan) {
-    # pnputil refuses a catalog signed "in the future"; a board without an
-    # RTC battery may boot with a clock behind. Best effort.
-    & (Native 'w32tm.exe') /resync /force | Out-Null
+    if (-not $r88) { Step-Clock }
     foreach ($c in Get-ChildItem (Join-Path $here 'certs') -Filter *.cer) {
         # rk3588 installs none of worproject's drivers.
         if ($r88 -and $c.Name -eq 'worproject.cer') { continue }
@@ -553,7 +611,8 @@ if ($FakeDevices) {
         $pr = $true
         if ($_.PSObject.Properties['Present'] -and $_.Present -eq $false) { $pr = $false }
         $par = if ($_.PSObject.Properties['Parent']) { "$($_.Parent)" } else { '' }
-        [pscustomobject]@{ Id = $_.Id; Name = $_.Name; Ids = @($_.Ids | ForEach-Object { $_.ToUpperInvariant() }); Present = $pr; Parent = $par }
+        $pb = if ($_.PSObject.Properties['Problem']) { "$($_.Problem)" } else { '' }
+        [pscustomobject]@{ Id = $_.Id; Name = $_.Name; Ids = @($_.Ids | ForEach-Object { $_.ToUpperInvariant() }); Present = $pr; Parent = $par; Problem = $pb }
     })
 } else {
     # Without -PresentOnly: every instance under Enum, present or not.
@@ -563,7 +622,7 @@ if ($FakeDevices) {
         if ($_.InstanceId -like 'CSAUDIO\RK&CLTR\*' -or $_.InstanceId -like 'SWD\MMDEVAPI\*') {
             $par = "$((Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName DEVPKEY_Device_Parent -ErrorAction SilentlyContinue).Data)"
         }
-        [pscustomobject]@{ Id = $_.InstanceId; Name = $_.FriendlyName; Ids = @($ids); Present = [bool]$_.Present; Parent = $par }
+        [pscustomobject]@{ Id = $_.InstanceId; Name = $_.FriendlyName; Ids = @($ids); Present = [bool]$_.Present; Parent = $par; Problem = "$($_.Problem)" }
     })
 }
 Say "  $(@($devices | Where-Object { $_.Present }).Count) present, $(@($devices | Where-Object { -not $_.Present }).Count) not present."
@@ -628,7 +687,10 @@ foreach ($d in $dirs) {
             if (-not $dev.Present) { $now += ', not present' }
             $what = $null
             $onInbox = $MarkIfOnInbox.ContainsKey($d) -and (-not $cur -or (Split-Path $cur.Inf -Leaf) -ieq $MarkIfOnInbox[$d])
-            if ($NeverMark.ContainsKey($d) -and -not $onInbox) {
+            # Windows runs from no device that Windows says has no driver. Such
+            # a device does not take a package that is only in the store.
+            $bare = $dev.Present -and -not $cur -and $dev.Problem -match '^28$|FAILED_INSTALL$'
+            if ($NeverMark.ContainsKey($d) -and -not $onInbox -and -not $bare) {
                 $what = "not marked ($($NeverMark[$d]))"
             } elseif ($MarkOnlyIfNoDriver.ContainsKey($d) -and $cur) {
                 $what = "not marked ($($MarkOnlyIfNoDriver[$d]))"

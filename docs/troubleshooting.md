@@ -47,8 +47,14 @@ The JLCLab (LCKFB) TaishanPi 3M's RTC holds no valid time.
 3. Keep a network cable in: the firmware sets its clock over NTP at boot.
 
 Until the clock is right, `pnputil` refuses a driver signed after the time
-the board believes it is ("not within its validity period"); run
-`w32tm /resync /force` first.
+the board believes it is ("not within its validity period"). `install.cmd
+/online` corrects such a clock before it installs. By hand:
+`net start w32time`, then `w32tm /resync /force`, or set the date in Settings.
+
+## A device has no driver (code 28) although it was added from WinPE
+
+Windows had already looked for a driver at an earlier start and does not look
+again. Run `install.cmd /online <board>` in that Windows and restart.
 
 ## Windows Setup does not see the eMMC
 
