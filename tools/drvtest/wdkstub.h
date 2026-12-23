@@ -64,4 +64,6 @@ static inline void _BitScanForward(ULONG *index, uint32_t mask)
 BOOLEAN _start(PPL330DMA_THREAD Thread);
 NTSTATUS SubmitAudioDMA(PPL330DMA_CONTEXT pDevice, PPL330DMA_THREAD Thread, BOOLEAN fromDevice,
                         UINT32 srcAddr, UINT32 dstAddr, UINT32 len, UINT32 periodLen);
+NTSTATUS SubmitAudioDMAFrom(PPL330DMA_CONTEXT pDevice, PPL330DMA_THREAD Thread, BOOLEAN fromDevice,
+                        UINT32 srcAddr, UINT32 dstAddr, UINT32 len, UINT32 periodLen, UINT32 startOffset);
 #endif

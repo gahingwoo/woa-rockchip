@@ -105,6 +105,18 @@ PPL330DMA_THREAD GetHandle(PPL330DMA_CONTEXT pDevice, int Idx) {
 	if (!pDevice || !pDevice->Channels)
 		return NULL;
 	for (UINT32 i = 0; i < pDevice->Config.NumChan; i++) {
+		/*
+		 * It did not stop when its last user gave it back. Ask again, or
+		 * the peripheral it belongs to has no DMA until the next restart
+		 * of Windows.
+		 */
+		if (i == (UINT32)Idx && pDevice->Channels[i].Stuck) {
+			_stop(&pDevice->Channels[i]);
+			if (!pDevice->Channels[i].ReqRunning) {
+				pDevice->Channels[i].Stuck = FALSE;
+				pDevice->Channels[i].Free = TRUE;
+			}
+		}
 		if (!pDevice->Channels[i].Free) {
 			continue;
 		}
@@ -143,6 +155,7 @@ BOOLEAN FreeHandle(PPL330DMA_CONTEXT pDevice, PPL330DMA_THREAD Thread) {
 	if (!Thread)
 		return FALSE;
 	if (Thread->ReqRunning) {
+		Thread->Stuck = TRUE;
 		return FALSE;
 	}
 	Thread->Free = TRUE;

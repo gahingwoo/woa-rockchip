@@ -79,6 +79,7 @@ typedef struct _PCI_BAR {
 
 struct rk_stream {
     UINT32 bufferBytes;
+    UINT32 startOffset;     // where this run started in the buffer
     BOOLEAN isActive;
 
     PHYSICAL_ADDRESS bufferBaseAddress;
@@ -177,7 +178,21 @@ protected:
     PCI_BAR m_MMIO;
     PL330DMA_INTERFACE_STANDARD m_DMAInterface;
 
+    //
+    // pl330dma can go while this driver runs: disabled in Device Manager,
+    // or updated. Its interface is only a table of functions in its image,
+    // so it may be used only while the device behind it is there (dma.cpp).
+    //
+    WDFIOTARGET dmaTarget;
+    KGUARDED_MUTEX dmaLock;         // the three below, and a channel being taken
+    BOOLEAN dmaReady;               // m_DMAInterface may be used
+    BOOLEAN dmaGone;                // it went away since dmaTarget was opened
+    KMUTEX dmaConnectLock;          // one connectDMA at a time
+
 public:
+    NTSTATUS dma_query_remove();
+    void dma_removed();
+
     RK_TPLG rkTPLG;
     BOOLEAN isJack;
     BOOLEAN isSai;      // RK3576 SAI instead of the RK3588 I2S/TDM block
@@ -197,8 +212,15 @@ protected:
     UINT32 i2s_read32(UINT32 reg);
     void i2s_write32(UINT32 reg, UINT32 val);
     void i2s_update32(UINT32 reg, UINT32 mask, UINT32 val);
+    void i2s_update32_isr(UINT32 reg, UINT32 mask, UINT32 val);
+    KSPIN_LOCK regLock;         // i2s_update32
 
     NTSTATUS connectDMA();
+    void disconnectDMA();
+
+    // The reference that keeps the SAI's bus device in D0 (rk3xi2sbus:
+    // WdfDeviceStopIdle, WdfDeviceResumeIdle): taken once, given back once.
+    BOOLEAN busPowered;
 
     // SAI (RK3576), hw.cpp
     BOOLEAN sai_poll(UINT32 reg, UINT32 mask, UINT32 want);
@@ -223,8 +245,8 @@ public:
 
     struct rk_stream* rk_get_stream(eDeviceType deviceType);
 
-    NTSTATUS rk3x_program_dma(eDeviceType deviceType, PMDL mdl, IPortWaveRTStream* stream, UINT32 byteCount);
-    NTSTATUS rk3x_program_dma_inner(eDeviceType deviceType, PMDL mdl, IPortWaveRTStream* stream, UINT32 byteCount, struct rk_diag* diag);
+    NTSTATUS rk3x_program_dma(eDeviceType deviceType, PMDL mdl, IPortWaveRTStream* stream, UINT32 byteCount, UINT32 startOffset);
+    NTSTATUS rk3x_program_dma_inner(eDeviceType deviceType, PMDL mdl, IPortWaveRTStream* stream, UINT32 byteCount, UINT32 startOffset, struct rk_diag* diag);
     NTSTATUS rk3x_play(eDeviceType deviceType);
     NTSTATUS rk3x_stop(eDeviceType deviceType);
     NTSTATUS rk3x_current_position(eDeviceType deviceType, UINT32* linkPos, UINT64* linearPos);

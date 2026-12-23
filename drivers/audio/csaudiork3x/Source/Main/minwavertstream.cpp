@@ -117,6 +117,8 @@ Return Value:
 
     m_pPortStream = PortStream_;
     m_pMDL = NULL;
+    m_lastLinkPos = 0;
+    m_lastLinearPos = 0;
 
     // Initialize the spinlock to synchronize position updates
     KeInitializeSpinLock(&m_PositionSpinLock);
@@ -366,11 +368,17 @@ NTSTATUS CMiniportWaveRTStream::GetPosition
 
     KeAcquireSpinLock(&m_PositionSpinLock, &oldIrql);
 
-    // CurrentPosition leaves it alone while the stream is not running.
-    UINT64 linearPos = 0;
+    // CurrentPosition leaves it alone while the stream is not running: a
+    // paused stream is where it was paused, a stopped one at the start.
+    UINT64 linearPos = m_lastLinearPos;
     m_pMiniport->CurrentPosition(NULL, &linearPos);
     Position_->PlayOffset = linearPos;
+    // Both are places in the buffer.
     Position_->WriteOffset = linearPos + FIFO_SIZE;
+    if (Position_->WriteOffset >= m_ulDmaBufferSize)
+    {
+        Position_->WriteOffset = 0;
+    }
 
     KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
 
@@ -406,6 +414,8 @@ NTSTATUS CMiniportWaveRTStream::SetState
             if (!NT_SUCCESS(ntStatus)) {
                 return ntStatus;
             }
+            m_lastLinkPos = 0;
+            m_lastLinearPos = 0;
 
             KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
             break;
@@ -423,8 +433,10 @@ NTSTATUS CMiniportWaveRTStream::SetState
             break;
 
         case KSSTATE_RUN:
-            // Start DMA
-            ntStatus = m_pMiniport->AcquireDMA(this, m_ulDmaBufferSize);
+            // Start DMA: after a pause where the stream was, in whole
+            // frames, else at the start of the buffer.
+            ntStatus = m_pMiniport->AcquireDMA(this, m_ulDmaBufferSize,
+                (UINT32)(m_lastLinearPos - m_lastLinearPos % m_pWfExt->Format.nBlockAlign));
             m_pMiniport->Diag(DIAG_EV_SETSTATE_STATUS, (ULONG)ntStatus);
             if (!NT_SUCCESS(ntStatus)) {
                 return ntStatus;

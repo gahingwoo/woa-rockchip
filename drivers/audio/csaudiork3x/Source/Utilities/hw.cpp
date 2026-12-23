@@ -14,6 +14,7 @@ Abstract:
 --*/
 #include "definitions.h"
 #include "hw.h"
+#include "dmabuffer.h"
 #include <ntstrsafe.h>
 
 BOOL I2SInterrupt(PVOID pHW) {
@@ -66,6 +67,14 @@ Return Value:
     RtlZeroMemory(this->evLast, sizeof(this->evLast));
     this->diagPdo = NULL;
 
+    KeInitializeSpinLock(&this->regLock);
+    this->busPowered = FALSE;
+    this->dmaTarget = NULL;
+    this->dmaReady = FALSE;
+    this->dmaGone = FALSE;
+    KeInitializeGuardedMutex(&this->dmaLock);
+    KeInitializeMutex(&this->dmaConnectLock, 0);
+
     KeInitializeGuardedMutex(&this->jackLock);
     this->jackPortEvents = NULL;
     this->jackPinId = 0;
@@ -116,6 +125,8 @@ CCsAudioRk3xHW::~CCsAudioRk3xHW() {
     this->m_rkdspInterface.UnregisterInterrupt(this->m_rkdspInterface.Context);
 
     this->CSAudioAPIDeinit();
+
+    disconnectDMA();
 }
 
 #if USERKHW
@@ -140,7 +151,23 @@ void CCsAudioRk3xHW::i2s_write32(UINT32 reg, UINT32 val)
     write32(m_MMIO.Base.baseptr + reg, val);
 }
 
+//
+// Playback and capture share XFER, DMACR, CLR and INTCR, and Windows starts
+// and stops the two streams from different threads: a call opens both at
+// once. Without the lock one of them could undo the other's bit. The
+// interrupt handler cannot take it (i2s_update32_isr); it only touches
+// INTCR, where the worst is one more underrun report.
+//
 void CCsAudioRk3xHW::i2s_update32(UINT32 reg, UINT32 mask, UINT32 val)
+{
+    KIRQL irql;
+
+    KeAcquireSpinLock(&this->regLock, &irql);
+    i2s_update32_isr(reg, mask, val);
+    KeReleaseSpinLock(&this->regLock, irql);
+}
+
+void CCsAudioRk3xHW::i2s_update32_isr(UINT32 reg, UINT32 mask, UINT32 val)
 {
     UINT32 tmp = i2s_read32(reg);
     tmp &= ~mask;
@@ -164,7 +191,10 @@ NTSTATUS CCsAudioRk3xHW::rk3x_init() {
 #if USERKHW
     this->initCalls++;
 
-    this->m_rkdspInterface.SetDSPPowerState(this->m_rkdspInterface.Context, PowerDeviceD0);
+    if (!this->busPowered) {
+        this->busPowered = (BOOLEAN)NT_SUCCESS(
+            this->m_rkdspInterface.SetDSPPowerState(this->m_rkdspInterface.Context, PowerDeviceD0));
+    }
 
     if (this->isSai) {
         NTSTATUS saiStatus = sai_init();
@@ -255,11 +285,21 @@ NTSTATUS CCsAudioRk3xHW::rk3x_init() {
 
 NTSTATUS CCsAudioRk3xHW::rk3x_deinit() {
 #if USERKHW
+    // Already in D3 (3 s without sound), or never up: the destructor of the
+    // adapter calls here in every case.
+    if (!this->busPowered) {
+        return STATUS_SUCCESS;
+    }
+
     if (this->isSai) {
         sai_deinit();
     }
 
-    this->m_rkdspInterface.SetDSPPowerState(this->m_rkdspInterface.Context, PowerDeviceD3);
+    NTSTATUS status = this->m_rkdspInterface.SetDSPPowerState(this->m_rkdspInterface.Context, PowerDeviceD3);
+    this->busPowered = FALSE;
+    if (!NT_SUCCESS(status)) {
+        DbgPrint("csaudiork3x: bus power reference not given back 0x%x\n", status);
+    }
 
     return STATUS_SUCCESS;
 #else
@@ -276,18 +316,18 @@ BOOLEAN CCsAudioRk3xHW::rk3x_irq() {
 
     if (val & I2S_INTSR_TXUI_ACT) {
         DbgPrint("TX FIFO Underrun\n");
-        i2s_update32(I2S_INTCR,
+        i2s_update32_isr(I2S_INTCR,
             I2S_INTCR_TXUIC, I2S_INTCR_TXUIC);
-        i2s_update32(I2S_INTCR,
+        i2s_update32_isr(I2S_INTCR,
             I2S_INTCR_TXUIE_MASK,
             I2S_INTCR_TXUIE(0));
     }
 
     if (val & I2S_INTSR_RXOI_ACT) {
         DbgPrint("RX FIFO Overrun\n");
-        i2s_update32(I2S_INTCR,
+        i2s_update32_isr(I2S_INTCR,
             I2S_INTCR_RXOIC, I2S_INTCR_RXOIC);
-        i2s_update32(I2S_INTCR,
+        i2s_update32_isr(I2S_INTCR,
             I2S_INTCR_RXOIE_MASK,
             I2S_INTCR_RXOIE(0));
     }
@@ -295,7 +335,7 @@ BOOLEAN CCsAudioRk3xHW::rk3x_irq() {
     return TRUE;
 }
 
-NTSTATUS CCsAudioRk3xHW::rk3x_program_dma(eDeviceType deviceType, PMDL mdl, IPortWaveRTStream *stream, UINT32 byteCount) {
+NTSTATUS CCsAudioRk3xHW::rk3x_program_dma(eDeviceType deviceType, PMDL mdl, IPortWaveRTStream *stream, UINT32 byteCount, UINT32 startOffset) {
 #if USERKHW
     struct rk_stream *i2sStream = rk_get_stream(deviceType);
     if (!i2sStream) {
@@ -305,7 +345,7 @@ NTSTATUS CCsAudioRk3xHW::rk3x_program_dma(eDeviceType deviceType, PMDL mdl, IPor
     struct rk_diag* diag = (deviceType == eInputDevice) ? &this->inputDiag : &this->outputDiag;
     diag->programCalls++;
 
-    NTSTATUS status = rk3x_program_dma_inner(deviceType, mdl, stream, byteCount, diag);
+    NTSTATUS status = rk3x_program_dma_inner(deviceType, mdl, stream, byteCount, startOffset, diag);
     diag->programStatus = (ULONG)status;
     diag_save();
     return status;
@@ -314,7 +354,7 @@ NTSTATUS CCsAudioRk3xHW::rk3x_program_dma(eDeviceType deviceType, PMDL mdl, IPor
 #endif
 }
 
-NTSTATUS CCsAudioRk3xHW::rk3x_program_dma_inner(eDeviceType deviceType, PMDL mdl, IPortWaveRTStream *stream, UINT32 byteCount, struct rk_diag* diag) {
+NTSTATUS CCsAudioRk3xHW::rk3x_program_dma_inner(eDeviceType deviceType, PMDL mdl, IPortWaveRTStream *stream, UINT32 byteCount, UINT32 startOffset, struct rk_diag* diag) {
 #if USERKHW
     struct rk_stream *i2sStream = rk_get_stream(deviceType);
     if (!i2sStream) {
@@ -350,11 +390,28 @@ NTSTATUS CCsAudioRk3xHW::rk3x_program_dma_inner(eDeviceType deviceType, PMDL mdl
         return STATUS_INVALID_PARAMETER;
     }
 
-    PVOID dmaContext = this->m_DMAInterface.InterfaceHeader.Context;
+    // pl330dma was disabled or updated since: take the one that is there now.
+    if (!this->dmaReady) {
+        NTSTATUS dmaStatus = connectDMA();
+        if (!NT_SUCCESS(dmaStatus)) {
+            return dmaStatus;
+        }
+    }
 
     i2sStream->bufferBaseAddress = stream->GetPhysicalPageAddress(mdl, 0);
     i2sStream->bufferBytes = byteCount;
+
+    // From here until rk3x_stop the channel is ours, and pl330dma stays
+    // (dma_query_remove).
+    KeAcquireGuardedMutex(&this->dmaLock);
+    if (!this->dmaReady) {
+        KeReleaseGuardedMutex(&this->dmaLock);
+        return STATUS_DEVICE_NOT_CONNECTED;
+    }
+
+    PVOID dmaContext = this->m_DMAInterface.InterfaceHeader.Context;
     i2sStream->dmaThread = this->m_DMAInterface.GetChannel(dmaContext, dmaIndex);
+    KeReleaseGuardedMutex(&this->dmaLock);
 
     diag->bufferPhysHigh = (ULONG)i2sStream->bufferBaseAddress.HighPart;
     diag->bufferPhysLow = i2sStream->bufferBaseAddress.LowPart;
@@ -384,25 +441,30 @@ NTSTATUS CCsAudioRk3xHW::rk3x_program_dma_inner(eDeviceType deviceType, PMDL mdl
         dstAddr = this->m_MMIO.PhysAddr.LowPart + deviceReg;
     }
 
-    NTSTATUS submitStatus;
-    if (!i2sStream->recording) {
-        submitStatus = this->m_DMAInterface.SubmitAudioDMA(
+    // After a pause: go on at startOffset. A pl330dma from before
+    // SubmitAudioDMAFrom has NULL there, and a buffer of half a second or
+    // more may not leave room for the extra program: then from the top.
+    NTSTATUS submitStatus = STATUS_NOT_SUPPORTED;
+    if (startOffset != 0 && this->m_DMAInterface.SubmitAudioDMAFrom != NULL) {
+        submitStatus = this->m_DMAInterface.SubmitAudioDMAFrom(
             dmaContext,
             i2sStream->dmaThread,
             i2sStream->recording,
-            i2sStream->bufferBaseAddress.LowPart,
-            this->m_MMIO.PhysAddr.LowPart + deviceReg,
+            srcAddr,
+            dstAddr,
             byteCount,
-            byteCount / 2
+            byteCount / 2,
+            startOffset
         );
     }
-    else {
+    i2sStream->startOffset = NT_SUCCESS(submitStatus) ? startOffset : 0;
+    if (!NT_SUCCESS(submitStatus)) {
         submitStatus = this->m_DMAInterface.SubmitAudioDMA(
             dmaContext,
             i2sStream->dmaThread,
             i2sStream->recording,
-            this->m_MMIO.PhysAddr.LowPart + deviceReg,
-            i2sStream->bufferBaseAddress.LowPart,
+            srcAddr,
+            dstAddr,
             byteCount,
             byteCount / 2
         );
@@ -557,9 +619,11 @@ NTSTATUS CCsAudioRk3xHW::rk3x_stop(eDeviceType deviceType) {
     PVOID dmaContext = m_DMAInterface.InterfaceHeader.Context;
     HANDLE dmaThread = i2sStream->dmaThread;
 
-    this->m_DMAInterface.StopDMA(dmaContext, dmaThread);
-    if (!this->m_DMAInterface.FreeChannel(dmaContext, dmaThread)) {
-        diag->freeChannelFail++;
+    if (!this->dmaGone) {
+        this->m_DMAInterface.StopDMA(dmaContext, dmaThread);
+        if (!this->m_DMAInterface.FreeChannel(dmaContext, dmaThread)) {
+            diag->freeChannelFail++;
+        }
     }
 
     if (this->isSai) {
@@ -813,13 +877,13 @@ BOOLEAN CCsAudioRk3xHW::sai_irq() {
 
     if (val & SAI_INTSR_TXUI_ACT) {
         DbgPrint("csaudiork3x: SAI TX FIFO underrun\n");
-        i2s_update32(SAI_INTCR, SAI_INTCR_TXUIE | SAI_INTCR_TXUIC | SAI_INTCR_RXOIC, SAI_INTCR_TXUIC);
+        i2s_update32_isr(SAI_INTCR, SAI_INTCR_TXUIE | SAI_INTCR_TXUIC | SAI_INTCR_RXOIC, SAI_INTCR_TXUIC);
         handled = TRUE;
     }
 
     if (val & SAI_INTSR_RXOI_ACT) {
         DbgPrint("csaudiork3x: SAI RX FIFO overrun\n");
-        i2s_update32(SAI_INTCR, SAI_INTCR_RXOIE | SAI_INTCR_RXOIC | SAI_INTCR_TXUIC, SAI_INTCR_RXOIC);
+        i2s_update32_isr(SAI_INTCR, SAI_INTCR_RXOIE | SAI_INTCR_RXOIC | SAI_INTCR_TXUIC, SAI_INTCR_RXOIC);
         handled = TRUE;
     }
 
@@ -950,13 +1014,12 @@ NTSTATUS CCsAudioRk3xHW::rk3x_current_position(eDeviceType deviceType, UINT32 *l
         &dstAddr
     );
 
-    UINT32 positionOffset;
-    if (i2sStream->recording) {
-        positionOffset = dstAddr - i2sStream->bufferBaseAddress.LowPart;
+    UINT32 bufferBytes = i2sStream->bufferBytes;
+    if (bufferBytes == 0) {
+        return STATUS_INVALID_DEVICE_STATE;     // stopped meanwhile
     }
-    else {
-        positionOffset = sourceAddr - i2sStream->bufferBaseAddress.LowPart;
-    }
+    UINT32 positionOffset = rk_dma_position(i2sStream->recording ? dstAddr : sourceAddr,
+        i2sStream->bufferBaseAddress.LowPart, bufferBytes, i2sStream->startOffset);
 
     if (linkPos)
         *linkPos = positionOffset;

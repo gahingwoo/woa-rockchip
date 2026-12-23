@@ -50,14 +50,21 @@ NTSTATUS
     IN UINT32 periodLen
     );
 
+/*
+ * As SubmitAudioDMA, but the first round starts startOffset bytes into the
+ * buffer (a multiple of 4): how a paused stream goes on where it stopped.
+ */
 typedef
 NTSTATUS
-(*PSUBMIT_DMA) (
+(*PSUBMIT_AUDIO_DMA_FROM) (
     IN PVOID Context,
     IN HANDLE Handle,
     IN BOOLEAN fromDevice,
-    IN PMDL pMDL,
-    IN UINT32 dstAddr
+    IN UINT32 srcAddr,
+    IN UINT32 dstAddr,
+    IN UINT32 len,
+    IN UINT32 periodLen,
+    IN UINT32 startOffset
     );
 
 typedef
@@ -89,7 +96,7 @@ typedef struct _PL330DMA_INTERFACE_STANDARD {
     PSTOP_DMA                           StopDMA;
     PGET_THREAD_REGISTERS               GetThreadRegisters;
     PSUBMIT_AUDIO_DMA                   SubmitAudioDMA;
-    PSUBMIT_DMA                         SubmitDMA; //reserved for future use
+    PSUBMIT_AUDIO_DMA_FROM              SubmitAudioDMAFrom; //NULL from a pl330dma that reserved this place
     PREGISTER_NOTIFICATION_CALLBACK     RegisterNotificationCallback;
     PUNREGISTER_NOTIFICATION_CALLBACK   UnregisterNotificationCallback;
 } PL330DMA_INTERFACE_STANDARD, * PPL330DMA_INTERFACE_STANDARD;

@@ -308,7 +308,8 @@ DECLARE_INTERFACE_(IAdapterCommon, IUnknown)
             _In_ eDeviceType deviceType,
             _In_ PMDL mdl,
             _In_ IPortWaveRTStream * stream,
-            _In_ UINT32 byteCount
+            _In_ UINT32 byteCount,
+            _In_ UINT32 startOffset
         ) PURE;
 
     STDMETHOD_(NTSTATUS, StartDMA)

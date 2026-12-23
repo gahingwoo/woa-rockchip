@@ -100,7 +100,8 @@ public:
 
     NTSTATUS AcquireDMA(
         _In_ PCMiniportWaveRTStream _Stream,
-        _In_ UINT32 byteCount
+        _In_ UINT32 byteCount,
+        _In_ UINT32 startOffset
     );
 
     NTSTATUS StartDMA();

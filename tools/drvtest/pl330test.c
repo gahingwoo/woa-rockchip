@@ -2,7 +2,8 @@
  * pl330test.c - the audio DMA programs of drivers/dma/pl330dma/insn.c, run
  * on a small PL330 interpreter: whatever length a buffer has, the program
  * is either refused or moves exactly the buffer, period by period, and is
- * inside its own microcode slot.
+ * inside its own microcode slot. A program that starts in the middle (a
+ * stream that goes on after a pause) first moves the rest of the buffer.
  *
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
  * SPDX-License-Identifier: GPL-2.0-only
@@ -27,11 +28,14 @@ BOOLEAN _start(PPL330DMA_THREAD t) { (void)t; started++; return TRUE; }
 
 static uint32_t rd32(const UINT8 *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 
-/* Runs the program once around its endless loop. 0 when every access is in
- * the slot and in [BUF, BUF + len), in order and with a DMASEV each
- * period; else the line that went wrong. */
-static int run(int rec, uint32_t len, uint32_t period, uint32_t *moved)
+/* Runs the program once around its endless loop, after the part in front of
+ * it when it starts at a start other than 0. 0 when every access is in the
+ * slot and in [BUF, BUF + len), in order and with a DMASEV each period;
+ * else the line that went wrong. */
+static int run(int rec, uint32_t len, uint32_t period, uint32_t start, uint32_t *moved)
 {
+    uint32_t round = len / period * (period & ~3u), top = SZ_DMAMOV, want = start;
+    uint32_t next = (period & ~3u) - start % (period & ~3u);
     uint32_t sar = 0, dar = 0, ccr = 0, pc = 0, lc[2] = { 0, 0 }, since = 0, bytes = 0;
     unsigned long steps = 0;
 
@@ -42,7 +46,19 @@ static int run(int rec, uint32_t len, uint32_t period, uint32_t *moved)
         op = mc[pc];
         if (op == CMD_DMAMOV) {
             uint32_t v = rd32(&mc[pc + 2]);
-            if (mc[pc + 1] == SAR) sar = v; else if (mc[pc + 1] == DAR) dar = v; else ccr = v;
+            if (mc[pc + 1] == (rec ? DAR : SAR)) {
+                /* the start, then, if that is not the top, the top */
+                if (v != BUF + want) return __LINE__;
+                if (bytes) {
+                    if (!start || bytes != round - start) return __LINE__;
+                    bytes = 0;
+                }
+                want = 0;
+            }
+            if (mc[pc + 1] == SAR) {
+                if (sar) top = pc;     /* the second one: the loop's */
+                sar = v;
+            } else if (mc[pc + 1] == DAR) dar = v; else ccr = v;
             pc += 6;
         } else if (op == CMD_DMALP || op == (CMD_DMALP | 2)) {
             lc[op >> 1 & 1] = mc[pc + 1];
@@ -50,7 +66,7 @@ static int run(int rec, uint32_t len, uint32_t period, uint32_t *moved)
         } else if ((op & 0xEB) == CMD_DMALPEND) {   /* ALWAYS; the low bits set is DMASTP */
             unsigned l = op >> 2 & 1;
             if (!(op & 0x10)) {             /* forever: the end of the round */
-                if (mc[pc + 1] > pc || pc - mc[pc + 1] != SZ_DMAMOV) return __LINE__;
+                if (mc[pc + 1] > pc || pc - mc[pc + 1] != top) return __LINE__;
                 *moved = bytes;
                 return 0;
             }
@@ -81,7 +97,8 @@ static int run(int rec, uint32_t len, uint32_t period, uint32_t *moved)
             } else if (rec || dar != REG || (ccr & CC_DSTINC)) return __LINE__;
             pc += op == (CMD_DMAST | 3) ? 1 : 2;
         } else if (op == CMD_DMASEV) {
-            if (since != (period & ~3u)) return __LINE__;
+            if (since != next) return __LINE__;
+            next = period & ~3u;
             since = 0;
             pc += 2;
         } else {
@@ -90,7 +107,7 @@ static int run(int rec, uint32_t len, uint32_t period, uint32_t *moved)
     }
 }
 
-static NTSTATUS submit(int rec, uint32_t buf, uint32_t len, uint32_t period)
+static NTSTATUS submit_from(int rec, uint32_t buf, uint32_t len, uint32_t period, uint32_t start)
 {
     PL330DMA_CONTEXT dev = { SLOT };
     PL330DMA_THREAD t;
@@ -102,7 +119,8 @@ static NTSTATUS submit(int rec, uint32_t buf, uint32_t len, uint32_t period)
     t.Id = 3;
     t.Req[0].MCcpu = mc;
     started = 0;
-    st = SubmitAudioDMA(&dev, &t, (BOOLEAN)rec, rec ? REG : buf, rec ? buf : REG, len, period);
+    st = start ? SubmitAudioDMAFrom(&dev, &t, (BOOLEAN)rec, rec ? REG : buf, rec ? buf : REG, len, period, start) :
+                 SubmitAudioDMA(&dev, &t, (BOOLEAN)rec, rec ? REG : buf, rec ? buf : REG, len, period);
     CHECK(started == (st == STATUS_SUCCESS), "len %u period %u: status %08x, started %d", len, period, (unsigned)st, started);
     for (i = SLOT; i < SLOT + GUARD && mc[i] == 0xEE; i++)
         ;
@@ -110,6 +128,29 @@ static NTSTATUS submit(int rec, uint32_t buf, uint32_t len, uint32_t period)
     if (st != STATUS_SUCCESS)
         CHECK(mc[0] == 0xEE, "len %u period %u: refused, and written all the same", len, period);
     return st;
+}
+
+static NTSTATUS submit(int rec, uint32_t buf, uint32_t len, uint32_t period)
+{
+    return submit_from(rec, buf, len, period, 0);
+}
+
+/* a stream that goes on at start */
+static void resume(uint32_t len, uint32_t period, uint32_t start, int must)
+{
+    int rec, r;
+    uint32_t moved = 0;
+
+    for (rec = 0; rec < 2; rec++) {
+        NTSTATUS st = submit_from(rec, BUF, len, period, start);
+        if (must)
+            CHECK(st == STATUS_SUCCESS, "len %u period %u from %u refused", len, period, start);
+        if (st != STATUS_SUCCESS)
+            continue;
+        r = run(rec, len, period, start, &moved);
+        CHECK(r == 0, "rec %d len %u period %u from %u: program wrong at check line %d", rec, len, period, start, r);
+        CHECK(r || moved == len / period * (period & ~3u), "rec %d len %u from %u: moved %u", rec, len, start, moved);
+    }
 }
 
 static void sweep(uint32_t len, uint32_t period, int must)
@@ -123,7 +164,7 @@ static void sweep(uint32_t len, uint32_t period, int must)
             CHECK(st == STATUS_SUCCESS, "len %u period %u refused", len, period);
         if (st != STATUS_SUCCESS)
             continue;
-        r = run(rec, len, period, &moved);
+        r = run(rec, len, period, 0, &moved);
         CHECK(r == 0, "rec %d len %u period %u: program wrong at check line %d", rec, len, period, r);
         CHECK(r || moved == len / period * (period & ~3u), "rec %d len %u period %u: moved %u", rec, len, period, moved);
     }
@@ -151,6 +192,18 @@ int main(void)
     /* many periods */
     for (i = 1; i <= 1200; i += 7)
         sweep(i * 192, 192, 0);
+
+    /* after a pause: every place in a 10 ms buffer, some in larger ones */
+    CHECK(submit_from(0, BUF, 7680, 3840, 7680) == STATUS_INVALID_PARAMETER, "from the end");
+    CHECK(submit_from(0, BUF, 7680, 3840, 0xFFFFFFFCu) == STATUS_INVALID_PARAMETER, "from past the end");
+    CHECK(submit_from(1, BUF, 7680, 3840, 6) == STATUS_INVALID_PARAMETER, "from inside a word");
+    for (i = 4; i < 7680; i += 4)
+        resume(7680, 3840, i, 1);
+    for (len = 64; len <= 512u << 10; len += len < 1024 ? 40 : 40968)
+        for (i = 8; i < len / 2 * 2; i += 8 * (1 + len / 160))
+            resume(len, len / 2, i, len <= 192000);
+    for (i = 4; i < 256 * 192; i += 1028)
+        resume(256 * 192, 192, i, 1);
 
     /* every size AllocateAudioBuffer gives out has to work */
     for (i = 0; i < sizeof(aligns) / sizeof(aligns[0]); i++) {

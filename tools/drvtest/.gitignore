@@ -1,2 +1,6 @@
 /pl330test
+/dmactest
 /policytest
+/audiotest
+/gpiotest
+/uarttest

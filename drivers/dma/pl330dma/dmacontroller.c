@@ -16,7 +16,7 @@ void ReadDmacConfiguration(PPL330DMA_CONTEXT pDevice) {
 	val &= CRD_DATA_BUFF_MASK;
 	pDevice->Config.DataBufDepth = val + 1;
 
-	val = crd >> CR0_NUM_CHANS_SHIFT;
+	val = cr0 >> CR0_NUM_CHANS_SHIFT;
 	val &= CR0_NUM_CHANS_MASK;
 	val += 1;
 	pDevice->Config.NumChan = val;

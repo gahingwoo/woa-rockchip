@@ -376,8 +376,19 @@ RkuEvtIsr(WDFINTERRUPT Interrupt, ULONG MessageId)
         switch (iir) {
         case IIR_RLS:
         case IIR_RDA:
-        case IIR_TIMEOUT:
             (VOID)RkuDrainRxLocked(dev);
+            break;
+
+        case IIR_TIMEOUT:
+            /*
+             * The DesignWare UART can say "character timeout" with nothing
+             * in the FIFO (it was emptied or reset in between). Only a read
+             * of RBR ends that; without it the interrupt never goes away.
+             */
+            if (RkuDrainRxLocked(dev) == 0 &&
+                (RkuRead(dev, UART_LSR) & LSR_DR) == 0) {
+                (VOID)RkuRead(dev, UART_RBR);
+            }
             break;
 
         case IIR_THRE:
