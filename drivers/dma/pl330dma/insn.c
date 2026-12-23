@@ -191,7 +191,8 @@ static int _period(BOOLEAN dryRun, UINT8 buf[],
 		off += _emit_MOV(dryRun, &buf[off], CCR, pxs->ccr);
 	}
 
-	off += _emit_SEV(dryRun, &buf[off], (UINT8)ev);
+	if (!pxs->noEvent)
+		off += _emit_SEV(dryRun, &buf[off], (UINT8)ev);
 
 	return off;
 }
@@ -245,14 +246,13 @@ static int _loop_cyclic(BOOLEAN dryRun,
 	return off;
 }
 
-NTSTATUS SubmitAudioDMA(
-	PPL330DMA_CONTEXT pDevice,
+static NTSTATUS SubmitCyclic(
 	PPL330DMA_THREAD Thread,
+	UINT8 peripheral, BOOLEAN noEvent,
 	BOOLEAN fromDevice,
 	UINT32 srcAddr, UINT32 dstAddr,
 	UINT32 len, UINT32 periodLen
 ) {
-    UNREFERENCED_PARAMETER(pDevice);
 	UINT32 ccr = fromDevice ? CC_DSTINC : CC_SRCINC;
 
 	ccr |= CC_SRCNS | CC_DSTNS;
@@ -284,7 +284,8 @@ NTSTATUS SubmitAudioDMA(
 	pxs.ccr = ccr;
 	pxs.involvesDevice = TRUE;
 	pxs.toDevice = !fromDevice;
-	pxs.Peripheral = Thread->Id;
+	pxs.Peripheral = peripheral;
+	pxs.noEvent = noEvent;
 
 	pxs.numPeriods = len / periodLen;
 	pxs.srcAddr = srcAddr;
@@ -300,4 +301,23 @@ NTSTATUS SubmitAudioDMA(
 	if (started)
 		return STATUS_SUCCESS;
 	return STATUS_UNSUCCESSFUL;
+}
+
+NTSTATUS SubmitAudioDMA(
+	PPL330DMA_CONTEXT pDevice,
+	PPL330DMA_THREAD Thread,
+	BOOLEAN fromDevice,
+	UINT32 srcAddr, UINT32 dstAddr,
+	UINT32 len, UINT32 periodLen
+) {
+	UNREFERENCED_PARAMETER(pDevice);
+	return SubmitCyclic(Thread, Thread->Id, FALSE, fromDevice, srcAddr, dstAddr, len, periodLen);
+}
+
+NTSTATUS SubmitCaptureDMA(
+	PPL330DMA_THREAD Thread,
+	UINT32 srcAddr, UINT32 dstAddr,
+	UINT32 len, UINT32 periodLen
+) {
+	return SubmitCyclic(Thread, Thread->Peripheral, TRUE, TRUE, srcAddr, dstAddr, len, periodLen);
 }

@@ -383,6 +383,7 @@ IN PWDFDEVICE_INIT DeviceInit
 	devContext = GetDeviceContext(device);
 
 	devContext->FxDevice = device;
+	KeInitializeSpinLock(&devContext->DbgLock);
 
 	//
 	// Create an interrupt object for hardware notifications
@@ -494,6 +495,37 @@ IN PWDFDEVICE_INIT DeviceInit
 				"WdfDeviceAddQueryInterface failed 0x%x\n", status);
 
 			return status;
+		}
+	}
+
+	{ // Capture channels with polled position, any peripheral request
+		PL330DMA_CAPTURE_INTERFACE CaptureInterface;
+		RtlZeroMemory(&CaptureInterface, sizeof(CaptureInterface));
+
+		CaptureInterface.InterfaceHeader.Size = sizeof(CaptureInterface);
+		CaptureInterface.InterfaceHeader.Version = 1;
+		CaptureInterface.InterfaceHeader.Context = (PVOID)devContext;
+		CaptureInterface.InterfaceHeader.InterfaceReference = WdfDeviceInterfaceReferenceNoOp;
+		CaptureInterface.InterfaceHeader.InterfaceDereference = WdfDeviceInterfaceDereferenceNoOp;
+
+		CaptureInterface.GetCaptureChannel = GetCaptureChannel;
+		CaptureInterface.StartCapture = StartCapture;
+		CaptureInterface.GetCapturePosition = GetCapturePosition;
+		CaptureInterface.StopCapture = StopCapture;
+		CaptureInterface.FreeCaptureChannel = FreeCaptureChannel;
+
+		WDF_QUERY_INTERFACE_CONFIG_INIT(&qiConfig,
+			(PINTERFACE)&CaptureInterface,
+			&GUID_PL330DMA_CAPTURE_INTERFACE,
+			NULL);
+
+		status = WdfDeviceAddQueryInterface(device, &qiConfig);
+		if (!NT_SUCCESS(status)) {
+			Pl330DmaPrint(DEBUG_LEVEL_ERROR, DBG_PNP,
+				"WdfDeviceAddQueryInterface (capture) failed 0x%x\n", status);
+
+			// The first interface is what the other drivers need.
+			status = STATUS_SUCCESS;
 		}
 	}
 

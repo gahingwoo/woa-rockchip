@@ -138,11 +138,17 @@ static inline void _execute_DBGINSN(
 ) {
 	PPL330DMA_CONTEXT pDevice = Thread->Device;
 	UINT32 val;
+	KIRQL irql;
 
 	Pl330DmaPrint(DEBUG_LEVEL_INFO, DBG_INIT,
 		"%s: entry\n", __func__);
 
+	/* Two clients of one controller (playback and HDMI IN on DMAC2) must not
+	 * mix their DBGINST0, DBGINST1 and DBGCMD. */
+	KeAcquireSpinLock(&pDevice->DbgLock, &irql);
+
 	if (!NT_SUCCESS(UntilDmacIdle(Thread))) {
+		KeReleaseSpinLock(&pDevice->DbgLock, irql);
 		Pl330DmaPrint(DEBUG_LEVEL_ERROR, DBG_INIT,
 			"DMAC halted!\n");
 		return;
@@ -160,6 +166,7 @@ static inline void _execute_DBGINSN(
 
 	/* Get going */
 	write32(pDevice, DBGCMD, 0);
+	KeReleaseSpinLock(&pDevice->DbgLock, irql);
 }
 
 static inline BOOLEAN IsManager(PPL330DMA_THREAD Thread)
@@ -299,7 +306,8 @@ static BOOLEAN _trigger(PPL330DMA_THREAD Thread)
 	_emit_GO(0, insn, &go);
 
 	/* Set to generate interrupts for SEV */
-	write32(pDevice, INTEN, read32(pDevice, INTEN) | (1 << Thread->ev));
+	if (!Thread->Capture)
+		write32(pDevice, INTEN, read32(pDevice, INTEN) | (1 << Thread->ev));
 
 	/* The microcode is write-combined memory (threads.c): make it reach
 	 * memory before the PL330 fetches it. */
@@ -344,4 +352,69 @@ BOOLEAN _start(PPL330DMA_THREAD Thread)
 	default:
 		return FALSE;
 	}
+}
+
+/*
+ * Capture channels (GUID_PL330DMA_CAPTURE_INTERFACE). The first interface
+ * takes the channel with the number of the peripheral request, which ends at
+ * request 7; these take a free channel from the top and give it any request.
+ * They leave INTEN alone, so they never race with the other clients there.
+ */
+
+NTSTATUS StartCapture(PPL330DMA_CONTEXT pDevice, PPL330DMA_THREAD Thread,
+	UINT32 srcAddr, UINT32 dstAddr, UINT32 len, UINT32 periodLen)
+{
+	NTSTATUS status;
+
+	/* whole bursts of 8 words only */
+	if (!Thread || !Thread->Capture || periodLen == 0 || (periodLen & 31) || (len % periodLen))
+		return STATUS_INVALID_PARAMETER;
+
+	/* also gets a faulted channel back to Stopped */
+	status = StopCapture(pDevice, Thread);
+	if (!NT_SUCCESS(status))
+		return status;
+
+	return SubmitCaptureDMA(Thread, srcAddr, dstAddr, len, periodLen);
+}
+
+/* Returns when the channel is Stopped: the buffer may be freed after that. */
+NTSTATUS StopCapture(PPL330DMA_CONTEXT pDevice, PPL330DMA_THREAD Thread)
+{
+	UINT8 insn[6] = { 0, 0, 0, 0, 0, 0 };
+	BOOLEAN killed = FALSE;
+
+	UNREFERENCED_PARAMETER(pDevice);
+	if (!Thread || !Thread->Capture)
+		return STATUS_INVALID_PARAMETER;
+
+	for (int i = 0; i < 500; i++) {
+		UINT32 state = _state(Thread);
+
+		if (state == PL330_STATE_STOPPED) {
+			Thread->ReqRunning = FALSE;
+			return STATUS_SUCCESS;
+		}
+		if (!killed && state != PL330_STATE_KILLING &&
+			state != PL330_STATE_COMPLETING && state != PL330_STATE_FAULT_COMPLETING) {
+			_emit_KILL(0, insn);
+			_execute_DBGINSN(Thread, insn, FALSE);
+			killed = TRUE;
+		}
+		KeStallExecutionProcessor(10);
+	}
+	return STATUS_IO_TIMEOUT;
+}
+
+void GetCapturePosition(PPL330DMA_CONTEXT pDevice, PPL330DMA_THREAD Thread,
+	UINT32* dstAddr, UINT32* state, UINT32* fault)
+{
+	if (!Thread)
+		return;
+	if (dstAddr)
+		*dstAddr = read32(pDevice, DA(Thread->Id));
+	if (state)
+		*state = read32(pDevice, CS(Thread->Id));
+	if (fault)
+		*fault = read32(pDevice, FTC(Thread->Id));
 }

@@ -54,6 +54,9 @@ typedef struct _XFER_SPEC {
     UINT32 srcAddr;
     UINT32 dstAddr;
     UINT32 periodBytes;
+
+    /* no DMASEV after a period: the client polls the position */
+    BOOLEAN noEvent;
 } XFER_SPEC, *PXFER_SPEC;
 
 typedef struct _PL330DMA_REQ {
@@ -87,6 +90,12 @@ typedef struct _PL330DMA_THREAD {
 
     /* Index of last submitted request (or -1 if stopped) */
     BOOLEAN ReqRunning;
+
+    /* A capture channel (GUID_PL330DMA_CAPTURE_INTERFACE): it serves this
+     * peripheral request, not the one numbered like the channel, and raises
+     * no interrupt. */
+    BOOLEAN Capture;
+    UINT8 Peripheral;
 } PL330DMA_THREAD, *PPL330DMA_THREAD;
 
 typedef struct _PL330DMA_CONTEXT
@@ -117,6 +126,9 @@ typedef struct _PL330DMA_CONTEXT
 
     //Interrupt Context
     UINT32 irqLastEvents;
+
+    //The three writes of a debug instruction belong together
+    KSPIN_LOCK DbgLock;
 } PL330DMA_CONTEXT, *PPL330DMA_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(PL330DMA_CONTEXT, GetDeviceContext)
@@ -159,6 +171,16 @@ NTSTATUS SubmitAudioDMA(
     UINT32 srcAddr, UINT32 dstAddr,
     UINT32 len, UINT32 periodLen
 );
+
+PPL330DMA_THREAD GetCaptureChannel(PPL330DMA_CONTEXT pDevice, UINT32 Peripheral);
+NTSTATUS StartCapture(PPL330DMA_CONTEXT pDevice, PPL330DMA_THREAD Thread,
+    UINT32 srcAddr, UINT32 dstAddr, UINT32 len, UINT32 periodLen);
+NTSTATUS StopCapture(PPL330DMA_CONTEXT pDevice, PPL330DMA_THREAD Thread);
+void GetCapturePosition(PPL330DMA_CONTEXT pDevice, PPL330DMA_THREAD Thread,
+    UINT32* dstAddr, UINT32* state, UINT32* fault);
+BOOLEAN FreeCaptureChannel(PPL330DMA_CONTEXT pDevice, PPL330DMA_THREAD Thread);
+NTSTATUS SubmitCaptureDMA(PPL330DMA_THREAD Thread, UINT32 srcAddr, UINT32 dstAddr,
+    UINT32 len, UINT32 periodLen);
 
 NTSTATUS RegisterNotificationCallback(
     PPL330DMA_CONTEXT pDevice,

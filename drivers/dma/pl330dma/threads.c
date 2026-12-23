@@ -200,3 +200,31 @@ NTSTATUS UnregisterNotificationCallback(
 
 	return registered ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
 }
+
+/* From the top down: the channels 0 to 3 belong to the I2S blocks whose
+ * requests have those numbers, whether they are in use now or not. */
+PPL330DMA_THREAD GetCaptureChannel(PPL330DMA_CONTEXT pDevice, UINT32 Peripheral) {
+	if (!pDevice || !pDevice->Channels || Peripheral >= PL330_MAX_PERI)
+		return NULL;
+	for (UINT32 i = pDevice->Config.NumChan; i > 4; i--) {
+		PPL330DMA_THREAD Thread = &pDevice->Channels[i - 1];
+
+		if (!Thread->Free)
+			continue;
+		Thread->Free = FALSE;
+		Thread->Peripheral = (UINT8)Peripheral;
+		Thread->Capture = TRUE;
+		return Thread;
+	}
+	return NULL;
+}
+
+BOOLEAN FreeCaptureChannel(PPL330DMA_CONTEXT pDevice, PPL330DMA_THREAD Thread) {
+	if (!Thread || !Thread->Capture)
+		return FALSE;
+	if (!NT_SUCCESS(StopCapture(pDevice, Thread)))
+		return FALSE;
+	Thread->Capture = FALSE;
+	Thread->Free = TRUE;
+	return TRUE;
+}
