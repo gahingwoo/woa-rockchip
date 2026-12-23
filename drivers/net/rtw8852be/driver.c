@@ -51,6 +51,11 @@ RtwRegULong(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ PCWSTR Name, _In_ ULONG Value)
     WDFKEY key;
     UNICODE_STRING name;
 
+#ifdef RTW_TRACE
+    if (RtwTraceWants(Name)) {
+        RtwTrace("%S = 0x%08X", Name, Value);
+    }
+#endif
     if (NT_SUCCESS(RtwOpenKey(Ctx, KEY_SET_VALUE, &key))) {
         RtlInitUnicodeString(&name, Name);
         (VOID)WdfRegistryAssignULong(key, &name, Value);
@@ -73,6 +78,11 @@ RtwRegString(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ PCWSTR Name, _In_ _Printf_format
     }
     va_end(args);
     (VOID)RtlStringCchLengthW(buf, ARRAYSIZE(buf), &chars);
+#ifdef RTW_TRACE
+    if (RtwTraceWants(Name)) {
+        RtwTrace("%S = %S", Name, buf);
+    }
+#endif
 
     if (NT_SUCCESS(RtwOpenKey(Ctx, KEY_SET_VALUE, &key))) {
         RtlInitUnicodeString(&name, Name);
@@ -133,6 +143,7 @@ RtwEvtPrepareHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Raw, _In_ WDFCMRE
     ULONG disable = 0;
 
     PAGED_CODE();
+    RTW_T("PrepareHardware: enter");
 
     /* Disable 1: bind and touch nothing (the safety switch for a bad build). */
     if (NT_SUCCESS(RtwRegQueryULong(ctx, L"Disable", &disable)) && disable) {
@@ -175,12 +186,14 @@ RtwEvtPrepareHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Raw, _In_ WDFCMRE
         if (!RtwW4Prepare(ctx)) {
             return STATUS_DEVICE_NOT_READY;
         }
+        RTW_T("PrepareHardware: before the WiFiCx capabilities");
         status = RtwWifiReportCapabilities(ctx);
         RtwRegULong(ctx, L"WifiCapsStatus", (ULONG)status);
         if (NT_SUCCESS(status)) {
             status = RtwStartWorker(ctx);
             RtwRegULong(ctx, L"WorkerStartStatus", (ULONG)status);
         }
+        RTW_T("PrepareHardware: leave 0x%08X", (ULONG)status);
         return status;
     }
 #endif
@@ -199,6 +212,7 @@ RtwEvtReleaseHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Translated)
 
     UNREFERENCED_PARAMETER(Translated);
     PAGED_CODE();
+    RTW_T("ReleaseHardware: enter");
 
 #ifdef RTW_WIFICX
     if (ctx->WifiMode) {
@@ -233,7 +247,10 @@ RtwEvtD0EntryPostInterruptsEnabled(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_
 
 #ifdef RTW_WIFICX
     if (ctx->WifiMode) {
+        RTW_T("D0EntryPostInterruptsEnabled: enter (interrupt connected)");
         RtwW4D0EntryPost(ctx);
+        RTW_T("D0EntryPostInterruptsEnabled: leave, interrupts %u, DPCs %u", ctx->Core.irq.isr_ours,
+              ctx->Core.irq.dpc);
         return STATUS_SUCCESS;
     }
 #endif
@@ -247,6 +264,7 @@ static NTSTATUS
 RtwEvtD0Entry(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STATE PreviousState)
 {
     UNREFERENCED_PARAMETER(PreviousState);
+    RTW_T("D0Entry");
     return RtwW4D0Entry(RtwGetContext(Device));
 }
 
@@ -262,6 +280,7 @@ RtwEvtD0ExitPreInterruptsDisabled(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_S
 static NTSTATUS
 RtwEvtSelfManagedIoInit(_In_ WDFDEVICE Device)
 {
+    RTW_T("SelfManagedIoInit");
     return RtwStartWorker(RtwGetContext(Device));
 }
 
@@ -352,11 +371,14 @@ RtwEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit)
 
 #ifdef RTW_WIFICX
     wifi = ReadWifiMode(DeviceInit);
+    RTW_T("DeviceAdd: enter, wifi mode %u", wifi);
     if (wifi) {
         status = NetDeviceInitConfig(DeviceInit);
+        RTW_T("DeviceAdd: NetDeviceInitConfig 0x%08X, next WifiDeviceInitConfig", (ULONG)status);
         if (NT_SUCCESS(status)) {
             status = RtwWifiPreDeviceCreate(DeviceInit);
         }
+        RTW_T("DeviceAdd: WifiDeviceInitConfig 0x%08X, next WdfDeviceCreate", (ULONG)status);
         if (!NT_SUCCESS(status)) {
             RTW_LOG("WiFiCx init config failed 0x%08X", status);
             return status;
@@ -388,6 +410,7 @@ RtwEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit)
         RTW_LOG("WdfDeviceCreate failed 0x%08X", status);
         return status;
     }
+    RTW_T("DeviceAdd: device created");
     ctx = RtwGetContext(device);
     ctx->Device = device;
     ctx->DmaStatus = STATUS_PENDING;
@@ -413,6 +436,7 @@ RtwEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit)
         if (!NT_SUCCESS(status)) {
             return status;
         }
+        RTW_T("DeviceAdd: leave");
         return STATUS_SUCCESS;
     }
 #endif
@@ -442,6 +466,7 @@ DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING RegistryPath)
     WDF_DRIVER_CONFIG config;
     NTSTATUS status;
 
+    RTW_T("DriverEntry: loaded, class extensions bound");
     WDF_DRIVER_CONFIG_INIT(&config, RtwEvtDeviceAdd);
     status = WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &config, WDF_NO_HANDLE);
     if (!NT_SUCCESS(status)) {

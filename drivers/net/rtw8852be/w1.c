@@ -154,6 +154,7 @@ HalLog(void *c, const char *line)
 {
     UNREFERENCED_PARAMETER(c);
     DbgPrintEx(DPFLTR_IHVNETWORK_ID, DPFLTR_INFO_LEVEL, "rtw8852be: %s\n", line);
+    RTW_T("core: %s", line);
 }
 
 static const rtw_hal_ops RtwHalOps = {

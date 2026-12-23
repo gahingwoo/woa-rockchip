@@ -213,6 +213,8 @@ RtwW2Check(_In_ PRTW_DEVICE_CONTEXT Ctx)
     t.QuadPart = -10 * 1000 * 50;       /* 50 ms */
     (VOID)KeDelayExecutionThread(KernelMode, FALSE, &t);
     before = Ctx->W2.c2h_done_ack;
+    RTW_T("interrupts so far %u, DPCs %u; before the first command to the running firmware", Ctx->Core.irq.isr_ours,
+          Ctx->Core.irq.dpc);
     ret = rtw_fw_h2c(&Ctx->Core, RTW_H2C_CAT_MAC, RTW_H2C_CL_MAC_FW_OFLD, RTW_H2C_FUNC_OFLD_CFG, 0, 1, ofld_cfg,
                      sizeof(ofld_cfg));
     RtwRegULong(Ctx, L"W2H2cStatus", (ULONG)ret);

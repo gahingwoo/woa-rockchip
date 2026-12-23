@@ -294,6 +294,7 @@ CreateQueue(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ BOOLEAN Tx, _Inout_ PVOID Init)
     NTSTATUS status;
     KIRQL irql;
 
+    RTW_T("adapter: create %s queue", Tx ? "TX" : "RX");
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attr, RTW_QUEUE_CONTEXT);
     attr.EvtCleanupCallback = QueueCleanup;
     if (Tx) {
@@ -453,6 +454,7 @@ RtwNetCreateAdapter(_In_ PRTW_DEVICE_CONTEXT Ctx, _Inout_ NETADAPTER_INIT *Init)
     NTSTATUS status;
 
     NET_ADAPTER_DATAPATH_CALLBACKS_INIT(&cb, RtwEvtCreateTxQueue, RtwEvtCreateRxQueue);
+    RTW_T("adapter: before NetAdapterCreate");
     NetAdapterInitSetDatapathCallbacks(Init, &cb);
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attr, RTW_ADAPTER_CONTEXT);
     status = NetAdapterCreate(Init, &attr, &adapter);
@@ -474,24 +476,29 @@ RtwNetStart(_In_ PRTW_DEVICE_CONTEXT Ctx)
     NET_ADAPTER_RX_CAPABILITIES rx;
     NET_ADAPTER_RECEIVE_FILTER_CAPABILITIES filter;
 
+    RTW_T("adapter: before the link layer addresses");
     NET_ADAPTER_LINK_LAYER_ADDRESS_INIT(&addr, 6, Ctx->Core.mac_addr);
     NetAdapterSetPermanentLinkLayerAddress(Ctx->Adapter, &addr);
     NetAdapterSetCurrentLinkLayerAddress(Ctx->Adapter, &addr);
 
+    RTW_T("adapter: before the link layer capabilities");
     NET_ADAPTER_LINK_LAYER_CAPABILITIES_INIT(&link, RTW_LINK_SPEED, RTW_LINK_SPEED);
     NetAdapterSetLinkLayerCapabilities(Ctx->Adapter, &link);
     NetAdapterSetLinkLayerMtuSize(Ctx->Adapter, 1500);
 
+    RTW_T("adapter: before the data path capabilities");
     NET_ADAPTER_TX_CAPABILITIES_INIT(&tx, 1);
     /* an 802.11 frame is up to 18 bytes longer than its Ethernet frame */
     NET_ADAPTER_RX_CAPABILITIES_INIT_SYSTEM_MANAGED(&rx, 2048, 1);
     NetAdapterSetDataPathCapabilities(Ctx->Adapter, &tx, &rx);
 
     /* as dwc_eqos notes, tcpip does not reliably bind unless everything is claimed */
+    RTW_T("adapter: before the receive filter capabilities");
     NET_ADAPTER_RECEIVE_FILTER_CAPABILITIES_INIT(&filter, RtwEvtSetReceiveFilter);
     filter.MaximumMulticastAddresses = 0;
     filter.SupportedPacketFilters = NetPacketFilterFlagDirected | NetPacketFilterFlagAllMulticast |
                                     NetPacketFilterFlagBroadcast | NetPacketFilterFlagPromiscuous;
     NetAdapterSetReceiveFilterCapabilities(Ctx->Adapter, &filter);
+    RTW_T("adapter: before NetAdapterStart");
     return NetAdapterStart(Ctx->Adapter);
 }

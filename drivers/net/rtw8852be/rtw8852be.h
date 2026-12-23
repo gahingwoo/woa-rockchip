@@ -164,6 +164,22 @@ WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(RTW_DEVICE_CONTEXT, RtwGetContext)
 #define RTW_LOG(fmt, ...) \
     DbgPrintEx(DPFLTR_IHVNETWORK_ID, DPFLTR_INFO_LEVEL, "rtw8852be: " fmt "\n", __VA_ARGS__)
 
+/* trace.c, test builds (RTW_TRACE = 1, 2 or 3, the variant) */
+#ifdef RTW_TRACE
+#if RTW_TRACE == 1
+#define RTW_VARIANT_NAME "A-shipped"
+#elif RTW_TRACE == 2
+#define RTW_VARIANT_NAME "B-fix"
+#else
+#define RTW_VARIANT_NAME "C-wdi204"
+#endif
+VOID RtwTrace(_In_z_ _Printf_format_string_ PCSTR Format, ...);
+BOOLEAN RtwTraceWants(_In_z_ PCWSTR Name);
+#define RTW_T(...) RtwTrace(__VA_ARGS__)
+#else
+#define RTW_T(...) ((void)0)
+#endif
+
 /* driver.c: values under the device's Device Parameters key */
 VOID RtwRegULong(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ PCWSTR Name, _In_ ULONG Value);
 VOID RtwRegString(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ PCWSTR Name, _In_ _Printf_format_string_ PCWSTR Format, ...);

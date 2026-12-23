@@ -1,0 +1,63 @@
+name: rtw8852bewifi trace builds
+# Test branch only. Three traced, test-signed builds of rtw8852bewifi.
+on: [push]
+permissions:
+  contents: read
+env:
+  WDK_VERSION: '10.0.26100.0'
+jobs:
+  build:
+    name: three traced builds, test-signed
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: x64
+      - name: Build, catalog and sign
+        shell: pwsh
+        run: |
+          $kits = 'C:\Program Files (x86)\Windows Kits\10'
+          $st   = "$kits\bin\$env:WDK_VERSION\x86\signtool.exe"
+          $i2c  = "$kits\bin\$env:WDK_VERSION\x86\inf2cat.exe"
+          $pw = 'rtw-test'
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=woa-rk3576 test signing' `
+                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)
+          $pfx = 'C:\rtw-test.pfx'
+          Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString $pw -Force -AsPlainText) | Out-Null
+          # B last: the newest DriverVer, so it outranks A and C
+          foreach ($v in @(@{n='A-shipped'; d=1}, @{n='C-wdi204'; d=3}, @{n='B-fix'; d=2})) {
+            $n = $v.n
+            Write-Host "== $n"
+            msbuild drivers\net\rtw8852be\rtw8852bewifi.vcxproj /t:Rebuild /p:Configuration=Release /p:Platform=ARM64 `
+                    /p:WindowsTargetPlatformVersion=$env:WDK_VERSION /p:SignMode=Off "/p:RtwDefines=RTW_TRACE=$($v.d)" /m /nologo /v:minimal
+            if ($LASTEXITCODE) { throw "msbuild failed for $n" }
+            $d = "C:\pkg\$n\rtw8852bewifi"
+            New-Item -ItemType Directory -Force -Path $d, "C:\pdb\$n" | Out-Null
+            $o = 'drivers\net\rtw8852be\ARM64\Release\wifi'
+            Get-ChildItem $o -Recurse -Include *.sys, *.inf | Where-Object { $_.FullName -notmatch '\\obj\\' } | Copy-Item -Destination $d -Force
+            Get-ChildItem $o -Recurse -Filter rtw8852bewifi.pdb | Copy-Item -Destination "C:\pdb\$n" -Force
+            & $i2c /driver:"$d" /os:10_CO_ARM64,10_NI_ARM64,10_GE_ARM64
+            if ($LASTEXITCODE) { throw "inf2cat failed for $n" }
+            $files = Get-ChildItem $d -Include *.cat, *.sys -Recurse | Select-Object -ExpandProperty FullName
+            & $st sign /fd sha256 /f $pfx /p $pw $files
+            if ($LASTEXITCODE) { throw "signtool failed for $n" }
+            foreach ($sig in Get-AuthenticodeSignature $files) { if ($sig.Status -eq 'NotSigned') { throw "$($sig.Path) unsigned" } }
+            if ((Get-ChildItem $d -File).Count -ne 3) { throw "$n does not hold exactly inf, sys and cat" }
+            $raw = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$d\rtw8852bewifi.sys"))
+            if (-not $raw.Contains($n)) { throw "$n is not the variant in the binary" }
+            Export-Certificate -Cert $cert -FilePath "C:\pkg\$n\signer.cer" | Out-Null
+            Copy-Item drivers\net\rtw8852be\install-firmware.ps1 "C:\pkg\$n" -Force
+            "$n $env:GITHUB_SHA" | Set-Content "C:\pkg\$n\VERSION.txt" -Encoding ascii
+            Write-Host "$n $((Select-String -Path "$d\rtw8852bewifi.inf" -Pattern '^DriverVer').Line)"
+            Start-Sleep 3
+          }
+          Remove-Item $pfx -Force
+      - uses: actions/upload-artifact@v4
+        with: { name: rtw8852bewifi-trace-A-shipped, path: 'C:\pkg\A-shipped\', retention-days: 14, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        with: { name: rtw8852bewifi-trace-B-fix, path: 'C:\pkg\B-fix\', retention-days: 14, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        with: { name: rtw8852bewifi-trace-C-wdi204, path: 'C:\pkg\C-wdi204\', retention-days: 14, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        with: { name: rtw8852bewifi-trace-pdb, path: 'C:\pdb\', retention-days: 14 }

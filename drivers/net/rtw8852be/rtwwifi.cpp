@@ -1557,6 +1557,9 @@ Dispatch(_In_ PRTW_WIFI W, _In_ WIFIREQUEST Request)
     UINT16 id = WifiRequestGetMessageId(Request);
 
     W->Msgs++;
+    if (W->Msgs <= 200) {
+        RTW_T("WDI message %u (0x%X), number %u", (ULONG)id, (ULONG)id, W->Msgs);
+    }
     W->Trace[W->TraceCount % RTW_WIFI_TRACE] = id;     /* the last RTW_WIFI_TRACE, oldest first in WdiTrace */
     W->TraceCount++;
     if (h == NULL || inLen < sizeof(WDI_MESSAGE_HEADER)) {
@@ -1808,6 +1811,10 @@ RtwWifiPostDeviceCreate(_In_ PRTW_DEVICE_CONTEXT Ctx)
 
     /* the WDI version this driver was built for; WdiVersion overrides it */
     (VOID)RtwRegQueryULong(Ctx, L"WdiVersion", &wdi);
+#if defined(RTW_TRACE) && RTW_TRACE == 3
+    wdi = WDI_VERSION_2_0_4;    /* below 2.0.5 WiFiCx does not look for the AKM list */
+#endif
+    RTW_T("WifiDeviceInitialize: WDI version 0x%X", wdi != 0 ? wdi : WDI_VERSION_LATEST);
     WIFI_DEVICE_CONFIG_INIT(&cfg, wdi != 0 ? wdi : WDI_VERSION_LATEST, RtwEvtWifiSendCommand,
                             RtwEvtWifiCreateAdapter, RtwEvtWifiCreateWifiDirectDevice);
     status = WifiDeviceInitialize(Ctx->Device, &cfg);
@@ -1847,8 +1854,12 @@ RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
     static WDI_PHY_TYPE phys5[] = { WDI_PHY_TYPE_OFDM, WDI_PHY_TYPE_HT };
     PRTW_WIFI W = Ctx->Wifi;
     WIFI_DEVICE_CAPABILITIES dev;
+#if defined(RTW_TRACE) && RTW_TRACE != 2
+    WIFI_STATION_CAPABILITIES sta;      /* as in ci-417cd49 */
+#else
     ULONG64 staMem[(sizeof(WIFI_STATION_CAPABILITIES) + 0x100) / sizeof(ULONG64)];     /* zeros behind it, see below */
     WIFI_STATION_CAPABILITIES &sta = *(WIFI_STATION_CAPABILITIES *)staMem;
+#endif
     WIFI_BAND_CAPABILITIES bandCaps;
     WIFI_PHY_CAPABILITIES phyCaps;
     WIFI_BAND_INFO bands[2];
@@ -1874,6 +1885,7 @@ RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
     dev.NumRxStreams = 2;
     dev.NumTxStreams = 2;
     dev.BluetoothCoexistenceSupport = WDI_BLUETOOTH_COEXISTENCE_PERFORMANCE_MAINTAINED;
+    RTW_T("before the device capabilities");
     status = WifiDeviceSetDeviceCapabilities(Ctx->Device, &dev);
     RtwRegULong(Ctx, L"WifiDeviceCapsStatus", (ULONG)status);
     if (!NT_SUCCESS(status)) {
@@ -1898,8 +1910,12 @@ RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
      * Capabilities. 10.0.26100.9549 checks Size first. Size stays that of the
      * 1.0 structure, and zeros follow it: no AKM list.
      */
+#if defined(RTW_TRACE) && RTW_TRACE != 2
+    RtlZeroMemory(&sta, sizeof(sta));
+#else
     static_assert(sizeof(staMem) >= 0xB8, "the WiFiCx 1.2 structure");
     RtlZeroMemory(staMem, sizeof(staMem));
+#endif
     sta.Size = sizeof(sta);
     sta.ScanSSIDListSize = RTW_WIFI_SCAN_SSIDS;
     sta.DesiredSSIDListSize = 1;
@@ -1920,6 +1936,15 @@ RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
     sta.MulticastDataAlgorithmsList = unicast;
     sta.NumSupportedMulticastMgmtAlgorithms = 1;
     sta.MulticastMgmtAlgorithmsList = mgmt;
+#ifdef RTW_TRACE
+    {
+        /* what 26100 reads as NumAkmsSupported and AkmsList */
+        const volatile UCHAR *t = (const volatile UCHAR *)&sta;
+
+        RtwTrace("before the station capabilities: size 0x%X, behind it: AKM count 0x%08X, list 0x%016I64X",
+                 (ULONG)sizeof(sta), *(const volatile ULONG *)(t + 0x88), *(const volatile ULONG64 *)(t + 0x90));
+    }
+#endif
     status = WifiDeviceSetStationCapabilities(Ctx->Device, &sta);
     RtwRegULong(Ctx, L"WifiStationCapsStatus", (ULONG)status);
     if (!NT_SUCCESS(status)) {
@@ -1961,6 +1986,7 @@ RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
     bandCaps.Size = sizeof(bandCaps);
     bandCaps.NumBands = 2;
     bandCaps.BandInfoList = bands;
+    RTW_T("before the band capabilities");
     status = WifiDeviceSetBandCapabilities(Ctx->Device, &bandCaps);
     RtwRegULong(Ctx, L"WifiBandCapsStatus", (ULONG)status);
     if (!NT_SUCCESS(status)) {
@@ -1980,6 +2006,7 @@ RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
     phyCaps.Size = sizeof(phyCaps);
     phyCaps.NumPhyTypes = 4;
     phyCaps.PhyInfoList = phys;
+    RTW_T("before the PHY capabilities");
     status = WifiDeviceSetPhyCapabilities(Ctx->Device, &phyCaps);
     ExFreePoolWithTag(phys, RTW_WIFI_TAG);  /* WiFiCx keeps its own copy */
     RtwRegULong(Ctx, L"WifiPhyCapsStatus", (ULONG)status);
@@ -2005,6 +2032,7 @@ RtwEvtWifiCreateAdapter(_In_ WDFDEVICE Device, _Inout_ NETADAPTER_INIT *AdapterI
         return STATUS_DEVICE_NOT_READY;
     }
     status = RtwNetCreateAdapter(ctx, AdapterInit);
+    RTW_T("adapter: NetAdapterCreate 0x%08X", (ULONG)status);
     if (NT_SUCCESS(status)) {
         status = WifiAdapterInitialize(ctx->Adapter);
     }

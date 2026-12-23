@@ -73,7 +73,7 @@
       <TreatWarningAsError>true</TreatWarningAsError>
       <!-- the WDI TLV generator/parser is in km\wlan\2.0 -->
       <AdditionalIncludeDirectories>$(DDK_INC_PATH)wlan\2.0;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>RTW_WIFICX=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>RTW_WIFICX=1;$(RtwDefines);%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <Link>
       <!-- WificxTLVGenParse.lib: Microsoft's WDI TLV library (C++);
@@ -103,6 +103,7 @@
     <ClCompile Include="w2.c" />
     <ClCompile Include="w3.c" />
     <ClCompile Include="w4.c" />
+    <ClCompile Include="trace.c" />
     <ClCompile Include="rtwnet.c" />
     <!-- C++: the WDI messages. No sized deallocation: with it the array
          placement new in arrayofelements.hpp is ill-formed (C2956). -->
