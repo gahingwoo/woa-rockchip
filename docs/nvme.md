@@ -23,6 +23,10 @@ only to the eMMC. Keep hibernation off, it is not tested with NVMe:
 `powercfg /h off`. Take a data drive out before a large Windows update; the
 update may start without our driver.
 
+A Windows update brings Windows' own NVMe driver (`stornvme`) back and turns
+it on. Nothing to do: the drive stays on our driver. Tested with KB5127648 on
+Windows 24H2, on an NVMe system drive.
+
 **Windows freezes with the spinning circle:** take the drive out, or in the
 firmware setup set *PCI Express 3.0 > Support State* to Disabled. Then do the
 steps above.

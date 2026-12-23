@@ -34,7 +34,9 @@ be off.
 ## Which version
 
 Take the latest release. 0.7.0 and 0.8.0 have a security problem in the
-graphics driver, fixed in 0.8.1.
+graphics driver, fixed in 0.8.1. With 0.8.0 and 0.8.1 a new Windows can stop
+at a [white page](troubleshooting.md#white-page-in-the-first-setup), fixed in
+0.8.2.
 
 Some features in these pages need 0.9.0. If it is not in the
 [list of releases](https://github.com/gahingwoo/woa-rockchip/releases) yet,

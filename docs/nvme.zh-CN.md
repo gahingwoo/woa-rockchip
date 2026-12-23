@@ -18,6 +18,8 @@ Windows 自带的 NVMe 驱动会让这块板在启动时卡死，所以顺序很
 
 Windows 24H2 在这块板上从 NVMe 启动过，但我们的安装脚本只会装到 eMMC。请保持休眠关闭，它没有和 NVMe 一起测试过：`powercfg /h off`。做 Windows 大版本更新前先拔掉硬盘，更新过程中可能没有我们的驱动。
 
+Windows 更新会把自带的 NVMe 驱动（`stornvme`）装回来并打开。不用处理：硬盘仍然用我们的驱动。在 NVMe 系统盘的 Windows 24H2 上用 KB5127648 测过。
+
 **Windows 转圈时卡死：** 拔掉硬盘，或在固件设置里把 *PCI Express 3.0 > Support State* 设为 Disabled，然后按上面的步骤做。
 
 作为数据盘，在 Windows 26H2 上用一块硬盘（SSSTC CL1-3D128）测试过：4 GB 写入后读回一致，连续写十分钟没有错误，读取约 400 MB/s。

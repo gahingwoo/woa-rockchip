@@ -4,6 +4,8 @@ English | [简体中文](troubleshooting.zh-CN.md)
 
 | What you see | Do this |
 |---|---|
+| The first setup of Windows stops at a white page | [The way out](#white-page-in-the-first-setup) |
+| The touch keyboard stops answering | [Install driver package](update.md) 0.8.2 or later and restart |
 | The installer stops: "exactly one SD/eMMC disk" | Take the SD card out. The firmware has to be on the eMMC, not on a card |
 | Neither the stick nor Windows starts, TaishanPi 1M | Firmware setup, *RK356x Platform Configuration*: set *System Table Selection* to ACPI |
 | Windows does not start and says INACCESSIBLE_BOOT_DEVICE | Start the WinPE stick and run `E:\woa-deploy\add-drivers.cmd`. Nothing is erased |
@@ -13,6 +15,7 @@ English | [简体中文](troubleshooting.zh-CN.md)
 | Device Manager shows a device without a driver | Run `install.cmd /online <board>` from the [driver package](update.md) again and restart |
 | No Wi-Fi in the taskbar | CM5-IO, TaishanPi 3M: [turn it on in the firmware](wifi-bluetooth.md#turn-it-on). The ROCK 4D has none |
 | No sound | Choose the output again in the taskbar's sound menu |
+| Windows switches off when you press RECOVERY, TaishanPi 3M | The key is the power button: [change what it does](#the-recovery-key-switches-windows-off) |
 | Shutting down takes minutes or ends in a blue screen | Run `powercfg /h off` as administrator |
 | The board restarts under load, or gets slower and slower | It is too hot: fit a heatsink or a fan. TaishanPi 1M: also set *CPU Clock* to 1416 MHz in the firmware setup |
 
@@ -23,6 +26,36 @@ version of the driver package.
 Before Windows starts, flashing, firmware settings:
 [firmware help](https://edk2-rk3576.gahingwoo.com/troubleshooting.html).
 Causes and rarer problems: [for developers](dev/troubleshooting.md).
+
+## White page in the first setup
+
+Seen on the TaishanPi 3M with driver packages 0.8.0 and 0.8.1; 0.8.2 fixes it.
+
+1. Connect a USB keyboard and press RESET on the board.
+2. At the first setup page press Shift+F10 and run this. If it asks for a
+   restart, run `shutdown /r /t 0`.
+
+       pnputil /disable-device "ACPI\RKCP7402\0"
+
+3. Finish the setup. The picture is slower for now.
+4. Unpack the [driver package](update.md) 0.8.2 or later. In that folder, in a
+   Command Prompt opened as administrator:
+
+       install.cmd /online <board>
+       pnputil /enable-device "ACPI\RKCP7402\0"
+       shutdown /r /t 0
+
+`RKCP7402` is the GPU of the CM5-IO, the TaishanPi 3M and the ROCK 4D.
+
+## The RECOVERY key switches Windows off
+
+On the TaishanPi 3M a press on RECOVERY is a press on the power button. To
+make it do nothing, run as administrator:
+
+    powercfg /setacvalueindex scheme_current sub_buttons pbuttonaction 0
+    powercfg /setactive scheme_current
+
+With 3 instead of 0 it shuts down again.
 
 ## The clock is wrong after every boot
 
