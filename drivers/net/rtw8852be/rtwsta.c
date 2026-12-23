@@ -997,6 +997,104 @@ rtw_rx_dup(rtw_rxdup *r, const u8 *f, u32 len)
     return 0;
 }
 
+/* ------------------------------------------ CCMP replay detection */
+
+/*
+ * The hardware checks a frame's MIC but not its packet number, and Windows
+ * never sees the CCMP header, so the numbers are checked here (IEEE 802.11
+ * 12.5.3.4.4), per TID for the pairwise key and per key ID for the group
+ * keys. A block ack session delivers up to 64 frames out of order and
+ * nothing puts them in order here, so not "greater than the last" but a
+ * window: a number is taken once, and not at all when it is 64 or more
+ * below the highest.
+ *
+ * A new key starts again at a low number, but frames of the old one can
+ * still come until the firmware has taken the new one. So the window goes
+ * on after rtw_rx_pn_key, and starts over with the first number that is far
+ * below it, or with the first frame after RTW_PN_REKEY_MS; the numbers
+ * below that frame's are then all taken as used.
+ */
+void
+rtw_rx_pn_key(rtw_rxpn *r, int pairwise, u8 keyid, const u8 *key, u32 now_ms)
+{
+    u32 slot = pairwise ? 4u : (keyid & 3u), i, diff = 0;
+
+    for (i = 0; i < 16; i++) {
+        diff |= (u32)(r->key[slot][i] ^ key[i]);
+        r->key[slot][i] = key[i];
+    }
+    if ((r->have & (1u << slot)) == 0) {
+        r->have = (u8)(r->have | (1u << slot));
+        return;                 /* the first key: the windows are new */
+    }
+    if (diff == 0) {
+        return;                 /* the same key again must not start over */
+    }
+    if (pairwise) {
+        for (i = 0; i < 17; i++) {
+            r->ptk[i].rekey = 1;
+            r->ptk[i].rekey_ms = now_ms;
+        }
+    } else {
+        r->gtk[slot].rekey = 1;
+        r->gtk[slot].rekey_ms = now_ms;
+    }
+}
+
+/* f: a data frame as received, with its CCMP header. 0: drop it. */
+int
+rtw_rx_pn_ok(rtw_rxpn *r, const u8 *f, u32 len, u32 now_ms)
+{
+    u32 fc, hdr = 24, tid = 16;
+    const u8 *c;
+    rtw_pn_win *w;
+    u64 pn, d;
+
+    if (len < 24) {
+        return 0;
+    }
+    fc = rtw_get_le16(f);
+    if ((fc & 0x4000) == 0) {
+        return 1;               /* not encrypted: rtw_rx_clear_ok decides */
+    }
+    if (fc & 0x80) {
+        hdr = 26;
+    }
+    if (len < hdr + 8) {
+        return 0;
+    }
+    if (hdr == 26) {
+        tid = f[24] & 15u;
+    }
+    c = f + hdr;
+    pn = (u64)c[0] | (u64)c[1] << 8 | (u64)c[4] << 16 | (u64)c[5] << 24 | (u64)c[6] << 32 | (u64)c[7] << 40;
+    w = (f[4] & 1u) ? &r->gtk[c[3] >> 6] : &r->ptk[tid];
+
+    if (w->rekey && (pn + 64 <= w->top || now_ms - w->rekey_ms > RTW_PN_REKEY_MS)) {
+        w->rekey = 0;
+        if (pn == 0) {
+            r->replays++;
+            return 0;
+        }
+        w->top = pn;
+        w->seen = ~(u64)0;
+        return 1;
+    }
+    if (pn > w->top) {
+        d = pn - w->top;
+        w->seen = d < 64 ? (w->seen << d) | 1u : 1u;
+        w->top = pn;
+        return 1;
+    }
+    d = w->top - pn;
+    if (pn == 0 || d >= 64 || ((w->seen >> d) & 1u) != 0) {
+        r->replays++;
+        return 0;
+    }
+    w->seen |= (u64)1 << d;
+    return 1;
+}
+
 /* -------------------------------------------- TX block ack (W4c) */
 
 /* our ADDBA request: immediate block ack, no A-MSDU, timeout 0 */

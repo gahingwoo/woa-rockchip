@@ -1779,6 +1779,51 @@ test_w4c(void)
         CHECK(rtw_parse_ra_rpt(c2h, 16, &r) == RTW_OK && r.mode == 0 && r.kbps == 54000, "ra report legacy");
     }
 
+    /* replays: the CCMP packet number, per TID and per group key */
+    {
+        static const u8 k1[16] = { 1 }, k2[16] = { 2 };
+        rtw_rxpn pn;
+        u32 v;
+
+#define PN(tid, val, now) (g[24] = (u8)(tid), rtw_put_le16(g + 26, (u16)(val)), \
+                           rtw_put_le32(g + 30, (u32)((u64)(val) >> 16)), rtw_rx_pn_ok(&pn, g, 60, (now)))
+        u8 g[64];
+
+        memset(&pn, 0, sizeof(pn));
+        memset(g, 0, sizeof(g));
+        g[0] = 0x88; g[1] = 0x42; memcpy(g + 4, me, 6); g[29] = 0x20;
+        rtw_rx_pn_key(&pn, 1, 0, k1, 0);
+        CHECK(!PN(0, 0, 0), "packet number 0 taken");
+        CHECK(PN(0, 1, 0) && !PN(0, 1, 0), "packet number 1 not taken once");
+        for (v = 200; v > 137; v--)     /* a block ack session, last frame first */
+            CHECK(PN(0, v, 0), "PN %u refused", v);
+        for (v = 200; v > 137; v--)
+            CHECK(!PN(0, v, 0), "PN %u taken twice", v);
+        CHECK(PN(0, 137, 0) && !PN(0, 136, 0) && !PN(0, 2, 0), "the window's lower end");
+        CHECK(PN(5, 3, 0), "another TID's numbers mixed in");
+        CHECK(PN(0, 0xFFFFFFFFFFFFull, 0) && !PN(0, 200, 0) && !PN(0, 0xFFFFFFFFFFFFull, 0), "48 bits");
+        CHECK(rtw_rx_pn_ok(&pn, g, 33, 0) == 0, "a frame without its CCMP header");
+        /* the same key again starts nothing over */
+        rtw_rx_pn_key(&pn, 1, 0, k1, 0);
+        CHECK(!PN(0, 1, 0) && !PN(0, 1, 9000), "same key again: a replay taken");
+        /* a new key: late frames of the old one, then low numbers */
+        memset(&pn, 0, sizeof(pn));
+        rtw_rx_pn_key(&pn, 1, 0, k1, 0);
+        CHECK(PN(0, 5000, 0), "old key");
+        rtw_rx_pn_key(&pn, 1, 0, k2, 100);
+        CHECK(PN(0, 5001, 101) && !PN(0, 5001, 101), "a late frame of the old key");
+        CHECK(PN(0, 1, 102) && PN(0, 2, 103) && !PN(0, 1, 104) && !PN(0, 2, 9000), "the new key's numbers");
+        CHECK(PN(5, 7, 9000) && !PN(5, 7, 9001) && !PN(5, 6, 9001) && PN(5, 8, 9002), "a TID quiet since the rekey");
+        /* group keys: each key ID its own numbers */
+        g[4] = 0xFF; g[29] = 0x20 | 1 << 6;
+        CHECK(PN(0, 10, 0) && !PN(0, 10, 0), "group key 1");
+        g[29] = 0x20 | 2 << 6;
+        CHECK(PN(0, 10, 0) && !PN(0, 10, 0), "group key 2");
+        g[1] = 0x02;
+        CHECK(PN(0, 10, 0) && pn.replays != 0, "a clear frame checked for its number");
+#undef PN
+    }
+
     /* duplicates */
     memset(&d, 0, sizeof(d));
     memset(f, 0, sizeof(f));

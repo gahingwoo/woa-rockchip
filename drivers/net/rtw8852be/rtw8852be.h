@@ -150,6 +150,7 @@ typedef struct _RTW_DEVICE_CONTEXT {
     UCHAR BaTxAggNum, BaTxDensity;
     ULONG TxAggFrames;
     rtw_rxdup RxDup;                /* the DPC's, under the interrupt lock */
+    rtw_rxpn RxPn;                  /* the same */
 #ifdef RTW_WIFICX
     NETADAPTER Adapter;
     NETPACKETQUEUE TxQueue, RxQueue;

@@ -261,9 +261,9 @@ PutRecords(_In_ PRTW_WIFI W)
                      ctx->BaTxDensity, W->BaTxTries, W->BaTxStatus, W->BaTxStarts, W->BaTxDelbas, ctx->TxAggFrames,
                      ctx->TxQos);
     }
-    RtwRegString(ctx, L"W4Rx", L"retried frames %u, duplicates dropped %u; TX drops not linked %u, too big %u; "
+    RtwRegString(ctx, L"W4Rx", L"retried frames %u, duplicates dropped %u, replays dropped %u; TX drops not linked %u, too big %u; "
                                L"last deauth/disassoc from the AP: subtype %u reason %u",
-                 ctx->RxDup.retries, ctx->RxDup.dups, ctx->TxDropsNotLinked, ctx->TxDropsTooBig,
+                 ctx->RxDup.retries, ctx->RxDup.dups, ctx->RxPn.replays, ctx->TxDropsNotLinked, ctx->TxDropsTooBig,
                  W->LastDeauthSubtype, W->LastDeauthReason);
     RtwRegString(ctx, L"W4Data", L"rx data %u (to Windows %u, dropped %u, EAPOL %u), tx data %u (errors %u, EAPOL %u), "
                                  L"tx mgmt %u; keys %u (errors %u, last 0x%08X), pairwise %u; disassociations %u, "
@@ -892,6 +892,7 @@ Join(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ UCHAR Channel, _In
     }
     WdfInterruptAcquireLock(ctx->Interrupt);
     RtlZeroMemory(&ctx->RxDup, sizeof(ctx->RxDup));
+    RtlZeroMemory(&ctx->RxPn, sizeof(ctx->RxPn));
     WdfInterruptReleaseLock(ctx->Interrupt);
     ctx->LastBeaconMs = NowMs();
     RtwNetFlush(ctx);
@@ -1436,6 +1437,9 @@ SetAddCipherKeys(_In_ PRTW_WIFI W, _In_ WIFIREQUEST Request, _In_ const WDI_MESS
                 waited++;
             }
         }
+        WdfInterruptAcquireLock(ctx->Interrupt);
+        rtw_rx_pn_key(&ctx->RxPn, pairwise, id, k->CCMPKey.pElements, (u32)NowMs());
+        WdfInterruptReleaseLock(ctx->Interrupt);
         rc = rtw_sta_set_key(&ctx->Core, &ctx->Sta, pairwise, id, k->CCMPKey.pElements);
         W->Keys++;
         if (rc != RTW_OK) {

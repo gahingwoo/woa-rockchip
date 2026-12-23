@@ -26,6 +26,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *in, size_t size)
 {
     static rtw_rx_stats st;
     static rtw_scan_store store;
+    static rtw_rxpn pn;
     u8 out[2400];
     const u8 *f = in + 1;
     u32 n, len = 0;
@@ -56,6 +57,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *in, size_t size)
             len = rtw_rx_data_native(f, n, in[0] & 0x80, out, 60);
             FUZZ_CHECK(len <= 60);
         }
+        /* what was taken once is not taken again */
+        if (n >= 2 && (f[1] & 0x40) && rtw_rx_pn_ok(&pn, f, n, 0))
+            FUZZ_CHECK(!rtw_rx_pn_ok(&pn, f, n, 0));
         break;
     case 2:
         if (rtw_build_assoc_ies(f, n, in[0] / 7 % 3, (const u8 *)"test", 4, out, 200, &len) == RTW_OK)
