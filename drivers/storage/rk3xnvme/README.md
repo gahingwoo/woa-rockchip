@@ -2,7 +2,7 @@
 
 Storport miniport for NVMe drives on the RK3576 boards (ROCK 4D, CM5-IO),
 for Windows 10 build 19041 to 19045 only. Windows 11 keeps the inbox
-`stornvme.sys`. Not run on hardware yet.
+`stornvme.sys`. Board-tested on the CM5-IO: a 4 GiB file read back equal.
 
 ## Why
 

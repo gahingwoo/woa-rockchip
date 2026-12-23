@@ -4,6 +4,8 @@
 
 在 JLCLab (LCKFB) TaishanPi 4M（RK3588）上，Windows 程序可以用芯片的编码器录制 H.264 和 HEVC（H.265）。这是实验功能，默认关闭。两种格式都已在这块板子上通过测试。
 
+0.8.1 正式版里没有它。下一个正式版发布之前，请用 [`ci`](https://github.com/gahingwoo/woa-rockchip/releases/tag/ci) 构建的驱动包（整体没有测试过）。固件要比 v1.1-tspi4m.1 新。
+
 ## 打开
 
 1. 在固件设置里打开 *Video encoder (experimental)*。
@@ -34,6 +36,8 @@
 HEVC（Main profile，8 bit）：
 
     ffmpeg -i in.mp4 -c:v hevc_mf -hw_encoding 1 -b:v 4M out.mp4
+
+普通的 8 位视频（`yuv420p`）可以直接输入，不需要 `-pix_fmt nv12`。
 
 `encoder.ps1 -On` 会先用两种格式各录一秒；如果 HEVC 失败，它会说明并且只保留 H.264。编码器不支持 B 帧。
 

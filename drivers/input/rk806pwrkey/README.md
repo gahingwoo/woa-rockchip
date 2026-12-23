@@ -2,8 +2,8 @@
 
 KMDF driver for `ACPI\RKCP806B` (`\_SB.I2C1.PWRK`), which edk2-rk3576
 publishes only with the setup option **Power button (RK806)** on
-(`Silicon/Rockchip/RK3576/AcpiTables/PwrKey.asl`). Not run on hardware yet;
-see the test plan below.
+(`Silicon/Rockchip/RK3576/AcpiTables/PwrKey.asl`). Board-tested on the CM5-IO and
+the ROCK 4D; the test plan is below.
 
 On the CM5-IO (SW4) and the ROCK 4D (SW1) the power button goes to the
 PMIC's `PWRON` pin, not to the SoC. The JLCLab (LCKFB) TaishanPi 3M has no key on `PWRON`
@@ -35,7 +35,7 @@ key on RK3566 boards such as the JLCLab TaishanPi 1M. It tells the PMIC by
 the HID and uses the RK809's registers (the RK817 map in mainline
 `rk808.h`): `INT_STS0` 0xF8 with `PWRON_FALL`/`PWRON_RISE` in bits 0 and 1,
 masks 0xF9/0xFB/0xFD, status 0xF8/0xFA/0xFC, `GPIO_INT_CFG` 0xFE. Same
-sequence as on the RK806, with three status/mask pairs. Not run on hardware.
+sequence as on the RK806, with three status/mask pairs.
 
 Holding the button still powers the board off in the PMIC itself; the driver
 has no part in that.

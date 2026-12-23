@@ -17,8 +17,8 @@ on. Tested on Windows 11 IoT Enterprise 26H2 (26300).
 ## Install the drivers
 
 From the driver package of
-[release 0.8.0](https://github.com/gahingwoo/woa-rockchip/releases/tag/0.8.0)
-or later (`rockchip-drivers-arm64-<version>.zip`; 0.8.0: `rk3576-drivers-arm64-0.8.0.zip`), as administrator, with a
+[release 0.8.1](https://github.com/gahingwoo/woa-rockchip/releases/tag/0.8.1)
+or later (`rockchip-drivers-arm64-<version>.zip`), as administrator, with a
 network, then restart:
 
     install.cmd /online tspi4m
@@ -30,6 +30,12 @@ Bluetooth firmware (RTL8852B) from linux-firmware.
 
 board-tested: seen working on this board. not tried: in the package, not
 run here.
+
+0.8.1 is 0.8.0 with a security fix. What the table says about the 0.8.0
+package is true for 0.8.1 too. Neither has HDMI hot-plug, a second display or
+DisplayPort over USB-C yet, nor the video decoder and encoder: these are on
+`main` and in the [`ci`](https://github.com/gahingwoo/woa-rockchip/releases/tag/ci)
+build.
 
 | Feature | Driver | Status | Note |
 |---|---|---|---|
