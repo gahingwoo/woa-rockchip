@@ -22,7 +22,8 @@
 #   machine Path  %ProgramFiles%\RK3576\npu\bin    the `charsiu` command (bin\charsiu.cmd)
 #   Enum\ACPI\RKCP3576 and RKCP3588\*\Device Parameters  UserAccess = 1, only where not set,
 #     and HKLM\SOFTWARE\RK3576 NpuUserAccess = 1    recording that this script set it
-#   Task Scheduler \RK3576\Performance counters     SYSTEM, at start: rk3576-counters.ps1
+#   Task Scheduler \RK3576\Performance counters     SYSTEM, at start: rk3576-counters.cmd, which runs
+#                                                   rk3576-counters.ps1 when a registration is missing
 #   the GPU and NPU counter registrations (lodctr), and %ProgramData%\RK3576 (logs)
 #   nothing from rk3576-browser-gpu.ps1: its Install and Uninstall only take
 #   out the --disable-direct-composition switch, task \RK3576\Browser GPU,
@@ -323,10 +324,11 @@ function Set-Shortcuts {
     Say "Start menu: $Menu"
 }
 
+# The task runs rk3576-counters.cmd, which starts PowerShell and the script
+# only when there is something to register.
 function Set-CounterTask {
-    $script = Join-Path $Dir 'setup\rk3576-counters.ps1'
-    $a = New-ScheduledTaskAction -Execute 'powershell.exe' `
-           -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$script`""
+    $check = Join-Path $Dir 'setup\rk3576-counters.cmd'
+    $a = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\cmd.exe') -Argument "/d /c `"`"$check`"`""
     $t = New-ScheduledTaskTrigger -AtStartup
     $t.Delay = 'PT30S'
     $p = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
