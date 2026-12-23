@@ -28,6 +28,23 @@ if (-not $Serial -and $VirtualDisk -lt 0 -and $Step -ne 'Show') { throw 'say whi
 if ($Serial -and $Keep -contains $Serial) { throw "$Serial is in keep.txt and stays read only." }
 $param = 'HKLM:\SYSTEM\CurrentControlSet\Services\rk3xnvme11\Parameters\Device'
 
+# One line: on the console at once, and written through to trail.txt beside
+# this script, so the last stage is known whatever happens to the output.
+function Mark([string]$t) {
+    $l = "$(Get-Date -Format HH:mm:ss) $t"
+    [Console]::Out.WriteLine($l); [Console]::Out.Flush()
+    $f = New-Object IO.FileStream (Join-Path $here 'trail.txt'), 'Append', 'Write', 'ReadWrite', 4096, 'WriteThrough'
+    try { $x = [Text.Encoding]::UTF8.GetBytes("$l`r`n"); $f.Write($x, 0, $x.Length); $f.Flush($true) } finally { $f.Close() }
+}
+# How the rest of Windows is doing: starting a process, a small write to C:.
+function Get-Pulse {
+    $t = [Diagnostics.Stopwatch]::StartNew(); cmd /c exit; $p = $t.ElapsedMilliseconds
+    $t.Restart(); $f = New-Object IO.FileStream (Join-Path $here 'pulse.tmp'), 'Create', 'Write', 'None', 4096, 'WriteThrough'
+    $f.Write((New-Object byte[] 4096), 0, 4096); $f.Flush($true); $f.Close(); $w = $t.ElapsedMilliseconds
+    $o = Get-CimInstance Win32_OperatingSystem
+    $c = Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'"
+    "process start $p ms, 4 KiB to the system disk $w ms, free memory $([int]($o.FreePhysicalMemory / 1024)) MB, CPU $($c.PercentProcessorTime)%, DPC $($c.PercentDPCTime)%, interrupts $($c.PercentInterruptTime)%"
+}
 function Get-Target {
     if ($VirtualDisk -ge 0) {
         $v = Get-Disk -Number $VirtualDisk
@@ -59,6 +76,7 @@ function Confirm-Erase($d) {
     if ($d.IsReadOnly) { Set-Disk -Number $d.Number -IsReadOnly $false }
     if ($d.IsOffline) { Set-Disk -Number $d.Number -IsOffline $false }
     if ((Get-Disk -Number $d.Number).IsReadOnly) { throw 'still read only: run -Step Unlock and restart first' }
+    Mark "disk $($d.Number): clear"
     if ((Get-Disk -Number $d.Number).PartitionStyle -ne 'RAW') { Clear-Disk -Number $d.Number -RemoveData -RemoveOEM -Confirm:$false }
     if ((Get-Disk -Number $d.Number).PartitionStyle -eq 'RAW') { Initialize-Disk -Number $d.Number -PartitionStyle GPT }
 }
@@ -96,23 +114,27 @@ $d = Get-Target
 if ($Step -eq 'Write') {
     foreach ($l in 'N') { if (Test-Path "${l}:\") { throw "${l}: is in use" } }
     Confirm-Erase $d
+    Mark 'format N:'
     New-Partition -DiskNumber $d.Number -UseMaximumSize -DriveLetter N | Format-Volume -FileSystem NTFS -NewFileSystemLabel NVMETEST -Confirm:$false | Out-Null
     # 1: 4 GiB of random data, read back after the disk went off line, so not from the cache.
+    Mark "formatted; before the load: $(Get-Pulse)"
     $rng = [Security.Cryptography.RandomNumberGenerator]::Create(); $b = New-Object byte[] 4194304
     $sha = [Security.Cryptography.SHA256]::Create(); $t = [Diagnostics.Stopwatch]::StartNew()
     $f = New-Object IO.FileStream 'N:\big.bin', 'Create', 'Write', 'None', 4194304, 'WriteThrough'
-    for ($i = 0; $i -lt 1024; $i++) { $rng.GetBytes($b); [void]$sha.TransformBlock($b, 0, $b.Length, $null, 0); $f.Write($b, 0, $b.Length) }
+    for ($i = 0; $i -lt 1024; $i++) { $rng.GetBytes($b); [void]$sha.TransformBlock($b, 0, $b.Length, $null, 0); $f.Write($b, 0, $b.Length); if ($i % 256 -eq 255) { Mark "written $(($i + 1) / 256) GiB" } }
     $f.Flush($true); $f.Close(); [void]$sha.TransformFinalBlock($b, 0, 0); $want = [BitConverter]::ToString($sha.Hash) -replace '-'
-    "4 GiB written in $([int]$t.Elapsed.TotalSeconds) s"
+    Mark "4 GiB written in $([int]$t.Elapsed.TotalSeconds) s; disk off line and on again"
     Set-Disk -Number $d.Number -IsOffline $true; Start-Sleep 3; Set-Disk -Number $d.Number -IsOffline $false; Start-Sleep 5
     if (-not (Test-Path N:\big.bin)) { Get-Partition -DiskNumber $d.Number | Where-Object Type -eq Basic | Set-Partition -NewDriveLetter N; Start-Sleep 3 }
     $got = (Get-FileHash N:\big.bin).Hash
     "big file: $(if ($got -eq $want) { 'PASS' } else { "FAIL $got, want $want" })"
     # 2: four writers and readers at once.
-    "load for $Minutes minutes..."
+    Mark "load for $Minutes minutes"
     $jobs = 1..4 | ForEach-Object {
         Start-Job -ArgumentList $_, $Minutes -ScriptBlock {
             param($n, $min)
+            # Below the rest of Windows: a slow pulse is then not the CPU load's doing.
+            [Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'BelowNormal'
             $end = (Get-Date).AddMinutes($min); $r = New-Object Random $n; $bad = 0; $rounds = 0
             while ((Get-Date) -lt $end) {
                 $b = New-Object byte[] ($r.Next(1, 64) * 1048576); $r.NextBytes($b); $p = "N:\load-$n-$($rounds % 8).bin"
@@ -124,12 +146,16 @@ if ($Step -eq 'Write') {
             "writer ${n}: $rounds files, $bad bad"
         }
     }
-    $jobs | Wait-Job | Receive-Job; $jobs | Remove-Job
+    while (@($jobs | Where-Object State -eq 'Running').Count) { [void](Wait-Job $jobs -Timeout 20); Mark (Get-Pulse) }
+    $jobs | Receive-Job; $jobs | Remove-Job
+    Mark 'load done; TRIM'
     # 3: TRIM.
     Remove-Item N:\load-*.bin
     Optimize-Volume -DriveLetter N -ReTrim -Verbose 4>&1 | Select-Object -Last 3
+    Mark 'TRIM done; reading the big file again'
     "big file again: $(if ((Get-FileHash N:\big.bin).Hash -eq $want) { 'PASS' } else { 'FAIL' })"
     Show-Events $start
+    Mark 'write test finished'
     "Expected hash after a restart: $want  (Get-FileHash N:\big.bin)"
     exit 0
 }
@@ -151,10 +177,13 @@ $ErrorActionPreference = 'Continue'
 # DISM's temporary files beside nothing else: C: may have too little room.
 New-Item -ItemType Directory -Force W:\scratch | Out-Null
 $t = [Diagnostics.Stopwatch]::StartNew()
+Mark 'apply the image'
 dism /English /Apply-Image /ImageFile:"$Image" /Index:$($ix[0].ImageIndex) /ApplyDir:W:\ /ScratchDir:W:\scratch ; if ($LASTEXITCODE) { throw "apply: $LASTEXITCODE" }
 Remove-Item -Recurse -Force W:\scratch
 "image applied in $([int]$t.Elapsed.TotalMinutes) min"
+Mark 'image applied; drivers'
 cmd /c "`"$pkg`" W:\ tspi4m"; if ($LASTEXITCODE) { throw "install.cmd: $LASTEXITCODE" }
+Mark 'boot files'
 bcdboot W:\Windows /s S: /f UEFI; if ($LASTEXITCODE) { throw 'bcdboot' }
 bcdedit /store S:\EFI\Microsoft\Boot\BCD /set '{default}' testsigning on; if ($LASTEXITCODE) { throw 'testsigning' }
 New-Item -ItemType Directory -Force S:\EFI\Boot | Out-Null
