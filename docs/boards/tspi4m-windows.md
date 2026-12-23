@@ -11,7 +11,11 @@ are work in progress.
 - The 4M UEFI firmware
   [edk2-rk3588 v1.1-tspi4m.2](https://github.com/gahingwoo/edk2-rk3588/releases/tag/v1.1-tspi4m.2)
   (a pre-release) on the eMMC. v1.1-tspi4m.1 works too, without the options
-  named under [Firmware options](#firmware-options).
+  named under [Firmware options](#firmware-options). To update it, see
+  [the firmware's README](https://github.com/gahingwoo/edk2-rk3588/blob/master/README.md#taishanpi-4m):
+  Windows, its files and the firmware settings stay.
+- No NVMe drive in the board. With one, Windows 11 freezes at the boot
+  spinner: its own NVMe driver does not work on this board.
 - Windows 11 23H2 (22631) or later. The NPU driver follows the build:
   rknpu (KMDF) on 23H2, rknpumcdm (MCDM, in Task Manager) on 24H2 and later.
 - Test signing on (`bcdedit /set testsigning on`).
@@ -41,6 +45,14 @@ newer firmware. Without their option the NPU and video drivers do nothing.
 | Video encoder (experimental) | the [H.264 and HEVC encoder](../video-encoder.md) |
 | eMMC HS200 in Windows (experimental) | a faster eMMC. Back up the eMMC first. If Windows does not start or shows disk errors, turn it off again |
 | Hardware watchdog (experimental) | a reset about 3 minutes after Windows hangs |
+
+## USB-C devices
+
+With firmware v1.1-tspi4m.2 the USB-C port gives no power to a device you
+plug in after Windows has started, unless rkusbcpd is installed (0.9.0 and
+later). Without it, plug the device in before power-on, or set *USB-C
+DisplayPort* to Disabled in the firmware setup (Device Manager > Rockchip
+Platform Configuration > USB/DP Combo PHY).
 
 ## Status
 

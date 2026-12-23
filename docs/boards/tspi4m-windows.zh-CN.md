@@ -7,7 +7,8 @@ TaishanPi 4M（RK3588）上的 Windows 11，装在 eMMC 上，从 0.8.0 正式�
 
 ## 需要
 
-- eMMC 上装好 4M UEFI 固件 [edk2-rk3588 v1.1-tspi4m.2](https://github.com/gahingwoo/edk2-rk3588/releases/tag/v1.1-tspi4m.2)（预发布版）。v1.1-tspi4m.1 也能用，但没有[固件选项](#固件选项)里新增的几项。
+- eMMC 上装好 4M UEFI 固件 [edk2-rk3588 v1.1-tspi4m.2](https://github.com/gahingwoo/edk2-rk3588/releases/tag/v1.1-tspi4m.2)（预发布版）。v1.1-tspi4m.1 也能用，但没有[固件选项](#固件选项)里新增的几项。更新方法见[固件的 README](https://github.com/gahingwoo/edk2-rk3588/blob/master/README.md#taishanpi-4m)（英文）：Windows、里面的文件和固件设置都保留。
+- 板上不要插 NVMe 硬盘。插着时 Windows 11 会卡死在启动画面：它自带的 NVMe 驱动在这块板上不能用。
 - Windows 11 23H2（22631）或更新版本。NPU 驱动按版本选择：23H2 上是 rknpu（KMDF），24H2 及更新版本上是 rknpumcdm（MCDM，任务管理器里能看到）。
 - 打开测试签名（`bcdedit /set testsigning on`）。
 
@@ -31,6 +32,10 @@ TaishanPi 4M（RK3588）上的 Windows 11，装在 eMMC 上，从 0.8.0 正式�
 | Video encoder (experimental) | [H.264 和 HEVC 编码器](../video-encoder.zh-CN.md) |
 | eMMC HS200 in Windows (experimental) | 更快的 eMMC。先备份 eMMC；如果 Windows 起不来或报磁盘错误，把它关掉 |
 | Hardware watchdog (experimental) | Windows 卡死约 3 分钟后自动复位 |
+
+## USB-C 设备
+
+用 v1.1-tspi4m.2 固件时，Windows 启动以后才插到 USB-C 口的设备没有供电，除非装了 rkusbcpd（0.9.0 起才有）。没有它时，请在开机前插好，或者在固件设置里把 *USB-C DisplayPort* 设为 Disabled（Device Manager > Rockchip Platform Configuration > USB/DP Combo PHY）。
 
 ## 状态
 
