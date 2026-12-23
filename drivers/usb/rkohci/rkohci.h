@@ -594,6 +594,7 @@ VOID     OhciFinishPipe(POHCI_CONTROLLER Hc, USHORT Pipe);
 VOID     OhciBeginAbort(POHCI_CONTROLLER Hc, POHCI_PIPE P, USBD_STATUS Usbd, NTSTATUS Nt);
 VOID     OhciReclaimAbort(POHCI_CONTROLLER Hc, USHORT Pipe);
 VOID     OhciCheckTimeouts(POHCI_CONTROLLER Hc);
+VOID     OhciFailAll(POHCI_CONTROLLER Hc);
 NTSTATUS OhciStartSetAddress(POHCI_CONTROLLER Hc, USHORT Pipe, WDFREQUEST Request,
                              PUSBDEVICE_ADDRESS Payload, UCHAR Address);
 VOID     OhciEmptyEd(POHCI_CONTROLLER Hc, POHCI_PIPE P, BOOLEAN ClearHalt, BOOLEAN ClearToggle);

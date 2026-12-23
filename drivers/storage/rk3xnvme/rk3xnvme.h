@@ -261,6 +261,7 @@ typedef struct _RKNVME_DEVEXT {
     ULONG ShutdownMs;       /* longest wait for the shutdown notification */
 
     BOOLEAN ReadOnly;       /* Parameters\Device ReadOnly: refuse every write */
+    BOOLEAN LineIrq;        /* RkNvmeInterrupt was called: INTMS is ours to use */
     BOOLEAN IntMasked;      /* INTMS set by InterruptIdle, the timer clears it */
     ULONG IdleRun;          /* line interrupts in a row with no completion */
     ULONG RingCount;        /* times the doorbells were written again */

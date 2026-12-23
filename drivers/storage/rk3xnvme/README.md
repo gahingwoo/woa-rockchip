@@ -71,6 +71,16 @@ TaishanPi 4M (2026-12-24, complete `MEMORY.DMP`). Hibernation has not run on a
 board yet: keep it and Fast Startup off (`powercfg /h off`) on a Windows that
 runs from NVMe.
 
+What Windows does there (`storport.sys` and `crashdmp.sys` 22621,
+`dumpstorport.sys` 19041 and 26100, read with their symbols), and what the
+host test runs through: the running copy gets `ScsiStopAdapter`, also on the
+hibernation path, and shuts the drive down; a second copy gets
+`HwFindAdapter` with a cleared extension, resets the controller, writes the
+file and always ends with SYNCHRONIZE CACHE, which becomes a FLUSH; after the
+wake, or after a hibernation that was given up, the first copy gets
+`ScsiRestartAdapter` and sets everything up again. The driver does not claim
+`STOR_FEATURE_DUMP_RESUME_CAPABLE`, so the firmware reads the whole file back.
+
 Board test, TaishanPi 4M, Windows 11 26300, SSSTC CL1-3D128 (2026-12-23):
 five restarts with the drive in, 4 GiB written and read back after a restart
 with the same SHA-256, ten minutes of four writers with every file compared,

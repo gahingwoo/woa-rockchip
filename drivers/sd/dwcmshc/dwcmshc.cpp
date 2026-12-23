@@ -3206,9 +3206,53 @@ MshcCompleteRequestAfterBusy(
     PSDPORT_REQUEST Request
     )
 {
+    LARGE_INTEGER Delay;
+    ULONGLONG Limit;
     NTSTATUS Status;
 
+    //
+    // A card may signal busy for 250 ms after a write (SDXC: 500 ms), and
+    // some take seconds, as mainline allows for (mmc_set_data_timeout).
+    // sdport's own timer ends a data request after 10 s and a command after
+    // 1 s (SdhostIssueRequest, 10.0.22621): stay just below that.
+    //
+    Limit = KeQueryInterruptTime();
+    if ((Request->Command.TransferType != SdTransferTypeNone) &&
+        (Request->Command.TransferType != SdTransferTypeUndefined)) {
+        Limit += 9500ULL * 10000ULL;
+    } else {
+        Limit += 900ULL * 10000ULL;
+    }
+
     Status = MshcWaitDataIdle(MshcExtension);
+
+    //
+    // Longer than that only in the work item, asleep. A local request waits
+    // at DISPATCH_LEVEL and gives up here.
+    //
+    while (!NT_SUCCESS(Status) &&
+           (KeGetCurrentIrql() == PASSIVE_LEVEL) &&
+           (Request != MshcExtension->LocalRequest)) {
+
+        //
+        // sdport ended the request meanwhile, and reset the host: it is not
+        // ours any more, and its memory may be another request's by now.
+        //
+        if (MshcExtension->Shutdown ||
+            (InterlockedCompareExchangePointer(
+                (PVOID volatile *)&MshcExtension->SdportRequest, NULL, NULL) != Request)) {
+            return;
+        }
+
+        if (!MshcIsDataBusy(MshcExtension)) {
+            Status = STATUS_SUCCESS;
+        } else if (KeQueryInterruptTime() >= Limit) {
+            break;
+        } else {
+            Delay.QuadPart = -10000LL;
+            (VOID)KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+        }
+    }
 
     //
     // Busy is over (or timed out), so this cannot loop back here: either

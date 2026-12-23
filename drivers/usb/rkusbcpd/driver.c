@@ -568,6 +568,7 @@ VOID PdWorker(PVOID Context)
     valid = UdphyReadMap(&ctx->PhyOps, &m, &dpOn);
     RkPortSetPhyMap(&ctx->Port, &m, valid);
     ctx->PhyDpOn = (BOOLEAN)(valid && dpOn);
+    ctx->Port.PhyDpOn = ctx->PhyDpOn;
     if (!UdphyUsb3Enabled(&ctx->PhyOps) && valid && m.Usb) {
         /* The firmware left USB3 off on a mapping that has it: the setup
          * option says so. */

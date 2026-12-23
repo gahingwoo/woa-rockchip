@@ -62,6 +62,7 @@ typedef struct {
     int Vbus;
     int VbusCycles;
     int Stuck;          /* the RX FIFO never reads empty */
+    int I2cDead;        /* no transfer on the bus works */
     PARTNER *P;
     int Verbose;
 } SIM;
@@ -275,7 +276,7 @@ static int SimRead(void *c, upd_u8 r, upd_u8 *v)
 {
     (void)c;
     S.Now += 50;
-    if (Pt.Type == -1)
+    if (Pt.Type == -1 || S.I2cDead)
         return 0;
     switch (r) {
     case 0x01: *v = 0x91; break;
@@ -293,7 +294,7 @@ static int SimWrite(void *c, upd_u8 r, upd_u8 v)
 {
     (void)c;
     S.Now += 50;
-    if (Pt.Type == -1)
+    if (Pt.Type == -1 || S.I2cDead)
         return 0;
     if (r == 0x0C && (v & 1)) {             /* software reset */
         memset(S.Reg, 0, sizeof(S.Reg));
@@ -333,7 +334,7 @@ static int SimWriteBurst(void *c, upd_u8 r, const upd_u8 *b, upd_u32 n)
 {
     (void)c;
     S.Now += 50 * n;
-    if (Pt.Type == -1)
+    if (Pt.Type == -1 || S.I2cDead)
         return 0;
     if (r == 0x43)
         TxFifo(b, n);
@@ -508,6 +509,70 @@ static void TestUsbDisk(void)
     CHECK(Port.State == RkPortIdle && S.Vbus == 0);
 }
 
+/* An I2C bus that fails for a while says nothing about the plug. */
+static void TestI2cOutage(int Type, upd_u32 Mode, RK_PORT_STATE State)
+{
+    int cycles;
+
+    Fresh(Type, 1, Mode);
+    Pt.Pd = Mode != 0;
+    if (Type == T_SOURCE) {
+        RkPortInit(&Port, &Ops, 1500, 1, 0);
+        RkPortStart(&Port);
+    } else {
+        StartIdle();
+        (void)PollUntilAttached();
+    }
+    CHECK(Port.State == State);
+    cycles = S.VbusCycles;
+
+    S.I2cDead = 1;
+    for (int i = 0; i < 20; i++)
+        CHECK(!(RkPortPoll(&Port) & RK_PORT_EV_DETACHED));
+    CHECK(Port.State == State && S.VbusCycles == cycles);
+    S.I2cDead = 0;
+    for (int i = 0; i < 5; i++)
+        RkPortPoll(&Port);
+    CHECK(Port.State == State && S.VbusCycles == cycles);
+
+    /* one open reading, a failure, one more: still a detach */
+    Pt.Type = T_OPEN;
+    RkPortPoll(&Port);
+    S.I2cDead = 1;
+    RkPortPoll(&Port);
+    S.I2cDead = 0;
+    RkPortPoll(&Port);
+    CHECK(Port.State == RkPortIdle && S.Vbus == 0);
+}
+
+/*
+ * The driver starts again (an update, a sleep) with a USB disk on the port:
+ * what it left in the chip looks like a PD session, and the disk must not
+ * lose its power over that.
+ */
+static void TestRestartUsbDisk(void)
+{
+    UDP_TYPEC_MAP m;
+
+    Fresh(T_SINK, 1, 0);
+    Pt.Pd = 0;
+    StartIdle();
+    (void)PollUntilAttached();
+    CHECK(Port.State == RkPortSinkUsb && S.Vbus == 1);
+
+    (void)UdpTypecMap(0, 2, &m);
+    RkPortInit(&Port, &Ops, 1500, 1, 0);
+    RkPortSetPhyMap(&Port, &m, 1);
+    (void)RkPortStart(&Port);
+    CHECK(Port.State == RkPortSinkUsb);
+    CHECK(S.VbusCycles == 0 && S.Vbus == 1);
+    CHECK(Pt.HardResets == 0);
+    Pt.Type = T_OPEN;
+    RkPortPoll(&Port);
+    RkPortPoll(&Port);
+    CHECK(Port.State == RkPortIdle && S.Vbus == 0);
+}
+
 static void TestCharger(void)
 {
     Fresh(T_SOURCE, 1, 0);
@@ -565,6 +630,16 @@ static void TestAdoptNoSoftReset(void)
     CHECK(Pt.HardResets == 1 && S.VbusCycles == 1);
     CHECK(Port.State == RkPortSinkDp && !Port.Dp.Adopted);
     CHECK(SentVdm(0xFF018104u) && SentVdm(0xFF018111u));
+}
+
+/* A DP adapter that stopped answering keeps its way back: VBUS off and on. */
+static void TestAdoptSilent(void)
+{
+    FirmwareLeftDp(0);
+    Port.PhyDpOn = 1;
+    Pt.Pd = 0;
+    (void)RkPortStart(&Port);
+    CHECK(S.VbusCycles == 1 && S.Vbus == 1);
 }
 
 static void TestPartnerSoftAndHardReset(void)
@@ -714,9 +789,14 @@ int main(void)
     TestHotplugAdapter(0);
     TestDock();
     TestUsbDisk();
+    TestI2cOutage(T_SINK, 0, RkPortSinkUsb);
+    TestI2cOutage(T_SINK, MODE_ADAPTER, RkPortSinkDp);
+    TestI2cOutage(T_SOURCE, 0, RkPortSource);
+    TestRestartUsbDisk();
     TestCharger();
     TestAdopt();
     TestAdoptNoSoftReset();
+    TestAdoptSilent();
     TestPartnerSoftAndHardReset();
     TestNoChip();
     TestStuckFifo();

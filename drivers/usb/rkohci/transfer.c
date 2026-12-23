@@ -662,3 +662,34 @@ OhciCheckTimeouts(POHCI_CONTROLLER Hc)
         OhciBeginAbort(Hc, P, USBD_STATUS_TIMEOUT, STATUS_IO_TIMEOUT);
     }
 }
+
+/*
+ * The controller is stopped and has forgotten what it had retired: end every
+ * transfer. A stopped controller reads no ED, so nothing waits for a frame.
+ */
+VOID
+OhciFailAll(POHCI_CONTROLLER Hc)
+{
+    ULONG i;
+
+    for (i = OHCI_ED_FIRST_PIPE; i < OHCI_ED_COUNT; i++) {
+        POHCI_PIPE P = &Hc->Pipes[i];
+
+        if (!P->InUse)
+            continue;
+        if (P->AbortReclaim) {
+            OhciReclaimAbort(Hc, (USHORT)i);
+        } else if (P->State == XferActive) {
+            if (P->Cancelable) {
+                P->Cancelable = FALSE;
+                if (WdfRequestUnmarkCancelable(P->Request) == STATUS_CANCELLED)
+                    continue;   /* the cancel routine aborts it */
+            }
+            OhciBeginAbort(Hc, P, USBD_STATUS_DEVICE_GONE, STATUS_NO_SUCH_DEVICE);
+        }
+    }
+    /* Its done queue went with the reset: no orphan comes back on its own. */
+    for (i = 0; i < OHCI_TD_COUNT; i++)
+        if (Hc->TdSw[i].InUse && (Hc->TdSw[i].Flags & TD_SW_ORPHAN))
+            OhciFreeTd(Hc, i);
+}

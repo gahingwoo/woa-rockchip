@@ -96,6 +96,7 @@ void FusbProbe(const FUSB_OPS *Ops, FUSB_PROBE *P);
 int FusbReset(const FUSB_OPS *Ops);
 int FusbWatchStart(const FUSB_OPS *Ops);
 int FusbWatchPoll(const FUSB_OPS *Ops, upd_u8 *Lines);
+/* 1 there, 0 gone, -1 the chip did not answer */
 int FusbSinkPresent(const FUSB_OPS *Ops);
 int FusbSourcePresent(const FUSB_OPS *Ops);
 
@@ -105,7 +106,8 @@ int FusbSourcePresent(const FUSB_OPS *Ops);
  * left running by the firmware: Soft_Reset first, and DP Status before
  * Enter Mode; AdoptLanes is what the PHY carries (2 or 4), so Configure is
  * skipped when the pin needs the same. MayCycleVbus: one VBUS off/on is
- * allowed for a partner that gave up on PD.
+ * allowed for a partner that gave up on PD; when adopting, also for one
+ * that does not even answer (always for one that does).
  */
 void FusbDpAltMode(const FUSB_OPS *Ops, const FUSB_PROBE *P, upd_u32 VbusMilliAmps,
                    int VconnSupply, int MayCycleVbus, upd_u32 AdoptLanes, FUSB_DP *Dp);
@@ -145,6 +147,7 @@ typedef struct {
     UDP_TYPEC_MAP Map;      /* what the port wants (valid for a sink) */
     UDP_TYPEC_MAP PhyMap;   /* what the PHY has (RkPortPhyApplied) */
     int PhyMapValid;
+    int PhyDpOn;            /* DP powered in the PHY at the start: a session that had a picture */
     int VbusOn;
     upd_u8 IgnoreLines;
     upd_u8 GoneCount;
