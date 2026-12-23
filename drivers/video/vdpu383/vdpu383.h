@@ -106,7 +106,8 @@ typedef struct _V383_ALLOC {
     ULONG           Dma;        /* what the decoder is given: IO address or physical */
     SIZE_T          Size;
     PMDL            Mdl;
-    PVOID           UserVa;
+    PVOID           UserVa;     /* V383MapLock */
+    LIST_ENTRY      MapLink;    /* in V383Maps while UserVa is there */
     /* IOCTL_VDPU383_IMPORT: another driver's pages at Dma (Iova TRUE, no
      * Mdl, no UserVa, no Process). Dead: the exporter took them back (or
      * they were never entered), the entries are clear, the IO addresses

@@ -68,6 +68,8 @@
 
 DRIVER_INITIALIZE DriverEntry;
 EVT_WDF_DRIVER_DEVICE_ADD V383EvtDeviceAdd;
+EVT_WDF_DRIVER_UNLOAD V383EvtDriverUnload;
+CREATE_PROCESS_NOTIFY_ROUTINE V383ProcessNotify;
 EVT_WDF_DEVICE_PREPARE_HARDWARE V383EvtPrepareHardware;
 EVT_WDF_DEVICE_RELEASE_HARDWARE V383EvtReleaseHardware;
 EVT_WDF_DEVICE_D0_ENTRY V383EvtD0Entry;
@@ -1596,15 +1598,72 @@ V383MmuDrop(
 
 /* ---------------------------------------------------- DMA buffers */
 
+/*
+ * The buffers mapped into a program, of every device. A handle can outlive
+ * the process that made the buffers (a child inherits it, or it was
+ * duplicated), and an address space that is gone must not be unmapped from.
+ * So the mappings of a process end with it (V383ProcessNotify), and the
+ * lock keeps the process there while somebody else unmaps.
+ */
+static WDFWAITLOCK V383MapLock;
+static LIST_ENTRY V383Maps;
+
+static VOID
+V383UnmapUser(
+    _In_ PV383_ALLOC A
+    )
+{
+    KAPC_STATE apc;
+    BOOLEAN attach;
+
+    WdfWaitLockAcquire(V383MapLock, NULL);
+    if (A->UserVa) {
+        RemoveEntryList(&A->MapLink);
+        attach = A->Process != PsGetCurrentProcess();
+        if (attach)
+            KeStackAttachProcess(A->Process, &apc);
+        MmUnmapLockedPages(A->UserVa, A->Mdl);
+        if (attach)
+            KeUnstackDetachProcess(&apc);
+        A->UserVa = NULL;
+    }
+    WdfWaitLockRelease(V383MapLock);
+}
+
+/* On the last thread of a process that ends, its address space still there. */
+VOID
+V383ProcessNotify(
+    _In_ HANDLE ParentId,
+    _In_ HANDLE ProcessId,
+    _In_ BOOLEAN Create
+    )
+{
+    PLIST_ENTRY e, next;
+
+    UNREFERENCED_PARAMETER(ParentId);
+    UNREFERENCED_PARAMETER(ProcessId);
+    if (Create)
+        return;
+    WdfWaitLockAcquire(V383MapLock, NULL);
+    for (e = V383Maps.Flink; e != &V383Maps; e = next) {
+        PV383_ALLOC a = CONTAINING_RECORD(e, V383_ALLOC, MapLink);
+
+        next = e->Flink;
+        if (a->Process == PsGetCurrentProcess()) {
+            RemoveEntryList(&a->MapLink);
+            MmUnmapLockedPages(a->UserVa, a->Mdl);
+            a->UserVa = NULL;
+        }
+    }
+    WdfWaitLockRelease(V383MapLock);
+}
+
 static VOID
 V383FreeAlloc(
     _In_ PDEVICE_CONTEXT Ctx,
     _In_ PV383_ALLOC A
     )
 {
-    KAPC_STATE apc;
-    BOOLEAN attach = (A->Process && A->Process != PsGetCurrentProcess());
-
     /* An import: out of the list already (under the decode gate), so no
      * revoke reaches it. The entries go first (the exporter may reuse the
      * pages once told), then the exporter is told, and only then do the IO
@@ -1616,13 +1675,7 @@ V383FreeAlloc(
     /* the decoder loses the pages before anything else does */
     if (A->Iova && A->Dma)
         V383MmuUnmapRange(Ctx, A->Dom, A->Dma, A->Size);
-    if (A->UserVa && A->Mdl) {
-        if (attach)
-            KeStackAttachProcess(A->Process, &apc);
-        MmUnmapLockedPages(A->UserVa, A->Mdl);
-        if (attach)
-            KeUnstackDetachProcess(&apc);
-    }
+    V383UnmapUser(A);
     if (A->Mdl) {
         if (A->Iova) {
             MmFreePagesFromMdl(A->Mdl);
@@ -1777,6 +1830,9 @@ V383Alloc(
     }
     a->Process = PsGetCurrentProcess();
     ObReferenceObject(a->Process);
+    WdfWaitLockAcquire(V383MapLock, NULL);
+    InsertTailList(&V383Maps, &a->MapLink);
+    WdfWaitLockRelease(V383MapLock);
     a->Owner = WdfRequestGetFileObject(Request);
 
     /* Once in the list the buffer can be freed by another thread of the
@@ -1788,6 +1844,22 @@ V383Alloc(
         WdfWaitLockRelease(Ctx->AllocLock);
         V383FreeAlloc(Ctx, a);
         return STATUS_FILE_CLOSED;
+    }
+    /* the quota again: other threads may have allocated meanwhile */
+    {
+        PLIST_ENTRY e;
+        SIZE_T held = 0;
+
+        for (e = Ctx->Allocs.Flink; e != &Ctx->Allocs; e = e->Flink) {
+            PV383_ALLOC h = CONTAINING_RECORD(e, V383_ALLOC, Link);
+            if (h->Owner == a->Owner && !h->Import)
+                held += h->Size;
+        }
+        if (held + size > V383_MAX_PER_FILE) {
+            WdfWaitLockRelease(Ctx->AllocLock);
+            V383FreeAlloc(Ctx, a);
+            return STATUS_QUOTA_EXCEEDED;
+        }
     }
     a->Handle = ++Ctx->NextHandle;
     out->handle = a->Handle;
@@ -2920,6 +2992,16 @@ V383EvtDeviceCleanup(
     V383MmuTablesFree(GetContext((WDFDEVICE)Object));
 }
 
+/* Not called when DriverEntry fails. */
+VOID
+V383EvtDriverUnload(
+    _In_ WDFDRIVER Driver
+    )
+{
+    UNREFERENCED_PARAMETER(Driver);
+    (VOID)PsSetCreateProcessNotifyRoutine(V383ProcessNotify, TRUE);
+}
+
 NTSTATUS
 DriverEntry(
     _In_ PDRIVER_OBJECT DriverObject,
@@ -2927,7 +3009,15 @@ DriverEntry(
     )
 {
     WDF_DRIVER_CONFIG cfg;
+    NTSTATUS status;
 
+    InitializeListHead(&V383Maps);
     WDF_DRIVER_CONFIG_INIT(&cfg, V383EvtDeviceAdd);
-    return WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &cfg, WDF_NO_HANDLE);
+    cfg.EvtDriverUnload = V383EvtDriverUnload;
+    status = WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &cfg, WDF_NO_HANDLE);
+    if (NT_SUCCESS(status))
+        status = WdfWaitLockCreate(WDF_NO_OBJECT_ATTRIBUTES, &V383MapLock);
+    if (NT_SUCCESS(status))
+        status = PsSetCreateProcessNotifyRoutine(V383ProcessNotify, FALSE);
+    return status;
 }
