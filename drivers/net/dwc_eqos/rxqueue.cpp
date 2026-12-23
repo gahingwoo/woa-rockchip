@@ -496,6 +496,11 @@ RxQueueStop(_In_ NETPACKETQUEUE queue)
 
     DeviceSetNotificationRxQueue(context->deviceContext, nullptr);
 
+    // The descriptor ring and NetAdapterCx's receive buffers are freed next.
+    // RxQueueCancel only asked the engine to stop: a frame that was arriving
+    // is still being written.
+    DeviceWaitRxDmaStopped(context->deviceContext);
+
     TraceEntryExit(RxQueueStop, LEVEL_INFO);
 }
 

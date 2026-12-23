@@ -569,13 +569,18 @@ jobs:
           # each header with no libc, and as C++ as the sdport miniports build it
           for h in drivers/include/rk_soc.h drivers/sd/dwcsdhc/rk_emmc_soc.h \
                    drivers/sd/dwcmshc/rk_mshc_soc.h drivers/adc/rk3xsaradc/saradc_soc.h \
-                   drivers/net/dwc_eqos/rk_eqos_soc.h drivers/spi/rk3xspi/spi_soc.h; do
+                   drivers/net/dwc_eqos/rk_eqos_soc.h drivers/net/dwc_eqos/eqos_dma_state.h \
+                   drivers/spi/rk3xspi/spi_soc.h; do
             printf '#include "%s"\n' "$h" > inc.c
             gcc -std=c99 -ffreestanding -nostdinc -Wall -Wextra -Werror -pedantic -I. -c inc.c -o /dev/null
             g++ -std=c++14 -Wall -Wextra -Werror -I. -x c++ -c inc.c -o /dev/null
           done
           ./socidtest
           ./socidtest-asan
+          # when a stopped dwc_eqos queue may free its memory
+          gcc -std=c99 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror \
+              -o eqosdmatest tools/eqosdmatest/main.c
+          ./eqosdmatest
 
   bwltest:
     name: bcmwlsdio core against a simulated chip (Linux, gcc)

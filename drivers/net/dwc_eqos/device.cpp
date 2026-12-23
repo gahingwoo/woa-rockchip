@@ -21,6 +21,7 @@
 #include <bcrypt.h>
 #include <rk_soc_km.h>
 #include "rk_eqos_soc.h"
+#include "eqos_dma_state.h"
 
 /*
 Lifecycle:
@@ -2230,6 +2231,10 @@ DeviceReleaseHardware(
     context->soc = nullptr;
     context->haveRgmiiDelays = false;
 
+    // Created in PrepareHardware, so the framework deletes it after this
+    // returns: do not let a restart find the old handle.
+    context->interrupt = nullptr;
+
 #if DWC_EQOS_NETCX20
     RxPool20Free(&context->rxPool20);
     TxBounce20Free(&context->txBounce20);
@@ -2282,6 +2287,38 @@ DeviceSetNotificationTxQueue(
         DeviceInterruptDisable(context, InterruptsTx);
     }
 
+}
+
+_Use_decl_annotations_
+void
+DeviceWaitRxDmaStopped(DeviceContext const* context)
+{
+    for (unsigned retry = 0; !EqosRxDmaQuiet(Read32(&context->regs->Dma_Debug_Status0)); retry += 1)
+    {
+        if (retry == EQOS_DMA_STOP_POLLS)
+        {
+            TraceWrite("DeviceWaitRxDmaStopped-timeout", LEVEL_ERROR,
+                TraceLoggingHexInt32(Read32(&context->regs->Dma_Debug_Status0), "DmaDebugStatus0"));
+            break;
+        }
+        KeStallExecutionProcessor(EQOS_POLL_US);
+    }
+}
+
+_Use_decl_annotations_
+void
+DeviceWaitTxDmaStopped(DeviceContext const* context)
+{
+    for (unsigned retry = 0; !EqosTxDmaQuiet(Read32(&context->regs->Dma_Debug_Status0)); retry += 1)
+    {
+        if (retry == EQOS_DMA_STOP_POLLS)
+        {
+            TraceWrite("DeviceWaitTxDmaStopped-timeout", LEVEL_ERROR,
+                TraceLoggingHexInt32(Read32(&context->regs->Dma_Debug_Status0), "DmaDebugStatus0"));
+            break;
+        }
+        KeStallExecutionProcessor(EQOS_POLL_US);
+    }
 }
 
 _IRQL_requires_max_(DISPATCH_LEVEL)
