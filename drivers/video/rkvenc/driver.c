@@ -1,5 +1,6 @@
 /*
- * driver.c - RK3588 video encoder core (rkvenc0, VEPU580)
+ * driver.c - RK3588 (rkvenc0, VEPU580) and RK3576 (rkvenc0, VEPU510) video
+ * encoder core
  *
  * A KMDF function driver for ACPI\RKCP0580, which edk2-rk3588 publishes
  * (Venc.asl) only when "Video encoder (experimental)" is on in setup. The
@@ -26,11 +27,17 @@
  * 2026-11-10 (GPL-2.0), rkvenc.c:
  * https://lore.kernel.org/all/20261110-rkvenc-v1-0-ea8b47122d8c@gmail.com/
  *
+ * RK3576: ACPI\RKCP0510, H.264 only, not run on a board. The core is built,
+ * started and finished as VencHw and "VEPU510" below say; everything else is
+ * the same code. Its start and the end of a picture follow Rockchip's
+ * mpp_rkvenc2.c (GPL-2.0+ or MIT), rkvenc_run() and rkvenc2_read_slice_len().
+ *
  * Only administrators and SYSTEM can open the device, unless UserAccess is
  * set (VencEvtDeviceAdd).
  *
  * Copyright (c) 2026 Arun Iyengar <aiyengar1990@gmail.com> (start and
  * error sequences)
+ * Copyright (c) 2021 Rockchip Electronics Co., Ltd. (VEPU510 start and end)
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
  * SPDX-License-Identifier: GPL-2.0-only
  */
@@ -43,7 +50,9 @@
 #include "rkvenc_ioctl.h"
 #include "lib/vepu580_h264.h"
 #include "lib/vepu580_hevc.h"
+#include "lib/vepu510_h264.h"
 #include "../../include/rk_devmem.h"
+#include "../../include/rk_soc_km.h"
 
 DRIVER_INITIALIZE DriverEntry;
 EVT_WDF_DRIVER_DEVICE_ADD VencEvtDeviceAdd;
@@ -78,8 +87,8 @@ EVT_WDF_FILE_CLEANUP VencEvtFileCleanup;
 #define VENC_WDG_100MS          78125u
 #define VENC_TIMEOUT_MS         500
 
-/* The IOMMU (rockchip-iommu.c), two instances given one directory */
-#define MMU_INSTANCES           2u
+/* The IOMMU (rockchip-iommu.c), its instances given one directory */
+#define MMU_INSTANCES           2u          /* at most; VENC_HW.Mmus */
 #define MMU_BASE(i)             (0xF000u + 0x40u * (i))
 #define MMU_DTE_ADDR            0x00
 #define MMU_STATUS              0x04
@@ -117,6 +126,19 @@ EVT_WDF_FILE_CLEANUP VencEvtFileCleanup;
 #define VENC_MAX_PER_FILE       (128u * 1024 * 1024)
 #define VENC_MAX_TOTAL          (512u * 1024 * 1024)
 #define VENC_MAX_FILES          8
+
+/* The two cores, by hardware ID */
+typedef struct _VENC_HW {
+    BOOLEAN         Vepu510;
+    ULONG           Mmus;           /* IOMMU instances, each with an interrupt */
+    ULONG           IntError;
+} VENC_HW;
+
+static const char *const VencHids[] = { "RKCP0580", "RKCP0510" };
+static const VENC_HW VencHw[] = {
+    { FALSE, 2, V580_INT_ERROR },
+    { TRUE, 1, V510_INT_ERROR },
+};
 
 typedef struct _VENC_ALLOC {
     LIST_ENTRY      Link;
@@ -159,6 +181,10 @@ WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(VENC_FILE, GetFileContext)
 
 typedef struct _VENC_DEVICE {
     WDFDEVICE       Device;
+    const VENC_HW  *Hw;
+    BOOLEAN         Hold;           /* VEPU510: Hold in the hardware key, 1 when it is not there */
+    BOOLEAN         WatchdogOff;    /* VEPU510: for the next picture */
+    PVOID           Page0;          /* VEPU510: at IO address 0 */
     PUCHAR          Regs;
     WDFINTERRUPT    Interrupt;
     WDFINTERRUPT    MmuInterrupt[MMU_INSTANCES];
@@ -311,6 +337,13 @@ MmuEntry(_In_ ULONG64 Pa, _In_ ULONG Flags)
     return (ULONG)(Pa & 0xFFFFF000u) | (((ULONG)(Pa >> 32) & 0xF) << 8) | (((ULONG)(Pa >> 36) & 0xF) << 4) | Flags;
 }
 
+/* 0 for an instance the core does not have */
+static ULONG
+MmuStatus(_In_ PVENC_DEVICE D, _In_ ULONG Instance)
+{
+    return Instance < D->Hw->Mmus ? Rd(D, MMU_BASE(Instance) + MMU_STATUS) : 0;
+}
+
 static BOOLEAN
 MmuWait(_In_ PVENC_DEVICE D, _In_ ULONG Base, _In_ ULONG Mask, _In_ ULONG Want)
 {
@@ -333,7 +366,7 @@ MmuEnable(_In_ PVENC_DEVICE D)
     ULONG i, b;
 
     __dsb(_ARM64_BARRIER_SY);           /* table writes before the walk */
-    for (i = 0; i < MMU_INSTANCES; i++) {
+    for (i = 0; i < D->Hw->Mmus; i++) {
         b = MMU_BASE(i);
         if (Rd(D, b + MMU_STATUS) & MMU_ST_PAGING) {
             if (Rd(D, b + MMU_STATUS) & MMU_ST_FAULT)
@@ -347,14 +380,14 @@ MmuEnable(_In_ PVENC_DEVICE D)
         Wr(D, b + MMU_INT_MASK, MMU_IRQ_ALL);
         Wr(D, b + MMU_AUTO_GATING, Rd(D, b + MMU_AUTO_GATING) | MMU_GATING_NO_DTE_LIMIT);
     }
-    for (i = 0; i < MMU_INSTANCES; i++) {
+    for (i = 0; i < D->Hw->Mmus; i++) {
         b = MMU_BASE(i);
         if (!(Rd(D, b + MMU_STATUS) & MMU_ST_PAGING))
             Wr(D, b + MMU_COMMAND, MMU_CMD_ENABLE_PAGING);
         if (!MmuWait(D, b, MMU_ST_PAGING, MMU_ST_PAGING))
             ok = FALSE;
     }
-    for (i = 0; i < MMU_INSTANCES; i++) {
+    for (i = 0; i < D->Hw->Mmus; i++) {
         b = MMU_BASE(i);
         if (Rd(D, b + MMU_STATUS) & MMU_ST_STALL) {
             Wr(D, b + MMU_COMMAND, MMU_CMD_DISABLE_STALL);
@@ -363,7 +396,7 @@ MmuEnable(_In_ PVENC_DEVICE D)
         }
     }
     if (!ok)
-        VENC_LOG("IOMMU not on: status 0x%08x 0x%08x", Rd(D, MMU_BASE(0) + MMU_STATUS), Rd(D, MMU_BASE(1) + MMU_STATUS));
+        VENC_LOG("IOMMU not on: status 0x%08x 0x%08x", MmuStatus(D, 0), MmuStatus(D, 1));
     return ok;
 }
 
@@ -373,7 +406,7 @@ MmuDisable(_In_ PVENC_DEVICE D)
 {
     ULONG i, b;
 
-    for (i = 0; i < MMU_INSTANCES; i++) {
+    for (i = 0; i < D->Hw->Mmus; i++) {
         b = MMU_BASE(i);
         Wr(D, b + MMU_INT_MASK, 0);
         if (!(Rd(D, b + MMU_STATUS) & MMU_ST_PAGING))
@@ -394,7 +427,7 @@ MmuZap(_In_ PVENC_DEVICE D)
 
     __dsb(_ARM64_BARRIER_SY);
     if (D->MmuLive)
-        for (i = 0; i < MMU_INSTANCES; i++)
+        for (i = 0; i < D->Hw->Mmus; i++)
             Wr(D, MMU_BASE(i) + MMU_COMMAND, MMU_CMD_ZAP);
 }
 
@@ -492,6 +525,33 @@ MmuInit(_In_ PVENC_DEVICE D)
     RtlSetBits(&D->IovaMap, 0, IOVA_FIRST_PAGE);
     RtlSetBits(&D->IovaMap, IOVA_PAGES - 1, 1);     /* no buffer ends at 2^32 */
     D->IovaHint = IOVA_FIRST_PAGE;
+    return STATUS_SUCCESS;
+}
+
+/*
+ * VEPU510: a page of its own at IO address 0. Under Linux the core wrote to
+ * address 0 once per picture, which the RFC put down to the hold at the end
+ * of a picture (VencStart510), and after a page fault the core's watchdog
+ * fires as soon as the next picture starts (mpp_rkvenc2.c). Nothing reads the
+ * page.
+ */
+static NTSTATUS
+MmuPage0(_In_ PVENC_DEVICE D)
+{
+    PHYSICAL_ADDRESS pa, ptPa;
+
+    if (!D->Page0)
+        D->Page0 = MmuTablePage(&pa);
+    if (!D->Page0)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    pa = MmGetPhysicalAddress(D->Page0);
+    if (!D->Pt[0]) {
+        D->Pt[0] = MmuTablePage(&ptPa);
+        if (!D->Pt[0])
+            return STATUS_INSUFFICIENT_RESOURCES;
+        RkDevWrite32(&D->Dt[0], MmuEntry((ULONG64)ptPa.QuadPart, MMU_DTE_VALID));
+    }
+    RkDevWrite32(&D->Pt[0][0], MmuEntry((ULONG64)pa.QuadPart, MMU_PTE_RW_VALID));
     return STATUS_SUCCESS;
 }
 
@@ -728,6 +788,28 @@ VencIoctlFree(_In_ PVENC_DEVICE D, _In_ WDFREQUEST Request)
 
 /* --------------------------------------------------------- interrupts */
 
+/*
+ * VEPU510: rkvenc2_read_slice_len(). The core holds at the end of a picture
+ * until its slice lengths are read and ENC_ID is 0 again; only then does it
+ * raise the done interrupt. The slice interrupt stays up while the FIFO holds
+ * something, so it is cleared after that.
+ */
+static ULONG
+VencSlices510(_In_ PVENC_DEVICE D, _In_ ULONG Sta)
+{
+    ULONG n = Rd(D, V510_REG_ST_SLICE_NUM) & 0x3F, last = Sta & V580_INT_ENC_DONE;
+
+    while (n--)
+        last |= Rd(D, V510_REG_ST_SLICE_LEN) & 0x80000000u;
+    if (last) {
+        Wr(D, V510_REG_ENC_ID, 0);
+        KeStallExecutionProcessor(5);
+        Sta |= Rd(D, V580_REG_INT_STA) & V580_INT_ENC_DONE;
+    }
+    Wr(D, V580_REG_INT_CLR, Sta);
+    return Sta;
+}
+
 BOOLEAN
 VencEvtIsr(_In_ WDFINTERRUPT Interrupt, _In_ ULONG MessageID)
 {
@@ -738,7 +820,12 @@ VencEvtIsr(_In_ WDFINTERRUPT Interrupt, _In_ ULONG MessageID)
     if (!sta)
         return FALSE;
     Wr(d, V580_REG_INT_CLR, sta);
-    Wr(d, V580_REG_INT_STA, 0);
+    if (d->Hw->Vepu510) {
+        if (d->Hold)
+            sta = VencSlices510(d, sta);
+    } else {
+        Wr(d, V580_REG_INT_STA, 0);
+    }
     if (sta & V580_INT_WDG)             /* comes again until the core is reset */
         Wr(d, V580_REG_INT_MSK, V580_INT_WDG);
     d->LastIrq = sta;
@@ -755,7 +842,7 @@ VencEvtDpc(_In_ WDFINTERRUPT Interrupt, _In_ WDFOBJECT AssociatedObject)
     PVENC_DEVICE d = GetContext(WdfInterruptGetDevice(Interrupt));
 
     UNREFERENCED_PARAMETER(AssociatedObject);
-    if ((d->RunIrq & (V580_INT_ENC_DONE | V580_INT_ERROR)) && InterlockedExchange(&d->RunPending, 0))
+    if ((d->RunIrq & (V580_INT_ENC_DONE | d->Hw->IntError)) && InterlockedExchange(&d->RunPending, 0))
         KeSetEvent(&d->RunDone, IO_VIDEO_INCREMENT, FALSE);
 }
 
@@ -803,7 +890,7 @@ VencEvtMmuDpc(_In_ WDFINTERRUPT Interrupt, _In_ WDFOBJECT AssociatedObject)
 
 /*
  * The core through the CRU, by the firmware (\_SB.VENC.CRST in Venc.asl of
- * edk2-rk3588): bus idle request, resets, release. Its IOMMU is reset with
+ * the firmware): bus idle request, resets, release. Its IOMMU is reset with
  * it. 0 when it was reset.
  */
 static ULONG
@@ -842,6 +929,10 @@ VencStopCore(_In_ PVENC_DEVICE D)
 {
     ULONG i, result;
 
+    if (D->Hw->Vepu510) {
+        Wr(D, V510_REG_ENC_ID, 0);
+        D->WatchdogOff = TRUE;
+    }
     Wr(D, V580_REG_INT_MSK, VENC_INT_ALL);
     Wr(D, V580_REG_INT_EN, VENC_INT_ALL);
     Wr(D, V580_REG_ENC_CLR, VENC_CLR_SAFE);
@@ -881,8 +972,10 @@ VencLevel(_In_ ULONG Width, _In_ ULONG Height, _In_ BOOLEAN Hevc)
 }
 
 static BOOLEAN
-VencStreamOk(_In_ ULONG Profile, _In_ ULONG Level)
+VencStreamOk(_In_ PVENC_DEVICE D, _In_ ULONG Profile, _In_ ULONG Level)
 {
+    if (D->Hw->Vepu510 && Profile == RKVENC_PROFILE_HEVC_MAIN)
+        return FALSE;
     return (Profile == V580_PROFILE_BASELINE || Profile == V580_PROFILE_MAIN || Profile == V580_PROFILE_HIGH ||
             Profile == RKVENC_PROFILE_HEVC_MAIN) &&
            (!Level || (Level >= 10 && Level <= 62));
@@ -891,7 +984,7 @@ VencStreamOk(_In_ ULONG Profile, _In_ ULONG Level)
 /* H.264 high profile: the settings the captures were made with that
  * tools/rkvenctest compares against. Level 0: from the size. */
 static VOID
-VencStream(_Out_ VENC_STREAM *Stream, _In_ ULONG Width, _In_ ULONG Height, _In_ ULONG Profile, _In_ ULONG Level)
+VencStream(_In_ PVENC_DEVICE D, _Out_ VENC_STREAM *Stream, _In_ ULONG Width, _In_ ULONG Height, _In_ ULONG Profile, _In_ ULONG Level)
 {
     V580_H264Stream *S = &Stream->u.H264;
 
@@ -912,6 +1005,8 @@ VencStream(_Out_ VENC_STREAM *Stream, _In_ ULONG Width, _In_ ULONG Height, _In_ 
     S->height = Height;
     S->profile_idc = (UCHAR)Profile;
     S->level_idc = Level ? (UCHAR)Level : VencLevel(Width, Height, FALSE);
+    if (D->Hw->Vepu510 && S->level_idc < 21)
+        S->level_idc = 21;              /* its motion vectors need that (lib/vepu510_h264.h) */
     S->cabac = Profile != V580_PROFILE_BASELINE;
     S->transform_8x8 = Profile == V580_PROFILE_HIGH;
     S->pic_init_qp = 26;
@@ -970,7 +1065,7 @@ VencBuildH264(_In_ PVENC_DEVICE D, _In_ PVENC_FILE f, _In_ const VENC_STREAM *s,
         p.qp_max = (UCHAR)In->qp_max;
         p.mb_bits_x16 = v580_h264_mb_bits_x16(In->width, In->height, In->target_bits);
     }
-    return v580_h264_build(&s->u.H264, &p, D->Image);
+    return D->Hw->Vepu510 ? v510_h264_build(&s->u.H264, &p, D->Image) : v580_h264_build(&s->u.H264, &p, D->Image);
 }
 
 static V580_Result
@@ -1005,6 +1100,24 @@ VencBuildHevc(_In_ PVENC_DEVICE D, _In_ PVENC_FILE f, _In_ const VENC_STREAM *s,
     return v580_hevc_build(&s->u.Hevc265, &p, D->Image);
 }
 
+/*
+ * VEPU510: the last writes before the start, as rkvenc_run(). With Hold the
+ * core waits at the end of a picture (VencSlices510): Rockchip's answer to a
+ * core that now and then encodes a picture again and reports it late. Hold 0
+ * leaves that out, as Detlev Casanova's driver does.
+ */
+static VOID
+VencStart510(_In_ PVENC_DEVICE D)
+{
+    if (!D->Hold) {
+        Wr(D, V510_REG_HOLD, 0);
+        return;
+    }
+    Wr(D, V510_REG_HOLD, V510_HOLD_VALUE);
+    Wr(D, V510_REG_ENC_ID, V510_ENC_ID_HOLD);
+    Wr(D, V510_REG_ENC_PIC, D->Image->w[V510_REG_ENC_PIC / 4] | V510_ENC_PIC_SLEN_FIFO);
+}
+
 /* The whole encode, RunGate held. Out is filled whatever happens. */
 static VOID
 VencEncode(_In_ PVENC_DEVICE D, _In_ WDFFILEOBJECT Fo, _In_ const RKVENC_ENCODE_IN *In, _Out_ RKVENC_ENCODE_OUT *Out)
@@ -1014,7 +1127,7 @@ VencEncode(_In_ PVENC_DEVICE D, _In_ WDFFILEOBJECT Fo, _In_ const RKVENC_ENCODE_
     VENC_STREAM s;
     PVENC_ALLOC src, bs;
     LARGE_INTEGER t0, t1, freq, timeout;
-    ULONG r, i, recon, thumb, slot, count = V580_NUM_RANGES;
+    ULONG r, i, recon, thumb, slot, enable, count = V580_NUM_RANGES;
     ULONG64 luma;
     USHORT frameNum, idrPicId;
     BOOLEAN redo, idr, closing, first, hevc = In->profile_idc == RKVENC_PROFILE_HEVC_MAIN;
@@ -1036,14 +1149,15 @@ VencEncode(_In_ PVENC_DEVICE D, _In_ WDFFILEOBJECT Fo, _In_ const RKVENC_ENCODE_
     Out->result = RKVENC_BAD_PARAMETERS;
     /* 0: a size the core does not take */
     recon = hevc ? v580_hevc_recon_size(In->width, In->height) : v580_h264_recon_size(In->width, In->height);
-    thumb = hevc ? v580_hevc_thumb_size(In->width, In->height) : v580_h264_thumb_size(In->width, In->height);
+    thumb = hevc ? v580_hevc_thumb_size(In->width, In->height) :
+            D->Hw->Vepu510 ? v510_h264_thumb_size(In->width, In->height) : v580_h264_thumb_size(In->width, In->height);
     if (!recon || !thumb || In->stride < In->width || In->stride > 0x8000 || (In->stride & 15)) {
         Out->detail = V580_BAD_SIZE;
         return;
     }
     redo = (In->flags & RKVENC_FLAG_REDO) != 0;
     if ((In->flags & ~(ULONG)RKVENC_FLAG_ALL) || (redo && (In->flags & RKVENC_FLAG_IDR)) ||
-        !VencStreamOk(In->profile_idc, In->level_idc)) {
+        !VencStreamOk(D, In->profile_idc, In->level_idc)) {
         Out->detail = V580_BAD_STREAM;
         return;
     }
@@ -1058,7 +1172,7 @@ VencEncode(_In_ PVENC_DEVICE D, _In_ WDFFILEOBJECT Fo, _In_ const RKVENC_ENCODE_
     }
 
     /* 2. The stream */
-    VencStream(&s, In->width, In->height, In->profile_idc, In->level_idc);
+    VencStream(D, &s, In->width, In->height, In->profile_idc, In->level_idc);
 
     /* 3. IDR or P, and where the reconstruction goes. */
     if (!(In->flags & RKVENC_FLAG_IDR) && (!f->HaveLast || !RtlEqualMemory(&s, &f->Stream, sizeof(s)))) {
@@ -1109,16 +1223,35 @@ VencEncode(_In_ PVENC_DEVICE D, _In_ WDFFILEOBJECT Fo, _In_ const RKVENC_ENCODE_
     if (hevc) {
         ranges = v580_hevc_ranges;
         count = V580_HEVC_NUM_RANGES;
+    } else if (D->Hw->Vepu510) {
+        ranges = v510_ranges;
+        count = V510_NUM_RANGES;
+    }
+    enable = V580_INT_ENC_DONE | D->Hw->IntError;
+    if (D->Hw->Vepu510) {
+        if (D->Hold)
+            enable |= V510_INT_SLICE_DONE;
+        if (D->WatchdogOff)             /* the wait below still ends */
+            enable &= ~(ULONG)V580_INT_WDG;
+        D->WatchdogOff = FALSE;
     }
     KeClearEvent(&D->RunDone);
     D->RunIrq = 0;
     D->RunFaultAddr = 0;
     InterlockedExchange(&D->RunMmuFaults, 0);
-    Wr(D, V580_REG_ENC_CLR, VENC_CLR_FORCE);
-    KeStallExecutionProcessor(5);
-    Wr(D, V580_REG_ENC_CLR, 0);
+    if (D->Hw->Vepu510) {
+        /* The clear stops this core (seen under Linux). Its IOMMU forgets what it knows
+         * before every picture, as under Rockchip's kernel. */
+        ExAcquireFastMutex(&D->MmuLock);
+        MmuZap(D);
+        ExReleaseFastMutex(&D->MmuLock);
+    } else {
+        Wr(D, V580_REG_ENC_CLR, VENC_CLR_FORCE);
+        KeStallExecutionProcessor(5);
+        Wr(D, V580_REG_ENC_CLR, 0);
+    }
     Wr(D, VENC_REG_DBG_AXIP0_CMD, 2);
-    Wr(D, V580_REG_INT_EN, V580_INT_ENC_DONE | V580_INT_ERROR);
+    Wr(D, V580_REG_INT_EN, enable);
     Wr(D, V580_REG_INT_MSK, 0);
     Wr(D, V580_REG_INT_CLR, VENC_INT_ALL);
     Wr(D, V580_REG_ENC_WDG, VENC_WDG_100MS);
@@ -1134,6 +1267,8 @@ VencEncode(_In_ PVENC_DEVICE D, _In_ WDFFILEOBJECT Fo, _In_ const RKVENC_ENCODE_
             Wr(D, only->offset + 4 * i, 0);
     }
     D->HevcBefore = hevc;
+    if (D->Hw->Vepu510)
+        VencStart510(D);
     __dsb(_ARM64_BARRIER_SY);           /* the picture is in memory before the core reads it */
 
     InterlockedExchange(&D->RunPending, 1);
@@ -1161,7 +1296,7 @@ VencEncode(_In_ PVENC_DEVICE D, _In_ WDFFILEOBJECT Fo, _In_ const RKVENC_ENCODE_
     } else if (wait == STATUS_TIMEOUT) {
         Out->result = RKVENC_TIMEOUT;
         Out->irq = Rd(D, V580_REG_INT_STA);
-    } else if ((Out->irq & V580_INT_ERROR) || !(Out->irq & V580_INT_ENC_DONE) || !Out->slice_bytes ||
+    } else if ((Out->irq & D->Hw->IntError) || !(Out->irq & V580_INT_ENC_DONE) || !Out->slice_bytes ||
                Out->slice_bytes > bs->Size) {
         Out->result = RKVENC_HW_ERROR;
     } else {
@@ -1241,8 +1376,8 @@ VencEvtIoDeviceControl(_In_ WDFQUEUE Queue, _In_ WDFREQUEST Request, _In_ size_t
         o->interface_version = RKVENC_INTERFACE_VERSION;
         o->hw_version = Rd(d, 0);
         o->iommu = d->MmuLive;
-        o->mmu_status[0] = Rd(d, MMU_BASE(0) + MMU_STATUS);
-        o->mmu_status[1] = Rd(d, MMU_BASE(1) + MMU_STATUS);
+        o->mmu_status[0] = MmuStatus(d, 0);
+        o->mmu_status[1] = MmuStatus(d, 1);
         o->interrupts = (ULONG)d->Interrupts;
         o->mmu_faults = (ULONG)d->MmuFaults;
         o->last_irq = d->LastIrq;
@@ -1269,8 +1404,8 @@ VencEvtIoDeviceControl(_In_ WDFQUEUE Queue, _In_ WDFREQUEST Request, _In_ size_t
         if (!NT_SUCCESS(status))
             break;
         RtlZeroMemory(out, sizeof(*out));
-        if (VencStreamOk(copy.profile_idc, copy.level_idc)) {
-            VencStream(&s, copy.width, copy.height, copy.profile_idc, copy.level_idc);
+        if (VencStreamOk(d, copy.profile_idc, copy.level_idc)) {
+            VencStream(d, &s, copy.width, copy.height, copy.profile_idc, copy.level_idc);
             out->header_bytes = VencHeaders(&s, out->headers, sizeof(out->headers));
         }
         info = sizeof(*out);
@@ -1365,9 +1500,18 @@ NTSTATUS
 VencEvtPrepareHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST ResourcesRaw, _In_ WDFCMRESLIST ResourcesTranslated)
 {
     PVENC_DEVICE d = GetContext(Device);
-    ULONG i;
+    DECLARE_CONST_UNICODE_STRING(holdName, L"Hold");
+    ULONG i, hold = 1;
+    NTSTATUS status;
+    WDFKEY key;
 
     UNREFERENCED_PARAMETER(ResourcesRaw);
+    if (d->Hw->Vepu510 && VencOpenKey(d, &key)) {
+        if (!NT_SUCCESS(WdfRegistryQueryULong(key, &holdName, &hold)))
+            hold = 1;
+        WdfRegistryClose(key);
+    }
+    d->Hold = (BOOLEAN)(hold != 0);
     if (VencLastTryHung(d)) {
         VencFact(d, L"NotStarted", 1);
         return STATUS_DEVICE_HARDWARE_ERROR;
@@ -1392,7 +1536,10 @@ VencEvtPrepareHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST ResourcesRaw, _I
         if (!d->Image)
             return STATUS_INSUFFICIENT_RESOURCES;
     }
-    return MmuInit(d);
+    status = MmuInit(d);
+    if (NT_SUCCESS(status) && d->Hw->Vepu510)
+        status = MmuPage0(d);
+    return status;
 }
 
 NTSTATUS
@@ -1419,8 +1566,8 @@ VencEvtD0Entry(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STATE PreviousState)
     VencCrumb(d, L"D0Entry: first register read");
     d->Version = Rd(d, 0);
     VencFact(d, L"Version", d->Version);
-    VencFact(d, L"Mmu0Status", Rd(d, MMU_BASE(0) + MMU_STATUS));
-    VencFact(d, L"Mmu1Status", Rd(d, MMU_BASE(1) + MMU_STATUS));
+    VencFact(d, L"Mmu0Status", MmuStatus(d, 0));
+    VencFact(d, L"Mmu1Status", MmuStatus(d, 1));
 
     Wr(d, V580_REG_INT_MSK, VENC_INT_ALL);
     Wr(d, V580_REG_INT_CLR, VENC_INT_ALL);
@@ -1472,6 +1619,8 @@ VencEvtDeviceCleanup(_In_ WDFOBJECT Object)
             MmFreeContiguousMemory(d->Pt[i]);
     if (d->Dt)
         MmFreeContiguousMemory(d->Dt);
+    if (d->Page0)
+        MmFreeContiguousMemory(d->Page0);
     if (d->IovaBits)
         ExFreePoolWithTag(d->IovaBits, VENC_POOL_TAG);
     if (d->Image)
@@ -1505,7 +1654,9 @@ VencEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit)
     WDFDEVICE device;
     PVENC_DEVICE d;
     NTSTATUS status;
-    ULONG i;
+    WCHAR ids[RK_SOC_HWID_CHARS];
+    ULONG i, chars = 0;
+    int hid;
 
     UNREFERENCED_PARAMETER(Driver);
     if (NT_SUCCESS(WdfFdoInitOpenRegistryKey(DeviceInit, PLUGPLAY_REGKEY_DEVICE, KEY_READ, WDF_NO_OBJECT_ATTRIBUTES,
@@ -1543,6 +1694,13 @@ VencEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit)
         return status;
     d = GetContext(device);
     d->Device = device;
+    status = RkSocQueryHardwareIds(WdfDeviceWdmGetPhysicalDevice(device), ids, &chars);
+    if (!NT_SUCCESS(status))
+        return status;
+    hid = RkSocMatchHid((const RK_SOC_WCHAR *)ids, chars, VencHids, ARRAYSIZE(VencHids));
+    if (hid < 0)
+        return STATUS_NOT_SUPPORTED;
+    d->Hw = &VencHw[hid];
     InitializeListHead(&d->Allocs);
     KeInitializeEvent(&d->RunDone, NotificationEvent, FALSE);
     KeInitializeEvent(&d->RunGate, SynchronizationEvent, TRUE);
@@ -1553,11 +1711,11 @@ VencEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit)
     if (!NT_SUCCESS(status))
         return status;
 
-    /* interrupts take the resources in creation order: the core, then the
-     * two IOMMU instances (Venc.asl) */
+    /* interrupts take the resources in creation order: the core, then its
+     * IOMMU instances (Venc.asl) */
     WDF_INTERRUPT_CONFIG_INIT(&irq, VencEvtIsr, VencEvtDpc);
     status = WdfInterruptCreate(device, &irq, WDF_NO_OBJECT_ATTRIBUTES, &d->Interrupt);
-    for (i = 0; i < MMU_INSTANCES && NT_SUCCESS(status); i++) {
+    for (i = 0; i < d->Hw->Mmus && NT_SUCCESS(status); i++) {
         WDF_INTERRUPT_CONFIG_INIT(&irq, VencEvtMmuIsr, VencEvtMmuDpc);
         status = WdfInterruptCreate(device, &irq, WDF_NO_OBJECT_ATTRIBUTES, &d->MmuInterrupt[i]);
     }

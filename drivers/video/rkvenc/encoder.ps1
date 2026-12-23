@@ -1,5 +1,5 @@
-# encoder.ps1 - lets Windows programs use the RK3588's video encoder, and
-# takes that back. Experimental and off until you turn it on here. Run as
+# encoder.ps1 - lets Windows programs use the video encoder of the RK3588 or
+# the RK3576, and takes that back. Experimental and off until you turn it on here. Run as
 # administrator, with rkvencmft.dll and rkvencmft-tool.exe next to it.
 #
 #   encoder.ps1             what is installed and on. Changes nothing
@@ -22,13 +22,14 @@ $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $tool = Join-Path $here 'rkvencmft-tool.exe'
 $pnputil = Join-Path $env:SystemRoot 'System32\pnputil.exe'
-$enum = 'HKLM:\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP0580'
+$ids = 'RKCP0580', 'RKCP0510'      # RK3588, RK3576
+$enum = $ids | ForEach-Object { "HKLM:\SYSTEM\CurrentControlSet\Enum\ACPI\$_" }
 $dll = Join-Path $env:ProgramFiles 'rkvencmft\rkvencmft.dll'
 
 function Stop-Here([string]$t, [int]$code = 1) { Write-Host $t; exit $code }
-function Get-Encoder { Get-PnpDevice -InstanceId 'ACPI\RKCP0580\*' -PresentOnly -ErrorAction SilentlyContinue | Select-Object -First 1 }
+function Get-Encoder { $ids | ForEach-Object { Get-PnpDevice -InstanceId "ACPI\$_\*" -PresentOnly -ErrorAction SilentlyContinue } | Select-Object -First 1 }
 # Every instance Windows knows, present or not.
-function Get-Keys { @(Get-ChildItem -LiteralPath $enum -ErrorAction SilentlyContinue | ForEach-Object { "$enum\$($_.PSChildName)\Device Parameters" } | Where-Object { Test-Path -LiteralPath $_ }) }
+function Get-Keys { @($enum | ForEach-Object { $e = $_; Get-ChildItem -LiteralPath $e -ErrorAction SilentlyContinue | ForEach-Object { "$e\$($_.PSChildName)\Device Parameters" } } | Where-Object { Test-Path -LiteralPath $_ }) }
 function Get-Access([string]$key) { $v = Get-ItemProperty -LiteralPath $key -Name UserAccess -ErrorAction SilentlyContinue; if ($v) { [int]$v.UserAccess } else { 0 } }
 function Invoke-Tool([string[]]$a) {
     & $tool @a | ForEach-Object { Write-Host "  $_" }
@@ -45,7 +46,7 @@ function Restart-Encoder {
 }
 function Get-Packages {
     @(Get-ChildItem -LiteralPath (Join-Path $env:SystemRoot 'INF') -Filter 'oem*.inf' |
-        Where-Object { Select-String -LiteralPath $_.FullName -Pattern 'ACPI\\RKCP0580\s*$' -Quiet } | ForEach-Object { $_.Name })
+        Where-Object { Select-String -LiteralPath $_.FullName -Pattern 'ACPI\\RKCP0580\s*$', 'ACPI\\RKCP0510\s*$' -Quiet } | ForEach-Object { $_.Name })
 }
 # $true when all of it is undone.
 function Undo-Encoder {
@@ -68,7 +69,7 @@ if ($On) {
     if (-not $NoDevice) {
         if (-not $dev) { Stop-Here 'No encoder: turn on "Video encoder (experimental)" in the firmware setup, start Windows and run this again.' 3 }
         $svc = "$((Get-PnpDeviceProperty -InstanceId $dev.InstanceId -KeyName DEVPKEY_Device_Service).Data)"
-        if ($svc -ne 'rkvenc') { Stop-Here 'The driver is not on the device yet: run install.cmd /online tspi4m /optional, restart Windows and run this again.' 3 }
+        if ($svc -ne 'rkvenc') { Stop-Here 'The driver is not on the device yet: run install.cmd /online with the board and /optional, restart Windows and run this again.' 3 }
         if ($dev.Status -ne 'OK') { Stop-Here "The driver does not run ($($dev.Problem)). The README of rkvenc says what to do after a hang." 3 }
     }
     $good = $false

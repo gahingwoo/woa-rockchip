@@ -1,5 +1,6 @@
 #!/bin/sh
-# Host test of the RK3588 encoder register builders, H.264 and HEVC
+# Host test of the RK3588 encoder register builders, H.264 and HEVC, of the
+# RK3576 one, H.264
 # (drivers/video/rkvenc/lib) and of the rate control (tools/rkvencmft).
 # Needs gcc; curl for the captured register images, ffmpeg for the streams.
 #   run.sh [BUILD_DIR]
@@ -9,16 +10,19 @@ LIB="$HERE/../../drivers/video/rkvenc/lib"
 B=${1:-$(mktemp -d)}
 mkdir -p "$B"
 
-for c in h264 hevc; do
+for c in vepu580_h264 vepu580_hevc vepu510_h264; do
     gcc -std=c99 -ffreestanding -nostdinc -fno-builtin -mgeneral-regs-only -Wall -Wextra -Werror \
-        -c "$LIB/vepu580_$c.c" -o /dev/null 2>"$B/kernel.log" || {
+        -c "$LIB/$c.c" -o /dev/null 2>"$B/kernel.log" || {
         # x86 gcc before 11 has no -mgeneral-regs-only
         gcc -std=c99 -ffreestanding -nostdinc -fno-builtin -Wall -Wextra -Werror \
-            -c "$LIB/vepu580_$c.c" -o /dev/null
+            -c "$LIB/$c.c" -o /dev/null
     }
 done
 gcc -std=c99 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror \
     -o "$B/rkvenctest" "$HERE/main.c" "$LIB/vepu580_h264.c"
+gcc -std=c99 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror \
+    -o "$B/vepu510test" "$HERE/vepu510test.c" "$LIB/vepu510_h264.c" "$LIB/vepu580_h264.c"
+"$B/vepu510test"
 gcc -std=c99 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror \
     -o "$B/hevctest" "$HERE/hevctest.c" "$HERE/../mftenctest/hevcstream.c" "$LIB/vepu580_hevc.c" "$LIB/vepu580_h264.c"
 "$B/hevctest"

@@ -66,6 +66,7 @@
     <ClCompile Include="driver.c" />
     <ClCompile Include="lib\vepu580_h264.c" />
     <ClCompile Include="lib\vepu580_hevc.c" />
+    <ClCompile Include="lib\vepu510_h264.c" />
   </ItemGroup>
 
   <ItemGroup>
@@ -73,6 +74,7 @@
     <ClInclude Include="lib\vepu580_h264.h" />
     <ClInclude Include="lib\vepu580_hevc.h" />
     <ClInclude Include="lib\vepu580_priv.h" />
+    <ClInclude Include="lib\vepu510_h264.h" />
     <ClInclude Include="..\..\include\rk_devmem.h" />
   </ItemGroup>
 
