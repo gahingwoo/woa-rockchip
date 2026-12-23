@@ -371,6 +371,30 @@ static void ref_size(const V383_DXVA_PicParams_VP9 *pp, unsigned int i, unsigned
     }
 }
 
+/* The parameters come from the application, and with a browser from the
+ * page. A reference larger than the surfaces would have the decoder read
+ * past the end of one; tile columns narrower than 256 pixels (7.2.12's
+ * maxLog2TileCols) are none a decoder has to take. */
+int v383_vp9_check_params(const V383_DXVA_PicParams_VP9 *pp, unsigned int stream_len, unsigned int max_width,
+                          unsigned int max_height)
+{
+    unsigned int uh = pp->uncompressed_header_size_byte_aligned, i, w, h;
+
+    if (!uh || uh >= stream_len || !pp->first_partition_size || pp->first_partition_size > stream_len - uh)
+        return V383_E_STREAM;
+    if (pp->log2_tile_cols > 6 || pp->log2_tile_rows > 2 ||
+        (pp->log2_tile_cols && (DIV_UP(pp->width, 64u) >> pp->log2_tile_cols) < 4))
+        return V383_E_INVALID;
+    for (i = 0; i < 3 && !is_intra(pp); i++) {
+        if (V383_VP9_NO_SURFACE(pp->frame_refs[i]))
+            continue;
+        ref_size(pp, i, &w, &h);
+        if (w > max_width || h > max_height)
+            return V383_E_INVALID;
+    }
+    return V383_OK;
+}
+
 /* MPP's parser's use_last_frame_mvs, from the decoder's own history. */
 static unsigned int use_prev_mvs(const V383_DXVA_PicParams_VP9 *pp, const V383_Vp9State *s)
 {
@@ -538,6 +562,7 @@ int v383_vp9_build(const V383_Vp9Input *in, V383_RegFile *rf)
     unsigned int rcb[RCB_COUNT];
     unsigned int cur, i, off, ctx, intra, uh, refresh, last_prob, ref[3];
     unsigned int y_size, colmv_cur;
+    int rc;
 
     if (!pp || !s || !in->aux_cpu || !in->surfaces || !rf)
         return V383_E_INVALID;
@@ -548,16 +573,17 @@ int v383_vp9_build(const V383_Vp9Input *in, V383_RegFile *rf)
         return V383_E_UNSUPPORTED;
     if (!pp->width || !pp->height || pp->width > 8192 || pp->height > 8192)
         return V383_E_INVALID;
-    if (pp->log2_tile_cols > 6 || pp->log2_tile_rows > 2)
-        return V383_E_INVALID;
+    if (DIV_UP(pp->width, 64u) * DIV_UP(pp->height, 64u) * 32 > V383_VP9_SEGID_BYTES)
+        return V383_E_UNSUPPORTED;
     cur = V383_PIC_INDEX(pp->CurrPic);
     if (cur >= in->num_surfaces)
         return V383_E_INVALID;
     if ((in->hor_stride & 15) || (in->ver_stride & 7))
         return V383_E_INVALID;
+    rc = v383_vp9_check_params(pp, in->stream_len, in->hor_stride * 8 / (8 + pp->BitDepthMinus8Luma), in->ver_stride);
+    if (rc)
+        return rc;
     uh = pp->uncompressed_header_size_byte_aligned;
-    if (!uh || uh >= in->stream_len)
-        return V383_E_STREAM;
 
     intra = is_intra(pp);
     ctx = V383_VP9_FRAME_CTX_IDX(pp);

@@ -165,6 +165,15 @@ typedef struct V383_Vp9Input {
 
 void v383_vp9_reset(V383_Vp9State *s);
 
+/*
+ * V383_OK when a frame's tile columns are as wide as VP9 has them, its
+ * compressed header is inside the stream_len bytes, and every reference it
+ * uses fits a surface of max_width x max_height samples; else
+ * V383_E_INVALID or V383_E_STREAM. Both builders check it.
+ */
+int v383_vp9_check_params(const V383_DXVA_PicParams_VP9 *pp, unsigned int stream_len, unsigned int max_width,
+                          unsigned int max_height);
+
 /* Bytes the decoder reads, from the start of the compressed header, for a
  * frame of stream_len bytes (MPP: to 16, + 128). The buffer must hold
  * uncompressed_header_size_byte_aligned rounded down to 16 more. */

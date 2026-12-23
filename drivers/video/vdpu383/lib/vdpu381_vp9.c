@@ -586,16 +586,15 @@ int v381_vp9_build(const V381_Vp9Input *in, V383_RegFile *rf)
     if ((pp->width < V381_VP9_MIN_SIZE || pp->height < V381_VP9_MIN_SIZE) &&
         !(in->options & V381_VP9_OPT_ALLOW_TINY))
         return V383_E_UNSUPPORTED;
-    if (pp->log2_tile_cols > 6 || pp->log2_tile_rows > 2)
-        return V383_E_INVALID;
     cur = V383_PIC_INDEX(pp->CurrPic);
     if (cur >= in->num_surfaces || cur >= 128)
         return V383_E_INVALID;
     if ((in->hor_stride & 15) || (in->ver_stride & 7))
         return V383_E_INVALID;
+    rc = v383_vp9_check_params(pp, in->stream_len, in->hor_stride * 8 / (8 + pp->BitDepthMinus8Luma), in->ver_stride);
+    if (rc)
+        return rc;
     uh = pp->uncompressed_header_size_byte_aligned;
-    if (!uh || uh >= in->stream_len)
-        return V383_E_STREAM;
 
     h = &s->hdr;
     rc = v381_vp9_read_compressed_header(pp, in->stream_cpu, in->stream_len, h);
