@@ -25,6 +25,9 @@ int main(void)
     CHECK(v383_raw_write_ok(0) && !v383_raw_write_ok(1) && !v383_raw_write_ok(2));
     CHECK(v383_paging_ok(0, 0) && v383_paging_ok(1, 1) && !v383_paging_ok(1, 0));
 
+    /* a core that faults on after the first fault ended the wait: masked */
+    CHECK(!v383_mask_faults(1) && !v383_mask_faults(32) && v383_mask_faults(33) && v383_mask_faults(0x80000000u));
+
     CHECK(hrx_same_picture(p1080, 0x20, p1080, 0x20));
     CHECK(!hrx_same_picture(p2160, 0x20, p1080, 0x20));             /* size */
     CHECK(!hrx_same_picture(p1080, 0x22, p1080, 0x20));             /* RGB to 4:4:4 */
