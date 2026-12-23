@@ -5,7 +5,8 @@
 # only after lodctr /m has registered the manifest each driver package puts
 # next to its .sys in the driver store, and no INF can do that. The driver
 # store folder changes with every driver update, so the "RK3576\Performance
-# counters" task runs this at every start, as SYSTEM: for each driver whose
+# counters" task looks at every start, as SYSTEM (rk3576-counters.cmd), and
+# runs this when something changed: for each driver whose
 # manifest is not the one registered last time (or whose registration is
 # gone), it unregisters the old one by provider GUID and registers the new.
 # A driver that is not installed, or a package without a manifest, is

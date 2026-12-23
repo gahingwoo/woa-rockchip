@@ -38,7 +38,7 @@ jobs:
         run: python3 .github/scripts/check-sdport-miniport.py
       - name: Release scripts (shellcheck, made-up files)
         run: |
-          shellcheck -S warning .github/scripts/make-release.sh .github/scripts/find-run.sh .github/scripts/test-make-release.sh
+          shellcheck -S warning tools/boot-measure/boot-measure.sh .github/scripts/make-release.sh .github/scripts/find-run.sh .github/scripts/test-make-release.sh
           .github/scripts/test-make-release.sh
 
   hcd:
@@ -1016,6 +1016,42 @@ jobs:
           Get-Content $log
           Write-Host "version 1's switch, policies, WebView2 arguments, task, copy and settings: all gone, everything as it was"
 
+  boot-measure:
+    name: boot-measure (start time and memory, on the runner)
+    # The runner stands in for a board: the script goes to Windows
+    # PowerShell 5.1 over stdin as boot-measure.sh sends it over SSH.
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Measure, take, compare
+        shell: bash
+        run: |
+          set -eu
+          cd tools/boot-measure
+          bash -n boot-measure.sh
+          loader=$(sed -n "s/^loader=//p" boot-measure.sh)
+          eval "enc=$loader"
+          mkdir -p before after
+          for d in before after; do
+            powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand "$enc" < boot-measure.ps1 > $d.raw
+            cat $d.raw
+            python compare.py --take $d.raw $d/1.json 60
+          done
+          python compare.py before after || true   # the runner has long been up: left out as late
+          python - <<'PY'
+          import json, subprocess, sys
+          for d in ("before", "after"):
+              r = json.load(open(d + "/1.json", encoding="utf-8"))
+              m = r["memoryMB"]
+              assert m["available"] > 100 and m["inUse"] > 100 and m["visible"] > 1000, m
+              assert r["processes"] > 20 and r["catalogs"] > 100, r
+              assert r["phases"]["lsass"] is not None and 0 < r["phases"]["lsass"] < 600, r["phases"]
+              assert len(r["topPrivateMB"]) > 5, r
+              r["late"] = False
+              json.dump(r, open(d + "/1.json", "w", encoding="utf-8"))
+          sys.exit(subprocess.run([sys.executable, "compare.py", "before", "after"]).returncode)
+          PY
+
   rk3576-tools:
     name: RK3576 tools bundle (install, uninstall, offline install)
     # rk-monitor, rknputest and charsiu_run in the layout of
@@ -1084,6 +1120,11 @@ jobs:
             [void][System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$e)
             if ($e) { $e; throw "parse errors in $($f.Name)" }
           }
+      - name: The counter task's check (rk3576-counters.cmd)
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\rk3576-tools\tests\counters.tests.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'counters.tests.ps1' }
       - name: The charsiu command, from the bundle (Windows PowerShell 5.1, then pwsh)
         shell: pwsh
         run: |
@@ -1106,7 +1147,7 @@ jobs:
           foreach ($f in 'rk-monitor.exe', 'npu\rknputest.exe', 'npu\charsiu_run.exe', 'npu\rknpu-perfcounters.ps1',
                          'npu\charsiu.ps1', 'npu\bin\charsiu.cmd', 'npu\charsiu_serve.exe', 'npu\charsiu_check.exe',
                          'npu\config.ini', 'npu\zoo.txt', 'npu\VERSION',
-                         'setup\rk3576-setup.ps1', 'setup\rk3576-counters.ps1', 'setup\uninstall.cmd',
+                         'setup\rk3576-setup.ps1', 'setup\rk3576-counters.ps1', 'setup\rk3576-counters.cmd', 'setup\uninstall.cmd',
                          'setup\firstboot.cmd', 'setup\rk3576-browser-gpu.ps1',
                          'VERSION.txt', 'LICENSE.txt') {
             if (-not (Test-Path (Join-Path $dir $f))) { throw "missing $f" }
@@ -1131,6 +1172,12 @@ jobs:
           New-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'RK3576 Monitor' -Value 'x' -Force | Out-Null
           $t = Get-ScheduledTask -TaskPath '\RK3576\' -TaskName 'Performance counters'
           if ($t.Principal.UserId -ne 'SYSTEM') { throw 'task principal' }
+          # the task runs the check, and a run of it ends well
+          if ($t.Actions[0].Arguments -notmatch 'rk3576-counters\.cmd') { throw "counter task: $($t.Actions[0].Arguments)" }
+          Start-ScheduledTask -TaskPath '\RK3576\' -TaskName 'Performance counters'
+          $r = 0x41303
+          for ($i = 0; $i -lt 60 -and $r -in 0x41301, 0x41303; $i++) { Start-Sleep 1; $r = (Get-ScheduledTaskInfo -TaskPath '\RK3576\' -TaskName 'Performance counters').LastTaskResult }
+          if ($r -ne 0) { throw "counter task: result $r" }
           # the browser switch cleanup ran and left no task or copy of its own
           if (Get-ScheduledTask -TaskPath '\RK3576\' -TaskName 'Browser GPU' -ErrorAction SilentlyContinue) { throw 'a Browser GPU task' }
           if (Test-Path (Join-Path $dir 'browser-gpu')) { throw 'a browser-gpu folder' }

@@ -26,8 +26,8 @@
  * ResetStatus, BringUpStatus (NTSTATUS), FirmwareLoaded (0/1), RomVersion
  * and PatchedVersion ((HCI revision << 16) | LMP subversion), ChipName,
  * Baud, AddressFromChip. Settings read from the same key: FirmwarePath
- * (REG_SZ, NT path), OperatingBaud and UartClock (REG_DWORD), BdAddress
- * (REG_BINARY, 6 bytes, HCI byte order).
+ * (REG_SZ, NT path), OperatingBaud, DownloadBaud and UartClock (REG_DWORD),
+ * BdAddress (REG_BINARY, 6 bytes, HCI byte order).
  *
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
  * SPDX-License-Identifier: GPL-2.0-only
@@ -332,6 +332,7 @@ BtEvtPrepareHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Raw, _In_ WDFCMRES
 
     ctx->UartClock = ReadSetting(Device, L"UartClock", BT_DEFAULT_UART_CLOCK);
     ctx->OperBaud = ReadSetting(Device, L"OperatingBaud", BT_DEFAULT_OPER_BAUD);
+    ctx->DownloadBaud = ReadSetting(Device, L"DownloadBaud", BT_INIT_BAUD);
     /* 0 means "not set" to ReadSetting, so these are stored plus one. */
     ctx->Caps.ScoSupport = (BTHX_SCO_SUPPORT)(ReadSetting(Device, L"BthXScoSupport", (ULONG)ctx->Caps.ScoSupport + 1) - 1);
     ctx->Caps.MaxScoChannels = ReadSetting(Device, L"BthXMaxScoChannels", ctx->Caps.MaxScoChannels + 1) - 1;

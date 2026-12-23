@@ -38,7 +38,8 @@ rk-monitor 来自本仓库，rknputest 和 charsiu（按它的 `win/mkpkg.sh` �
   多用户的机器请先看上面页面里的 "Who may use the NPU"；
 - 用 lodctr 根据驱动存储中的清单注册 GPU（`RK3576 GPU`，maliwddm）和 NPU（`RK3576 NPU`，rknpu）性能计数器，并添加任务
   `\RK3576\Performance counters`（SYSTEM，每次开机 30 秒后），在驱动更新移动了它们之后重新注册。没装的驱动会被跳过，
-  等以后某次开机再补上。
+  等以后某次开机再补上。任务先读几个注册表值（`setup\rk3576-counters.cmd`），有变化才启动 PowerShell；
+  `rk3576-counters.cmd /check` 只检查，不注册。
 - 把旧版工具包加到 Edge、Chrome 和 WebView2 上的 `--disable-direct-composition` 去掉，连同它的任务
   `\RK3576\Browser GPU`（`setup\rk3576-browser-gpu.ps1 -Action Install`）。修好的 maliwddm 不需要任何浏览器开关
   （[BROWSER-GPU.zh-CN.md](BROWSER-GPU.zh-CN.md)）。

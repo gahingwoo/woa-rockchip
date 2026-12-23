@@ -55,6 +55,9 @@ administrator rights). It:
   and adds the task `\RK3576\Performance counters` (SYSTEM, 30 s after every
   start) that registers them again when a driver update has moved them. A
   driver that is not installed is skipped and picked up at a later start.
+  The task first looks with a few registry reads
+  (`setup\rk3576-counters.cmd`) and starts PowerShell only when something
+  changed; `rk3576-counters.cmd /check` says whether it would.
 - takes `--disable-direct-composition` back out of Edge, Chrome and
   WebView2 where an earlier bundle put it, with its task
   `\RK3576\Browser GPU` (`setup\rk3576-browser-gpu.ps1 -Action Install`).

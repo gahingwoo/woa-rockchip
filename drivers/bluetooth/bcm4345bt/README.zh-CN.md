@@ -104,6 +104,7 @@ ACPI\RKCP4345          bcm4345bt.sys  (this driver, class System)
 | `ChipName` | 控制器 Read Local Name 的结果 |
 | `FirmwareLoaded` | patchram 已发送且控制器恢复应答时为 1 |
 | `Baud` | 最终的波特率 |
+| `PatchramBaud`, `PatchramMs` | 发送 patchram 用的波特率，以及连同之后的复位一共花了多少毫秒 |
 | `AddressFromChip` | 占位地址被替换时为 0 |
 | `BringUpStatus` | 整个初始化过程的 NTSTATUS；只有它为 0 时才会有子设备（也就才会有蓝牙） |
 | `ChildCreated` | `BCM4345BT\UART_H4` 被枚举后为 1 |
@@ -111,6 +112,9 @@ ACPI\RKCP4345          bcm4345bt.sys  (this driver, class System)
 | `BthXOtherIoctl` | 最后一个没人处理的 IOCTL 代码（bit 31 置位：子设备上的内部 IOCTL） |
 | `BthXSetVersion`, `BthXLastCommand`, `BthXLastEvent` | BthMini 选择的版本；它写入的最后一个 HCI opcode；它读到的最后一个事件的 (事件代码 << 16) \| opcode |
 | `BthXCapsSco`, `BthXCapsScoChannels`, `BthXCapsMaxAcl`, `BthXCapsIdle` | QUERY_CAPABILITIES 的应答内容 |
+
+`DownloadBaud`，同一个键下的 REG_DWORD：发送 patchram 的波特率，例如 1500000。不设时为 115200，AP6256 的 45667 字节约需 4 秒。
+如果用设定的波特率下载失败，驱动会给模块重新上电，再用 115200 发送。未在板子上测试。
 
 覆盖设置：同一个键下的 REG_DWORD，存的是值加一（0 表示“未设置”）：`BthXScoSupport`、`BthXMaxScoChannels`、`BthXIdleCapable`。
 
