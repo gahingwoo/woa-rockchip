@@ -752,6 +752,12 @@ void v383_av1_reset(V383_Av1State *s)
     v_zero(s, sizeof(*s));
 }
 
+void v383_av1_failed(V383_Av1State *s)
+{
+    s->surf[s->last].cdf_valid = 0;
+    s->surf[s->last].coeff_idx = s->last_coeff_idx;
+}
+
 /* ------------------------------------------------------------- build */
 
 int v383_av1_build(const V383_Av1Input *in, V383_RegFile *rf)
@@ -901,6 +907,8 @@ int v383_av1_build(const V383_Av1Input *in, V383_RegFile *rf)
         cs->coeff_idx = (unsigned char)rd_idx;
     }
     (void)intra;
+    s->last = (unsigned char)cur;
+    s->last_coeff_idx = (unsigned char)coeff_idx;
     s->frames++;
     return V383_OK;
 }

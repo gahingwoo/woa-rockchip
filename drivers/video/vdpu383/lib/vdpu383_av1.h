@@ -84,6 +84,7 @@ typedef struct V383_Av1SurfState {
 typedef struct V383_Av1State {
     V383_Av1SurfState surf[V383_AV1_MAX_SURFACES];
     unsigned int frames;
+    unsigned char last, last_coeff_idx; /* the last frame's surface and default coefficient class */
 } V383_Av1State;
 
 /* Optional: what an AV1 parser knows and DXVA_PicParams_AV1 does not. */
@@ -148,6 +149,11 @@ int v383_av1_check_params(const V383_DXVA_PicParams_AV1 *pp);
 /* Build the register file and the global record, and advance the state.
  * V383_E_UNSUPPORTED: not 4:2:0, more than 10 bits. */
 int v383_av1_build(const V383_Av1Input *in, V383_RegFile *out);
+
+/* The last frame built was not decoded (a decoder error, a timeout): its
+ * surface has no CDFs, so that later frames start from the defaults and not
+ * from what happens to be in its buffer. */
+void v383_av1_failed(V383_Av1State *s);
 
 /* The global record on its own: the fields as hal_av1d_com.c's
  * vdpu38x_av1d_uncomp_hdr() takes them (vdpu383test selftest, and a

@@ -119,6 +119,7 @@ typedef struct V383_Vp9State {
     unsigned char  ctx_valid[4];        /* the decoder wrote context i (else: defaults) */
     unsigned char  segid_flag;          /* which segment map is the previous one (MPP last_segid_flag) */
     unsigned char  colmv_last;          /* which colmv buffer the previous frame wrote */
+    unsigned char  ctx_new;             /* 1 + the context only the last frame's decode fills, or 0 */
     unsigned char  tables_written;      /* constant tables are in the auxiliary buffer */
     unsigned char  frames;              /* frames built since the reset, saturating */
     unsigned char  last_show_frame;
@@ -164,6 +165,11 @@ typedef struct V383_Vp9Input {
 } V383_Vp9Input;
 
 void v383_vp9_reset(V383_Vp9State *s);
+
+/* The last frame built was not decoded (a decoder error, a timeout): a
+ * context it was the first to write is not there, and later frames start
+ * from the default probabilities instead. */
+void v383_vp9_failed(V383_Vp9State *s);
 
 /*
  * V383_OK when a frame's tile columns are as wide as VP9 has them, its

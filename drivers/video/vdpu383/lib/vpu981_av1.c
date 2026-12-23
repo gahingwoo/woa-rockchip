@@ -953,6 +953,11 @@ void v981_av1_finish(V981_Av1State *s, const unsigned char *aux_cpu)
     }
 }
 
+void v981_av1_failed(V981_Av1State *s)
+{
+    s->pending_update = 0;
+}
+
 /* rockchip_vpu981_av1_dec_set_prob(), with rockchip_av1_store_cdfs()
  * storing into the current surface */
 static void set_prob(Ctx *c)

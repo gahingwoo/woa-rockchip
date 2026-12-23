@@ -1270,6 +1270,10 @@ static int decode_cb_vp9(void *ctx, const Vp9Picture *pic)
     printf(") %u us\n", out.elapsed_us);
     if (out.result != VDPU383_RUN_OK) {
         d->hw_errors++;
+        if (d->ip == 381)
+            v381_vp9_failed(d->vp9_381);
+        else
+            v383_vp9_failed(&d->vp9);
         if (out.result == VDPU383_RUN_BAD_ADDRESS)
             printf("    rejected: register %u = 0x%08x is not in a buffer of this process\n",
                    out.bad_reg, out.bad_reg < V383_NUM_REGS ? in->regs[out.bad_reg] : 0);
@@ -1593,6 +1597,7 @@ static int decode_cb_av1(void *ctx, const Av1Picture *pic)
     printf(") %u us\n", out.elapsed_us);
     if (out.result != VDPU383_RUN_OK) {
         d->hw_errors++;
+        v383_av1_failed(&d->av1);
         if (out.result == VDPU383_RUN_BAD_ADDRESS)
             printf("    rejected: register %u = 0x%08x is not in a buffer of this process\n",
                    out.bad_reg, out.bad_reg < V383_NUM_REGS ? in->regs[out.bad_reg] : 0);
@@ -1829,6 +1834,7 @@ static int decode_cb_981(void *ctx, const Av1Picture *pic)
            out.elapsed_us);
     if (out.result != VDPU383_RUN_OK) {
         d->hw_errors++;
+        v981_av1_failed(d->av1_981);
         if (out.result == VDPU383_RUN_BAD_ADDRESS)
             printf("    rejected: register %u = 0x%08x is not in a buffer of this process\n",
                    out.bad_reg, out.bad_reg < V383_NUM_REGS ? in->regs[out.bad_reg] : 0);

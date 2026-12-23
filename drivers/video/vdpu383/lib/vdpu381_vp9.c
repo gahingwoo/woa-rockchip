@@ -543,6 +543,13 @@ void v381_vp9_reset(V381_Vp9State *s)
     s->segid_flag = 1;              /* MPP hw_ctx->last_segid_flag = 1 */
 }
 
+void v381_vp9_failed(V381_Vp9State *s)
+{
+    if (s->ctx_new)
+        s->ctx_valid[s->ctx_new - 1] = 0;
+    s->ctx_new = 0;
+}
+
 /* ref_frame_map[] slot holding frame_refs[i]'s surface, or -1. */
 static int ref_slot(const V383_DXVA_PicParams_VP9 *pp, unsigned int i)
 {
@@ -821,9 +828,12 @@ int v381_vp9_build(const V381_Vp9Input *in, V383_RegFile *rf)
     mask_range(rf, 160, 197);
 
     /* ---- what the next frame needs to know of this one (MPP ls_info) */
+    s->ctx_new = 0;
     if (!valid_ctx) {
-        if (refresh)
+        if (refresh) {
             s->ctx_valid[ctx] = 1;
+            s->ctx_new = (unsigned char)(ctx + 1);
+        }
         s->prob_ref_poc[ctx] = poc;
     }
     if (!V383_VP9_PARALLEL_MODE(pp))

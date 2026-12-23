@@ -555,6 +555,13 @@ void v383_vp9_reset(V383_Vp9State *s)
 
 /* ------------------------------------------------------------- build */
 
+void v383_vp9_failed(V383_Vp9State *s)
+{
+    if (s->ctx_new)
+        s->ctx_valid[s->ctx_new - 1] = 0;
+    s->ctx_new = 0;
+}
+
 int v383_vp9_build(const V383_Vp9Input *in, V383_RegFile *rf)
 {
     const V383_DXVA_PicParams_VP9 *pp = in->pp;
@@ -618,12 +625,15 @@ int v383_vp9_build(const V383_Vp9Input *in, V383_RegFile *rf)
         }
         ctx = 0;
     }
+    s->ctx_new = 0;
     if (s->ctx_valid[ctx]) {
         last_prob = V383_VP9_AUX_CTX_OFF(ctx);
     } else {
         last_prob = V383_VP9_AUX_DEFPROB_OFF;
-        if (refresh)
+        if (refresh) {
             s->ctx_valid[ctx] = 1;
+            s->ctx_new = (unsigned char)(ctx + 1);
+        }
     }
 
     /* Segment maps. setup_past_independence() (VP9 spec, libvpx) clears
