@@ -2168,8 +2168,17 @@ Environment:
     GpioRegisters = GpioBank->Registers;
 
     //
-    // Walk through all the supplied pins and disconnect them. On SimGPIO
-    // controller, all pins are reset to the default mode (output).
+    // An input stays an input, the state the pin has after a reset. Driving
+    // it, as this did, would work against whatever drives it from outside.
+    //
+
+    if (DisconnectParameters->DisconnectMode == ConnectModeInput) {
+        return STATUS_SUCCESS;
+    }
+
+    //
+    // Walk through all the supplied pins and disconnect them. An output goes
+    // to low and stays driven (an amplifier or a reset stays off).
     //
     PinMask = 0;
     PinNumberTable = DisconnectParameters->PinNumberTable;

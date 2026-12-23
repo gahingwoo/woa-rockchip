@@ -127,6 +127,16 @@ int main(void)
     if (meanwhile) { meanwhile = NULL; led(); }
     CHECK(reg(DR) == 1u << 7, "levels %08x", reg(DR));
 
+    /* given back: an output is low, an input is never driven */
+    setup();
+    connect(9, ConnectModeOutput);
+    drive(9, 1);
+    disconnect(9, ConnectModeOutput);
+    CHECK(reg(DDR) == 1u << 9 && reg(DR) == 0, "output given back: DDR %08x DR %08x", reg(DDR), reg(DR));
+    connect(4, ConnectModeInput);
+    disconnect(4, ConnectModeInput);
+    CHECK(reg(DDR) == 1u << 9, "an input given back is driven: DDR %08x", reg(DDR));
+
     printf("gpiotest: %lu checks, %d failed\n", checks, failures);
     return failures != 0;
 }
