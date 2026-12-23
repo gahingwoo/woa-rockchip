@@ -312,6 +312,14 @@ jobs:
                                'vdpu383', 'rkusbcpd', 'rkcp0d20-ehci', 'rk3xnvme11']), t4
           # the experimental video encoder comes only with /optional
           assert [d['dir'] for d in m['drivers'] if 'tspi4m' in d['optional']] == ['rkvenc']
+          # The NVMe driver cleans crash dump data out of the CPU caches: the
+          # instruction must be DC CIVAC, Xt (D50B7E20 + t), nothing else.
+          for d in ('rk3xnvme', 'rk3xnvme11'):
+              b = open(f'drivers/{d}/{d}.sys', 'rb').read()
+              w = [int.from_bytes(b[i:i + 4], 'little') for i in range(0, len(b) - 3, 4)]
+              n = sum(x & 0xFFFFFFE0 == 0xD50B7E20 for x in w)
+              print(d, n, 'dc civac')
+              assert n, f'{d}: no dc civac in the driver'
           assert sorted(os.listdir('drivers/rkvenc')) == ['encoder.ps1', 'rkvenc.cat', 'rkvenc.inf', 'rkvenc.sys', 'rkvencmft-tool.exe', 'rkvencmft.dll']
           # Any other RK3588 board: GPU, video decoders, NPU, USB 2.0 hosts,
           # nothing that depends on the board's wiring (check_ids.py below).
@@ -827,7 +835,7 @@ jobs:
         with:
           path: src
           sparse-checkout: tools
-      - name: Windows ranks rk3xnvme11 before stornvme
+      - name: Windows ranks rk3xnvme11 before stornvme, rtkbtusb before bth
         shell: powershell
         run: |
           # With stornvme.inf still registered, as after a Windows update.
@@ -846,6 +854,13 @@ jobs:
           }
           $oem = [regex]::Match($b[0], 'oem\d+\.inf').Value
           pnputil /delete-driver $oem /force | Out-Null
+          # TaishanPi 4M, 2026-12-23: without the trust Windows took bth.inf
+          # (00FF2003 against 80FF0001), and Bluetooth ran without its patch.
+          pnputil /add-driver "$p\drivers\rtkbtusb\rtkbtusb.inf"; if ($LASTEXITCODE) { throw 'pnputil rtkbtusb' }
+          $b = @(powershell -NoProfile -ExecutionPolicy Bypass -File src\tools\nvme-test\rank.ps1 -Class e0cbf06c-cd8b-4647-bb8a-263b43f0f974 -Hw 'USB\VID_0BDA&PID_B85B&REV_0000;USB\VID_0BDA&PID_B85B' -Compat 'USB\Class_E0&SubClass_01&Prot_01;USB\Class_E0&SubClass_01;USB\Class_E0'); $b
+          if (-not ($b -match ' bth\.inf')) { throw 'no bth.inf in the list: the test shows nothing' }
+          if ($b[0] -notmatch '^00.* oem\d+\.inf\\RTKBT_Inst') { throw 'bth.inf is not behind rtkbtusb' }
+          pnputil /delete-driver ([regex]::Match($b[0], 'oem\d+\.inf').Value) /force | Out-Null
           foreach ($c in Get-ChildItem "$p\certs" -Filter *.cer) {
             $tp = (New-Object Security.Cryptography.X509Certificates.X509Certificate2 $c.FullName).Thumbprint
             foreach ($st in 'ROOT', 'TrustedPublisher') { Remove-Item "HKLM:\SOFTWARE\Microsoft\SystemCertificates\$st\Certificates\$tp" -Recurse -Force }

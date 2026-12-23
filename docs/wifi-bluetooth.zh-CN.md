@@ -7,10 +7,10 @@
 | ArmSoM CM5-IO | 能用，测的是 2.4 GHz | 射频能启动，没试过配对 |
 | TaishanPi 3M | 能用 | 能配对、传文件；不能通话，耳机麦克风也不能用 |
 | TaishanPi 1M | 能用，只有 2.4 GHz | 没试过 |
-| 装了 RTL8852BE 网卡的 TaishanPi 4M | 只限 Windows 26H2（26300） | 耳机、鼠标、键盘（0.9.0 驱动包） |
+| 装了 RTL8852BE 网卡的 TaishanPi 4M | 能用；在 Windows 24H2（26100）上需要 0.9.0 驱动包 | 耳机、鼠标、键盘（0.9.0 驱动包） |
 | ROCK 4D | 没有驱动 | 没有驱动 |
 
-**TaishanPi 4M 在 Windows 26100（24H2）上：** Wi-Fi 驱动会蓝屏。不要在那里安装它；修复版发布之前，先不要插这块网卡。
+**TaishanPi 4M 在 Windows 26100（24H2）上：** 0.9.0 之前的驱动包里，Wi-Fi 驱动会蓝屏。遇到时先取下网卡，启动 Windows，[安装 0.9.0 或更新的驱动包](update.zh-CN.md)，再插回网卡。
 
 ## 打开
 

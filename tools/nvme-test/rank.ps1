@@ -2,10 +2,13 @@
 # controller: SetupAPI's own list for a made-up device with the IDs of one.
 # Nothing is installed on a device. Prints one line per driver, best first:
 #   <rank> <inf>\<section> <driver date>
+# Another device: -Class <class GUID> -Hw <hardware IDs> -Compat <compatible
+# IDs>, the IDs separated by ';'.
 #
 # Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
 # SPDX-License-Identifier: GPL-2.0-only
-param([string]$Vendor = '1E95', [string]$Device = '9100')
+param([string]$Vendor = '1E95', [string]$Device = '9100',
+      [string]$Class = '4d36e97b-e325-11ce-bfc1-08002be10318', [string]$Hw = '', [string]$Compat = '')
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System; using System.Collections.Generic; using System.ComponentModel; using System.Runtime.InteropServices; using System.Text;
@@ -23,8 +26,8 @@ public static class Rank {
   [DllImport("setupapi", SetLastError=true, CharSet=CharSet.Unicode)] static extern bool SetupDiGetDriverInfoDetailW(IntPtr s, ref DevInfo i, ref DrvInfo d, IntPtr b, int n, out int need);
   [DllImport("setupapi")] static extern bool SetupDiDestroyDeviceInfoList(IntPtr s);
   static void Need(bool ok, string w) { if (!ok) throw new Win32Exception(Marshal.GetLastWin32Error(), w + ": " + new Win32Exception(Marshal.GetLastWin32Error()).Message); }
-  public static string[] List(string[] hw, string[] compat) {
-    Guid g = new Guid("4d36e97b-e325-11ce-bfc1-08002be10318");
+  public static string[] List(string cls, string[] hw, string[] compat) {
+    Guid g = new Guid(cls);
     IntPtr s = SetupDiCreateDeviceInfoList(ref g, IntPtr.Zero); Need(s != new IntPtr(-1), "list");
     try {
       DevInfo i = new DevInfo(); i.cb = Marshal.SizeOf(typeof(DevInfo));
@@ -49,7 +52,8 @@ public static class Rank {
   }
 }
 '@
+if ($Hw) { [Rank]::List($Class, ($Hw -split ';'), ($Compat -split ';')) | Sort-Object; return }
 $v = "PCI\VEN_$Vendor"
 # As Windows lists them for the drive of the board (rank 2005 for PCI\CC_010802).
-[Rank]::List(@("$v&DEV_$Device&SUBSYS_2263126F&REV_03", "$v&DEV_$Device&SUBSYS_2263126F", "$v&DEV_$Device&CC_010802", "$v&DEV_$Device&CC_0108"),
+[Rank]::List($Class, @("$v&DEV_$Device&SUBSYS_2263126F&REV_03", "$v&DEV_$Device&SUBSYS_2263126F", "$v&DEV_$Device&CC_010802", "$v&DEV_$Device&CC_0108"),
              @("$v&DEV_$Device&REV_03", "$v&DEV_$Device", "$v&CC_010802", "$v&CC_0108", $v, 'PCI\CC_010802', 'PCI\CC_0108')) | Sort-Object

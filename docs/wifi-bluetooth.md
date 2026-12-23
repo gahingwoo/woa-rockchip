@@ -7,12 +7,12 @@ English | [简体中文](wifi-bluetooth.zh-CN.md)
 | ArmSoM CM5-IO | yes, tested at 2.4 GHz | the radio starts, pairing was not tried |
 | TaishanPi 3M | yes | pairing and file transfer; no calls or headset microphone |
 | TaishanPi 1M | yes, 2.4 GHz only | not tried |
-| TaishanPi 4M with an RTL8852BE card | only on Windows 26H2 (build 26300) | headphones, mouse, keyboard (package 0.9.0) |
+| TaishanPi 4M with an RTL8852BE card | yes; on Windows 24H2 (build 26100) with package 0.9.0 | headphones, mouse, keyboard (package 0.9.0) |
 | ROCK 4D | no driver | no driver |
 
-**TaishanPi 4M on Windows build 26100 (24H2):** the Wi-Fi driver causes a
-blue screen. Do not install it there; leave the card out of the slot until a
-fix is released.
+**TaishanPi 4M on Windows build 26100 (24H2):** the Wi-Fi driver of packages
+before 0.9.0 causes a blue screen. If that happened, take the card out, start
+Windows, [install 0.9.0 or later](update.md) and put the card back.
 
 ## Turn it on
 

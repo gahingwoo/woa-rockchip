@@ -32,6 +32,7 @@
  */
 
 #include "rtwwifi.h"
+#include "../../include/cx_padded.h"
 
 static EVT_WIFI_DEVICE_SEND_COMMAND RtwEvtWifiSendCommand;
 static EVT_WIFI_DEVICE_CREATE_ADAPTER RtwEvtWifiCreateAdapter;
@@ -244,11 +245,11 @@ PutRecords(_In_ PRTW_WIFI W)
         rtw_ra_rpt r;
         u8 raw[16];
         ULONG nrpt;
+        BOOLEAN locked = RtwInterruptLock(ctx);     /* the worker's first record is before D0 entry */
 
-        WdfInterruptAcquireLock(ctx->Interrupt);
         nrpt = ctx->W2.ra_rpts;
         RtlCopyMemory(raw, ctx->W2.ra_rpt, sizeof(raw));
-        WdfInterruptReleaseLock(ctx->Interrupt);
+        RtwInterruptUnlock(ctx, locked);
         RtlZeroMemory(&r, sizeof(r));
         if (nrpt != 0) {
             (VOID)rtw_parse_ra_rpt(raw, sizeof(raw), &r);
@@ -1797,7 +1798,8 @@ RtwWifiPreDeviceCreate(_Inout_ PWDFDEVICE_INIT DeviceInit)
 extern "C" NTSTATUS
 RtwWifiPostDeviceCreate(_In_ PRTW_DEVICE_CONTEXT Ctx)
 {
-    WIFI_DEVICE_CONFIG cfg;
+    CX_PADDED<WIFI_DEVICE_CONFIG> cfgPad;
+    WIFI_DEVICE_CONFIG &cfg = cfgPad.Value;
     PRTW_WIFI W;
     ULONG wdi = 0;
     NTSTATUS status;
@@ -1851,10 +1853,14 @@ RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
     static WDI_PHY_TYPE phys24[] = { WDI_PHY_TYPE_HRDSSS, WDI_PHY_TYPE_ERP, WDI_PHY_TYPE_HT };
     static WDI_PHY_TYPE phys5[] = { WDI_PHY_TYPE_OFDM, WDI_PHY_TYPE_HT };
     PRTW_WIFI W = Ctx->Wifi;
-    WIFI_DEVICE_CAPABILITIES dev;
-    WIFI_STATION_CAPABILITIES sta;
-    WIFI_BAND_CAPABILITIES bandCaps;
-    WIFI_PHY_CAPABILITIES phyCaps;
+    CX_PADDED<WIFI_DEVICE_CAPABILITIES> devPad;
+    WIFI_DEVICE_CAPABILITIES &dev = devPad.Value;
+    CX_PADDED<WIFI_STATION_CAPABILITIES> staPad;
+    WIFI_STATION_CAPABILITIES &sta = staPad.Value;
+    CX_PADDED<WIFI_BAND_CAPABILITIES> bandPad;
+    WIFI_BAND_CAPABILITIES &bandCaps = bandPad.Value;
+    CX_PADDED<WIFI_PHY_CAPABILITIES> phyPad;
+    WIFI_PHY_CAPABILITIES &phyCaps = phyPad.Value;
     WIFI_BAND_INFO bands[2];
     WDI_CHANNEL_MAPPING_ENTRY chans24[14], chans5[RTW_WIFI_SCAN_CH_MAX];
     DOT11_AUTH_CIPHER_PAIR unicast[3], mgmt[1];
@@ -1868,7 +1874,6 @@ RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
     SetAccepting(W, TRUE);
     W->HwReady = FALSE;
 
-    RtlZeroMemory(&dev, sizeof(dev));
     dev.Size = sizeof(dev);
     dev.HardwareRadioState = TRUE;
     dev.SoftwareRadioState = W->RadioOn;
@@ -1892,7 +1897,7 @@ RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
     unicast[2].AuthAlgoId = DOT11_AUTH_ALGO_RSNA;
     unicast[2].CipherAlgoId = DOT11_CIPHER_ALGO_CCMP;
     mgmt[0] = unicast[0];
-    RtlZeroMemory(&sta, sizeof(sta));
+    /* WiFiCx of 26100 reads behind this one: staPad has zeros there (cx_padded.h) */
     sta.Size = sizeof(sta);
     sta.ScanSSIDListSize = RTW_WIFI_SCAN_SSIDS;
     sta.DesiredSSIDListSize = 1;
@@ -1950,7 +1955,6 @@ RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
     bands[1].ValidChannelTypes = chans5;
     bands[1].NumChannelWidths = 1;
     bands[1].ChannelWidthList = &width20;
-    RtlZeroMemory(&bandCaps, sizeof(bandCaps));
     bandCaps.Size = sizeof(bandCaps);
     bandCaps.NumBands = 2;
     bandCaps.BandInfoList = bands;
@@ -1969,7 +1973,6 @@ RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
     FillPhy(&phys[1], WDI_PHY_TYPE_ERP, erp, (ULONG)RTL_NUMBER_OF(erp));
     FillPhy(&phys[2], WDI_PHY_TYPE_HT, erp, (ULONG)RTL_NUMBER_OF(erp));
     FillPhy(&phys[3], WDI_PHY_TYPE_OFDM, ofdm, (ULONG)RTL_NUMBER_OF(ofdm));
-    RtlZeroMemory(&phyCaps, sizeof(phyCaps));
     phyCaps.Size = sizeof(phyCaps);
     phyCaps.NumPhyTypes = 4;
     phyCaps.PhyInfoList = phys;

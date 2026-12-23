@@ -173,7 +173,7 @@ prefast	C28193	1	drivers/audio/csaudiork3x/Source/Utilities/hw.cpp	accepted	bus 
 prefast	C28193	1	drivers/audio/csaudiork3x/Source/Utilities/hw.cpp	accepted	bus interface call whose failure is not handled; missing resources fail the start later	this->m_rkdspInterface.SetDSPPowerState(this->m_rkdspInterface.Context, PowerDeviceD0);
 prefast	C28193	1	drivers/audio/csaudiork3x/Source/Utilities/hw.cpp	accepted	bus interface call whose failure is not handled; missing resources fail the start later	this->m_rkdspInterface.SetDSPPowerState(this->m_rkdspInterface.Context, PowerDeviceD3);
 prefast	C28193	1	drivers/audio/csaudiork3x/Source/Utilities/hw.cpp	accepted	bus interface call whose failure is not handled; missing resources fail the start later	this->m_rkdspInterface.UnregisterInterrupt(this->m_rkdspInterface.Context);
-prefast	C28193	1	drivers/audio/rk3xi2sbus/fdo.cpp	noise	the callback returns void (C6505 on its typedef)	fdoCtx->dspDPCCallback(fdoCtx->dspInterruptContext);
+prefast	C28193	1	drivers/audio/rk3xi2sbus/fdo.cpp	noise	the callback returns void (C6505 on its typedef)	callback(fdoCtx->dspInterruptContext);
 prefast	C28252	1	drivers/audio/csaudiork3x/Source/Main/minwavert.cpp	annotation	interface and method annotated differently	CMiniportWaveRT::AcquireDMA(_In_ PCMiniportWaveRTStream _Stream, UINT32 byteCount) {
 prefast	C28301	1	drivers/audio/rk3xi2sbus/rk-tplg.cpp	annotation	annotated at the definition, not at the declaration	GetRKTplg(
 prefast	C28301	1	drivers/i2c/rk3xi2c/mdlchain.c	annotation	annotated at the definition, not at the declaration	MdlChainMap(

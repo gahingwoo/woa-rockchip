@@ -90,6 +90,7 @@ typedef struct _RTW_DEVICE_CONTEXT {
 
     /* W2 */
     WDFINTERRUPT Interrupt;     /* only with StopAfter W2 or later */
+    volatile LONG IntConnected; /* between EvtInterruptEnable and EvtInterruptDisable */
     RTW_W2_STATS W2;
 
     /* W3: the BSS list copied out of the DPC's, sorted */
@@ -191,6 +192,18 @@ VOID RtwW1Release(_In_ PRTW_DEVICE_CONTEXT Ctx);
 NTSTATUS RtwW2CreateInterrupt(_In_ PRTW_DEVICE_CONTEXT Ctx);
 BOOLEAN RtwW2Check(_In_ PRTW_DEVICE_CONTEXT Ctx);
 VOID RtwW2Run(_In_ PRTW_DEVICE_CONTEXT Ctx);
+
+/*
+ * The interrupt lock, for code that can run while the interrupt is not
+ * connected: the worker runs from PrepareHardware on and stops in
+ * ReleaseHardware when a start fails half way. WdfInterruptAcquireLock takes
+ * nothing then, and WdfInterruptReleaseLock, when the interrupt is connected
+ * in between, releases a lock nobody took. No ISR or DPC runs before the
+ * connect, so there is nothing to lock out. Give the result to
+ * RtwInterruptUnlock.
+ */
+BOOLEAN RtwInterruptLock(_In_ PRTW_DEVICE_CONTEXT Ctx);
+VOID RtwInterruptUnlock(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ BOOLEAN Locked);
 
 /* w3.c */
 VOID RtwW3Run(_In_ PRTW_DEVICE_CONTEXT Ctx);

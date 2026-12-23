@@ -11,14 +11,14 @@ does not have it. The GPU and NPU drivers of the TaishanPi 4M are work in progre
 |---|---|---|---|---|---|
 | Windows 10 22H2 | yes | yes | not tried | not tried | no |
 | Windows 11 23H2 | yes | yes | yes | yes | partly <sup>1</sup> |
-| Windows 11 24H2 and later | no <sup>2</sup> | no <sup>2</sup> | no <sup>2</sup> | not tried | partly <sup>3</sup> |
+| Windows 11 24H2 and later | no <sup>2</sup> | no <sup>2</sup> | no <sup>2</sup> | not tried | yes <sup>3</sup> |
 | eMMC (system disk) | yes | yes | - | yes | yes |
 | SD card | yes | yes | not tried | not tried | yes |
 | NVMe | yes | - | yes | not tried | yes <sup>4, 5</sup> |
 | USB-A ports | yes | yes | not tried | partly <sup>6</sup> | partly <sup>7</sup> |
 | USB-C port, data | partly <sup>8</sup> | partly <sup>9</sup> | - | not tried | not tried |
 | Ethernet | yes | yes | yes | yes | yes |
-| Wi-Fi | yes <sup>10</sup> | yes <sup>10</sup> | no | yes | partly <sup>11</sup> |
+| Wi-Fi | yes <sup>10</sup> | yes <sup>10</sup> | no | yes | yes <sup>11</sup> |
 | Bluetooth | partly <sup>12</sup> | yes <sup>13</sup> | no | not tried | yes <sup>5</sup> |
 | HDMI monitor | yes | yes | yes | yes | yes |
 | DSI screen and touch | - | yes | - | yes | yes |
@@ -38,15 +38,15 @@ does not have it. The GPU and NPU drivers of the TaishanPi 4M are work in progre
 
 1. Installs, but the drivers were tested on 26H2. On 23H2 a keyboard or mouse works only in the lower blue USB port.
 2. RK3576 cannot run Windows 11 24H2 or later: its CPU lacks instructions they need.
-3. Tested on 26H2 (build 26300). On build 26100 the Wi-Fi driver stops Windows with a blue screen; a fix is in progress.
-4. As a data drive: [NVMe](nvme.md).
+3. Tested on builds 26100 (24H2) and 26300 (26H2), most of it on 26300. On 26100 use driver package 0.9.0 or later: the Wi-Fi driver of older ones causes a blue screen.
+4. Install the drivers before you put the drive in: [NVMe](nvme.md).
 5. Needs driver package 0.9.0 or later.
 6. The top port takes only USB 2.0 devices such as sticks. Connect keyboards and mice through a USB hub. On 23H2 this port needs an [extra driver](boards/tspi1m-windows.md).
 7. The USB 2.0 ports need Windows 11 24H2 or later and driver package 0.9.0.
 8. USB 2.0 speed.
 9. Only a device that was plugged in before power-on.
 10. First turn on *SDIO Wi-Fi (experimental)* in the firmware setup.
-11. RTL8852BE card in the M.2 slot, on build 26300 only: on 26100 the driver causes a blue screen.
+11. RTL8852BE card in the M.2 slot. On Windows build 26100 it needs driver package 0.9.0 or later.
 12. The radio starts; pairing was not tried.
 13. No calls and no headset microphone.
 14. Off by default, never tried on this board.

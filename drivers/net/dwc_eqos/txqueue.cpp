@@ -673,6 +673,9 @@ TxQueueStop(_In_ NETPACKETQUEUE queue)
     context->descEnd = 0;
     DeviceSetNotificationTxQueue(context->deviceContext, nullptr);
 
+    // The descriptor ring and the frames behind it are freed next.
+    DeviceWaitTxDmaStopped(context->deviceContext);
+
     TraceEntryExit(TxQueueStop, LEVEL_INFO);
 }
 

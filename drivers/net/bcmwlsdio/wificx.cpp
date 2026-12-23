@@ -14,6 +14,7 @@
  */
 
 #include "wdicore.h"
+#include "../../include/cx_padded.h"
 
 static EVT_WIFI_DEVICE_SEND_COMMAND BwlEvtWifiSendCommand;
 static EVT_WIFI_DEVICE_CREATE_ADAPTER BwlEvtWifiCreateAdapter;
@@ -112,7 +113,8 @@ BwlWifiPreDeviceCreate(_Inout_ PWDFDEVICE_INIT DeviceInit)
 extern "C" NTSTATUS
 BwlWifiPostDeviceCreate(_In_ PBWL_DEVICE_CONTEXT Ctx)
 {
-    WIFI_DEVICE_CONFIG cfg;
+    CX_PADDED<WIFI_DEVICE_CONFIG> cfgPad;
+    WIFI_DEVICE_CONFIG &cfg = cfgPad.Value;
     PBWL_WIFI W;
     ULONG wdi;
     NTSTATUS status;
@@ -167,10 +169,14 @@ BwlWifiReportCapabilities(_In_ PBWL_DEVICE_CONTEXT Ctx)
     static WDI_PHY_TYPE phys5[] = { WDI_PHY_TYPE_OFDM, WDI_PHY_TYPE_HT };
     PBWL_WIFI W = Ctx->Wifi;
     const bwl_wlan *w = &Ctx->Bwl.Wlan;
-    WIFI_DEVICE_CAPABILITIES dev;
-    WIFI_STATION_CAPABILITIES sta;
-    WIFI_BAND_CAPABILITIES bandCaps;
-    WIFI_PHY_CAPABILITIES phyCaps;
+    CX_PADDED<WIFI_DEVICE_CAPABILITIES> devPad;
+    WIFI_DEVICE_CAPABILITIES &dev = devPad.Value;
+    CX_PADDED<WIFI_STATION_CAPABILITIES> staPad;
+    WIFI_STATION_CAPABILITIES &sta = staPad.Value;
+    CX_PADDED<WIFI_BAND_CAPABILITIES> bandPad;
+    WIFI_BAND_CAPABILITIES &bandCaps = bandPad.Value;
+    CX_PADDED<WIFI_PHY_CAPABILITIES> phyPad;
+    WIFI_PHY_CAPABILITIES &phyCaps = phyPad.Value;
     WIFI_BAND_INFO bands[2];
     WDI_CHANNEL_MAPPING_ENTRY chans24[13], chans5[sizeof(ch5)];
     DOT11_AUTH_CIPHER_PAIR unicast[2], mgmt[1];
@@ -192,7 +198,6 @@ BwlWifiReportCapabilities(_In_ PBWL_DEVICE_CONTEXT Ctx)
 
     /* the structures as the WDK's WiFiCx 1.0 header has them; the same
      * size as the 22621 WDK's (its 1.0 header has no _INIT functions) */
-    RtlZeroMemory(&dev, sizeof(dev));
     dev.Size = sizeof(dev);
     dev.HardwareRadioState = TRUE;
     dev.SoftwareRadioState = W->RadioOn;
@@ -215,7 +220,7 @@ BwlWifiReportCapabilities(_In_ PBWL_DEVICE_CONTEXT Ctx)
     unicast[1].CipherAlgoId = DOT11_CIPHER_ALGO_CCMP;
     mgmt[0].AuthAlgoId = DOT11_AUTH_ALGO_80211_OPEN;
     mgmt[0].CipherAlgoId = DOT11_CIPHER_ALGO_NONE;
-    RtlZeroMemory(&sta, sizeof(sta));
+    /* WiFiCx of 26100 reads behind this one: staPad has zeros there (cx_padded.h) */
     sta.Size = sizeof(sta);
     sta.ScanSSIDListSize = 1;
     sta.DesiredSSIDListSize = 1;
@@ -272,7 +277,6 @@ BwlWifiReportCapabilities(_In_ PBWL_DEVICE_CONTEXT Ctx)
         bands[1].ChannelWidthList = &width20;
         n = 2;
     }
-    RtlZeroMemory(&bandCaps, sizeof(bandCaps));
     bandCaps.Size = sizeof(bandCaps);
     bandCaps.NumBands = n;
     bandCaps.BandInfoList = bands;
@@ -295,7 +299,6 @@ BwlWifiReportCapabilities(_In_ PBWL_DEVICE_CONTEXT Ctx)
         FillPhy(&phys[3], WDI_PHY_TYPE_OFDM, ofdm, (ULONG)ARRAYSIZE(ofdm));
         n = 4;
     }
-    RtlZeroMemory(&phyCaps, sizeof(phyCaps));
     phyCaps.Size = sizeof(phyCaps);
     phyCaps.NumPhyTypes = n;
     phyCaps.PhyInfoList = phys;

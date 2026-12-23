@@ -1649,7 +1649,7 @@ V383ProcessNotify(
         PV383_ALLOC a = CONTAINING_RECORD(e, V383_ALLOC, MapLink);
 
         next = e->Flink;
-        if (a->Process == PsGetCurrentProcess()) {
+        if (a->UserVa && a->Process == PsGetCurrentProcess()) {
             RemoveEntryList(&a->MapLink);
             MmUnmapLockedPages(a->UserVa, a->Mdl);
             a->UserVa = NULL;

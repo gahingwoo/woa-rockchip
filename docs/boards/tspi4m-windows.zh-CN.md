@@ -8,7 +8,7 @@ JLCLab (LCKFB) TaishanPi 4M：RK3588。用装在 eMMC 上的 Windows 11 26H2（2
 
 [能用什么](../status.zh-CN.md)，看最后一列。
 
-**26100（24H2）：** Wi-Fi 驱动会蓝屏。请用 26H2，或在修复版发布前先不插 Wi-Fi 网卡。
+0.9.0 之前的驱动包里，Wi-Fi 驱动在 Windows 26100（24H2）上会蓝屏。
 
 ## 安装
 

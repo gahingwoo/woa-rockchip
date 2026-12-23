@@ -9,8 +9,8 @@ JLCLab (LCKFB) TaishanPi 4M: RK3588. Tested with Windows 11 26H2 (build
 
 [What works](../status.md), last column.
 
-**Build 26100 (24H2):** the Wi-Fi driver causes a blue screen. Use 26H2, or
-leave the Wi-Fi card out until a fix is released.
+With driver packages before 0.9.0 the Wi-Fi driver causes a blue screen on
+Windows build 26100 (24H2).
 
 ## Install
 

@@ -324,13 +324,14 @@ RtwW4AttachRx(_In_ PRTW_DEVICE_CONTEXT Ctx)
 VOID
 RtwJoinWatch(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ BOOLEAN On, _In_ BOOLEAN KeepAll)
 {
-    WdfInterruptAcquireLock(Ctx->Interrupt);
+    BOOLEAN locked = RtwInterruptLock(Ctx);     /* also from a worker that stops before D0 entry */
+
     if (On) {
         Ctx->JoinFrames = Ctx->JoinBeacons = Ctx->JoinSeenCount = 0;
         Ctx->JoinTargetBeacons = Ctx->JoinTargetProbeResp = 0;
     }
     Ctx->JoinWatch = On ? 1 : 0;
-    WdfInterruptReleaseLock(Ctx->Interrupt);
+    RtwInterruptUnlock(Ctx, locked);
     if (Ctx->RadioReady) {
         /* the scan filter: no address or beacon checks in the hardware;
          * RtwOnFrame keeps only what is ours */
