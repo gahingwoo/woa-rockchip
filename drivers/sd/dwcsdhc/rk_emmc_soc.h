@@ -14,6 +14,11 @@
  *   CCLK_SRC_EMMC = CRU_CLKSEL_CON(89) at 0x27200464: mux [15:14] over
  *   gpll (1188 MHz), cpll (1000 MHz), xin24m; divider [13:8] + 1 (1..64).
  *   Mainline clk-rk3576.c; the rates are the ones U-Boot SPL and TF-A set.
+ *   HS200: 200 MHz is CPLL / 5, the value the firmware's Emmc.asl _DSM
+ *   writes. Mainline runs the RK3576 and the RK3588 through the same
+ *   dwcmshc_rk3568_set_clock() with the same revision (1), so the delay line
+ *   values are the RK3588's; what sdhci_dwcmshc_rk3576_pdata adds is only that
+ *   PD_NVM is never switched off, which nothing does under Windows.
  *
  * RK3566/RK3568 (edk2-rk356x Emmc.asl: RKCP6D40 on boards whose DSDT gives
  * the RK3566 HID, sdhci at 0xFE310000)
@@ -63,7 +68,7 @@ typedef struct _RK_EMMC_SOC {
     unsigned int SlowestMux;            /* when nothing is at or below the rate */
     unsigned int SlowestDiv;
     int NoUhs;                          /* offer SDR50, DDR50, SDR104 never */
-    int Hs200;                          /* HS200 may be offered, if the firmware asks */
+    int Hs200;                          /* HS200 may be offered, if it is asked for */
 } RK_EMMC_SOC;
 
 static const RK_EMMC_SOC RkEmmcSocTable[] = {
@@ -72,7 +77,7 @@ static const RK_EMMC_SOC RkEmmcSocTable[] = {
         14, 2, 8, 6,
         3, { 1188000000u, 1000000000u, 24000000u },
         2, 64,
-        0, 0
+        0, 1
     },
     {
         /*

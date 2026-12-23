@@ -56,6 +56,14 @@ static DWCSDHC_CRASHDUMP_SHARE s_CrashdumpShare;
 static BOOLEAN s_CrashdumpEnabled;
 
 //
+// Parameters\Hs200 of the service key, read once by the running driver. 1
+// asks for HS200 the way the firmware's EHS2 does, for firmware without that
+// setup option. Windows RE and Windows PE have a registry of their own and so
+// start without it.
+//
+static BOOLEAN s_Hs200Parameter;
+
+//
 // HS200 was tried and did not hold in this boot: every later power up of the
 // card goes straight to 52 MHz. Never cleared; the next boot tries again.
 //
@@ -65,16 +73,17 @@ INIT_SEGMENT_BEGIN; //======================================================
 
 static
 BOOLEAN
-SdhcReadCrashdumpParameter(
-    _In_ PUNICODE_STRING RegistryPath
+SdhcReadParameter(
+    _In_ PUNICODE_STRING RegistryPath,
+    _In_ PCWSTR Name
     )
 
 /*++
 
 Routine Description:
 
-    Running driver only, at PASSIVE_LEVEL from DriverEntry. Read the DWORD
-    CrashDump under the service key's Parameters subkey. Anything other
+    Running driver only, at PASSIVE_LEVEL from DriverEntry. Read a switch,
+    the DWORD Name under the service key's Parameters subkey. Anything other
     than a REG_DWORD of 1, including a missing key, means off.
 
 --*/
@@ -116,7 +125,7 @@ Routine Description:
 
     Status = ZwOpenKey(&ParametersKey, KEY_READ, &Attributes);
     if (NT_SUCCESS(Status)) {
-        RtlInitUnicodeString(&ValueName, L"CrashDump");
+        RtlInitUnicodeString(&ValueName, Name);
         RtlZeroMemory(Buffer, sizeof(Buffer));
         Status = ZwQueryValueKey(ParametersKey,
                                  &ValueName,
@@ -184,7 +193,10 @@ Return Value:
     if (KeGetCurrentIrql() == PASSIVE_LEVEL) {
         ExInitializeDriverRuntime(0);
         s_CrashdumpEnabled =
-            SdhcReadCrashdumpParameter((PUNICODE_STRING)RegistryPath);
+            SdhcReadParameter((PUNICODE_STRING)RegistryPath, L"CrashDump");
+
+        s_Hs200Parameter =
+            SdhcReadParameter((PUNICODE_STRING)RegistryPath, L"Hs200");
     }
 
     SDPORT_INITIALIZATION_DATA InitializationData;
@@ -1010,14 +1022,15 @@ Return value:
 
     //
     // HS200 only where the table says this driver can set the delay lines
-    // up, and only when the firmware's setup option asks for it.
+    // up, and only when the firmware's setup option or Parameters\Hs200 asks
+    // for it.
     //
 
     if (!CrashdumpMode &&
         SdhcExtension->RkEmmc->Hs200 &&
         Capabilities->Supported.BusWidth8Bit &&
         !s_Hs200Failed &&
-        SdhcHs200Enabled(PrivateExtension)) {
+        (s_Hs200Parameter || SdhcHs200Enabled(PrivateExtension))) {
 
         SdhcExtension->Hs200Allowed = TRUE;
         Capabilities->Supported.HS200 = 1;
@@ -2063,7 +2076,7 @@ DwcSdhcRkSetClock(
 //
 // HS200
 //
-// Off unless the firmware asks for it (SdhcHs200Enabled). sdport switches the
+// Off unless the firmware (SdhcHs200Enabled) or Parameters\Hs200 asks. sdport switches the
 // card to HS200 timing at 400 kHz, then sets 200 MHz, then asks for tuning,
 // and gives the disk up if either fails; it never tunes again. So nothing
 // here may fail as long as the card can still be reached: whatever goes wrong

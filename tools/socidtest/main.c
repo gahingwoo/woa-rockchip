@@ -363,9 +363,12 @@ static void TestEmmcRk3588(void)
           c->ParentHz[1] == 1500000000u && c->ParentHz[2] == 24000000u,
           "RK3588 gpll_cpll_24m_p");
     CHECK(!c->NoUhs, "RK3588 offers what RK3576 offers (same controller revision)");
-    CHECK(c->Hs200 && EmmcEntry(RkSocRk3576) && !EmmcEntry(RkSocRk3576)->Hs200 &&
+    CHECK(c->Hs200 && EmmcEntry(RkSocRk3576) && EmmcEntry(RkSocRk3576)->Hs200 &&
           EmmcEntry(RkSocRk3566) && !EmmcEntry(RkSocRk3566)->Hs200,
-          "HS200 may be offered on RK3588 only");
+          "HS200 may be offered on RK3588 and RK3576 only");
+    CHECK(EmmcEntry(RkSocRk3576) &&
+          RkEmmcClockSelect(EmmcEntry(RkSocRk3576), 200000000) == 0xFF004400,
+          "RK3576 HS200 clock = CPLL / 5, as edk2-rk3576's Emmc.asl _DSM");
 
     /* Emmc.asl _DSM values */
     CHECK(RkEmmcClockSelect(c, 200000000) == 0xFF000500, "RK3588 200 MHz = GPLL / 6");
