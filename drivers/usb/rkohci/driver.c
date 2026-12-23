@@ -240,8 +240,17 @@ OhciEvtD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE PreviousState)
     POHCI_CONTROLLER Hc = OhciFdoContext(Device)->Hc;
     NTSTATUS status;
 
-    UNREFERENCED_PARAMETER(PreviousState);
     OhciStage(Hc, OHCI_STAGE_D0_ENTRY);
+    /*
+     * Back from hibernation the board was off: clocks and PHY are as the
+     * firmware left them, and PrepareHardware, which checks and mends that
+     * before the first register access, does not run again.
+     */
+    if (PreviousState != WdfPowerDeviceD3Final && !Hc->CfgSkipPlatformCheck) {
+        status = OhciPlatformCheck(Hc);
+        if (!NT_SUCCESS(status))
+            return status;
+    }
     status = OhciStart(Hc);
     if (!NT_SUCCESS(status))
         return status;

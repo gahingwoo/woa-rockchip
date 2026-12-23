@@ -1623,6 +1623,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build and test
         run: make -C drivers/usb/rkusbcpd/test run
+      - name: rkohci's own code against a model of the controller and its clocks
+        run: make -C drivers/usb/rkohci/test run
 
   driver-bounds:
     name: driver bounds and parser fuzzing (Linux, gcc)
