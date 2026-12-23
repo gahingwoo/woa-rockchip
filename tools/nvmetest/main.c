@@ -54,6 +54,7 @@ static struct {
     uint64_t asq, acq, rdyAt, unrdyAt, shutAt;
     MQ q[2];
     int fatal;
+    ULONG unflushed;        /* writes the drive may still lose with the power */
     ULONG hung, flushes, fuas, trims, sameDoorbell, logs, creates;
     ULONG shutdownDone;
 } hw;
@@ -187,6 +188,7 @@ static ULONG ioCmd(const UCHAR *c)
     switch (c[0]) {
     case NVME_NVM_FLUSH:
         hw.flushes++;
+        hw.unflushed = 0;
         return 0;
     case NVME_NVM_READ:
     case NVME_NVM_WRITE:
@@ -198,6 +200,8 @@ static ULONG ioCmd(const UCHAR *c)
         }
         if (c[0] == NVME_NVM_WRITE && (le32(c + 48) & (1u << 30))) {
             hw.fuas++;
+        } else if (c[0] == NVME_NVM_WRITE) {
+            hw.unflushed++;
         }
         return prpCopy(c, disk + (lba << hw.shift), nlb << hw.shift, c[0] == NVME_NVM_READ) ? 0x13 : 0;
     case NVME_NVM_DSM: {
@@ -1092,6 +1096,78 @@ static void testStopStuckLine(void)
     freePages(pg, 34);
 }
 
+/*
+ * Hibernation as Windows 11 22621 does it (storport.sys, crashdmp.sys,
+ * dumpstorport.sys): the adapter is stopped, a second copy of the driver
+ * brings the controller up again, writes the file and ends with SYNCHRONIZE
+ * CACHE; then the power goes, or the hibernation is given up and it stays.
+ * Either way the first copy gets ScsiRestartAdapter with its old memory.
+ */
+static void testHibernate(int powerLost)
+{
+    PORT_CONFIGURATION_INFORMATION ci;
+    RKNVME_DEVEXT *first;
+    UCHAR **pg = newPages(34), *firstRaw;
+    REQ *r;
+    int i;
+
+    defaults();
+    up();
+    memset(pg[0], 0x11, 4096);
+    r = rw(1, 0, 8, pg, 0, 0);
+    start(r);
+    run(0, 1);
+    CHECK(r->done && hw.unflushed == 1, "the write before");
+    free(r);
+    control(ScsiStopAdapter);
+    CHECK(hw.shutdownDone, "stopped without a shutdown: the cache may be lost");
+    timerAt = NEVER;                    /* the first copy's poll sleeps with it */
+
+    first = dev;
+    firstRaw = extRaw;
+    dev = NULL;
+    extRaw = NULL;
+    extOffset = 1288;
+    CHECK(find(&ci, 2) == SP_RETURN_FOUND, "no dump driver");
+    hw.unflushed = 0;
+    for (i = 0; i < 100; i++) {
+        memset(pg[0], 0x40 + i, 4096);
+        r = rw(1, 1000 + (uint64_t)i * 8, 8, pg, 0, 0);
+        r->srb.DataBuffer = pg[0];
+        start(r);
+        (void)RkNvmeInterrupt(dev);
+        CHECK(r->done && ST(r) == SRB_STATUS_SUCCESS, "hibernation write %d", i);
+        free(r);
+    }
+    r = req(SRB_FUNCTION_EXECUTE_SCSI);
+    r->srb.Cdb[0] = SCSIOP_SYNCHRONIZE_CACHE;
+    start(r);
+    (void)RkNvmeInterrupt(dev);
+    CHECK(r->done && ST(r) == SRB_STATUS_SUCCESS && hw.unflushed == 0, "%u writes left in the cache", hw.unflushed);
+    free(r);
+    CHECK(timerAt == NEVER, "a timer from the dump copy");
+
+    free(dev);
+    free(extRaw);
+    dev = first;
+    extRaw = firstRaw;
+    if (powerLost) {
+        hw.cc = hw.intms = 0;           /* and the firmware read the file back */
+        memset(hw.q, 0, sizeof(hw.q));
+        hw.asq = hw.acq = 0;
+    }
+    CHECK(control(ScsiRestartAdapter) == ScsiAdapterControlSuccess, "restart, power lost %d", powerLost);
+    for (i = 0; i < 100; i++) {
+        r = rw(0, 1000 + (uint64_t)i * 8, 8, pg, 0, 0);
+        start(r);
+        run(0, 1);
+        CHECK(r->done && pg[0][0] == 0x40 + i && pg[0][4095] == 0x40 + i, "read %d after the wake", i);
+        free(r);
+    }
+    CHECK(disk[0] == 0x11, "the data from before");
+    freePages(pg, 34);
+}
+
 int main(void)
 {
     if (posix_memalign((void **)&disk, 4096, DISK_BYTES)) {
@@ -1121,6 +1197,8 @@ int main(void)
     testNamespaces();
     testStuckLine();
     testStopStuckLine();
+    testHibernate(0);
+    testHibernate(1);
     free(dev);
     free(extRaw);
     free(disk);
