@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* See ntddk.h. */
 #pragma once
 typedef WDFOBJECT UCXCONTROLLER, UCXROOTHUB, UCXENDPOINT, UCXUSBDEVICE;

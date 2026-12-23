@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 # rkohci host test: make run
 CC ?= gcc
 CFLAGS ?= -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all \

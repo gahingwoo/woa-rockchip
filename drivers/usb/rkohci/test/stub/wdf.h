@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* See ntddk.h. A WDF object is a pointer to a struct obj. */
 #pragma once
 typedef struct obj { void *ctx; struct obj *parent; } *WDFOBJECT;

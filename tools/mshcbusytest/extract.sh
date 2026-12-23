@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
 # Prints the functions of dwcmshc.cpp that main.c tests, as they stand there.
 # usage: extract.sh <dwcmshc.cpp> <name>...
 set -e
