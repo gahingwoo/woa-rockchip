@@ -28,7 +28,7 @@ KMDF 驱动 [vdpu383](../../drivers/video/vdpu383) 是调试用的试验台，�
 |---|---|---|---|
 | V1 | 固件给 PD_VDEC 上电并声明 `ACPI\RKCP0383`；Windows 绑定 `vdpu383.sys`；寄存器可读 | edk2-rk3576、`drivers/video/vdpu383` | 板测（TaishanPi 3M） |
 | V2 | `vdpu383test` 解码存好的 H.264，与参考 MD5 一致 | `tools/vdpu383test`、`drivers/video/vdpu383/lib` | 板测：六条一致性码流与 FFmpeg 一致，0 个硬件错误 |
-| V3a | 给 `UmdVideo` 列出的进程提供带 H.264 的 `ID3D11VideoDevice`，在播放器进程里通过 vdpu383 的 `UserAccess` 接口解码 | wddm-mali | 已被 V3b 取代 |
+| V3a | 给 `UmdVideo` 列出的进程提供带 H.264 的 `ID3D11VideoDevice`，在播放器进程里通过 vdpu383 的 `UserAccess` 接口解码（该接口已删除） | wddm-mali | 已被 V3b 取代 |
 | V3b | 打开解码器 IOMMU，通过 maliwddm 解码；取代 V3a | wddm-mali、`drivers/video/vdpu383` | 已在 `main`：每次调用都是发给 maliwddm 的 escape，在 vdpu383.sys 的会话里执行（驱动 README）；零拷贝（导入）2026-11-26 板测通过 |
 | V4 | Edge 上的 YouTube（avc1）和 Movies & TV 硬件播放 1080p | wddm-mali | Edge、Chrome 和 mpv 板测通过；Movies & TV 没有记录 |
 

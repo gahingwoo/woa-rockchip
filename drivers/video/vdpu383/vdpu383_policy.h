@@ -30,13 +30,6 @@ static __inline int v383_buffer_usable(int buffer_iova, int iommu_on)
     return !buffer_iova == !iommu_on;
 }
 
-/* Raw register writes go around the address check of a decode, so they
- * are refused when the device is open to every user (UserAccess). */
-static __inline int v383_raw_write_ok(unsigned user_access)
-{
-    return user_access == 0;
-}
-
 /* May a decode start? Not when it would hand IO addresses to a decoder
  * whose paging is off. */
 static __inline int v383_paging_ok(int iommu_on, int paging_live)

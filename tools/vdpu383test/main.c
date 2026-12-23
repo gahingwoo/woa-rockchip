@@ -258,8 +258,8 @@ static int cmd_info(void)
                "%u IOMMU faults, enabled %u times, %u failed allocations\n",
                in.iommu ? "IO addresses, IOMMU on" : "physical, contiguous", in.iommu_setting, in.iommu_dt_dma,
                in.iova_pages, in.mmu_faults, in.mmu_enables, in.alloc_failures);
-        printf("sessions            %u open, %u made, %u decodes through them, %u refused; UserAccess %u\n",
-               in.sessions, in.sessions_made, in.session_runs, in.session_refused, in.user_access);
+        printf("sessions            %u open, %u made, %u decodes through them, %u refused\n",
+               in.sessions, in.sessions_made, in.session_runs, in.session_refused);
         return 0;
     }
     printf("version register    0x%08x  (0x27B00100)\n", in.reg_version);
@@ -288,9 +288,8 @@ static int cmd_info(void)
         print_last_import();
     if (in.interface_version >= 4)
         printf("sessions            %u open, %u made, %u decodes through them, %u refused; "
-               "IOMMU directory switched %u times; UserAccess %u\n",
-               in.sessions, in.sessions_made, in.session_runs, in.session_refused, in.domain_switches,
-               in.user_access);
+               "IOMMU directory switched %u times\n",
+               in.sessions, in.sessions_made, in.session_runs, in.session_refused, in.domain_switches);
     printf("warm-up at D0 entry: ran %u timed_out %u irq 0x%08x status 0x%08x (", in.warmup.ran,
            in.warmup.timed_out, in.warmup.irq, in.warmup.status);
     print_status_bits(in.warmup.status & 0xFFFF);

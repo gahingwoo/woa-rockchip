@@ -57,11 +57,8 @@ RK3576 H.264/HEVC/VP9/AV1 解码器（RKVDEC，Rockchip 的叫法是 VDPU383）�
 | `WarmupAtD0` | 1 | 每次进入 D0 和 IP 复位时运行预热解码。0：从不运行（H.264 会出错，直到运行 `vdpu383test warmup`） |
 | `Iommu` | 1 | 缓冲区经解码器 IOMMU 映射。0：4 GiB 以下的物理连续缓冲区，关闭分页（大 surface 会以错误 1450 失败） |
 | `WakeBoost` | 1 | 解码完成时，等待解码的线程获得视频 I/O 的优先级提升。0：不提升 |
-| `UserAccess` | 0 | 谁能从用户态打开 `\\.\VDPU383`。0：SYSTEM 和管理员，一个句柄。1：所有用户，多个句柄。2：低完整性进程也可以。为 1 或 2 时忽略 `VDPU383_RUN_NO_ADDR_CHECK`，拒绝 `WRITE_REGS`，每个句柄最多持有 384 MiB。播放器都不需要它：它们经显示驱动解码（见下面的会话） |
 
-`UserAccess` 1 和 2 只用于测试板，作为显示驱动路径的退路。这个接口允许调用者写解码器寄存器；驱动检查每个地址寄存器都指向该句柄自己的缓冲区，
-但不检查解码器是否停留在缓冲区内。用户态句柄共用一个 IOMMU 页目录，所以一个进程能碰到另一个进程的缓冲区；
-`Iommu` 为 0 时它能访问任意内存。
+用户态只有 SYSTEM 和管理员能打开 `\\.\VDPU383`，一次一个句柄（`vdpu383test`）。播放器经显示驱动解码（见下面的会话）。
 
 会话（接口版本 4，[vdpu383_check.h](vdpu383_check.h)）：从内核态打开的文件对象。wddm-mali 的 maliwddm
 为每个要解码的 D3D 设备开一个，在里面替那个进程发调用（wddm-mali docs/dev/CHROMIUM-VIDEO.md，C2）。会话只能

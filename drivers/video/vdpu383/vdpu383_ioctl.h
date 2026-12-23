@@ -114,7 +114,7 @@ typedef struct VDPU383_INFO {
     unsigned int sessions_made;
     unsigned int session_refused;       /* calls a session may not make, sessions over the limit */
     unsigned int domain_switches;       /* IOMMU directory changes between sessions */
-    unsigned int user_access;           /* Device Parameters UserAccess in force */
+    unsigned int user_access;           /* 0; was the UserAccess setting, now removed */
     /* version 5 */
     unsigned int ip;                    /* 383: RK3576 VDPU383; 381: RK3588 VDPU381; 981: RK3588 AV1 (0: 383) */
     unsigned int reserved3[1];
