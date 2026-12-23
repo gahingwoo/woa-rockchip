@@ -65,8 +65,9 @@ logs event 11 from `rk3xnvme11` (unique id 0x100 or 0x200).
 
 On this board the installer also disables the `stornvme` service.
 
-What keeps `stornvme` from coming back: a Windows update may register
-`stornvme.inf` again and enable its service. Windows then picks a driver by
+What keeps `stornvme` from coming back: a cumulative update registers
+`stornvme.inf` again and sets its service back to Start 0 (seen in CI with
+KB5063878 on a 26100 image; our driver and its certificate stay). Windows then picks a driver by
 rank, the signature first. A package whose certificate is not trusted ranks
 behind every inbox driver, whatever its ID (seen in `setupapi.dev.log`). So
 `install.cmd` trusts the package's certificates in the image too, and

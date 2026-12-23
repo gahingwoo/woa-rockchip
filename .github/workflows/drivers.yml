@@ -780,6 +780,8 @@ jobs:
           $n = @(Get-ChildItem HKLM:\RI\Microsoft\SystemCertificates\TrustedPublisher\Certificates).Count; Write-Host "after the update: $n trusted publishers"
           [gc]::Collect(); reg unload HKLM\RI | Out-Null
           if ($bad -or -not $n) { throw 'the update took our driver or its certificate out' }
+          # Not the exit code of the last reg.exe.
+          $global:LASTEXITCODE = 0
       - uses: actions/checkout@v4
         with:
           path: src
