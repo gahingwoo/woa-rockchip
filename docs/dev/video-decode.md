@@ -32,7 +32,7 @@ We take (a):
 The KMDF driver [vdpu383](../../drivers/video/vdpu383) is the bring-up rig,
 not the product. Its register builder (`drivers/video/vdpu383/lib`, plain C,
 no allocation, no floats, DXVA structures in) moves to the UMD unchanged.
-This matches wddm-mali `docs/D3D11-UMD.md` (U4 video DDI, U5 decode
+This matches wddm-mali `docs/dev/D3D11-UMD.md` (U4 video DDI, U5 decode
 node).
 
 Codec order: H.264 (simplest DXVA structures, mainline
@@ -84,7 +84,7 @@ plan below stays the way to a scheduled decode node.
 
 ## Encode: scope only
 
-The current design, RK3588 first, is in [VIDEO-ENCODE.md](../VIDEO-ENCODE.md).
+The current design, RK3588 first, is in [VIDEO-ENCODE.md](VIDEO-ENCODE.md).
 
 - Blocks: two `rkv-encoder-rk3576-core` (VEPU510; vendor dtsi 0x27A00000
   and 0x27A10000, own IOMMUs, shared CCU) for H.264 and HEVC, and a JPEG
@@ -109,7 +109,7 @@ the [driver README](../../drivers/video/vdpu383/README.md). V3 and V4 pass
 when `d3dprobe` lists the H.264 profile with `UmdVideo` 2, `edge://gpu` says
 "Video Decode: Hardware accelerated", YouTube forced to avc1 plays 1080p
 with no dropped frames, and Movies & TV plays a local 1080p H.264 file with
-the CPU idle (wddm-mali `docs/D3D11-UMD.md` U4 and U5).
+the CPU idle (wddm-mali `docs/dev/D3D11-UMD.md` U4 and U5).
 
 ## Back-out
 

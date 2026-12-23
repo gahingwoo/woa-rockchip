@@ -3,8 +3,9 @@
 English | [简体中文](README.zh-CN.md)
 
 HDMI capture for the JLCLab (LCKFB) TaishanPi 4M. An AVStream video capture
-driver: the Camera app, Teams and browsers see it through Media Foundation,
-OBS through DirectShow.
+driver: programs see it through Media Foundation (browsers) or DirectShow
+(OBS). Tried in OBS, ffmpeg and Edge. Not in the Camera app yet: it needs
+D3D11 video in the GPU driver.
 
 **Stage 4.** The driver serves an EDID ("TaishanPi 4M": 1080p60 preferred,
 common 60 Hz modes, up to 4K30), drives HPD, locks to the source and

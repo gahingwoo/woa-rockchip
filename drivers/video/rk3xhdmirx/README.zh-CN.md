@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-JLCLab (LCKFB) TaishanPi 4M 的 HDMI 采集。这是一个 AVStream 视频采集驱动：相机应用、Teams 和浏览器通过 Media Foundation 使用它，OBS 通过 DirectShow 使用它。
+JLCLab (LCKFB) TaishanPi 4M 的 HDMI 采集。这是一个 AVStream 视频采集驱动：程序通过 Media Foundation（浏览器）或 DirectShow（OBS）使用它。在 OBS、ffmpeg 和 Edge 里试过。相机应用暂时不行，见[下文](#相机应用)。
 
 **第 4 阶段。** 驱动提供 EDID（"TaishanPi 4M"：首选 1080p60，含常见 60 Hz 模式，最高 4K30），控制 HPD，锁定信号源；pin 格式的尺寸与信号源一致时（1920x1080 或 1280x720 为 60 fps，3840x2160 为 30 fps）输出 NV12 或 YUY2 的实时画面，否则输出彩条。已用 ffmpeg `-f dshow` 和 Media Foundation 测试：1080p60 和 2160p30 各 60 秒，无丢帧。暂不支持 4K60（需要 HDMI 2.0 扰码）。
 

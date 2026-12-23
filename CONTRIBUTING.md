@@ -11,6 +11,8 @@ Small things are welcome, and you need no board for most of them.
 - **Translate a page.** An English page `X.md` can have a Chinese twin
   `X.zh-CN.md`. [docs/dev/crashdump.md](docs/dev/crashdump.md) and
   [docs/dev/wifi.md](docs/dev/wifi.md) have none yet.
+- **Report a board test** in the table: change `docs/dev/status.toml`, run
+  `python3 tools/status-table.py` and commit both.
 - **Correct a page** that was wrong or unclear when you followed it. The
   pencil on GitHub is enough, no clone needed.
 - **Test a piece of driver logic on Linux.**

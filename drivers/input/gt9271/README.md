@@ -75,7 +75,7 @@ the Windows desktop has on this screen. Whether touch follows a rotated
 ## Status
 
 Board-tested on the TaishanPi 3M: ten touch points
-([features](../../../docs/features.md)). If it does not start, the log lines
+([features](../../../docs/dev/features.md)). If it does not start, the log lines
 (`DbgPrintEx`, IHV driver component) start with `gt9271:`.
 
 Written from the Goodix GT9xx register description and Microsoft's VHF, SPB

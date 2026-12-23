@@ -12,7 +12,7 @@ What Windows offers comes from two places in the firmware's tables:
 | | RK3566 | RK3576 | RK3588 |
 |---|---|---|---|
 | S1 to S3 | no | no | no |
-| Modern Standby | offered, not tested | no | no |
+| Modern Standby | offered by the firmware, not tested, not planned | no | no |
 | Hibernation, Fast Startup | off (install script) | off (install script) | off (install script) |
 | Display off | yes | yes | yes |
 

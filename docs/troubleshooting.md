@@ -1,81 +1,32 @@
-# Troubleshooting Windows
+# Something is wrong
 
 English | [简体中文](troubleshooting.zh-CN.md)
 
-Firmware problems (MaskROM, flashing, settings) are on edk2-rk3576's
-[troubleshooting](https://edk2-rk3576.gahingwoo.com/troubleshooting.html). To
-collect data from Windows, see [debugging](dev/debugging.md).
+| What you see | Do this |
+|---|---|
+| The installer stops: "exactly one SD/eMMC disk" | Take the SD card out. The firmware has to be on the eMMC, not on a card |
+| Windows does not start and says INACCESSIBLE_BOOT_DEVICE | Start the WinPE stick and run `E:\woa-deploy\add-drivers.cmd`. Nothing is erased |
+| Blue screen or freeze at the start, TaishanPi 4M | Take the Wi-Fi card and the NVMe drive out, then see [Wi-Fi](wifi-bluetooth.md) and [NVMe](nvme.md) |
+| Black screen after a driver update | Wait two minutes, switch the power off and on. CM5-IO, TaishanPi 3M, ROCK 4D: the next start uses a simpler mode by itself. TaishanPi 4M: [turn the driver off](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.md#6-if-the-screen-stays-black) |
+| A driver is refused: "not within its validity period" | The clock is wrong. Connect a network cable and run `w32tm /resync /force` as administrator, then install again |
+| Device Manager shows a device without a driver | Run `install.cmd /online <board>` from the [driver package](update.md) again and restart |
+| No Wi-Fi in the taskbar | CM5-IO, TaishanPi 3M: [turn it on in the firmware](wifi-bluetooth.md#turn-it-on). The ROCK 4D has none |
+| No sound | Choose the output again in the taskbar's sound menu |
+| Shutting down takes minutes or ends in a blue screen | Run `powercfg /h off` as administrator |
+| The board restarts under load, or gets slower and slower | It is too hot: fit a heatsink or a fan. TaishanPi 1M: also set *CPU Clock* to 1416 MHz in the firmware setup |
 
-## INACCESSIBLE_BOOT_DEVICE (0x7B)
+Still wrong? Open an [issue](https://github.com/gahingwoo/woa-rockchip/issues/new)
+with the board, the Windows build (`winver`), the firmware version and the
+version of the driver package.
 
-With second parameter `0xC0000034`, Windows found no driver for its boot
-disk. The deploy script handles the three causes seen so far; if Windows was
-installed some other way, check them:
-
-- `dwcsdhc` must be boot-start. DISM only installs a boot-start driver
-  offline; it merely stages the others.
-- `sdstor` must be boot-start. It ships demand-start, and DISM does not
-  change that the way Setup would.
-- `sdbus` must be disabled. The eMMC's `_CID` is `PNP0D40`, sdbus matches
-  it, and once PnP has bound the controller to sdbus it keeps that binding.
-  If it already has, delete `HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP0D40`
-  and its entry under the `{a0a588a4-...}` class key.
-
-## "The computer restarted unexpectedly"
-
-A crashed first boot interrupted the specialize pass.
-
-1. Press Shift+F10.
-2. Open `regedit`.
-3. Set `HKLM\SYSTEM\Setup\Status\ChildCompletion\setup.exe` to 3.
-4. Close regedit and click OK.
-
-## Shutdown takes minutes
-
-Fast Startup is on: it hibernates, and that ends in a WHEA error
-([why](dev/power-states.md)). Run `powercfg /h off`. The deploy script and
-`net-debug.cmd` already do this.
+Before Windows starts, flashing, firmware settings:
+[firmware help](https://edk2-rk3576.gahingwoo.com/troubleshooting.html).
+Causes and rarer problems: [for developers](dev/troubleshooting.md).
 
 ## The clock is wrong after every boot
 
-The JLCLab (LCKFB) TaishanPi 3M's RTC holds no valid time.
+The TaishanPi 3M has no battery for its clock. Leave a network cable in: the
+firmware then sets the time at every start. If the time is off by your time
+zone, run this once as administrator:
 
-1. Set
-   `HKLM\SYSTEM\CurrentControlSet\Control\TimeZoneInformation\RealTimeIsUniversal`
-   to 1 (REG_DWORD), so Windows reads the firmware's clock as UTC.
-2. Set the Windows Time service to start automatically.
-3. Keep a network cable in: the firmware sets its clock over NTP at boot.
-
-Until the clock is right, `pnputil` refuses a driver signed after the time
-the board believes it is ("not within its validity period"). `install.cmd
-/online` corrects such a clock before it installs. By hand:
-`net start w32time`, then `w32tm /resync /force`, or set the date in Settings.
-
-## A device has no driver (code 28) although it was added from WinPE
-
-Windows had already looked for a driver at an earlier start and does not look
-again. Run `install.cmd /online <board>` in that Windows and restart.
-
-## Windows Setup does not see the eMMC
-
-Expected: Setup has no driver for the eMMC controller. Install with the
-WinPE stick ([install](INSTALL.md)).
-
-## The WinPE stick made with Ventoy does not start
-
-Do not use Ventoy for this image: its UDF driver stopped with a synchronous
-exception. Write the image directly.
-
-## The deploy script stops before writing
-
-- "more than one SD/eMMC disk": take the SD card out, and keep the firmware
-  on the eMMC, not on a card.
-- The first partition is not the firmware: write the firmware's whole image
-  to the eMMC first.
-- The image is refused: it is not ARM64, or its build is newer than 25999
-  (24H2 and later cannot run).
-
-## No sound after reinstalling an audio driver
-
-Check the default playback device in the taskbar's sound menu
-([drivers](drivers.md#replacing-a-driver-that-is-already-bound-and-running)).
+    reg add HKLM\SYSTEM\CurrentControlSet\Control\TimeZoneInformation /v RealTimeIsUniversal /t REG_DWORD /d 1 /f

@@ -5,7 +5,7 @@ Experimental. To use it from Windows programs:
 (VEPU580) for [rkvencmft](../../../tools/rkvencmft) and
 [rkvencrun](../../../tools/rkvencrun). In the driver package it is optional
 (`install.cmd /online tspi4m /optional`). The design is in
-[VIDEO-ENCODE.md](../../../docs/VIDEO-ENCODE.md).
+[VIDEO-ENCODE.md](../../../docs/dev/VIDEO-ENCODE.md).
 
 ## Use it from the CI artifact
 

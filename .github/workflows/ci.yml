@@ -247,7 +247,7 @@ jobs:
           Copy-Item d.nv12 h.nv12
           & $ff -hide_banner -v verbose -y -f rawvideo -pix_fmt yuv420p -s 320x180 -r 30 -i h.yuv -c:v h264_mf -hw_encoding 1 -b:v 2M h.h264 2>&1 | Out-File ff3.txt
           if ($LASTEXITCODE -or -not (Select-String ff3.txt -Pattern 'Rockchip' -Quiet) -or -not (Select-String ff3.txt -Pattern 'Video: h264.* yuv420p' -Quiet)) { Get-Content ff3.txt; throw 'ffmpeg: yuv420p' }
-          # the command of docs/video-encoder.md
+          # the command of docs/dev/video-encoder.md
           & $ff -hide_banner -v error -y -f lavfi -i testsrc2=s=320x180:r=30 -frames:v 60 -c:v libx264 -pix_fmt yuv420p in.mp4
           & $ff -hide_banner -v verbose -y -i in.mp4 -c:v h264_mf -hw_encoding 1 -profile:v 100 -b:v 6M guide.mp4 2>&1 | Out-File ff4.txt
           if ($LASTEXITCODE -or -not (Select-String ff4.txt -Pattern 'Rockchip' -Quiet)) { Get-Content ff4.txt; throw 'ffmpeg: the command of the guide' }

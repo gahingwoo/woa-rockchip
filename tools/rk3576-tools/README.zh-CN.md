@@ -31,7 +31,7 @@ rk-monitor 来自本仓库，rknputest 和 charsiu（按它的 `win/mkpkg.sh` �
   Settings、Apps（设置、应用）里添加一项；
 - 把 `%ProgramFiles%\RK3576\npu\bin` 加到系统 Path，之后打开的任何控制台（cmd 或 PowerShell，提权与否）都能用
   `charsiu`。NPU 环境变量由它自己设置（`charsiu --show` 会列出来）；模型和配置按用户存放在 `%LOCALAPPDATA%\charsiu`
-  （[charsiu on Windows](https://github.com/gahingwoo/woa-rockchip-npu/blob/main/docs/zh-CN/charsiu.md)）；
+  （[charsiu on Windows](https://github.com/gahingwoo/woa-rockchip-npu/blob/main/docs/zh-CN/use.md)）；
 - 让普通用户也能打开 NPU：在 `ACPI\RKCP3576` 和 `ACPI\RKCP3588` 上设置 `Device Parameters\UserAccess` = 1，只在还没有这个值时设置
   （别人特意设的 `0` 保持不变）。rknpu.sys 在设备启动时读取它，所以**下次重启后生效**；在那之前只有管理员控制台或
   程序能用 NPU，charsiu 会提示并改用 CPU。固件里没开 NPU 时还没有这个设备：开启 NPU 之后的第一次开机，计数器任务会补上。

@@ -38,9 +38,9 @@ signature that does not chain to a trusted root is then accepted; an unsigned
 driver still is not.
 
 - New installation: `tools/woa-deploy/deploy-windows.cmd` injects the drivers.
-  See [INSTALL.md](../INSTALL.md).
+  See [INSTALL.md](INSTALL.md).
 - Existing installation, offline from WinPE: `tools/woa-deploy/add-drivers.cmd`.
-- Existing installation, one driver, online: see [drivers](../drivers.md).
+- Existing installation, one driver, online: see [drivers](drivers.md).
 
 ## Headers without a WDK
 

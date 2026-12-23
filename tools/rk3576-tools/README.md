@@ -41,7 +41,7 @@ administrator rights). It:
   works in every new console, cmd or PowerShell, elevated or not. It sets
   the NPU variables itself (`charsiu --show` prints them); models and the
   config are per user, in `%LOCALAPPDATA%\charsiu`
-  ([charsiu on Windows](https://github.com/gahingwoo/woa-rockchip-npu/blob/main/docs/charsiu.md));
+  ([charsiu on Windows](https://github.com/gahingwoo/woa-rockchip-npu/blob/main/docs/use.md));
 - lets ordinary users open the NPU: `Device Parameters\UserAccess` = 1 on
   `ACPI\RKCP3576` and `ACPI\RKCP3588`, only where no value is set (a `0` someone chose stays).
   rknpu.sys reads it when the device starts, so **it works from the next

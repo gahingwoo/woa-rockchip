@@ -12,7 +12,7 @@ which passes the work on to it. The register builder in [lib](lib) is plain C
 
 The device `ACPI\RKCP0383` exists only when *Video Decoder (VDPU383)* is
 enabled in the firmware setup (on by default since edk2-rk3576 0.5.0; see
-[features](../../../docs/features.md#video-decoder)).
+[features](../../../docs/dev/features.md#video-decoder)).
 
 | Codec | Status |
 |---|---|
@@ -92,7 +92,7 @@ stops Windows):
 
 A session is a file object opened from kernel mode: wddm-mali's
 maliwddm opens one for each D3D device whose process decodes, and makes
-that process's calls in it (wddm-mali docs/CHROMIUM-VIDEO.md, C2). A
+that process's calls in it (wddm-mali docs/dev/CHROMIUM-VIDEO.md, C2). A
 session ([vdpu383_check.h](vdpu383_check.h)):
 
 - may get information, allocate, free, import and run; nothing else (no
@@ -114,7 +114,7 @@ gets the same counters with wddm-mali's `vdectest kmd`.
 `IOCTL_VDPU383_IMPORT` maps the pages of a maliwddm allocation (a D3D11
 decoder output texture) at decoder IO addresses, so the decoder writes the
 picture into the texture and the UMD copies nothing (wddm-mali
-docs/VIDEO-DECODE.md, section 8). The caller passes a token from maliwddm's
+docs/dev/VIDEO-DECODE.md, section 8). The caller passes a token from maliwddm's
 escape; vdpu383.sys gets the pages from maliwddm kernel to kernel
 (`\Callback\MaliwddmVdecExport`, `vdpu383_import.h`), which checks the token
 and the process. IOMMU on only. When the pages go away (eviction,

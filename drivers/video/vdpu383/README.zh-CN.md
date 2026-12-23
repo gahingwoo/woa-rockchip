@@ -7,7 +7,7 @@ RK3576 H.264/HEVC/VP9/AV1 解码器（RKVDEC，Rockchip 的叫法是 VDPU383）�
 [wddm-mali](https://github.com/gahingwoo/wddm-mali) 的 D3D11 驱动解码，再由它把工作交给本驱动。
 [lib](lib) 里的寄存器生成代码是纯 C（不调用 KMDF、WDM 或 C 库，不分配内存，不用浮点）。
 
-只有在固件设置里打开 *Video Decoder (VDPU383)*（edk2-rk3576 从 0.5.0 起默认打开，见[硬件功能](../../../docs/features.zh-CN.md#视频解码器)）后，
+只有在固件设置里打开 *Video Decoder (VDPU383)*（edk2-rk3576 从 0.5.0 起默认打开，见[硬件功能](../../../docs/dev/features.zh-CN.md#视频解码器)）后，
 `ACPI\RKCP0383` 这个设备才存在。
 
 | 编码格式 | 状态 |
@@ -64,7 +64,7 @@ RK3576 H.264/HEVC/VP9/AV1 解码器（RKVDEC，Rockchip 的叫法是 VDPU383）�
 `Iommu` 为 0 时它能访问任意内存。
 
 会话（接口版本 4，[vdpu383_check.h](vdpu383_check.h)）：从内核态打开的文件对象。wddm-mali 的 maliwddm
-为每个要解码的 D3D 设备开一个，在里面替那个进程发调用（wddm-mali docs/CHROMIUM-VIDEO.md，C2）。会话只能
+为每个要解码的 D3D 设备开一个，在里面替那个进程发调用（wddm-mali docs/dev/CHROMIUM-VIDEO.md，C2）。会话只能
 取信息、分配、释放、导入和解码；每次解码的每个地址寄存器都按它自己的缓冲区和导入检查（不含 SRAM，不看标志）；
 不读回寄存器，最多等 2 秒，只能导入发给自己进程的令牌；解码时用它自己的 IOMMU 页目录，里面只有它的缓冲区，
 所以解码器碰不到别的会话或用户句柄的内存；需要 `Iommu` 1；拿不到物理地址和寄存器内容。最多 64 个会话。

@@ -1,0 +1,50 @@
+# Install and update the drivers
+
+English | [简体中文](update.zh-CN.md)
+
+One package has every driver for all five boards, the graphics and NPU
+drivers included. Installing and updating are the same steps.
+
+1. Download `rockchip-drivers-arm64-<version>.zip` from the
+   [latest release](https://github.com/gahingwoo/woa-rockchip/releases/latest)
+   and unpack it.
+2. Connect a network cable. Some boards download firmware for Wi-Fi,
+   Bluetooth or the GPU that we may not ship.
+3. In that folder, in a Command Prompt opened as administrator:
+
+       install.cmd /online <board>
+       shutdown /r /t 0
+
+| Board | `<board>` |
+|---|---|
+| ArmSoM CM5-IO | `cm5io` |
+| TaishanPi 1M | `tspi1m` |
+| TaishanPi 3M | `tspi3m` |
+| TaishanPi 4M | `tspi4m` |
+| Radxa ROCK 4D | `rock4d` |
+| any other RK3588 board | `rk3588`, after reading [this](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.md) |
+
+Nothing changes until the restart. Two minutes after it the package checks
+itself; if a driver needs one more restart, a message says so.
+
+Windows needs test signing for these drivers. Our installers turn it on. If
+yours is off: `bcdedit /set testsigning on`, then restart. Secure Boot has to
+be off.
+
+## Which version
+
+Take the latest release. 0.7.0 and 0.8.0 have a security problem in the
+graphics driver, fixed in 0.8.1.
+
+Some features in these pages need 0.9.0. If it is not in the
+[list of releases](https://github.com/gahingwoo/woa-rockchip/releases) yet,
+the `ci` pre-release there has the newest build; as a whole it is untested.
+
+## Tools
+
+`rockchip-tools-arm64-<version>.zip` from the same release adds rk-monitor
+(temperatures and load in the tray and on the desktop) and
+[`charsiu`](npu.md) for the NPU. Unpack it, run `install.cmd`, restart.
+Remove it in Settings, Apps.
+
+One driver only, or without starting Windows: [drivers](dev/drivers.md).

@@ -118,11 +118,11 @@ It goes to `%SystemRoot%\System32\drivers\brcm\BCM4345C5.hcd`; the
 
 1. Firmware with `\_SB.BTH0` (edk2-rk3576 0.5.0 or later), rk3xgpio
    installed. Replacing drivers that are already running:
-   [docs/drivers.md](https://github.com/gahingwoo/woa-rockchip/blob/main/docs/drivers.md).
+   [docs/dev/drivers.md](https://github.com/gahingwoo/woa-rockchip/blob/main/docs/dev/drivers.md).
 2. `powershell -ExecutionPolicy Bypass -File install-firmware.ps1` as
    administrator.
 3. Trust the package's `signer.cer` (Root and TrustedPublisher, as for the
-   other drivers: see [INSTALL](../../../docs/INSTALL.md)). The signed package
+   other drivers: see [INSTALL](../../../docs/dev/INSTALL.md)). The signed package
    is the `bcm4345bt-signed-arm64` artifact of the WinPE workflow.
 4. Stage it with `pnputil /add-driver bcm4345bt.inf` (no `/install`) and
    restart, for a first install as well as to replace an installed copy:

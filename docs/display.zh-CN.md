@@ -1,0 +1,36 @@
+# 显示和屏幕
+
+[English](display.md) | 简体中文
+
+本页的功能都需要显卡驱动，[驱动包](update.zh-CN.md)会装好它。没有它时，Windows 只有一个固定分辨率，画面由 CPU 绘制。
+
+- **分辨率和刷新率：** 设置 > 系统 > 屏幕。列表里是你的 HDMI 显示器支持的模式；TaishanPi 1M 最高 1920x1080。
+- **旋转画面：** 设置 > 系统 > 屏幕 > 显示方向。
+- **DSI 屏的亮度：** 设置里的滑块（TaishanPi 3M 和 4M）。TaishanPi 1M 以管理员身份运行：`powershell -ExecutionPolicy Bypass -File C:\woa-tools\brightness.ps1 -Percent 40`
+
+## DSI 屏和 HDMI
+
+| 板子 | 效果 |
+|---|---|
+| TaishanPi 1M、4M | 两块屏组成一个扩展桌面，触摸留在 DSI 屏上。4M 要有这个功能，以及开机后再插 HDMI，都需要 0.9.0 驱动包 |
+| TaishanPi 3M | 接着 DSI 屏时，HDMI 不亮 |
+
+TaishanPi 3M：想在插上显示器时让桌面转到 HDMI，以管理员身份运行下面的命令，然后重启：
+
+    reg add "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP7402\0\Device Parameters" /v HdmiHpd /t REG_DWORD /d 3 /f
+
+TaishanPi 4M：Win+P 的“仅电脑屏幕”“扩展”“仅第二屏幕”都能用。“复制”[默认关闭](https://github.com/gahingwoo/wddm-mali/blob/main/docs/user-settings.zh-CN.md)。
+
+## USB-C 显示器
+
+只在 TaishanPi 4M 上用 USB-C 转 DisplayPort 转接器测试过，默认关闭，需要 0.9.0 驱动包。以管理员身份打开，然后重启：
+
+    reg add "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP7410\0\Device Parameters" /v UsbcDp /t REG_DWORD /d 1 /f
+
+设为 1 时，要在上电前插好转接器。设为 2 时可以随时插，但固件要比 v1.1-tspi4m.1 新。最多同时用两个显示器：接三个时 HDMI 和 USB-C 都不亮。这个口用过转接器之后，USB 3 设备可能不再工作。
+
+## 关闭显示器
+
+显示器可能背光还亮着，只是画面全黑。在 TaishanPi 1M 上，触摸不能唤醒屏幕，请按电源键。
+
+黑屏：见[出问题了](troubleshooting.zh-CN.md)。

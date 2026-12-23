@@ -18,7 +18,7 @@ RK3576 VDPU383 在 Windows 下的计划。板子顺序：JLCLab (LCKFB) TaishanP
 3. 解码出的 NV12 留在 Mali 能采样、VOP2 能扫描输出的内存里；单独驱动上的 MFT 每一帧都要经过 CPU。
 4. 解码器的 MMIO、中断和 IOMMU 只有一个所有者：已经管着 VOP2 及其 IOMMU 的那个驱动。
 
-KMDF 驱动 [vdpu383](../../drivers/video/vdpu383) 是调试用的试验台，不是最终产品。它的寄存器构建器（`drivers/video/vdpu383/lib`，纯 C，不分配内存，不用浮点，输入是 DXVA 结构体）会原样搬进 UMD。这和 wddm-mali 的 `docs/D3D11-UMD.md`（U4 视频 DDI，U5 解码节点）一致。
+KMDF 驱动 [vdpu383](../../drivers/video/vdpu383) 是调试用的试验台，不是最终产品。它的寄存器构建器（`drivers/video/vdpu383/lib`，纯 C，不分配内存，不用浮点，输入是 DXVA 结构体）会原样搬进 UMD。这和 wddm-mali 的 `docs/dev/D3D11-UMD.md`（U4 视频 DDI，U5 解码节点）一致。
 
 编解码器顺序：H.264（DXVA 结构体最简单，有 mainline 的 `rkvdec-vdpu383-h264.c`，ITU 一致性测试集带参考 YUV），然后 HEVC（mainline 的 `rkvdec-vdpu383-hevc.c`），然后 VP9 和 AV1（只有 MPP）。
 
@@ -47,7 +47,7 @@ mainline、MPP 和厂商内核说法不一致的值，两种写法都保留了�
 
 ## 编码：只定范围
 
-当前的设计（先做 RK3588）见 [VIDEO-ENCODE.md](../VIDEO-ENCODE.md)（英文）。
+当前的设计（先做 RK3588）见 [VIDEO-ENCODE.md](VIDEO-ENCODE.md)（英文）。
 
 - 模块：两个 `rkv-encoder-rk3576-core`（VEPU510；厂商 dtsi 里在 0x27A00000 和 0x27A10000，各有 IOMMU，共用一个 CCU），负责 H.264 和 HEVC；一个 JPEG 编码器（`rkv-jpeg-encoder-v1`，0x27910800，与 JPEG 解码器共用 IOMMU）。没有 Hantro VEPU。
 - 资料：mainline 没有驱动也没有设备树节点。厂商内核的 `drivers/video/rockchip/mpp/mpp_rkvenc2.c`，以及 MPP 的 `hal_h264e_vepu510.c` / `hal_h265e_vepu510.c`（仅 Apache-2.0，不能复制进 GPL-2.0 代码）。码率控制在 MPP 用户态。
@@ -56,7 +56,7 @@ mainline、MPP 和厂商内核说法不一致的值，两种写法都保留了�
 
 ## 板测
 
-V1 和 V2 的步骤（安装、`vdpu383test info`、`BA1_Sony_D.jsv` 及其预期 MD5 114d1cf94a2fcaffda0cf1b49964bf3d、完整码流列表）见[驱动 README](../../drivers/video/vdpu383/README.zh-CN.md)。V3 和 V4 的通过条件：`UmdVideo` 为 2 时 `d3dprobe` 列出 H.264 profile；`edge://gpu` 显示 "Video Decode: Hardware accelerated"；强制 avc1 的 YouTube 播放 1080p 不丢帧；Movies & TV 播放本地 1080p H.264 文件时 CPU 空闲（wddm-mali `docs/D3D11-UMD.md` 的 U4 和 U5）。
+V1 和 V2 的步骤（安装、`vdpu383test info`、`BA1_Sony_D.jsv` 及其预期 MD5 114d1cf94a2fcaffda0cf1b49964bf3d、完整码流列表）见[驱动 README](../../drivers/video/vdpu383/README.zh-CN.md)。V3 和 V4 的通过条件：`UmdVideo` 为 2 时 `d3dprobe` 列出 H.264 profile；`edge://gpu` 显示 "Video Decode: Hardware accelerated"；强制 avc1 的 YouTube 播放 1080p 不丢帧；Movies & TV 播放本地 1080p H.264 文件时 CPU 空闲（wddm-mali `docs/dev/D3D11-UMD.md` 的 U4 和 U5）。
 
 ## 回退
 

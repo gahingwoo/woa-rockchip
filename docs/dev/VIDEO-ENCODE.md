@@ -1,23 +1,23 @@
 # Hardware video encode on Windows: design
 
 Experimental, off by default. How to use it:
-[video-encoder.md](video-encoder.md). This page is the design. What exists:
+[video-encoder.md](../video-encoder.md). This page is the design. What exists:
 
-- [rkvenc](../drivers/video/rkvenc), a driver that encodes H.264 and
-  HEVC on the RK3588, and [rkvencrun](../tools/rkvencrun), which runs it. On the TaishanPi 4M it encoded 120 intra pictures without
+- [rkvenc](../../drivers/video/rkvenc), a driver that encodes H.264 and
+  HEVC on the RK3588, and [rkvencrun](../../tools/rkvencrun), which runs it. On the TaishanPi 4M it encoded 120 intra pictures without
   an error: 1080p in 3.7 ms each, 44.8 dB luma PSNR at QP 26. P pictures
   and rate control ran there too, over 2000 pictures without an error. The bit
   rate came within 4 % of what was asked for, with noise and scene changes.
   The time depends mostly on the size: about 1.7 ms for 720p.
-- [rkvencmft](../tools/rkvencmft), the encoder for Media Foundation on top of
+- [rkvencmft](../../tools/rkvencmft), the encoder for Media Foundation on top of
   that driver. It passed its test on the board, with ffmpeg as
   administrator and as a normal user.
 - "Video encoder (experimental)" in the TaishanPi 4M's firmware setup, off
   by default.
-- [mftenctest](../tools/mftenctest), an encoder without hardware that shows
+- [mftenctest](../../tools/mftenctest), an encoder without hardware that shows
   whether Media Foundation and Edge would pick one of ours.
 
-Decoding is described in [video-decode.md](dev/video-decode.md).
+Decoding is described in [video-decode.md](video-decode.md).
 
 ## Decision
 
@@ -112,7 +112,7 @@ clear, then a CRU reset, which also clears the IOMMU.
 ## Kernel interface
 
 User mode sends what to encode, never registers or addresses
-([rkvenc_ioctl.h](../drivers/video/rkvenc/rkvenc_ioctl.h)).
+([rkvenc_ioctl.h](../../drivers/video/rkvenc/rkvenc_ioctl.h)).
 
 - `GET_INFO`: interface version, state and counters.
 - `ALLOC`, `FREE`: source and bitstream buffers, mapped into the caller.
@@ -170,7 +170,7 @@ project sets it for your browser. Close every Edge window first, or the switch i
 
 ## Rate control
 
-1. [ratecontrol.c](../tools/rkvencmft/ratecontrol.c), used by the
+1. [ratecontrol.c](../../tools/rkvencmft/ratecontrol.c), used by the
    MFT and rkvencrun, picks a QP and a bit target for each picture: constant
    or variable bit rate with a leaky bucket, or fixed QP. It corrects them
    from the bytes and average QP of the last pictures. A picture that comes

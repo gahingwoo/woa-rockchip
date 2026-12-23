@@ -1,0 +1,227 @@
+# What works on which board. The only place to edit after a board test:
+#   python3 tools/status-table.py        writes docs/status.md, its Chinese
+#                                        twin and docs/dev/status.md
+#   python3 tools/status-table.py --check   (tools/checks/run.sh) fails when
+#                                        they differ, and when a board that
+#                                        "works" does not get the driver
+#                                        (tools/rk3576-drivers/drivers.tsv)
+#
+# Cells: yes       seen working on that board
+#        part      works with a limit; needs a note
+#        wip       runs, the driver is work in progress
+#        untested  not tried on that board
+#        no        does not work, or no driver
+#        none      the board does not have it
+# After the word: the notes of this cell. "all" fills the boards not named.
+# drivers: folders of drivers.tsv; what is not ours goes in "inbox".
+# dev: detail for docs/dev/status.md. dev_only: not in the user's table.
+#
+# SPDX-License-Identifier: GPL-2.0-only
+
+[[boards]]
+id = "cm5io"
+name = "ArmSoM CM5-IO"
+[[boards]]
+id = "tspi3m"
+name = "TaishanPi 3M"
+[[boards]]
+id = "rock4d"
+name = "ROCK 4D"
+[[boards]]
+id = "tspi1m"
+name = "TaishanPi 1M"
+[[boards]]
+id = "tspi4m"
+name = "TaishanPi 4M"
+
+[notes]
+v81 = ["RK3576 cannot run Windows 11 24H2 or later: its CPU lacks instructions they need.", "RK3576 跑不了 Windows 11 24H2 及以后的版本：CPU 缺少它们需要的指令。"]
+w4m23 = ["Installs, but the drivers were tested on 26H2. On 23H2 a keyboard or mouse works only in the lower blue USB port.", "能安装，但驱动是在 26H2 上测试的。在 23H2 上，键盘和鼠标只能插下面那个蓝色 USB 口。"]
+w4m26 = ["Tested on 26H2 (build 26300). On build 26100 the Wi-Fi driver stops Windows with a blue screen; a fix is in progress.", "在 26H2（版本号 26300）上测试。在 26100 上，Wi-Fi 驱动会让 Windows 蓝屏，正在修。"]
+v09 = ["Needs driver package 0.9.0 or later.", "需要 0.9.0 或更新的驱动包。"]
+nvme4m = ["As a data drive: [NVMe](nvme.md).", "作为数据盘：[NVMe](nvme.zh-CN.md)。"]
+usb1m = ["The top port takes only USB 2.0 devices such as sticks. Connect keyboards and mice through a USB hub. On 23H2 this port needs an [extra driver](boards/tspi1m-windows.md).", "顶部的口只认 U 盘之类的 USB 2.0 设备，键盘和鼠标要经过 USB 集线器。在 23H2 上这个口需要[额外的驱动](boards/tspi1m-windows.zh-CN.md)。"]
+usb4m = ["The USB 2.0 ports need Windows 11 24H2 or later and driver package 0.9.0.", "USB 2.0 口需要 Windows 11 24H2 或更新版本，以及 0.9.0 驱动包。"]
+usbc5 = ["USB 2.0 speed.", "USB 2.0 速度。"]
+usbc3 = ["Only a device that was plugged in before power-on.", "只认上电前就插好的设备。"]
+wifiopt = ["First turn on *SDIO Wi-Fi (experimental)* in the firmware setup.", "先在固件设置里打开 *SDIO Wi-Fi (experimental)*。"]
+wifi4m = ["RTL8852BE card in the M.2 slot, on build 26300 only: on 26100 the driver causes a blue screen.", "M.2 插槽里的 RTL8852BE 网卡，只限 26300；在 26100 上这个驱动会蓝屏。"]
+bt5 = ["The radio starts; pairing was not tried.", "射频能启动，没试过配对。"]
+btcall = ["No calls and no headset microphone.", "不能通话，耳机麦克风也不能用。"]
+two3 = ["Off by default, never tried on this board.", "默认关闭，没在这块板上试过。"]
+dp4m = ["Off by default: [USB-C monitors](display.md#usb-c-monitors).", "默认关闭：[USB-C 显示器](display.zh-CN.md#usb-c-显示器)。"]
+vdec4m = ["Turn on *Video decoder (experimental)* in the firmware setup.", "在固件设置里打开 *Video decoder (experimental)*。"]
+venc4m = ["Experimental, off by default: [video encoder](video-encoder.md).", "实验性，默认关闭：[视频编码器](video-encoder.zh-CN.md)。"]
+hdmiin = ["1080p60 and 4K30 as a camera in OBS, ffmpeg and Edge. Not in the Camera app, no sound.", "在 OBS、ffmpeg 和 Edge 里作为摄像头，1080p60 和 4K30。相机应用里用不了，没有声音。"]
+npu5 = ["Tested on Windows 10.", "在 Windows 10 上测试。"]
+pwropt = ["First turn on *Power button (experimental)* in the firmware setup.", "先在固件设置里打开 *Power button (experimental)*。"]
+reckey = ["The RECOVERY key is the power button.", "RECOVERY 键就是电源键。"]
+pin = ["Off by default: [40-pin header](dev/pin40.md).", "默认关闭：[40 针排针](dev/pin40.zh-CN.md)。"]
+hib = ["Keep hibernation and Fast Startup off (`powercfg /h off`).", "请保持休眠和快速启动关闭（`powercfg /h off`）。"]
+
+[[features]]
+name = ["Windows 10 22H2", "Windows 10 22H2"]
+cells = { cm5io = "yes", tspi3m = "yes", rock4d = "untested", tspi1m = "untested", tspi4m = "no" }
+[[features]]
+name = ["Windows 11 23H2", "Windows 11 23H2"]
+cells = { all = "yes", tspi4m = "part w4m23" }
+dev = "Build 22631. The ROCK 4D runs it from its NVMe drive. The 4M was installed with 23H2 by the deploy script and then upgraded to 26H2; its NPU driver for 23H2 (rknpu) was not tried there, the same driver ran on 26H2."
+[[features]]
+name = ["Windows 11 24H2 and later", "Windows 11 24H2 及以后"]
+cells = { cm5io = "no v81", tspi3m = "no v81", rock4d = "no v81", tspi1m = "untested", tspi4m = "part w4m26" }
+dev = "RK3576 is ARMv8.0; build 26100 and later need ARMv8.1 atomics. 4M, build 26100 on an NVMe drive (2026-12-24): the desktop comes up with a few drivers; adding rtw8852bewifi blue-screens at once."
+
+[[features]]
+name = ["eMMC (system disk)", "eMMC（系统盘）"]
+drivers = ["dwcsdhc"]
+cells = { all = "yes", rock4d = "none" }
+dev = "Run on the 32 GB CM5, the 64 GB TaishanPi 3M and the 16 GB 1M. 64 and 128 GB CM5, 32 and 128 GB TaishanPi 3M: CI only. 4M: HS200 is a firmware option, off by default; with it reads went from 44 to 136 MB/s and writes from 22 to 121 MB/s."
+[[features]]
+name = ["SD card", "SD 卡"]
+drivers = ["dwcmshc", "wp-dwcmshc"]
+cells = { all = "yes", rock4d = "untested", tspi1m = "untested" }
+dev = "4M: worproject's dwcmshc; ours refuses the RK3588 slot."
+[[features]]
+name = ["NVMe", "NVMe"]
+drivers = ["rk3xnvme", "rk3xnvme11"]
+inbox = "stornvme"
+cells = { cm5io = "yes", tspi3m = "none", rock4d = "yes", tspi1m = "untested", tspi4m = "yes nvme4m v09" }
+dev = "ROCK 4D: the boot disk. RK3576 on Windows 11 uses the inbox stornvme, on Windows 10 rk3xnvme. 4M: rk3xnvme11 1.15.48.2 on build 26300 (2026-12-23): 5 restarts, 4 GiB equal to Linux, 10 minutes of writes with every file compared; the inbox stornvme freezes Windows at start, install.cmd turns it off."
+[[features]]
+name = ["USB-A ports", "USB-A 口"]
+drivers = ["rkcp0d20-ehci", "rkohci"]
+inbox = "usbxhci, usbehci"
+cells = { cm5io = "yes", tspi3m = "yes", rock4d = "untested", tspi1m = "part usb1m", tspi4m = "part usb4m" }
+dev = "4M: USB 3 ports on the inbox usbxhci. USB 2.0 ports: rkcp0d20-ehci (inbox usbehci) and, for USB 1.1 devices, rkohci."
+[[features]]
+name = ["USB-C port, data", "USB-C 口，数据"]
+inbox = "usbxhci"
+cells = { cm5io = "part usbc5", tspi3m = "part usbc3", rock4d = "none", tspi1m = "untested", tspi4m = "untested" }
+dev = "TaishanPi 3M: 329 MB/s on a disk; a device plugged in later gets no power until the next boot. ROCK 4D: the USB-C port is power only."
+[[features]]
+name = ["Ethernet", "以太网"]
+drivers = ["dwc_eqos", "dwc_eqos10"]
+cells = { all = "yes" }
+dev = "1 Gbps on the TaishanPi 3M and the 1M."
+[[features]]
+name = ["Wi-Fi", "Wi-Fi"]
+drivers = ["bcmwlwifi", "bcmwlwdi", "rtw8852bewifi"]
+cells = { cm5io = "yes wifiopt", tspi3m = "yes wifiopt", rock4d = "no", tspi1m = "yes", tspi4m = "part wifi4m" }
+dev = "TaishanPi 3M: 2.4 and 5 GHz. CM5-IO: 2.4 GHz. Both fail to join one home router on channel 36 (5 GHz), also under Linux; a phone hotspot on channel 149 works. 1M: 2.4 GHz (BCM43430). ROCK 4D: AIC8800, no driver on main. bcmwlwifi is for Windows 11, bcmwlwdi for Windows 10. rtw8852bewifi ran on build 26300."
+[[features]]
+name = ["Bluetooth", "蓝牙"]
+drivers = ["bcm4345bt", "rtkbtusb"]
+cells = { cm5io = "part bt5", tspi3m = "yes btcall", rock4d = "no", tspi1m = "untested", tspi4m = "yes v09" }
+dev = "TaishanPi 3M: pairing and file transfer, no SCO. 4M: headset audio, BLE mouse and keyboard on the RTL8852BE card."
+
+[[features]]
+name = ["HDMI monitor", "HDMI 显示器"]
+drivers = ["maliwddm"]
+cells = { all = "yes" }
+dev = "Hot-plug (needs wddm-mali): recorded for the TaishanPi 3M, the ROCK 4D, the 1M and the 4M. Without it the inbox BasicDisplay shows the firmware's framebuffer in one mode (board-tested on the RK3576 boards). 4M: both HDMI ports, driver package 0.9.0."
+[[features]]
+name = ["DSI screen and touch", "DSI 屏和触摸"]
+drivers = ["gt9271", "ft5x06", "gp7101"]
+cells = { cm5io = "none", tspi3m = "yes", rock4d = "none", tspi1m = "yes", tspi4m = "yes" }
+dev = "3M and 4M: 10.1in, GT9271, ten touch points. 1M: 3.1in, ft5x06, backlight gp7101."
+[[features]]
+name = ["DSI screen and HDMI together", "DSI 屏和 HDMI 同时用"]
+drivers = ["maliwddm"]
+cells = { cm5io = "none", tspi3m = "untested two3", rock4d = "none", tspi1m = "yes", tspi4m = "yes v09" }
+dev = "wddm-mali `HdmiExtend`. 4M: the DSI screen also rotates with a second display on; Duplicate needs `HdmiDuplicate` 1."
+[[features]]
+name = ["Monitor on USB-C", "USB-C 接显示器"]
+drivers = ["maliwddm", "rkusbcpd"]
+cells = { cm5io = "untested", tspi3m = "untested", rock4d = "none", tspi1m = "no", tspi4m = "yes dp4m v09" }
+dev = "wddm-mali `UsbcDp`: 1 for an adapter plugged in before power-on, 2 for hot-plug with [rkusbcpd](usbc-pd.md) and firmware newer than v1.1-tspi4m.1."
+[[features]]
+name = ["3D: Direct3D, OpenGL", "3D：Direct3D、OpenGL"]
+drivers = ["maliwddm"]
+cells = { all = "yes", tspi4m = "wip" }
+dev = "[wddm-mali](https://github.com/gahingwoo/wddm-mali): Mali-G52 on the RK3576 and RK3566, Mali-G610 on the RK3588."
+[[features]]
+name = ["Hardware video decoding", "硬件视频解码"]
+drivers = ["vdpu383"]
+cells = { cm5io = "yes", tspi3m = "yes", rock4d = "yes", tspi1m = "no", tspi4m = "yes vdec4m v09" }
+dev = "With wddm-mali: H.264, HEVC, VP9 and AV1 in Edge, Chrome and mpv (4M: Edge, Chrome, ffmpeg; HEVC Main and VP9 profile 0; AV1 needs firmware newer than v1.1-tspi4m.1; 10-bit needs `UmdVideo10Bit` 1; VP9 under 32x32 pixels decodes in software). On the RK3576 the firmware option is on by default since 0.5.0."
+[[features]]
+name = ["Hardware video encoding", "硬件视频编码"]
+drivers = ["rkvenc"]
+cells = { all = "no", tspi4m = "part venc4m v09" }
+dev = "4M: H.264 and HEVC; the chip encodes 260 pictures of 1080p a second and 66 of 2160p (HEVC). Installed with `/optional`, off until `encoder.ps1 -On`."
+[[features]]
+name = ["HDMI input", "HDMI 输入"]
+drivers = ["rk3xhdmirx"]
+cells = { all = "none", tspi4m = "part hdmiin" }
+dev = "1080p60 and 2160p30, 60 s each with no lost frame. No 4K60, no interlaced sources. The Camera app needs D3D11 video in the GPU driver."
+
+[[features]]
+name = ["HDMI sound", "HDMI 声音"]
+drivers = ["rk3xi2sbus", "csaudiork3x", "wp-rk3xi2sbus", "wp-csaudiork3x"]
+cells = { all = "yes", tspi1m = "no" }
+dev = "With wddm-mali driving HDMI. 4M: worproject's RK3588 builds."
+[[features]]
+name = ["Headphone jack or speaker", "耳机孔或扬声器"]
+drivers = ["es8323", "rk809codec", "wp-es8323"]
+cells = { all = "yes", cm5io = "none" }
+dev = "1M: the speaker (rk809codec). ROCK 4D: jack detection (rk3xsaradc) not tried. CM5-IO: only a header, CI only ([audio](audio.md))."
+[[features]]
+name = ["Jack microphone", "耳机孔麦克风"]
+drivers = ["es8323", "wp-es8323"]
+cells = { cm5io = "none", tspi3m = "yes", rock4d = "yes", tspi1m = "none", tspi4m = "untested" }
+
+[[features]]
+name = ["NPU", "NPU"]
+drivers = ["rknpu", "rknpumcdm", "rknpu-kmdf"]
+cells = { cm5io = "yes npu5", tspi3m = "yes", rock4d = "yes", tspi1m = "no", tspi4m = "wip" }
+dev = "[woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu). 4M: rknpumcdm (24H2 and later) on build 26300, three cores, in Task Manager; up to 1 GHz with firmware newer than v1.1-tspi4m.1 and package 0.9.0, 750 MHz before. ROCK 4D: the driver binds, no speed measured."
+[[features]]
+name = ["Power button", "电源键"]
+drivers = ["rk806pwrkey", "rk3xsaradc"]
+cells = { cm5io = "yes pwropt", tspi3m = "yes reckey", rock4d = "yes pwropt", tspi1m = "yes", tspi4m = "yes reckey" }
+dev = "The key through the PMIC is rk806pwrkey, the RECOVERY key is rk3xsaradc."
+[[features]]
+name = ["40-pin header for programs", "程序使用 40 针排针"]
+drivers = ["rk3xuart", "rk3xspi"]
+inbox = "rhproxy"
+cells = { cm5io = "yes pin", tspi3m = "yes pin", rock4d = "yes pin", tspi1m = "no", tspi4m = "no" }
+[[features]]
+name = ["Hibernation, Fast Startup", "休眠、快速启动"]
+cells = { all = "no hib" }
+dev = "[Sleep, hibernation and restart](power-states.md)."
+
+[[features]]
+name = ["GPIO, I2C, DMA", "GPIO、I2C、DMA"]
+drivers = ["rk3xgpio", "rk3xi2c", "pl330dma"]
+cells = { all = "yes" }
+dev_only = true
+dev = "Sound, touch and the 40-pin tests run on them."
+[[features]]
+name = ["ADC keys", "ADC 按键"]
+drivers = ["rk3xsaradc"]
+cells = { all = "yes", tspi1m = "untested" }
+dev_only = true
+dev = "CM5-IO and ROCK 4D: tested with a firmware that shows the option; release 0.6.2 hides \"ADC keys\" on both, so Windows gets no device there."
+[[features]]
+name = ["Board LEDs", "板载指示灯"]
+drivers = ["rkled"]
+cells = { cm5io = "untested", tspi3m = "yes", rock4d = "yes", tspi1m = "untested", tspi4m = "yes" }
+dev_only = true
+dev = "RK3576: only with the firmware option *Board LEDs (experimental)*, off by default."
+[[features]]
+name = ["Hardware watchdog", "硬件看门狗"]
+inbox = "firmware WDAT"
+cells = { all = "yes", tspi1m = "untested" }
+dev_only = true
+dev = "Firmware option, off by default. Test with [wdthang](../../tools/wdthang/README.md)."
+[[features]]
+name = ["RTC, PMIC, pin controller", "RTC、PMIC、引脚控制器"]
+drivers = ["rk3576-null"]
+cells = { cm5io = "yes", tspi3m = "yes", rock4d = "yes", tspi1m = "untested", tspi4m = "none" }
+dev_only = true
+dev = "No driver needed, [null](../../drivers/null/README.md) only names the devices."
+[[features]]
+name = ["EEPROM", "EEPROM"]
+drivers = ["rkeeprom"]
+cells = { all = "none", rock4d = "yes" }
+dev_only = true

@@ -9,7 +9,7 @@ and [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu).
 
 ## All of them at once
 
-The [driver package](../tools/rk3576-drivers/README.md)
+The [driver package](../../tools/rk3576-drivers/README.md)
 (`rockchip-drivers-arm64-<version>.zip` in the [latest release](https://github.com/gahingwoo/woa-rockchip/releases/latest)) holds every driver for the
 five boards and an `install.cmd` that installs the board's list.
 
