@@ -47,7 +47,7 @@ try {
         foreach ($l in Get-Content -LiteralPath $vl) {
             $f = @($l -split "`t")
             if ($f.Count -ne 4) { continue }
-            if ($f[0] -notmatch '^\w+$' -or $f[1] -notmatch '^Parameters(\\|$)') { throw "values.txt: $l" }
+            if ($f[0] -notmatch '^[\w-]+$' -or $f[1] -notmatch '^Parameters(\\|$)') { throw "values.txt: $l" }
             $k = "HKLM:\SYSTEM\CurrentControlSet\Services\$($f[0])"
             if (-not (Test-Path -LiteralPath $k)) { throw "no service $($f[0])" }
             $k = "$k\$($f[1])"
