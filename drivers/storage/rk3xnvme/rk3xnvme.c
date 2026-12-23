@@ -506,7 +506,9 @@ static VOID ShutdownController(PRKNVME_DEVEXT dx)
         return;
     }
     RegWrite(dx, NVME_REG_CC, (cc & ~NVME_CC_SHN_MASK) | NVME_CC_SHN_NORMAL);
-    (VOID)WaitCsts(dx, NVME_CSTS_SHST_MASK, NVME_CSTS_SHST_DONE, dx->ShutdownMs);
+    if (!WaitCsts(dx, NVME_CSTS_SHST_MASK, NVME_CSTS_SHST_DONE, dx->ShutdownMs)) {
+        dx->DeadStatus = SRB_STATUS_ERROR;      /* its cache may not be empty */
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1463,7 +1465,7 @@ BOOLEAN RkNvmeStartIo(PVOID ext, PSCSI_REQUEST_BLOCK srb)
         break;
     case SRB_FUNCTION_FLUSH:
     case SRB_FUNCTION_SHUTDOWN:
-        if (dx->ShutDown) {
+        if (dx->ShutDown && dx->DeadStatus == 0) {
             srb->SrbStatus = SRB_STATUS_SUCCESS;    /* the shutdown emptied the cache */
         } else if (!dx->Ready) {
             srb->SrbStatus = NotReadyStatus(dx);
@@ -1608,10 +1610,10 @@ SCSI_ADAPTER_CONTROL_STATUS RkNvmeAdapterControl(PVOID ext, SCSI_ADAPTER_CONTROL
     }
     case ScsiStopAdapter:
         (VOID)ProcessIo(dx);
-        dx->ShutDown = TRUE;
         if (dx->Resetting) {
             ResetEnd(dx, FALSE);
         }
+        dx->ShutDown = TRUE;
         ShutdownController(dx);
         return ScsiAdapterControlSuccess;
     case ScsiRestartAdapter:
