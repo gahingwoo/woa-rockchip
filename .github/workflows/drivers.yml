@@ -545,12 +545,15 @@ jobs:
           # what the script must have done to stornvme.
           $n = 0
           foreach ($c in @(@(26300, 'tspi4m', $true, 0, $false, 4), @(22621, 'tspi4m', $true, 0, $false, 4), @(26300, 'tspi4m', $false, 1, $false, 0),
-                           @(22631, 'cm5io', $true, 0, $true, 0), @(22631, '', $true, 0, $true, 0), @(19045, 'rock4d', $true, 0, $false, 0))) {
+                           @(22631, 'cm5io', $true, 0, $true, 0), @(22631, '', $true, 0, $true, 0), @(19045, 'rock4d', $true, 0, $false, 0),
+                           @(22621, 'tspi4m', $true, 0, $false, 4, 'SY'))) {     # WinPE: the database in the SYSTEM hive
             $n++
             $t = Join-Path $env:RUNNER_TEMP "nv$n"
             New-Item -ItemType Directory -Force "$t\Windows\System32\config" | Out-Null
             reg add 'HKLM\SOFTWARE\NVT\SW\Microsoft\Windows NT\CurrentVersion' /v CurrentBuildNumber /t REG_SZ /d $c[0] /f | Out-Null
-            $id = 'HKLM\SOFTWARE\NVT\DB\DriverDatabase\DeviceIds\PCI\CC_010802'
+            $in = if ($c.Count -gt 6) { $c[6] } else { 'DB' }
+            reg add 'HKLM\SOFTWARE\NVT\DB\DriverDatabase' /f | Out-Null
+            $id = "HKLM\SOFTWARE\NVT\$in\DriverDatabase\DeviceIds\PCI\CC_010802"
             reg add $id /v stornvme.inf /t REG_BINARY /d 01ff0000 /f | Out-Null
             if ($c[2]) { reg add $id /v oem7.inf /t REG_BINARY /d 01ff0000 /f | Out-Null }
             reg add 'HKLM\SOFTWARE\NVT\SY\ControlSet001\Services\stornvme' /v Start /t REG_DWORD /d 0 /f | Out-Null
@@ -562,7 +565,7 @@ jobs:
             reg delete 'HKLM\SOFTWARE\NVT' /f | Out-Null
             cmd /c "pkg\rk3576-drivers\win10-nvme.cmd $t\ $($c[1])"
             $rc = $LASTEXITCODE
-            reg load HKLM\NVTD "$t\Windows\System32\config\DRIVERS" | Out-Null
+            reg load HKLM\NVTD "$t\Windows\System32\config\$(if ($in -eq 'SY') { 'SYSTEM' } else { 'DRIVERS' })" | Out-Null
             reg query 'HKLM\NVTD\DriverDatabase\DeviceIds\PCI\CC_010802' /v stornvme.inf 2>$null | Out-Null
             $inbox = $LASTEXITCODE -eq 0
             reg unload HKLM\NVTD | Out-Null

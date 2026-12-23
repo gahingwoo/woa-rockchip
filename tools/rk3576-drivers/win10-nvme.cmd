@@ -55,6 +55,17 @@ reg load HKLM\RKNVMEDB "%T%\Windows\System32\config\DRIVERS" >nul 2>&1 || (
 )
 set E=0
 set K=HKLM\RKNVMEDB\DriverDatabase\DeviceIds\PCI\CC_010802
+rem A WinPE image may keep its driver database in the SYSTEM hive.
+reg query "%K%" >nul 2>&1
+if errorlevel 1 (
+  reg unload HKLM\RKNVMEDB >nul 2>&1
+  reg load HKLM\RKNVMEDB "%T%\Windows\System32\config\SYSTEM" >nul 2>&1 || (
+    echo Could not load the SYSTEM hive of %T%\.
+    exit /b 1
+  )
+  echo No PCI\CC_010802 in the DRIVERS hive: using the SYSTEM hive.
+)
+reg query "%K%" 2>nul
 reg query "%K%" 2>nul | find /i "oem" >nul || (
   echo No added driver is registered for PCI\CC_010802: rk3xnvme is not in the image.
   set E=1
