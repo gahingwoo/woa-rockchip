@@ -614,6 +614,10 @@ jobs:
                     tools\woa-debug\net-update.cmd, tools\woa-debug\net-update.ps1 `
                     "$env:PE_ROOT\media\woa-debug\" -Force
 
+          # The licences of what this repository puts on the media.
+          New-Item -ItemType Directory -Force -Path "$env:PE_ROOT\media\woa-licenses" | Out-Null
+          Copy-Item LICENSE, LICENSES.txt, THIRD_PARTY.md "$env:PE_ROOT\media\woa-licenses\" -Force
+
           # Bring-up tools (vdpu383test.exe) on the media, not in the image.
           if (Test-Path C:\rk-tools) {
             New-Item -ItemType Directory -Force -Path "$env:PE_ROOT\media\woa-tools" | Out-Null

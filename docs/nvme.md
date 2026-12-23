@@ -19,12 +19,13 @@ matters:
 3. A new drive has to be set up once in Disk Management.
 
 Windows 24H2 has started from an NVMe drive here, but our installer writes
-only to the eMMC. Keep hibernation off, it is not tested with NVMe: `powercfg /h off`. Take the drive out before a large Windows
-update; the update may start without our driver.
+only to the eMMC. Keep hibernation off, it is not tested with NVMe:
+`powercfg /h off`. Take a data drive out before a large Windows update; the
+update may start without our driver.
 
 **Windows freezes with the spinning circle:** take the drive out, or in the
 firmware setup set *PCI Express 3.0 > Support State* to Disabled. Then do the
 steps above.
 
-As a data drive tested on Windows 26H2 with one drive (SSSTC CL1-3D128): 4 GB read back
-equal, ten minutes of writing without an error, about 400 MB/s reading.
+As a data drive tested on Windows 26H2 with one drive (SSSTC CL1-3D128): 4 GB
+read back equal, ten minutes of writing without an error, about 400 MB/s reading.
