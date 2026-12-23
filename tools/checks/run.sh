@@ -43,6 +43,12 @@ host() {    # program, sources...: build with the sanitizers, run
     gcc -std=c11 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror -o "$exe" "$@" && "$exe"
 }
 
+hostcpp() { # as host, C++
+    local exe="$OUT/$1"
+    shift
+    g++ -std=c++14 -g -O2 -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror -o "$exe" "$@" && "$exe"
+}
+
 both() { python3 "$1" --selftest && python3 "$@"; }
 
 K="--known tools/checks/known.txt"
@@ -52,6 +58,7 @@ run inf-files     both tools/checks/inf.py $K drivers
 run inf-boards    both tools/checks/inf.py --boards tools/rk3576-drivers/drivers.tsv tools/rk3576-drivers/board-ids.tsv drivers
 run scripts       both tools/checks/scripts.py $K tools drivers .github
 run interrupts    both tools/checks/isr.py $K drivers
+run wificx-sizes  both tools/checks/cxstruct.py $K drivers
 }
 run structure     bash .github/scripts/check-structure.sh
 run sd-miniport   python3 .github/scripts/check-sdport-miniport.py
@@ -60,6 +67,8 @@ run saradc-logic  host saradc drivers/adc/rk3xsaradc/test/saradc_logic_test.c dr
 run usbc-pd       make -s -C drivers/usb/rkusbcpd/test run
 run sd-dma        host idmactest tools/idmactest/main.c
 run soc-tables    host socidtest tools/socidtest/main.c
+run eqos-dma      host eqosdmatest tools/eqosdmatest/main.c
+run wificx-zeros  hostcpp cxpadtest tools/cxpadtest/main.cpp
 
 {
     echo

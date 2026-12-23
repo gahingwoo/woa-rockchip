@@ -577,10 +577,6 @@ jobs:
           done
           ./socidtest
           ./socidtest-asan
-          # when a stopped dwc_eqos queue may free its memory
-          gcc -std=c99 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror \
-              -o eqosdmatest tools/eqosdmatest/main.c
-          ./eqosdmatest
 
   bwltest:
     name: bcmwlsdio core against a simulated chip (Linux, gcc)
