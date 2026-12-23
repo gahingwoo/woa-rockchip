@@ -77,6 +77,17 @@ TxBounce20*
 DeviceGetTxBounce20(_In_ DeviceContext* context);
 #endif
 
+// Called by rxqueue.cpp RxQueueStop and txqueue.cpp TxQueueStop, after the
+// cancel cleared the engine's Start bit: waits (bounded) until it is off the
+// bus, because the queue's memory is freed next.
+_IRQL_requires_max_(DISPATCH_LEVEL)
+void
+DeviceWaitRxDmaStopped(_In_ DeviceContext const* context);
+
+_IRQL_requires_max_(DISPATCH_LEVEL)
+void
+DeviceWaitTxDmaStopped(_In_ DeviceContext const* context);
+
 // Called by rxqueue.cpp RxQueueAdvance.
 _IRQL_requires_max_(DISPATCH_LEVEL)
 void

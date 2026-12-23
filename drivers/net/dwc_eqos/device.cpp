@@ -21,6 +21,7 @@
 #include <bcrypt.h>
 #include <rk_soc_km.h>
 #include "rk_eqos_soc.h"
+#include "eqos_dma_state.h"
 
 /*
 Lifecycle:
@@ -102,6 +103,7 @@ struct DeviceContext
 
     // Mutable.
 
+    bool perfReadable;                  // Guarded by g_devicesLock: regs is mapped for PerfCallback.
     ChannelStatus_t interruptStatus;    // Channel0 + InterruptLinkStatus. Interlocked update.
     char updateLinkStateBusy;           // 0 = idle, 1 = busy. Interlocked update.
 
@@ -152,6 +154,26 @@ DeviceGetTxBounce20(_In_ DeviceContext* context)
     return &context->txBounce20;
 }
 #endif
+
+// The performance counter callback runs on its caller's thread at any time,
+// from DeviceAdd (the device is in g_devices from there on) to DeviceCleanup.
+// regs is only mapped from PrepareHardware to ReleaseHardware: a collection
+// before, after or during ReleaseHardware, or on a device whose start failed,
+// read registers through a null or unmapped pointer. Taking the lock here
+// also waits for a collection that is running.
+_IRQL_requires_(PASSIVE_LEVEL)
+__declspec(code_seg("PAGE"))
+static void
+DeviceSetPerfReadable(_Inout_ DeviceContext* context, bool readable)
+{
+    PAGED_CODE();
+    if (g_devicesLock)
+    {
+        WdfWaitLockAcquire(g_devicesLock, nullptr);
+        context->perfReadable = readable;
+        WdfWaitLockRelease(g_devicesLock);
+    }
+}
 
 struct AdapterContext
 {
@@ -2130,6 +2152,8 @@ DevicePrepareHardware(
     DeviceDump20(context, "prepare, adapter started");
 #endif
 
+    DeviceSetPerfReadable(context, true);
+
 Done:
 
     TraceEntryExitWithStatus(DevicePrepareHardware, LEVEL_INFO, status);
@@ -2148,6 +2172,7 @@ DeviceReleaseHardware(
     UNREFERENCED_PARAMETER(resourcesTranslated);
 
     auto const context = DeviceGetContext(device);
+    DeviceSetPerfReadable(context, false);
     if (context->regs != nullptr)
     {
 #if DWC_EQOS_NETCX20
@@ -2171,6 +2196,10 @@ DeviceReleaseHardware(
     }
     context->soc = nullptr;
     context->haveRgmiiDelays = false;
+
+    // Created in PrepareHardware, so the framework deletes it after this
+    // returns: do not let a restart find the old handle.
+    context->interrupt = nullptr;
 
 #if DWC_EQOS_NETCX20
     RxPool20Free(&context->rxPool20);
@@ -2224,6 +2253,38 @@ DeviceSetNotificationTxQueue(
         DeviceInterruptDisable(context, InterruptsTx);
     }
 
+}
+
+_Use_decl_annotations_
+void
+DeviceWaitRxDmaStopped(DeviceContext const* context)
+{
+    for (unsigned retry = 0; !EqosRxDmaQuiet(Read32(&context->regs->Dma_Debug_Status0)); retry += 1)
+    {
+        if (retry == EQOS_DMA_STOP_POLLS)
+        {
+            TraceWrite("DeviceWaitRxDmaStopped-timeout", LEVEL_ERROR,
+                TraceLoggingHexInt32(Read32(&context->regs->Dma_Debug_Status0), "DmaDebugStatus0"));
+            break;
+        }
+        KeStallExecutionProcessor(EQOS_POLL_US);
+    }
+}
+
+_Use_decl_annotations_
+void
+DeviceWaitTxDmaStopped(DeviceContext const* context)
+{
+    for (unsigned retry = 0; !EqosTxDmaQuiet(Read32(&context->regs->Dma_Debug_Status0)); retry += 1)
+    {
+        if (retry == EQOS_DMA_STOP_POLLS)
+        {
+            TraceWrite("DeviceWaitTxDmaStopped-timeout", LEVEL_ERROR,
+                TraceLoggingHexInt32(Read32(&context->regs->Dma_Debug_Status0), "DmaDebugStatus0"));
+            break;
+        }
+        KeStallExecutionProcessor(EQOS_POLL_US);
+    }
 }
 
 _IRQL_requires_max_(DISPATCH_LEVEL)
@@ -2502,6 +2563,10 @@ PerfCallback(
         {
             auto const device = static_cast<WDFDEVICE>(WdfCollectionGetItem(g_devices, i));
             auto const context = DeviceGetContext(device);
+            if (!context->perfReadable)
+            {
+                continue; // Not started: no registers to read, no ID yet.
+            }
 
             if (type == PcwCallbackCollectData)
             {

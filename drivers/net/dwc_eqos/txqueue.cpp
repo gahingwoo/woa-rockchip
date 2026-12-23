@@ -5,6 +5,7 @@
 #include "registers.h"
 #include "descriptors.h"
 #include "trace.h"
+#include "eqos_dma_state.h"
 
 static_assert(sizeof(TxDescriptor) == QueueDescriptorSize);
 
@@ -633,13 +634,20 @@ TxQueueCancel(_In_ NETPACKETQUEUE queue)
             auto txOperationMode = Read32(&context->mtlRegs->Tx_Operation_Mode);
             txOperationMode.FlushTxQueue = true;
             Write32(&context->mtlRegs->Tx_Operation_Mode, txOperationMode);
-            for (retry = 0;; retry += 1)
+            // Bounded: this is DISPATCH_LEVEL, and the flush does not finish
+            // while the transmit clock is stopped. It had no limit, which is
+            // a DPC_WATCHDOG_VIOLATION then.
+            for (retry = 0; retry != EQOS_TX_FLUSH_POLLS; retry += 1)
             {
-                KeStallExecutionProcessor(20);
+                KeStallExecutionProcessor(EQOS_POLL_US);
                 if (!Read32(&context->mtlRegs->Tx_Operation_Mode).FlushTxQueue)
                 {
                     break;
                 }
+            }
+            if (retry == EQOS_TX_FLUSH_POLLS)
+            {
+                TraceWrite("TxQueueCancel-flush-timeout", LEVEL_ERROR);
             }
 
             context->descBegin = 0;
@@ -672,6 +680,9 @@ TxQueueStop(_In_ NETPACKETQUEUE queue)
     context->descBegin = 0;
     context->descEnd = 0;
     DeviceSetNotificationTxQueue(context->deviceContext, nullptr);
+
+    // The descriptor ring and the frames behind it are freed next.
+    DeviceWaitTxDmaStopped(context->deviceContext);
 
     TraceEntryExit(TxQueueStop, LEVEL_INFO);
 }
