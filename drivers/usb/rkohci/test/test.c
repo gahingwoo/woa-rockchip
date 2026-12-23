@@ -1,6 +1,7 @@
 /*
  * test.c - rkohci's own code on Linux: what it does to the clocks and the PHY
- * when it starts and wakes. The registers of the OHCI, the CRU and the PHY GRF are
+ * when it starts and wakes, and what becomes of its transfers in a
+ * controller reset. The registers of the OHCI, the CRU and the PHY GRF are
  * models; an OHCI access while the 48 MHz clock may be off is an error, since
  * it stalls the SoC.
  *
@@ -180,11 +181,54 @@ static void TestWakeNoClock(void)
     CHECK(stalls == 0);
 }
 
+/* The reset takes the bus down, so every device is back at address 0. */
+static void TestReset(void)
+{
+    static UCHAR buf[8];
+    union _URB urb;
+    OHCI_QUEUE_CONTEXT qctx;
+    struct obj queue = { &qctx, &device }, request;
+    REQ r;
+    USHORT p;
+
+    CHECK(NT_SUCCESS(bring(0)));
+    p = OhciAllocPipe(Hc, USB_ENDPOINT_TYPE_INTERRUPT, TRUE);
+    CHECK(p != OHCI_NONE);
+    Hc->Pipes[p].In = TRUE;
+    Hc->Pipes[p].MaxPacket = 8;
+    OhciWriteEdControl(Hc, &Hc->Pipes[p], 1);
+    OhciSchedulePipe(Hc, p, 8);
+    qctx.Hc = Hc;
+    qctx.Pipe = p;
+    memset(&urb, 0, sizeof(urb));
+    urb.UrbHeader.Function = URB_FUNCTION_BULK_OR_INTERRUPT_TRANSFER;
+    urb.UrbBulkOrInterruptTransfer.TransferBuffer = buf;
+    urb.UrbBulkOrInterruptTransfer.TransferBufferLength = sizeof(buf);
+    memset(&r, 0, sizeof(r));
+    r.queue = &queue;
+    r.urb = &urb;
+    request.ctx = &r;
+    OhciEvtIoDefault(&queue, &request);
+    CHECK(!r.done && Hc->Pipes[p].State == XferActive);
+    /* retired by the controller, but not in the HCCA yet */
+    RkDevWrite32(OhciEd(Hc, p, OHCI_ED_HEADP), OhciTdPa(Hc, Hc->Pipes[p].DummyTd));
+
+    OhciEvtControllerReset(&ucx);
+    OhciEvtCompletionDpc(&dpc);
+    CHECK(resets == 1 && failed == 0 && Hc->Started);
+    CHECK(resetState == UcxControllerStateLost);
+    CHECK(r.done && r.status == STATUS_NO_SUCH_DEVICE);
+    CHECK(Hc->Pipes[p].State == XferIdle);
+    CHECK(urb.UrbHeader.Status == USBD_STATUS_DEVICE_GONE);
+    CHECK(Hc->TdFreeCount == OHCI_TD_COUNT - 1);    /* the pipe's dummy */
+}
+
 int main(void)
 {
     TestWake(0);
     TestWake(1);
     TestWakeNoClock();
+    TestReset();
     free(testDma);
     if (fails)
         printf("rkohci host test: %d check(s) failed\n", fails);

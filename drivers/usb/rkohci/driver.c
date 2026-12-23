@@ -398,8 +398,9 @@ OhciEvtGetCurrentFrameNumber(UCXCONTROLLER UcxController, PULONG FrameNumber)
 
 /*
  * UCX asks for a reset after UcxControllerNeedsReset (an unrecoverable
- * error). The schedule memory is kept: the registers are programmed again
- * and UCX is told the state was preserved.
+ * error). OhciStart resets the bus, so every device is back at address 0:
+ * the transfers end, and UCX is told that the state is gone, for the hub
+ * driver to enumerate the devices again. The schedule memory is kept.
  */
 static VOID
 OhciEvtControllerReset(UCXCONTROLLER UcxController)
@@ -409,11 +410,14 @@ OhciEvtControllerReset(UCXCONTROLLER UcxController)
     NTSTATUS status;
 
     OhciStop(Hc);
+    WdfSpinLockAcquire(Hc->Lock);
+    OhciFailAll(Hc);
+    WdfSpinLockRelease(Hc->Lock);
     status = OhciStart(Hc);
     if (!NT_SUCCESS(status)) {
         UcxControllerSetFailed(UcxController);
         return;
     }
-    UCX_CONTROLLER_RESET_COMPLETE_INFO_INIT(&info, UcxControllerStatePreserved, TRUE);
+    UCX_CONTROLLER_RESET_COMPLETE_INFO_INIT(&info, UcxControllerStateLost, TRUE);
     UcxControllerResetComplete(UcxController, &info);
 }
