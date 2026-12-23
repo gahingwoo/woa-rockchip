@@ -34,7 +34,7 @@ name: Driver package
 
 on:
   push:
-    # rel-0.8.1: release.yml's dry run takes the package.
+    # rel-0.8.2: release.yml's dry run takes the package.
     branches: [main, 'rel-[0-9]*']
     # Release tags (0.6.1). Path filters do not apply to tag pushes.
     tags: ['[0-9]+.[0-9]+.[0-9]+*']
@@ -118,13 +118,13 @@ jobs:
           GH_TOKEN: ${{ secrets.DRIVER_SOURCES_TOKEN || github.token }}
         run: |
           set -euo pipefail
-          # Not the latest builds of main: 0.8.1 is 0.8.0 with a fixed GPU
-          # driver. GPU: wddm-mali branch fix-0.8.1. NPU: the run 0.8.0 took.
+          # Not the latest builds of main: 0.8.2 is 0.8.1 with a fixed GPU
+          # driver. GPU: wddm-mali branch rel-0.8.2. NPU: the run 0.8.0 took.
           pinned() {  # repo run commit
             gh run view "$2" -R "$1" --json databaseId,headSha,conclusion \
               -q "select(.headSha == \"$3\" and .conclusion == \"success\") | \"\(.databaseId) \(.headSha)\""
           }
-          read -r gpu_run gpu_sha < <(pinned gahingwoo/wddm-mali 51062172679 a837bdb3dcffa06992424c381ebdf5c691590a02)
+          read -r gpu_run gpu_sha < <(pinned gahingwoo/wddm-mali 51454067068 e3b858572e74da1a23492fac5776948edf9852a8)
           read -r npu_run npu_sha < <(pinned gahingwoo/woa-rockchip-npu 50460031360 87962c9f42a7c7d59e23612753c4cbb4f0e5d48e)
           for v in gpu_run npu_run; do
             [ -n "${!v}" ] || { echo "::error::no successful run for $v"; exit 1; }
