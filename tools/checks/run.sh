@@ -67,7 +67,9 @@ run package-lists python3 -I tools/rk3576-drivers/test_assemble.py
 run saradc-logic  host saradc drivers/adc/rk3xsaradc/test/saradc_logic_test.c drivers/adc/rk3xsaradc/saradc_logic.c
 run touch-lifts   make -s -C drivers/input/test run O="$OUT/touch"
 run usbc-pd       make -s -C drivers/usb/rkusbcpd/test run
+run usb-ohci      make -s -C drivers/usb/rkohci/test run
 run sd-dma        host idmactest tools/idmactest/main.c
+run sd-busy       tools/mshcbusytest/run.sh
 run soc-tables    host socidtest tools/socidtest/main.c
 run eqos-dma      host eqosdmatest tools/eqosdmatest/main.c
 run wificx-zeros  hostcpp cxpadtest tools/cxpadtest/main.cpp
