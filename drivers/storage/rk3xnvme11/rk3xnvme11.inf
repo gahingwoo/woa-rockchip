@@ -10,7 +10,7 @@
 ;
 ; Boot start: Windows can be installed on and boot from the NVMe drive.
 ; It matches PCI\CC_010802 like stornvme.inf does. An inbox driver outranks a
-; test-signed one whatever the ID, so install.cmd also removes stornvme.inf
+; test-signed one whose certificate is not trusted, whatever the ID, so install.cmd also removes stornvme.inf
 ; from the DriverDatabase entry for PCI\CC_010802 and disables its service.
 ;
 ; Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
@@ -43,6 +43,9 @@ rk3xnvme11.sys = 1
 
 [RKNVME_Inst.NT]
 CopyFiles = RKNVME_CopyFiles
+; Ahead of stornvme.inf (FF) for any drive, once the package's certificate is
+; trusted: only then does Windows rank our signature like Microsoft's.
+FeatureScore = 80
 
 [RKNVME_CopyFiles]
 rk3xnvme11.sys

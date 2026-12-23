@@ -62,6 +62,20 @@ logs event 11 from `rk3xnvme11` (unique id 0x100 or 0x200).
 
 On this board the installer also disables the `stornvme` service.
 
+What keeps `stornvme` from coming back: a Windows update may register
+`stornvme.inf` again and enable its service. Windows then picks a driver by
+rank, the signature first. A package whose certificate is not trusted ranks
+behind every inbox driver, whatever its ID (seen in `setupapi.dev.log`). So
+`install.cmd` trusts the package's certificates in the image too, and
+`rk3xnvme11.inf` has a better feature score than `stornvme.inf`. CI asks a
+running Windows for the order (`tools/nvme-test/rank.ps1`). Not covered: a
+feature update, whose temporary Windows has neither our driver nor the
+certificate, and WinRE.
+
+Crash dump and hibernation: the driver writes the data back from the CPU
+caches itself there. Not run on a board yet; keep hibernation and Fast Startup
+off (`powercfg /h off`) on a Windows that runs from NVMe until it has.
+
 Board test, TaishanPi 4M, Windows 11 26300, SSSTC CL1-3D128 (2026-12-23):
 five restarts with the drive in, 4 GiB written and read back after a restart
 with the same SHA-256, ten minutes of four writers with every file compared,

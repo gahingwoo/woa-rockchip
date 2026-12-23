@@ -226,6 +226,11 @@ foreach ($x in @(@('rk3xnvme11', 0), @('stornvme', 4))) {
     "$($x[0]) Start $v, wants $($x[1])"; if ($v -ne $x[1]) { $ok = $false }
 }
 # A blue screen stays on the screen, with its parameters.
+# No hibernation and no Fast Startup until they have passed on a board.
+foreach ($x in @(@('Power', 'HibernateEnabled'), @('Power', 'HibernateEnabledDefault'), @('Session Manager\Power', 'HiberbootEnabled'))) {
+    reg add "HKLM\NVSY\ControlSet001\Control\$($x[0])" /v $x[1] /t REG_DWORD /d 0 /f | Out-Null
+    if ($LASTEXITCODE) { throw "$($x[1])" }
+}
 foreach ($x in @(@('AutoReboot', 0), @('DisplayParameters', 1))) { reg add HKLM\NVSY\ControlSet001\Control\CrashControl /v $x[0] /t REG_DWORD /d $x[1] /f | Out-Null }
 [gc]::Collect(); [gc]::WaitForPendingFinalizers(); reg unload HKLM\NVSY | Out-Null
 if ($LASTEXITCODE) { throw 'the SYSTEM hive stayed loaded' }

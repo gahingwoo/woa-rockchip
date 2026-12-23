@@ -160,7 +160,7 @@ class Assemble(unittest.TestCase):
             for d in WP:
                 self.assertEqual(sorted(os.listdir(os.path.join(root, 'drivers', 'wp-' + d))), [d + '.cat', d + '.inf', d + '.sys'])
             self.assertEqual(sorted(os.listdir(os.path.join(root, 'certs'))),
-                             ['wddm-mali-g52.cer', 'woa-rk3576.cer', 'woa-rockchip-npu.cer', 'worproject.cer'])
+                             ['trust-offline.cmd', 'wddm-mali-g52.cer', 'woa-rk3576.cer', 'woa-rockchip-npu.cer', 'worproject.cer'])
             by = [l.split('\t') for l in lines(os.path.join(root, 'boards', 'tspi4m-builds.txt'))]
             self.assertIn(['rknpumcdm', '26100', '99999'], by)
             self.assertIn(['rtw8852bewifi', '22000', '99999'], by)

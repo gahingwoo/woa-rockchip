@@ -654,12 +654,14 @@ jobs:
       - name: The image
         shell: pwsh
         run: |
+          $env:BIG = "$((Get-PSDrive -PSProvider FileSystem | Sort-Object Free -Descending | Select-Object -First 1).Name):"
+          "BIG=$env:BIG" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           curl.exe -sSfL --retry 5 -o C:\w.esd '${{ matrix.url }}'
           if ($LASTEXITCODE) { throw 'download' }
           if ((Get-FileHash C:\w.esd -Algorithm SHA1).Hash -ne '${{ matrix.sha1 }}') { throw 'not the image Microsoft lists' }
           $i = (Get-WindowsImage -ImagePath C:\w.esd | Where-Object ImageName -eq 'Windows 11 Pro').ImageIndex
-          New-Item -ItemType Directory C:\img | Out-Null
-          dism /English /Apply-Image /ImageFile:C:\w.esd /Index:$i /ApplyDir:C:\img | Select-Object -Last 2
+          New-Item -ItemType Directory $env:BIG\img | Out-Null
+          dism /English /Apply-Image /ImageFile:C:\w.esd /Index:$i /ApplyDir:$env:BIG\img | Select-Object -Last 2
           if ($LASTEXITCODE) { throw 'apply' }
       - name: install.cmd, then both hives
         shell: pwsh
@@ -667,7 +669,7 @@ jobs:
           Expand-Archive pkg\rk3576-drivers-arm64.zip -DestinationPath C:\p
           function Hives($when) {
             foreach ($h in 'DRIVERS', 'SYSTEM') {
-              reg load HKLM\RI "C:\img\Windows\System32\config\$h" | Out-Null
+              reg load HKLM\RI "$env:BIG\img\Windows\System32\config\$h" | Out-Null
               if ($LASTEXITCODE) { throw "reg load $h" }
               $k = 'HKLM\RI\DriverDatabase\DeviceIds\PCI\CC_010802'
               $v = @(reg query $k 2>$null | Select-String '^\s+(\S+\.inf)' | ForEach-Object { $_.Matches[0].Groups[1].Value })
@@ -681,19 +683,62 @@ jobs:
           if (-not ($a | Where-Object { $_.Infs -contains 'stornvme.inf' })) { throw 'stornvme.inf in neither hive before: the test shows nothing' }
           # PowerShell 7's module path would hide Get-FileHash from the scripts' Windows PowerShell.
           $env:PSModulePath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules"
-          cmd /c 'C:\p\rk3576-drivers\install.cmd C:\img\ tspi4m'
+          cmd /c "C:\p\rk3576-drivers\install.cmd $env:BIG\img\ tspi4m"
           if ($LASTEXITCODE) { throw "install.cmd: $LASTEXITCODE" }
           $b = @(Hives after)
           if ($b | Where-Object { $_.Infs -contains 'stornvme.inf' }) { throw 'stornvme.inf is still registered' }
-          reg load HKLM\RI C:\img\Windows\System32\config\SYSTEM | Out-Null
+          reg load HKLM\RI $env:BIG\img\Windows\System32\config\SYSTEM | Out-Null
           foreach ($s in 'stornvme', 'rk3xnvme11') { Write-Host "$s Start: $((Get-ItemProperty "HKLM:\RI\ControlSet001\Services\$s" -ErrorAction SilentlyContinue).Start)" }
           $off = (Get-ItemProperty 'HKLM:\RI\ControlSet001\Services\stornvme').Start
           $on = (Get-ItemProperty 'HKLM:\RI\ControlSet001\Services\rk3xnvme11' -ErrorAction SilentlyContinue).Start
           [gc]::Collect(); reg unload HKLM\RI | Out-Null
           if ($off -ne 4) { throw 'stornvme is not disabled' }
+          reg load HKLM\RI "$env:BIG\img\Windows\System32\config\SOFTWARE" | Out-Null
+          foreach ($s in 'ROOT', 'TrustedPublisher') {
+            foreach ($c in Get-ChildItem C:\p\rk3576-drivers\certs\*.cer) {
+              $tp = (New-Object Security.Cryptography.X509Certificates.X509Certificate2 $c.FullName).Thumbprint
+              if (-not (Test-Path "HKLM:\RI\Microsoft\SystemCertificates\$s\Certificates\$tp")) { throw "$($c.Name) is not trusted in $s" }
+            }
+          }
+          [gc]::Collect(); reg unload HKLM\RI | Out-Null
           # Windows starts from an NVMe drive only with these two in the SYSTEM hive.
           if ($on -ne 0) { throw 'rk3xnvme11 is no boot driver' }
           if (-not ($b | Where-Object { $_.Hive -eq 'SYSTEM' -and ($_.Infs -like 'oem*.inf') })) { throw 'rk3xnvme11 is not in the boot driver database' }
+      # What a cumulative update does to it: KB5063878 (2025-08) brings
+      # stornvme 26100.4946 over the image's 4202.
+      - name: The same after a cumulative update
+        if: matrix.build == 26100
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $u = 'https://www.catalog.update.microsoft.com'
+          $h = (Invoke-WebRequest "$u/Search.aspx?q=KB5063878" -UserAgent 'Mozilla/5.0' -MaximumRetryCount 5 -RetryIntervalSec 20).Content
+          $m = @([regex]::Matches($h, '(?s)id="([0-9a-f-]{36})_link"[^>]*>\s*([^<]+?)\s*<') | Where-Object { $_.Groups[2].Value -match 'Cumulative Update for Windows 11.*24H2.*arm64' -and $_.Groups[2].Value -notmatch 'Dynamic' })
+          if (-not $m.Count) { throw 'NOT TESTED: the update is not in the catalog page' }
+          $id = $m[0].Groups[1].Value; Write-Host $m[0].Groups[2].Value
+          $d = (Invoke-WebRequest "$u/DownloadDialog.aspx" -Method Post -UserAgent 'Mozilla/5.0' -Body @{ updateIDs = "[{`"size`":0,`"languages`":`"`",`"uidInfo`":`"$id`",`"updateID`":`"$id`"}]" }).Content
+          $f = @([regex]::Matches($d, "https?://[^'`"]+\.msu") | ForEach-Object Value | Select-Object -Unique)
+          if (-not $f.Count) { throw 'NOT TESTED: no download address' }
+          New-Item -ItemType Directory -Force $env:BIG\msu, $env:BIG\scr | Out-Null
+          foreach ($x in $f) { $o = "$env:BIG\msu\$(($x -split '/')[-1])"; curl.exe -sSfL --retry 5 -o $o $x; if ($LASTEXITCODE) { throw 'NOT TESTED: download' }; Write-Host "$o $([int]((Get-Item $o).Length / 1e6)) MB" }
+          $k = (Get-ChildItem $env:BIG\msu -Filter *kb5063878*).FullName
+          dism /English /Image:$env:BIG\img\ /Add-Package /PackagePath:$k /ScratchDir:$env:BIG\scr | Select-Object -Last 6
+          if ($LASTEXITCODE) { throw "NOT TESTED: the update did not go in ($LASTEXITCODE)" }
+          Write-Host "stornvme.sys now $((Get-Item $env:BIG\img\Windows\System32\drivers\stornvme.sys).VersionInfo.FileVersionRaw)"
+          foreach ($h in 'DRIVERS', 'SYSTEM') {
+            reg load HKLM\RI "$env:BIG\img\Windows\System32\config\$h" | Out-Null
+            $v = @(reg query 'HKLM\RI\DriverDatabase\DeviceIds\PCI\CC_010802' 2>$null | Select-String '^\s+(\S+\.inf)' | ForEach-Object { $_.Matches[0].Groups[1].Value })
+            Write-Host "after the update: $h hive, NVMe: $($v -join ', ')"
+            if ($h -eq 'SYSTEM') {
+              foreach ($s in 'stornvme', 'rk3xnvme11') { Write-Host "after the update: $s Start $((Get-ItemProperty "HKLM:\RI\ControlSet001\Services\$s").Start)" }
+              if (-not ($v -like 'oem*.inf') -or (Get-ItemProperty 'HKLM:\RI\ControlSet001\Services\rk3xnvme11').Start -ne 0) { $bad = $true }
+            }
+            [gc]::Collect(); reg unload HKLM\RI | Out-Null
+          }
+          reg load HKLM\RI "$env:BIG\img\Windows\System32\config\SOFTWARE" | Out-Null
+          $n = @(Get-ChildItem HKLM:\RI\Microsoft\SystemCertificates\TrustedPublisher\Certificates).Count; Write-Host "after the update: $n trusted publishers"
+          [gc]::Collect(); reg unload HKLM\RI | Out-Null
+          if ($bad -or -not $n) { throw 'the update took our driver or its certificate out' }
       - uses: actions/checkout@v4
         with:
           path: src
@@ -701,7 +746,7 @@ jobs:
       - name: The board test's scripts, on a virtual disk
         shell: powershell
         run: |
-          cmd /c 'rd /s /q C:\img 2>nul'
+          cmd /c "rd /s /q $env:BIG\img 2>nul"
           Copy-Item src\tools\nvme-test\nvme-next.ps1 C:\p\
           $big = Get-PSDrive -PSProvider FileSystem | Sort-Object Free -Descending | Select-Object -First 1
           Get-PSDrive -PSProvider FileSystem | ForEach-Object { Write-Host "$($_.Name): $([int]($_.Free / 1e9)) GB free" }
@@ -746,6 +791,34 @@ jobs:
         with:
           name: rk3576-drivers-arm64
           path: pkg
+      - uses: actions/checkout@v4
+        with:
+          path: src
+          sparse-checkout: tools
+      - name: Windows ranks rk3xnvme11 before stornvme
+        shell: powershell
+        run: |
+          # With stornvme.inf still registered, as after a Windows update.
+          $ErrorActionPreference = 'Continue'
+          Expand-Archive pkg\rk3576-drivers-arm64.zip -DestinationPath C:\rank
+          $p = 'C:\rank\rk3576-drivers'
+          Write-Host 'without our package:'; $a = @(powershell -NoProfile -ExecutionPolicy Bypass -File src\tools\nvme-test\rank.ps1); $a
+          if (-not ($a -match 'stornvme\.inf')) { throw 'no stornvme.inf in the list: the test shows nothing' }
+          # The certificates as install.cmd puts them into an image: the registry, not certutil.
+          cmd /c "$p\certs\trust-offline.cmd HKLM\SOFTWARE"; if ($LASTEXITCODE) { throw 'trust-offline.cmd' }
+          pnputil /add-driver "$p\drivers\rk3xnvme11\rk3xnvme11.inf"; if ($LASTEXITCODE) { throw 'pnputil' }
+          Write-Host 'with our package, vendor 1E95, then 144D:'
+          foreach ($v in '1E95', '144D') {
+            $b = @(powershell -NoProfile -ExecutionPolicy Bypass -File src\tools\nvme-test\rank.ps1 -Vendor $v); $b
+            if (-not ($b -match 'stornvme\.inf') -or $b[0] -notmatch '^00.* oem\d+\.inf\\RKNVME_Inst') { throw 'stornvme is not behind rk3xnvme11' }
+          }
+          $oem = [regex]::Match($b[0], 'oem\d+\.inf').Value
+          pnputil /delete-driver $oem /force | Out-Null
+          foreach ($c in Get-ChildItem "$p\certs" -Filter *.cer) {
+            $tp = (New-Object Security.Cryptography.X509Certificates.X509Certificate2 $c.FullName).Thumbprint
+            foreach ($st in 'ROOT', 'TrustedPublisher') { Remove-Item "HKLM:\SOFTWARE\Microsoft\SystemCertificates\$st\Certificates\$tp" -Recurse -Force }
+          }
+          $global:LASTEXITCODE = 0
       - name: mark-reinstall.ps1 takes stornvme.inf out of this Windows
         shell: powershell
         run: |

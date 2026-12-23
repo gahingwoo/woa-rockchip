@@ -66,7 +66,10 @@ rem newest staged image when they are not on it, and does nothing when they
 rem are.
 rem
 rem The packages are test-signed: the Windows needs test signing on
-rem (bcdedit /set testsigning on). Offline, the certificates are not trusted
+rem (bcdedit /set testsigning on). On the TaishanPi 4M they are trusted
+rem offline too (certs\trust-offline.cmd): an untrusted driver ranks behind
+rem any inbox one, and stornvme would come back at the next re-ranking.
+rem Offline on the other boards, the certificates are not trusted
 rem by this script (Maskrom Studio writes them into the image); Windows then
 rem still loads the drivers, Plug and Play may ask about the publisher once.
 rem
@@ -144,6 +147,7 @@ if not "%E%"=="0" exit /b 1
 if defined NV (
   call "%HERE%win10-nvme.cmd" %T%\ %B% || exit /b 1
 )
+if /i "%B%"=="tspi4m" call :trust || exit /b 1
 if defined WIFI call :wifi_firmware
 if defined FWG610 call :script_firmware "install-gpu-firmware.ps1" "Mali-G610 firmware mali_csffw.bin"
 if defined FWRTW call :script_firmware "drivers\rtw8852bewifi\install-firmware.ps1" "RTL8852B Wi-Fi firmware"
@@ -151,6 +155,22 @@ if defined FWRTKBT call :script_firmware "drivers\rtkbtusb\install-firmware.ps1"
 if defined ENC echo rkvenc: after the first boot, as administrator: powershell -ExecutionPolicy Bypass -File drivers\rkvenc\encoder.ps1 -On ^(needs "Video encoder (experimental)" on in the firmware setup^).
 echo RK3576 drivers %VER% added to %T%\.
 echo If %T%\ already had RK3576 drivers: after its first boot, run install.cmd /online %B% once, which moves the SD/eMMC host services to the new image if DISM did not and removes the audio devices an older package left behind.
+exit /b 0
+
+:trust
+if not exist "%HERE%certs\trust-offline.cmd" exit /b 0
+reg load HKLM\RKDRVTR "%T%\Windows\System32\config\SOFTWARE" >nul 2>&1 || (
+  echo Could not load the SOFTWARE hive of %T%\.
+  exit /b 1
+)
+call "%HERE%certs\trust-offline.cmd" HKLM\RKDRVTR
+set TR=%errorlevel%
+reg unload HKLM\RKDRVTR >nul 2>&1
+if not "%TR%"=="0" (
+  echo Could not trust the drivers' certificates in %T%\.
+  exit /b 1
+)
+echo The drivers' certificates are trusted in %T%\.
 exit /b 0
 
 :wifi_firmware
