@@ -76,6 +76,7 @@ tspi1m                      ACPI\RKCP6402             19041-  maliwddm
 # The TaishanPi 4M: Windows 11 only.
 tspi4m                      ACPI\RKCP0D40             22000-  dwcsdhc
 tspi4m                      ACPI\RKCPFE2C             22000-  wp-dwcmshc
+tspi4m                      PCI\CC_010802             22000-  rk3xnvme11
 tspi4m                      ACPI\RKCP3002             22000-  rk3xgpio
 tspi4m                      ACPI\RKCP3001             22000-  rk3xi2c
 tspi4m                      ACPI\ARMH0330             22000-  pl330dma

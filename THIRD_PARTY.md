@@ -107,6 +107,7 @@ pinned commit and checks its SHA-256.
 - worproject's `drivers/storage_fix/*.sys` and `drivers/usb/usbehci_nointerlocked`: patched
   Microsoft system binaries (`storahci.sys`, `stornvme.sys`, `usbehci.sys`).
   Modified Windows binaries are not redistributable. Neither is needed here:
-  NVMe works with the inbox `stornvme.sys`, and the firmware does not publish
+  NVMe works with the inbox `stornvme.sys` on the RK3576 and has our own
+  driver (`drivers/storage/rk3xnvme`) on the RK3588, and the firmware does not publish
   the EHCI controller. The `storage_fix` readme and registry file are kept for
   reference.

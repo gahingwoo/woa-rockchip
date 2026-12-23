@@ -8,7 +8,7 @@ TaishanPi 4M（RK3588）上的 Windows 11，装在 eMMC 上，从 0.8.0 正式�
 ## 需要
 
 - eMMC 上装好 4M UEFI 固件 [edk2-rk3588 v1.1-tspi4m.2](https://github.com/gahingwoo/edk2-rk3588/releases/tag/v1.1-tspi4m.2)（预发布版）。v1.1-tspi4m.1 也能用，但没有[固件选项](#固件选项)里新增的几项。更新方法见[固件的 README](https://github.com/gahingwoo/edk2-rk3588/blob/master/README.md#taishanpi-4m)（英文）：Windows、里面的文件和固件设置都保留。
-- 板上不要插 NVMe 硬盘。插着时 Windows 11 会卡死在启动画面：它自带的 NVMe 驱动在这块板上不能用。
+- 要加 NVMe 硬盘，先装这个驱动包：没装时 Windows 11 会卡死在启动画面。
 - Windows 11 23H2（22631）或更新版本。NPU 驱动按版本选择：23H2 上是 rknpu（KMDF），24H2 及更新版本上是 rknpumcdm（MCDM，任务管理器里能看到）。
 - 打开测试签名（`bcdedit /set testsigning on`）。
 
@@ -45,6 +45,7 @@ TaishanPi 4M（RK3588）上的 Windows 11，装在 eMMC 上，从 0.8.0 正式�
 |---|---|---|---|
 | eMMC（系统盘） | dwcsdhc | 板测 | HS200（实验性，固件选项，默认关闭）：板测，读 44 提到 136 MB/s，写 22 提到 121 MB/s |
 | SD 卡 | worproject dwcmshc | 板测 | 我们的版本不接受 RK3588 的卡槽 |
+| NVMe（PCIe 3.0 插槽） | [rk3xnvme11](../../drivers/storage/rk3xnvme) | 板测 | 作为数据盘。系统自带的 stornvme 会让 Windows 在启动时卡死；`install.cmd` 会停用它 |
 | 以太网 | dwc_eqos | 板测 | |
 | USB 3 口 | 自带 usbxhci | 板测 | |
 | USB 2.0 口 | rkcp0d20-ehci（自带 usbehci）、rkohci | 板测 | Windows 24H2 及以上，0.9.0 正式版起。rkohci：键盘、鼠标等 USB 1.1 设备。在 23H2 上，键盘和鼠标只能用下面那个蓝色 USB 口 |

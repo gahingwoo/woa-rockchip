@@ -5,8 +5,9 @@
 # installs those devices from the driver store. With unmap.txt next to this
 # script (lines "<device id key> <inf>", for example
 # "PCI\CC_010802 stornvme.inf"), it first deletes value <inf> under
-# HKLM\DRIVERS\DriverDatabase\DeviceIds\<device id key>, so Plug and Play
-# no longer offers that INF for the ID (rk3xnvme on Windows 10, see
+# DriverDatabase\DeviceIds\<device id key> in HKLM\SYSTEM and HKLM\DRIVERS
+# (Windows has a database in each, NVMe in either), so Plug and Play
+# no longer offers that INF for the ID (rk3xnvme, see
 # rk3xnvme README). With images.txt next to this script (lines
 # "<service><TAB><ImagePath>"), it sets each service's ImagePath
 # (REG_EXPAND_SZ, the 64-bit registry view) to that path: install-online.ps1
@@ -27,12 +28,14 @@ try {
         foreach ($l in Get-Content -LiteralPath $um) {
             $f = @($l.Trim() -split '\s+')
             if ($f.Count -ne 2) { continue }
-            $k = "HKLM:\DRIVERS\DriverDatabase\DeviceIds\$($f[0])"
-            if ((Test-Path -LiteralPath $k) -and (Get-ItemProperty -LiteralPath $k -Name $f[1] -ErrorAction SilentlyContinue)) {
-                Remove-ItemProperty -LiteralPath $k -Name $f[1]
-                $out += "$($f[0])  $($f[1]) removed from the DriverDatabase"
-            } else {
-                $out += "$($f[0])  no $($f[1]) in the DriverDatabase"
+            foreach ($h in 'SYSTEM', 'DRIVERS') {
+                $k = "HKLM:\$h\DriverDatabase\DeviceIds\$($f[0])"
+                if ((Test-Path -LiteralPath $k) -and (Get-ItemProperty -LiteralPath $k -Name $f[1] -ErrorAction SilentlyContinue)) {
+                    Remove-ItemProperty -LiteralPath $k -Name $f[1]
+                    $out += "$($f[0])  $($f[1]) removed from the DriverDatabase in HKLM\$h"
+                } else {
+                    $out += "$($f[0])  no $($f[1]) in the DriverDatabase in HKLM\$h"
+                }
             }
         }
     }

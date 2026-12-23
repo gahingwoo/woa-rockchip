@@ -14,8 +14,8 @@ are work in progress.
   named under [Firmware options](#firmware-options). To update it, see
   [the firmware's README](https://github.com/gahingwoo/edk2-rk3588/blob/master/README.md#taishanpi-4m):
   Windows, its files and the firmware settings stay.
-- No NVMe drive in the board. With one, Windows 11 freezes at the boot
-  spinner: its own NVMe driver does not work on this board.
+- To add an NVMe drive, install this package first: without it Windows 11
+  freezes at the boot spinner.
 - Windows 11 23H2 (22631) or later. The NPU driver follows the build:
   rknpu (KMDF) on 23H2, rknpumcdm (MCDM, in Task Manager) on 24H2 and later.
 - Test signing on (`bcdedit /set testsigning on`).
@@ -63,6 +63,7 @@ run here.
 |---|---|---|---|
 | eMMC (boot disk) | dwcsdhc | board-tested | HS200 (experimental, firmware option, off by default): board-tested, read 44 to 136 MB/s, write 22 to 121 MB/s |
 | SD card | worproject dwcmshc | board-tested | ours refuses the RK3588 slot |
+| NVMe (PCIe 3.0 slot) | [rk3xnvme11](../../drivers/storage/rk3xnvme) | board-tested | as a data drive. The inbox stornvme freezes Windows at boot; `install.cmd` turns it off |
 | Ethernet | dwc_eqos | board-tested | |
 | USB 3 ports | inbox usbxhci | board-tested | |
 | USB 2.0 ports | rkcp0d20-ehci (inbox usbehci), rkohci | board-tested | Windows 24H2 and later, release 0.9.0 and later. rkohci: keyboards, mice and other USB 1.1 devices. On 23H2, keyboards and mice work only in the lower blue USB port |

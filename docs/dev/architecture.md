@@ -26,7 +26,7 @@ itself.
 | Touch (JLCLab (LCKFB) TaishanPi 3M) | `RKCP9271` | [gt9271](../../drivers/input/gt9271) | VHF |
 | Bluetooth (TaishanPi 3M) | `RKCP4345` | [bcm4345bt](../../drivers/bluetooth/bcm4345bt) | BthX bus driver, in-box BthMini |
 | Audio | `RKCP3004`, `RKCP8388` | [rk3xi2sbus, csaudiork3x, es8323](../../drivers/audio) | ([audio](audio.md)) |
-| NVMe | PCIe | inbox stornvme | |
+| NVMe | PCIe | inbox stornvme | rk3xnvme on Windows 10 and on the TaishanPi 4M |
 | USB | `PNP0D10` | inbox usbxhci | |
 | GPU and display | `RKCP7402`, `RKCP7403` | [wddm-mali](https://github.com/gahingwoo/wddm-mali) | WDDM |
 | NPU | `RKCP3576` | [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu) | KMDF |

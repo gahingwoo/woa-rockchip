@@ -15,6 +15,10 @@ on:
         description: 'TaishanPi 1M board test: also build the unmerged branch drivers listed in winpe.yml into woa-drivers-branch (deploy-windows.cmd /branch-drivers)'
         type: boolean
         default: false
+      nvme_rk3588:
+        description: 'For the TaishanPi 4M (RK3588): NVMe with rk3xnvme11 instead of stornvme, which hangs Windows there'
+        type: boolean
+        default: false
   push:
     paths:
       - 'tools/woa-debug/**'
@@ -109,6 +113,7 @@ jobs:
             'drivers/leds/rkled/rkled.vcxproj',
             'drivers/misc/rkeeprom/rkeeprom.vcxproj'
           )
+          if ('${{ inputs.nvme_rk3588 }}' -eq 'true') { $projects += 'drivers/storage/rk3xnvme11/rk3xnvme11.vcxproj' }
           # Record the sdport miniport API surface into the log.
           #
           # These drivers are written against a header that only exists on the
@@ -591,6 +596,11 @@ jobs:
             & '${{ steps.dism.outputs.exe }}' /Image:"$env:PE_ROOT\mount" `
               /Add-Driver /Driver:"$env:DRIVER_STAGE" /Recurse /ForceUnsigned
             if ($LASTEXITCODE) { throw "Add-Driver failed: $LASTEXITCODE" }
+            # TaishanPi 4M media: stornvme off the NVMe controller in the PE.
+            if ('${{ inputs.nvme_rk3588 }}' -eq 'true') {
+              cmd /c "tools\rk3576-drivers\win10-nvme.cmd $env:PE_ROOT\mount tspi4m"
+              if ($LASTEXITCODE) { throw "win10-nvme.cmd failed: $LASTEXITCODE" }
+            }
           } else {
             Write-Host 'no drivers staged; building a stock image'
           }

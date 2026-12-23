@@ -40,7 +40,7 @@ TSPI1M = ('dwcsdhc', 'dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', '
 # audio drivers in place of ours that share their IDs with the RK3576.
 TSPI4M = ('dwcsdhc', 'wp-dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', 'gt9271',
           'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323', 'rkohci', 'rtw8852bewifi', 'rtkbtusb', 'maliwddm', 'rknpumcdm',
-          'rknpu-kmdf', 'rk3xsaradc', 'rkled', 'rk3xhdmirx', 'vdpu383', 'rkusbcpd', 'rkcp0d20-ehci')
+          'rknpu-kmdf', 'rk3xsaradc', 'rkled', 'rk3xhdmirx', 'vdpu383', 'rkusbcpd', 'rkcp0d20-ehci', 'rk3xnvme11')
 # Any other RK3588 board: the SoC's own blocks only, none of worproject's
 # drivers. install-online.ps1 leaves rkcp0d20-ehci out next to theirs.
 RK3588 = ('maliwddm', 'vdpu383', 'rknpumcdm', 'rknpu-kmdf', 'rkcp0d20-ehci', 'rkohci')
@@ -178,6 +178,9 @@ class Assemble(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(root, 'drivers', 'rkcp0d20-ehci', 'rkcp0d20-ehci.inf')))
             for f in ('install.cmd', 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'win10-nvme.cmd', 'install-firmware.ps1', 'install-gpu-firmware.ps1', 'rk3588.ps1', 'uninstall-online.ps1', 'VERSION.txt', 'SHA256SUMS.txt'):
                 self.assertTrue(os.path.isfile(os.path.join(root, f)), f)
+            for f in ('install.cmd', 'win10-nvme.cmd'):
+                with open(os.path.join(root, f), 'rb') as x:
+                    self.assertNotIn(b'\n', x.read().replace(b'\r\n', b''), f)
             self.assertTrue(os.path.isfile(os.path.join(root, 'drivers', 'rk3576-null', 'rk3576-null.inf')))
             self.assertFalse(os.path.exists(os.path.join(root, 'drivers', 'rk3576-null', 'rk3576-null.pdb')))
             with zipfile.ZipFile(os.path.join(out, 'rk3576-drivers-arm64.zip')) as z:
@@ -290,11 +293,13 @@ class Assemble(unittest.TestCase):
             # ship). The 4M's Ethernet and Wi-Fi have no Windows 10 build;
             # its NPU is rknpu (KMDF) before 24H2, nothing is skipped there.
             self.assertEqual(lines(os.path.join(bd, 'win10-skipped.txt')),
-                             ['dwc_eqos\ttspi4m\tEthernet (GMAC)',
+                             ['rk3xnvme11\ttspi4m\tNVMe of the TaishanPi 4M (rk3xnvme for the RK3588; stornvme hangs Windows there)',
+                              'dwc_eqos\ttspi4m\tEthernet (GMAC)',
                               'rkcp0d20-ehci\ttspi1m,tspi4m,rk3588\tUSB 2.0 ports of the RK3566 and RK3588 (EHCI, inbox usbehci, INF only)',
                               'rtw8852bewifi\ttspi4m\tWi-Fi of the TaishanPi 4M (RTL8852BE PCIe, WiFiCx)'])
             self.assertEqual([l.split('\t')[:4] for l in lines(os.path.join(bd, 'skipped.txt'))],
-                             [['dwc_eqos', '19041', '21999', 'tspi4m'],
+                             [['rk3xnvme11', '19041', '21999', 'tspi4m'],
+                              ['dwc_eqos', '19041', '21999', 'tspi4m'],
                               ['rkcp0d20-ehci', '19041', '26099', 'tspi1m,tspi4m,rk3588'],
                               ['rtw8852bewifi', '19041', '21999', 'tspi4m']])
 
