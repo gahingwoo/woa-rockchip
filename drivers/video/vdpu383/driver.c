@@ -2309,9 +2309,11 @@ V383RunGated(
      * An interrupt taken just before the reset may still have its DPC
      * queued; drained here, it cannot complete the next run (mainline
      * "Handle interrupts without a current context" closes the same race
-     * between its watchdog and its interrupt thread).
+     * between its watchdog and its interrupt thread). The same when the
+     * wait ran out but the DPC had taken RunPending: it may not have set
+     * RunDone yet, and must not after the next run has cleared it.
      */
-    if (timedOut || faulted)
+    if (wait == STATUS_TIMEOUT || faulted)
         KeFlushQueuedDpcs();
     /* whether an IP reset undoes the warm-up is not known: run it again */
     if (didReset)
