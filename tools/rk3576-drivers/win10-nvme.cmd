@@ -75,6 +75,13 @@ if errorlevel 1 (
   echo stornvme.inf is not in the DriverDatabase entry for PCI\CC_010802.
 ) else (
   reg delete "%K%" /v stornvme.inf /f >nul 2>&1
+  rem Only SYSTEM may write there. WinPE runs as SYSTEM; on a PC a task does it.
+  reg query "%K%" /v stornvme.inf >nul 2>&1 && if exist "%SystemRoot%\System32\schtasks.exe" (
+    schtasks /create /tn rk3xnvme-db /ru SYSTEM /sc once /st 00:00 /f /tr "reg delete %K% /v stornvme.inf /f" >nul 2>&1
+    schtasks /run /tn rk3xnvme-db >nul 2>&1
+    ping -n 8 127.0.0.1 >nul
+    schtasks /delete /tn rk3xnvme-db /f >nul 2>&1
+  )
   reg query "%K%" /v stornvme.inf >nul 2>&1
   if errorlevel 1 (
     echo Removed stornvme.inf from the DriverDatabase entry for PCI\CC_010802: the NVMe drive takes rk3xnvme.
