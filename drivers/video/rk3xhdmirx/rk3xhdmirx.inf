@@ -48,11 +48,21 @@ rk3xhdmirx.sys
 AddInterface = %KSCATEGORY_CAPTURE%,%KSNAME_Filter%,HdmiRx_Interface
 AddInterface = %KSCATEGORY_VIDEO%,%KSNAME_Filter%,HdmiRx_Interface
 AddInterface = %KSCATEGORY_VIDEO_CAMERA%,%KSNAME_Filter%,HdmiRx_Interface
+; The sound: only there with AudioIn = 1 in Device Parameters (audio.c).
+AddInterface = %KSCATEGORY_AUDIO%,%HRXNAME_Audio%,HdmiRx_AudioInterface
+AddInterface = %KSCATEGORY_CAPTURE%,%HRXNAME_Audio%,HdmiRx_AudioInterface
 
 [HdmiRx_Interface]
 AddReg = HdmiRx_Interface.AddReg
 
 [HdmiRx_Interface.AddReg]
+HKR,,CLSID,,%ProxyVCap.CLSID%
+HKR,,FriendlyName,,%HdmiRx.FriendlyName%
+
+[HdmiRx_AudioInterface]
+AddReg = HdmiRx_AudioInterface.AddReg
+
+[HdmiRx_AudioInterface.AddReg]
 HKR,,CLSID,,%ProxyVCap.CLSID%
 HKR,,FriendlyName,,%HdmiRx.FriendlyName%
 
@@ -81,5 +91,7 @@ HdmiRx.SvcDesc          = "RK3588 HDMI receiver capture driver"
 KSCATEGORY_CAPTURE      = "{65E8773D-8F56-11D0-A3B9-00A0C9223196}"
 KSCATEGORY_VIDEO        = "{6994AD05-93EF-11D0-A3CC-00A0C9223196}"
 KSCATEGORY_VIDEO_CAMERA = "{E5323777-F976-4f5b-9B55-B94699C46E44}"
+KSCATEGORY_AUDIO        = "{6994AD04-93EF-11D0-A3CC-00A0C9223196}"
+HRXNAME_Audio           = "{6E1D3A52-7C0B-4F8E-9D21-5B7A0C3E88F4}"
 KSNAME_Filter           = "{9B365890-165F-11D0-A195-0020AFD156E4}"
 ProxyVCap.CLSID         = "{17CCA71B-ECD7-11D0-B908-00A0C9223196}"

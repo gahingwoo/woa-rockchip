@@ -67,10 +67,38 @@ reg add "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCPDEE0\0\Device Parameters" /
 python3 tools/hdmirx/raw2png.py hdmirx-frame.raw frame.png W H PIXFMT STRIDEY STRIDEUV UVOFFSET
 ```
 
+## 声音
+
+默认关闭，尚未在板上测试。需要同一次构建的 pl330dma（用到它新增的采集接口），固件不用改。打开方法：
+
+```
+reg add "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCPDEE0\0\Device Parameters" /v AudioIn /t REG_DWORD /d 1 /f
+pnputil /restart-device "ACPI\RKCPDEE0\0"
+```
+
+信号源在发声音时，录音设备 "Line In (HDMI IN)" 为可用状态，否则显示为未插入。支持 L-PCM、2 声道、32 到 192 kHz；压缩音频（Dolby、DTS）输出静音。录音程序的采样率保持不变，信号源采样率不同时由驱动转换。`AudioIn` 为 1 时，EDID 声明最高到 192 kHz 的所有采样率；不设置时与以前一样，最高 48 kHz。
+
+相关的值都以 `Aud` 开头：
+
+| 值 | 录音时应为 |
+|---|---|
+| `AudFactory`、`AudStartStatus`、`AudDma`、`AudLastStart` | 0。`AudDma` 为 0xC00000BB：装的是旧的 pl330dma |
+| `AudJack` | 信号源发声音时为 1 |
+| `AudSourceRate`、`AudSourceRateRaw` | 信号源的采样率，以及由 N、CTS 和 TMDS 时钟测得的值 |
+| `AudClockKhz` | 采样率的 128 倍，48 kHz 时为 6144 |
+| `AudRunning` | 3（1：在采集，但静音） |
+| `AudVerdict` | 0（1 静音，2 重新启动，3 无信号源） |
+| `AudFrames` | 不断增加 |
+| `AudFifoMin`、`AudFifoMax` | 在 32 到 1504 之间，512 左右 |
+| `AudPpm` | 时钟微调量，小而稳定 |
+| `AudRestarts`、`AudOverruns`、`AudStalls`、`AudLate`、`AudDropped`、`AudDmaFault` | 0 或不再增加 |
+
+`AudioIgnoreMute` 为 1 时，接收器报告静音也继续输出，仅用于查找故障。
+
 ## 相机应用
 
 相机应用需要 GPU 驱动提供 D3D11 视频设备（NV12 纹理、视频处理器）。在 GPU 驱动支持之前，它会报 0xA00F429F / 0x887A0004 失败。以系统内存读取帧的应用能看到画面。
 
 ## 来源
 
-寄存器布局来自主线 Linux 的 `drivers/media/platform/synopsys/hdmirx`（GPL-2.0）。KS 部分是按 Microsoft 的 AVStream 文档编写的。
+寄存器布局和操作顺序来自主线 Linux 的 `drivers/media/platform/synopsys/hdmirx`，I2S7 部分来自 `sound/soc/rockchip/rockchip_i2s_tdm.c`（GPL-2.0）。KS 部分是按 Microsoft 的 AVStream 文档编写的。`tools/hdmirx/audiotest/run.sh` 在 Linux 上测试声音部分的算法。

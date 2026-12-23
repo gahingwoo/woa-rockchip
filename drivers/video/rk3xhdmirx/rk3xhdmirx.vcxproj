@@ -78,6 +78,9 @@
     <ClCompile Include="hw.c" />
     <ClCompile Include="convert.c" />
     <ClCompile Include="scale.c" />
+    <ClCompile Include="audio.c" />
+    <ClCompile Include="audpin.c" />
+    <ClCompile Include="audio_math.c" />
   </ItemGroup>
 
   <ItemGroup>
@@ -87,6 +90,7 @@
   <ItemGroup>
     <ClInclude Include="hdmirx.h" />
     <ClInclude Include="hdmirx_regs.h" />
+    <ClInclude Include="audio_math.h" />
   </ItemGroup>
 
   <ItemGroup>

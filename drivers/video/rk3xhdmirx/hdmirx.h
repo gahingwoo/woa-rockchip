@@ -9,9 +9,11 @@
  *   driver.c   DriverEntry, KS device dispatch (add, start, stop, remove),
  *              resources, the diagnostic snapshot in Device Parameters
  *   pin.c      filter and pin descriptors, formats, the streaming pin
- *   hw.c       the receiver: today a stub that reads a few registers and
- *              reports "no signal"; the capture path is ported from mainline
- *              Linux drivers/media/platform/synopsys/hdmirx in later stages
+ *   hw.c       the receiver, ported from mainline Linux
+ *              drivers/media/platform/synopsys/hdmirx
+ *   audio.c    the sound (AudioIn = 1): clock recovery, I2S7, its DMA ring
+ *   audpin.c   the KS filter of the sound, one recording endpoint
+ *   audio_math.c  the arithmetic of the two, tested on Linux
  *
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
  * SPDX-License-Identifier: GPL-2.0-only
@@ -33,6 +35,8 @@
 #include <ksmedia.h>
 
 #include "../../include/rk_dsd_km.h"
+#include "../../include/pl330dma.h"
+#include "audio_math.h"
 
 #define HRX_POOL_TAG            'xRdH'
 
@@ -154,6 +158,8 @@ typedef struct _HRX_RX {
     ULONG       DmaStatus2;         /* active size at lock, to see mode changes */
     ULONG       DmaStatus3;
     ULONG       PolarityToggled;
+    BOOLEAN     Dvi;                /* no HDMI packets, so no sound */
+    ULONG       LockSeq;            /* goes up with every lock */
 
     /* Stage 3: one frame to memory on request (CaptureRequest) */
     ULONG       CaptureSeq;
@@ -163,6 +169,84 @@ typedef struct _HRX_RX {
     PHYSICAL_ADDRESS CapPa[2];
     SIZE_T      CapSize;
 } HRX_RX;
+
+/*
+ * The sound (audio.c). One thread owns the audio registers of the receiver,
+ * I2S7 and the DMA channel; the pin only empties Fifo.
+ */
+#define HRX_AUD_STAGING     512     /* frames copied out of the ring at a time */
+
+typedef struct _HRX_AUD {
+    BOOLEAN     Enabled;            /* AudioIn = 1 in Device Parameters */
+    BOOLEAN     IgnoreMute;         /* AudioIgnoreMute = 1 */
+    PKSFILTERFACTORY Factory;
+    FAST_MUTEX  FilterLock;         /* the open filters, for the jack event */
+    LIST_ENTRY  Filters;
+
+    PKTHREAD    Thread;
+    KEVENT      Wake;
+    KEVENT      Exited;
+    BOOLEAN     Stop;
+    PEX_TIMER   Timer;
+    BOOLEAN     TimerSet;
+
+    /* what the pin wants, under HRX_DEVICE.Lock */
+    PKSPIN      ActivePin;
+    ULONG       WantRate;           /* 0: no pin runs */
+    LONG        WantGen;
+    LONG        CurGen;             /* the thread's copies */
+    ULONG       CurRate;
+    KSPIN_LOCK  FifoLock;           /* the pin reads Fifo under it */
+    LONG        FifoGen;            /* and only when this is its own number */
+    PVOID       FifoBuf;
+
+    /* the DMA channel, from pl330dma */
+    WDFIOTARGET Target;
+    PL330DMA_CAPTURE_INTERFACE Dma;
+    HANDLE      Channel;
+    BOOLEAN     DmaOk;
+    volatile LONG DmaHold;          /* pl330dma is being removed: let go of it */
+    KEVENT      DmaReleased;
+    ULONGLONG   NextDmaTry;
+    NTSTATUS    DmaStatus;
+
+    volatile UCHAR *I2s;
+    PVOID       Ring;
+    BOOLEAN     RingLost;
+    PHYSICAL_ADDRESS RingPa;
+    ULONG       GpllHz;
+
+    /* the capture while it runs */
+    BOOLEAN     HwOn;
+    BOOLEAN     ReceiverOn;         /* its I2S output, kept over a restart */
+    ULONG       Fs;
+    ULONG       LockSeq;
+    ULONG       ReadPos, LastPos;
+    ULONGLONG   SettleUntil, RetryAfter, NextServo, OkSince;
+    ULONG       OkLooks, StallLooks, MismatchLooks;
+    LONGLONG    LastQpc;
+    hxa_servo   Servo;
+
+    /* the source */
+    ULONG       AcrMissing, StableLooks, LastFs, RawFs;
+    ULONGLONG   SoundSince, SoundLast;
+    volatile LONG Jack;             /* 1: a source with sound */
+
+    /* silence while there is no sound */
+    LONGLONG    SilenceQpc;
+    ULONGLONG   SilenceDone;
+
+    /* counters for Device Parameters (Aud*) */
+    ULONG       Starts, StartFails, Restarts, Mutes, FifoErrors, Overruns, Stalls, Late, JackChanges;
+    ULONG       LastFifo, LastProc, MinFill, MaxFill, LastVerdict, LastFault;
+    NTSTATUS    LastStart;
+    ULONGLONG   Frames;
+    ULONGLONG   NextReport;
+
+    hxa_fifo    Fifo;
+    hxa_mix     Mix;
+    hxa_s32     Staging[HRX_AUD_STAGING * 2];
+} HRX_AUD;
 
 typedef struct _HRX_DEVICE {
     PKSDEVICE           KsDevice;
@@ -202,6 +286,7 @@ typedef struct _HRX_DEVICE {
 
     HRX_RX              Rx;
     HRX_STREAM          Stream;
+    HRX_AUD             Aud;
 } HRX_DEVICE, *PHRX_DEVICE;
 
 /* driver.c */
@@ -238,6 +323,23 @@ VOID HrxDcacheCleanInvalidate(_In_ PVOID Va, _In_ SIZE_T Length);
 #define HRX_ROW_TMP_BYTES   (4096 * 3 + 64)
 NTSTATUS HrxConvert(_In_ const HRX_FRAME_INFO *F, _In_ ULONG OutFourCC,
                     _Out_ PUCHAR Dst, _Inout_updates_bytes_(HRX_ROW_TMP_BYTES) PUCHAR RowTmp);
+
+/* audio.c */
+_IRQL_requires_(PASSIVE_LEVEL)
+VOID HrxAudInit(_In_ PHRX_DEVICE Dev);
+_IRQL_requires_(PASSIVE_LEVEL)
+VOID HrxAudEnable(_In_ PHRX_DEVICE Dev);
+_IRQL_requires_(PASSIVE_LEVEL)
+VOID HrxAudStart(_In_ PHRX_DEVICE Dev);
+_IRQL_requires_(PASSIVE_LEVEL)
+VOID HrxAudStop(_In_ PHRX_DEVICE Dev);
+LONG HrxAudWant(_In_ PHRX_DEVICE Dev, _In_opt_ PKSPIN Pin, _In_ ULONG Rate);
+ULONG HrxAudRead(_In_ PHRX_DEVICE Dev, _In_ LONG Gen, _Inout_ PVOID Out, _In_ ULONG Frames,
+                 _In_ ULONG ContainerBits);
+
+/* audpin.c */
+extern const KSFILTER_DESCRIPTOR HrxAudFilterDescriptor;
+VOID HrxAudSendJackEvent(_In_ PHRX_DEVICE Dev);
 
 /* pin.c */
 VOID HrxInitFormats(VOID);

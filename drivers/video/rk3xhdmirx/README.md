@@ -82,6 +82,40 @@ PNG with the `Capture*` values:
 python3 tools/hdmirx/raw2png.py hdmirx-frame.raw frame.png W H PIXFMT STRIDEY STRIDEUV UVOFFSET
 ```
 
+## Sound
+
+Off by default, not tested on a board yet. Needs the pl330dma of the same
+build (its capture interface); the firmware stays as it is. To turn it on:
+
+```
+reg add "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCPDEE0\0\Device Parameters" /v AudioIn /t REG_DWORD /d 1 /f
+pnputil /restart-device "ACPI\RKCPDEE0\0"
+```
+
+A recording device "Line In (HDMI IN)" is then active while a source sends
+sound and shown as unplugged otherwise. L-PCM, 2 channels, 32 to 192 kHz;
+compressed sound (Dolby, DTS) gives silence. The client keeps its sample rate;
+a source with another one is converted. With `AudioIn` 1 the EDID offers all
+rates up to 192 kHz, without it up to 48 kHz as before.
+
+The values start with `Aud`:
+
+| Value | Expected while recording |
+|---|---|
+| `AudFactory`, `AudStartStatus`, `AudDma`, `AudLastStart` | 0. `AudDma` 0xC00000BB: an old pl330dma is installed |
+| `AudJack` | 1 with a source that sends sound |
+| `AudSourceRate`, `AudSourceRateRaw` | the source's rate, and as measured from N, CTS and the TMDS clock |
+| `AudClockKhz` | 128 times the rate, 6144 for 48 kHz |
+| `AudRunning` | 3 (1: capture runs, muted) |
+| `AudVerdict` | 0 (1 muted, 2 restart, 3 no source) |
+| `AudFrames` | goes up |
+| `AudFifoMin`, `AudFifoMax` | within 32 and 1504, around 512 |
+| `AudPpm` | the trim of the clock, small and steady |
+| `AudRestarts`, `AudOverruns`, `AudStalls`, `AudLate`, `AudDropped`, `AudDmaFault` | 0 or steady |
+
+`AudioIgnoreMute` 1 plays on when the receiver says "muted", for looking for
+faults only.
+
 ## Camera app
 
 The Camera app needs a D3D11 video device (NV12 textures, a video
@@ -91,6 +125,8 @@ the frames.
 
 ## Source
 
-Register layout from mainline Linux
-`drivers/media/platform/synopsys/hdmirx` (GPL-2.0). The KS code is written
-from the Microsoft AVStream documentation.
+Register layout and sequences from mainline Linux
+`drivers/media/platform/synopsys/hdmirx` and, for I2S7,
+`sound/soc/rockchip/rockchip_i2s_tdm.c` (GPL-2.0). The KS code is written
+from the Microsoft AVStream documentation. `tools/hdmirx/audiotest/run.sh`
+tests the arithmetic of the sound on Linux.

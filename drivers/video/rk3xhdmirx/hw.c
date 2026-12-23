@@ -274,7 +274,16 @@ HrxHpd(_In_ PHRX_DEVICE Dev, _In_ BOOLEAN En)
 static VOID
 HrxWriteEdid(_In_ PHRX_DEVICE Dev, _In_reads_bytes_(Len) const UCHAR *Edid, _In_ ULONG Len)
 {
+    UCHAR own[256];
     ULONG i, bad = 0;
+
+    /* With the sound on, all rates from 32 to 192 kHz; the EDIDs say up to 48. */
+    if (Dev->Aud.Enabled && Len == sizeof(own)) {
+        RtlCopyMemory(own, Edid, sizeof(own));
+        if (hxa_edid_lpcm_rates(own, sizeof(own), 0x7f)) {
+            Edid = own;
+        }
+    }
 
     HrxUpdate(Dev, DMA_CONFIG11, EDID_READ_EN_MASK | EDID_WRITE_EN_MASK | EDID_SLAVE_ADDR_MASK,
               EDID_READ_EN(0) | EDID_WRITE_EN(1) | EDID_SLAVE_ADDR(0x50));
@@ -732,6 +741,8 @@ HrxTryLock(_In_ PHRX_DEVICE Dev)
     HrxRecordTiming(Dev, &t, valid);
     HrxDmaConfig(Dev, t.PixFmt);
 
+    Dev->Rx.Dvi = (BOOLEAN)(t.Dvi != 0);
+    Dev->Rx.LockSeq++;
     Dev->Rx.Locked = TRUE;
     Dev->Rx.DmaStatus2 = RD(Dev, DMA_STATUS2);
     Dev->Rx.DmaStatus3 = RD(Dev, DMA_STATUS3);

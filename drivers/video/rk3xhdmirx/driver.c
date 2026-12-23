@@ -260,6 +260,7 @@ HrxDeviceAdd(_In_ PKSDEVICE Device)
     Device->Context = dev;
 
     dev->DetWorkItem = IoAllocateWorkItem(Device->FunctionalDeviceObject);
+    HrxAudInit(dev);
 
     status = WdfDeviceMiniportCreate(WdfGetDriver(), WDF_NO_OBJECT_ATTRIBUTES,
                                      Device->FunctionalDeviceObject, Device->NextDeviceObject,
@@ -337,10 +338,15 @@ HrxDeviceStart(_In_ PKSDEVICE Device, _In_ PIRP Irp,
     }
 
     if (dev->ClocksOk) {
-        NTSTATUS st = HrxHwStart(dev);
+        NTSTATUS st;
+
+        HrxAudEnable(dev);
+        st = HrxHwStart(dev);
 
         if (!NT_SUCCESS(st)) {
             HRX_LOG("receiver thread failed 0x%08x", st);
+        } else {
+            HrxAudStart(dev);
         }
     }
 
@@ -359,6 +365,7 @@ HrxDeviceStop(_In_ PKSDEVICE Device, _In_ PIRP Irp)
     if (dev == NULL) {
         return;
     }
+    HrxAudStop(dev);
     HrxHwStop(dev);
     HrxDetStop(dev);
     HrxUnmapAll(dev);
@@ -374,6 +381,7 @@ HrxDeviceRemove(_In_ PKSDEVICE Device, _In_ PIRP Irp)
     if (dev == NULL) {
         return;
     }
+    HrxAudStop(dev);
     HrxHwStop(dev);
     HrxDetStop(dev);
     HrxUnmapAll(dev);
