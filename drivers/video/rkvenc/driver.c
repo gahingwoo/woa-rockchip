@@ -1631,6 +1631,26 @@ VencEvtDeviceCleanup(_In_ WDFOBJECT Object)
         ExFreePoolWithTag(d->Image, VENC_POOL_TAG);
 }
 
+/* Which encoder this device is. Not in VencEvtDeviceAdd: the buffer would
+ * take its stack over 1 KB. */
+static DECLSPEC_NOINLINE NTSTATUS
+VencFindHw(_In_ WDFDEVICE Device)
+{
+    WCHAR ids[RK_SOC_HWID_CHARS];
+    ULONG chars = 0;
+    NTSTATUS status;
+    int hid;
+
+    status = RkSocQueryHardwareIds(WdfDeviceWdmGetPhysicalDevice(Device), ids, &chars);
+    if (!NT_SUCCESS(status))
+        return status;
+    hid = RkSocMatchHid((const RK_SOC_WCHAR *)ids, chars, VencHids, ARRAYSIZE(VencHids));
+    if (hid < 0)
+        return STATUS_NOT_SUPPORTED;
+    GetContext(Device)->Hw = &VencHw[hid];
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 VencEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit)
 {
@@ -1658,9 +1678,7 @@ VencEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit)
     WDFDEVICE device;
     PVENC_DEVICE d;
     NTSTATUS status;
-    WCHAR ids[RK_SOC_HWID_CHARS];
-    ULONG i, chars = 0;
-    int hid;
+    ULONG i;
 
     UNREFERENCED_PARAMETER(Driver);
     if (NT_SUCCESS(WdfFdoInitOpenRegistryKey(DeviceInit, PLUGPLAY_REGKEY_DEVICE, KEY_READ, WDF_NO_OBJECT_ATTRIBUTES,
@@ -1698,13 +1716,9 @@ VencEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit)
         return status;
     d = GetContext(device);
     d->Device = device;
-    status = RkSocQueryHardwareIds(WdfDeviceWdmGetPhysicalDevice(device), ids, &chars);
+    status = VencFindHw(device);
     if (!NT_SUCCESS(status))
         return status;
-    hid = RkSocMatchHid((const RK_SOC_WCHAR *)ids, chars, VencHids, ARRAYSIZE(VencHids));
-    if (hid < 0)
-        return STATUS_NOT_SUPPORTED;
-    d->Hw = &VencHw[hid];
     InitializeListHead(&d->Allocs);
     KeInitializeEvent(&d->RunDone, NotificationEvent, FALSE);
     KeInitializeEvent(&d->RunGate, SynchronizationEvent, TRUE);
