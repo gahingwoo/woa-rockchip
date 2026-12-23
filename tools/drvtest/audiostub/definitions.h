@@ -58,7 +58,6 @@ template <class T, class U> static inline T min(T a, U b) { return a < (T)b ? a 
 #define STATUS_INSUFFICIENT_RESOURCES   ((NTSTATUS)0xC000009A)
 #define STATUS_NOT_SUPPORTED            ((NTSTATUS)0xC00000BB)
 #define STATUS_DEVICE_NOT_CONNECTED     ((NTSTATUS)0xC000009D)
-#define STATUS_DEVICE_BUSY              ((NTSTATUS)0x80000011)
 #define STATUS_INVALID_DEVICE_STATE     ((NTSTATUS)0xC0000184)
 
 typedef union { struct { uint32_t LowPart; int32_t HighPart; }; int64_t QuadPart; } PHYSICAL_ADDRESS;
@@ -101,7 +100,7 @@ extern int stub_irql;
 #define RtlZeroMemory(d, n) memset((void *)(d), 0, n)
 #define RtlCopyMemory(d, s, n) memcpy((void *)(d), s, n)
 
-typedef struct { int held; } KSPIN_LOCK, KGUARDED_MUTEX;
+typedef struct { int held; } KSPIN_LOCK, KGUARDED_MUTEX, KMUTEX;
 extern int stub_locks;
 #define KeInitializeSpinLock(l) ((l)->held = 0)
 #define KeInitializeGuardedMutex(l) ((l)->held = 0)
@@ -111,6 +110,10 @@ static inline void stub_unlock(int *held) { if (!*held) abort(); *held = 0; stub
 #define KeReleaseSpinLock(l, irql) (stub_unlock(&(l)->held), stub_irql = (irql))
 #define KeAcquireGuardedMutex(l) stub_lock(&(l)->held)
 #define KeReleaseGuardedMutex(l) stub_unlock(&(l)->held)
+
+#define KeInitializeMutex(m, l) ((m)->held = 0)
+#define KeWaitForSingleObject(m, r, mode, a, t) ((m)->held ? abort() : (void)((m)->held = 1))
+#define KeReleaseMutex(m, w) ((m)->held = 0)
 
 #define ExNotifyCallback(a, b, c) ((void)(a), (void)(b), (void)(c))
 #define ExAllocatePoolZero(p, n, t) calloc(1, n)

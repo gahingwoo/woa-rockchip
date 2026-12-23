@@ -67,6 +67,12 @@ Return Value:
     RtlZeroMemory(this->evLast, sizeof(this->evLast));
     this->diagPdo = NULL;
 
+    this->dmaTarget = NULL;
+    this->dmaReady = FALSE;
+    this->dmaGone = FALSE;
+    KeInitializeGuardedMutex(&this->dmaLock);
+    KeInitializeMutex(&this->dmaConnectLock, 0);
+
     KeInitializeGuardedMutex(&this->jackLock);
     this->jackPortEvents = NULL;
     this->jackPinId = 0;
@@ -117,6 +123,8 @@ CCsAudioRk3xHW::~CCsAudioRk3xHW() {
     this->m_rkdspInterface.UnregisterInterrupt(this->m_rkdspInterface.Context);
 
     this->CSAudioAPIDeinit();
+
+    disconnectDMA();
 }
 
 #if USERKHW
@@ -351,11 +359,28 @@ NTSTATUS CCsAudioRk3xHW::rk3x_program_dma_inner(eDeviceType deviceType, PMDL mdl
         return STATUS_INVALID_PARAMETER;
     }
 
+    // pl330dma was disabled or updated since: take the one that is there now.
+    if (!this->dmaReady) {
+        NTSTATUS dmaStatus = connectDMA();
+        if (!NT_SUCCESS(dmaStatus)) {
+            return dmaStatus;
+        }
+    }
+
+    // From here until rk3x_stop the channel is ours, and pl330dma stays
+    // (dma_query_remove).
+    KeAcquireGuardedMutex(&this->dmaLock);
+    if (!this->dmaReady) {
+        KeReleaseGuardedMutex(&this->dmaLock);
+        return STATUS_DEVICE_NOT_CONNECTED;
+    }
+
     PVOID dmaContext = this->m_DMAInterface.InterfaceHeader.Context;
 
     i2sStream->bufferBaseAddress = stream->GetPhysicalPageAddress(mdl, 0);
     i2sStream->bufferBytes = byteCount;
     i2sStream->dmaThread = this->m_DMAInterface.GetChannel(dmaContext, dmaIndex);
+    KeReleaseGuardedMutex(&this->dmaLock);
 
     diag->bufferPhysHigh = (ULONG)i2sStream->bufferBaseAddress.HighPart;
     diag->bufferPhysLow = i2sStream->bufferBaseAddress.LowPart;
@@ -563,9 +588,11 @@ NTSTATUS CCsAudioRk3xHW::rk3x_stop(eDeviceType deviceType) {
     PVOID dmaContext = m_DMAInterface.InterfaceHeader.Context;
     HANDLE dmaThread = i2sStream->dmaThread;
 
-    this->m_DMAInterface.StopDMA(dmaContext, dmaThread);
-    if (!this->m_DMAInterface.FreeChannel(dmaContext, dmaThread)) {
-        diag->freeChannelFail++;
+    if (!this->dmaGone) {
+        this->m_DMAInterface.StopDMA(dmaContext, dmaThread);
+        if (!this->m_DMAInterface.FreeChannel(dmaContext, dmaThread)) {
+            diag->freeChannelFail++;
+        }
     }
 
     if (this->isSai) {

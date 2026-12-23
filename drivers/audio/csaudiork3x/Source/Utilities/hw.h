@@ -178,7 +178,21 @@ protected:
     PCI_BAR m_MMIO;
     PL330DMA_INTERFACE_STANDARD m_DMAInterface;
 
+    //
+    // pl330dma can go while this driver runs: disabled in Device Manager,
+    // or updated. Its interface is only a table of functions in its image,
+    // so it may be used only while the device behind it is there (dma.cpp).
+    //
+    WDFIOTARGET dmaTarget;
+    KGUARDED_MUTEX dmaLock;         // the three below, and a channel being taken
+    BOOLEAN dmaReady;               // m_DMAInterface may be used
+    BOOLEAN dmaGone;                // it went away since dmaTarget was opened
+    KMUTEX dmaConnectLock;          // one connectDMA at a time
+
 public:
+    NTSTATUS dma_query_remove();
+    void dma_removed();
+
     RK_TPLG rkTPLG;
     BOOLEAN isJack;
     BOOLEAN isSai;      // RK3576 SAI instead of the RK3588 I2S/TDM block
@@ -200,6 +214,7 @@ protected:
     void i2s_update32(UINT32 reg, UINT32 mask, UINT32 val);
 
     NTSTATUS connectDMA();
+    void disconnectDMA();
 
     // SAI (RK3576), hw.cpp
     BOOLEAN sai_poll(UINT32 reg, UINT32 mask, UINT32 want);

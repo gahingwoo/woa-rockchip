@@ -74,16 +74,23 @@ void stub_write(volatile void *addr, uint32_t v)
 static struct { int taken, runs; uint32_t sa, da, start; } chan[8];
 static int have_from = 1;
 
-static HANDLE dma_get(PVOID, int i) { if (chan[i].taken) return NULL; chan[i].taken = 1; return &chan[i]; }
-static BOOLEAN dma_free(PVOID, HANDLE h) { ((__typeof__(&chan[0]))h)->taken = 0; return TRUE; }
-static void dma_stop(PVOID, HANDLE h) { ((__typeof__(&chan[0]))h)->runs = 0; }
-static void dma_regs(PVOID, HANDLE h, UINT32 *, UINT32 *sa, UINT32 *da)
+/* The device: there or not, and which instance of the driver. Its functions
+ * may be called only while the instance that gave them out is loaded. */
+static int dma_present = 1, dma_instance, targets;
+#define ALIVE(c) CHECK((c) == (PVOID)(intptr_t)(dma_instance + 1) && dma_present, "a call into a pl330dma that is gone")
+
+static HANDLE dma_get(PVOID c, int i) { ALIVE(c); if (chan[i].taken) return NULL; chan[i].taken = 1; return &chan[i]; }
+static BOOLEAN dma_free(PVOID c, HANDLE h) { ALIVE(c); ((__typeof__(&chan[0]))h)->taken = 0; return TRUE; }
+static void dma_stop(PVOID c, HANDLE h) { ALIVE(c); ((__typeof__(&chan[0]))h)->runs = 0; }
+static void dma_regs(PVOID c, HANDLE h, UINT32 *, UINT32 *sa, UINT32 *da)
 {
+    ALIVE(c);
     if (sa) *sa = ((__typeof__(&chan[0]))h)->sa;
     if (da) *da = ((__typeof__(&chan[0]))h)->da;
 }
-static NTSTATUS dma_from(PVOID, HANDLE h, BOOLEAN, UINT32 s, UINT32 d, UINT32, UINT32, UINT32 start)
+static NTSTATUS dma_from(PVOID x, HANDLE h, BOOLEAN, UINT32 s, UINT32 d, UINT32, UINT32, UINT32 start)
 {
+    ALIVE(x);
     auto c = (__typeof__(&chan[0]))h;
     c->runs = 1; c->start = start; c->sa = s + start; c->da = d + start;
     return STATUS_SUCCESS;
@@ -93,15 +100,42 @@ static NTSTATUS dma_submit(PVOID c, HANDLE h, BOOLEAN r, UINT32 s, UINT32 d, UIN
     return dma_from(c, h, r, s, d, l, p, 0);
 }
 
-struct stub_target { int open; long long context[8]; } target;
+struct stub_target { int open; long long context[8]; WDF_IO_TARGET_OPEN_PARAMS p; };
+static WDFIOTARGET last;
 void *stub_context(WDFIOTARGET t) { return t->context; }
-NTSTATUS WdfIoTargetCreate(WDFDEVICE, WDF_OBJECT_ATTRIBUTES *, WDFIOTARGET *t) { *t = &target; return STATUS_SUCCESS; }
-NTSTATUS WdfIoTargetOpen(WDFIOTARGET t, WDF_IO_TARGET_OPEN_PARAMS *) { t->open = 1; return STATUS_SUCCESS; }
+NTSTATUS WdfIoTargetCreate(WDFDEVICE, WDF_OBJECT_ATTRIBUTES *, WDFIOTARGET *t)
+{
+    *t = last = (WDFIOTARGET)calloc(1, sizeof(stub_target)); targets++; return STATUS_SUCCESS;
+}
+NTSTATUS WdfIoTargetOpen(WDFIOTARGET t, WDF_IO_TARGET_OPEN_PARAMS *p)
+{
+    if (!dma_present) return STATUS_NO_SUCH_DEVICE;
+    t->open = 1; t->p = *p; return STATUS_SUCCESS;
+}
 void WdfIoTargetClose(WDFIOTARGET t) { t->open = 0; }
 void WdfIoTargetCloseForQueryRemove(WDFIOTARGET t) { t->open = 0; }
-void WdfObjectDelete(WDFIOTARGET t) { t->open = 0; }
+void WdfObjectDelete(WDFIOTARGET t) { if (t == last) last = NULL; free(t); targets--; }
+
+/* Device Manager disables pl330dma: 0 when the answer is "after a restart" */
+static int dma_disable(void)
+{
+    if (last && last->open) {
+        if (last->p.EvtIoTargetQueryRemove) {
+            if (!NT_SUCCESS(last->p.EvtIoTargetQueryRemove(last))) return 0;
+        } else {
+            WdfIoTargetClose(last);
+        }
+        CHECK(!last->open, "open during the removal");
+    }
+    dma_present = 0;
+    if (last && last->p.EvtIoTargetRemoveComplete) last->p.EvtIoTargetRemoveComplete(last);
+    return 1;
+}
+static void dma_enable(void) { dma_present = 1; dma_instance++; memset(chan, 0, sizeof(chan)); }
+
 NTSTATUS WdfIoTargetQueryForInterface(WDFIOTARGET, const GUID *, PINTERFACE i, USHORT, USHORT, PVOID)
 {
+    i->Context = (PVOID)(intptr_t)(dma_instance + 1);
     PPL330DMA_INTERFACE_STANDARD p = (PPL330DMA_INTERFACE_STANDARD)i;
     p->GetChannel = dma_get; p->FreeChannel = dma_free; p->StopDMA = dma_stop;
     p->GetThreadRegisters = dma_regs; p->SubmitAudioDMA = dma_submit;
@@ -234,7 +268,8 @@ static void test_position(eDeviceType dir)
 
     /* a pl330dma without SubmitAudioDMAFrom: from the top, and says so */
     have_from = 0;
-    hw->ResourcesValidated();
+    dma_disable();
+    dma_enable();
     s->SetState(KSSTATE_RUN);
     *at = BUF + 5000;
     s->SetState(KSSTATE_PAUSE);
@@ -248,10 +283,37 @@ static void test_position(eDeviceType dir)
     delete_hw(hw);
 }
 
+/* pl330dma disabled and enabled again, or replaced by an update */
+static void test_dma_gone(void)
+{
+    CCsAudioRk3xHW *hw = new_hw();
+    CMiniportWaveRT w = { hw, eOutputDevice };
+    CMiniportWaveRTStream *s = new_stream(&w);
+
+    s->SetState(KSSTATE_RUN);
+    CHECK(!dma_disable(), "pl330dma went away under a running stream");
+    chan[2].sa = BUF + 320;
+    s->SetState(KSSTATE_PAUSE);
+    CHECK(dma_disable(), "pl330dma cannot be disabled with nothing running");
+    CHECK(!NT_SUCCESS(s->SetState(KSSTATE_RUN)), "runs without a DMA controller");
+    dma_enable();
+    CHECK(s->SetState(KSSTATE_RUN) == STATUS_SUCCESS && chan[2].runs, "no sound after pl330dma came back");
+    CHECK(chan[2].start == 320, "from %u", chan[2].start);
+    s->SetState(KSSTATE_STOP);
+    CHECK(!chan[2].taken, "channel kept");
+
+    delete_stream(s);
+    delete_hw(hw);
+    CHECK(targets == 0, "%d targets left", targets);
+    CHECK(dma_disable(), "still held after the audio device went");
+    dma_enable();
+}
+
 int main(void)
 {
     test_position(eOutputDevice);
     test_position(eInputDevice);
+    test_dma_gone();
     printf("audiotest: %lu checks, %d failed\n", checks, failures);
     return failures != 0;
 }
