@@ -137,6 +137,19 @@ int main(void)
     disconnect(4, ConnectModeInput);
     CHECK(reg(DDR) == 1u << 9, "an input given back is driven: DDR %08x", reg(DDR));
 
+    /* opened for reading and writing, as a pin of the 40-pin header can be */
+    setup();
+    connect(6, (GPIO_CONNECT_IO_PINS_MODE)(ConnectModeInput | ConnectModeOutput));
+    CHECK(reg(DDR) == 0, "driven before the first write: DDR %08x", reg(DDR));
+    drive(6, 1);
+    CHECK(reg(DDR) == 1u << 6 && reg(DR) == 1u << 6, "written, and not driven: DDR %08x DR %08x", reg(DDR), reg(DR));
+    disconnect(6, (GPIO_CONNECT_IO_PINS_MODE)(ConnectModeInput | ConnectModeOutput));
+    CHECK(reg(DR) == 0, "left on: DR %08x", reg(DR));
+    setup();
+    connect(6, (GPIO_CONNECT_IO_PINS_MODE)(ConnectModeInput | ConnectModeOutput));
+    disconnect(6, (GPIO_CONNECT_IO_PINS_MODE)(ConnectModeInput | ConnectModeOutput));
+    CHECK(reg(DDR) == 0, "only read, and driven when it is given back: DDR %08x", reg(DDR));
+
     printf("gpiotest: %lu checks, %d failed\n", checks, failures);
     return failures != 0;
 }

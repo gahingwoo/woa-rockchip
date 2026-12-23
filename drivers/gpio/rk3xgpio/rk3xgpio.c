@@ -2186,6 +2186,9 @@ Environment:
         PinNumber = PinNumberTable[Index];
         PinMask |= MASK(PinNumber);
     }
+    // Opened for both and never written (RockchipGpioWriteGpioPins): still an
+    // input.
+    PinMask &= gpio_read32(GpioBank, GpioRegisters.PortDDR);
     gpio_update32(GpioBank, GpioRegisters.PortDR, PinMask, 0);
     gpio_update32(GpioBank, GpioRegisters.PortDDR, PinMask, PinMask);
     return STATUS_SUCCESS;
@@ -2343,6 +2346,16 @@ Environment:
     gpio_update32(GpioBank, GpioRegisters.PortDR,
                   (UINT32)(WriteParameters->SetMask | WriteParameters->ClearMask),
                   (UINT32)(WriteParameters->SetMask & ~WriteParameters->ClearMask));
+
+    //
+    // A connection for reading and writing (ConnectModeInput |
+    // ConnectModeOutput) says no direction when it is made, so the first
+    // write is what makes the pin an output, with its level already set.
+    //
+
+    gpio_update32(GpioBank, GpioRegisters.PortDDR,
+                  (UINT32)(WriteParameters->SetMask | WriteParameters->ClearMask),
+                  0xffffffff);
     return STATUS_SUCCESS;
 }
 
