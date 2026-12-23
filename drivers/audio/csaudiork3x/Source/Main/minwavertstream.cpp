@@ -141,12 +141,18 @@ Return Value:
     m_bCapture = Capture_;
     m_ulDmaMovementRate = pWfEx->nAvgBytesPerSec;
 
-    m_pWfExt = (PWAVEFORMATEXTENSIBLE)ExAllocatePoolZero(NonPagedPool, sizeof(WAVEFORMATEX) + pWfEx->cbSize, MINWAVERTSTREAM_POOLTAG);
+    // IsFormatSupported checked that a WAVEFORMATEX is there, and a whole
+    // WAVEFORMATEXTENSIBLE when the tag says so. cbSize is only the
+    // caller's word: nothing is copied by it.
+    SIZE_T cbFormat = pWfEx->wFormatTag == WAVE_FORMAT_EXTENSIBLE ? sizeof(WAVEFORMATEXTENSIBLE) : sizeof(WAVEFORMATEX);
+
+    m_pWfExt = (PWAVEFORMATEXTENSIBLE)ExAllocatePoolZero(NonPagedPool, sizeof(WAVEFORMATEXTENSIBLE), MINWAVERTSTREAM_POOLTAG);
     if (m_pWfExt == NULL)
     {
         return STATUS_INSUFFICIENT_RESOURCES;
     }
-    RtlCopyMemory(m_pWfExt, pWfEx, sizeof(WAVEFORMATEX) + pWfEx->cbSize);
+    RtlCopyMemory(m_pWfExt, pWfEx, cbFormat);
+    m_pWfExt->Format.cbSize = (WORD)(cbFormat - sizeof(WAVEFORMATEX));
 
     if (m_bCapture)
     {

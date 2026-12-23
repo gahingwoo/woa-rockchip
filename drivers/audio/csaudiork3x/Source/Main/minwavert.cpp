@@ -215,6 +215,12 @@ Arguments:
         return STATUS_NOT_IMPLEMENTED;
     }
 
+    // An audio range: MaximumChannels is read below.
+    if (ClientDataRange->FormatSize < RTL_SIZEOF_THROUGH_FIELD(KSDATARANGE_AUDIO, MaximumSampleFrequency))
+    {
+        return STATUS_NO_MATCH;
+    }
+
     //If called for the mic array/jack pins, set ResultantFormat to be the endpoint's only supported format.
     //Otherwise, allow the class handler to set ResultantFormat.  
     if ((this->m_DeviceType) == eInputDevice)
@@ -1156,6 +1162,13 @@ CMiniportWaveRT::IsFormatSupported
         return STATUS_INVALID_PARAMETER;
     }
 
+    // The caller's format has to hold what is read below. Not the size of
+    // KSDATAFORMAT_WAVEFORMATEX, which is rounded up to 8 bytes.
+    if (_pDataFormat->FormatSize < sizeof(KSDATAFORMAT) + sizeof(WAVEFORMATEX))
+    {
+        return STATUS_NO_MATCH;
+    }
+
     cPinFormats = GetPinSupportedDeviceFormats(_ulPin, &pPinFormats);
 
     for (UINT iFormat = 0; iFormat < cPinFormats; iFormat++)
@@ -1185,6 +1198,7 @@ CMiniportWaveRT::IsFormatSupported
         }
 
         // WAVEFORMATEXTENSIBLE VALIDATION
+        if (_pDataFormat->FormatSize < sizeof(KSDATAFORMAT) + sizeof(WAVEFORMATEXTENSIBLE)) { continue; }
         if (pWaveFormat->cbSize < sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)) { continue; }
 
         PWAVEFORMATEXTENSIBLE pWaveFormatExt = reinterpret_cast<PWAVEFORMATEXTENSIBLE>(pWaveFormat);
@@ -1226,6 +1240,12 @@ CMiniportWaveRT::PropertyHandlerProposedFormat
 
     // Extract property descriptor from property request instance data
     kspPin = CONTAINING_RECORD(PropertyRequest->Instance, KSP_PIN, PinId);
+
+    // The caller's number; the pin tables below are indexed with it.
+    if (kspPin->PinId >= m_pMiniportPair->WaveDescriptor->PinCount)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
 
     //
     // This method is valid only on streaming pins.

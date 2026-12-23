@@ -605,9 +605,7 @@ NTSTATUS CCsAudioRk3xHW::rk3x_stop(eDeviceType deviceType) {
         if ((reg & clr) == 0){
             break;
         }
-        LARGE_INTEGER Interval;
-        Interval.QuadPart = -100;
-        KeDelayExecutionThread(KernelMode, FALSE, &Interval);
+        KeStallExecutionProcessor(10);  // STOP comes with a spin lock held
     }
 
     i2s_update32(I2S_CLR, clr, 0);
@@ -934,17 +932,19 @@ NTSTATUS CCsAudioRk3xHW::rk3x_current_position(eDeviceType deviceType, UINT32 *l
         return STATUS_SUCCESS;
     }
 
-    if (!i2sStream->dmaThread) {
+    // Read once: a stop on another processor clears it.
+    HANDLE dmaThread = *(HANDLE volatile *)&i2sStream->dmaThread;
+    if (!dmaThread) {
         return STATUS_INVALID_DEVICE_STATE;
     }
 
     PVOID dmaContext = this->m_DMAInterface.InterfaceHeader.Context;
-    UINT32 sourceAddr;
-    UINT32 dstAddr;
+    UINT32 sourceAddr = i2sStream->bufferBaseAddress.LowPart;
+    UINT32 dstAddr = i2sStream->bufferBaseAddress.LowPart;
 
     this->m_DMAInterface.GetThreadRegisters(
         dmaContext,
-        i2sStream->dmaThread,
+        dmaThread,
         NULL,
         &sourceAddr,
         &dstAddr
