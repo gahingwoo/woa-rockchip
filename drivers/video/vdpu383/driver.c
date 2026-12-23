@@ -1785,8 +1785,8 @@ V383Alloc(
     if (size == 0 || size > 256u * 1024 * 1024)
         return STATUS_INVALID_PARAMETER;
 
-    /* At most V383_MAX_PER_FILE of decoder buffers per open handle: a
-     * 1080p H.264 decoder with 32 surfaces needs about 160 MiB. */
+    /* At most V383_MAX_PER_FILE of decoder buffers per open handle
+     * (vdpu383_check.h). */
     {
         PLIST_ENTRY e;
         SIZE_T held = 0;

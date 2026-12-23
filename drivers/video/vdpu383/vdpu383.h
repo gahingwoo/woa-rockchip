@@ -114,9 +114,6 @@ typedef struct _V383_ALLOC {
     ULONG64         Token;
 } V383_ALLOC, *PV383_ALLOC;
 
-/* Contiguous memory one open handle may hold (V383Alloc). */
-#define V383_MAX_PER_FILE   (384u * 1024 * 1024)
-
 /* The decoders this driver runs (DEVICE_CONTEXT.Ip, VDPU383_INFO.ip). */
 #define V38X_IP_VDPU383     383     /* RK3576 RKVDEC, ACPI\RKCP0383 */
 #define V38X_IP_VDPU381     381     /* RK3588 rkvdec0 (core 0 of ACPI\RKCP0381) */

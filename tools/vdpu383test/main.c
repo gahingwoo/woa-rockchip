@@ -2846,6 +2846,20 @@ static int cmd_selftest(void)
         CHECK(v981_av1_build(&bi, &rf) == V383_OK);
         CHECK(rf.regs[65] == sf[8].ref_dma && rf.regs[99] == sf[8].ref_dma + 448 * 288);
         printf("av1 981: 10-bit reference rows 400 bytes at 320 wide, 448 at 352\n");
+        /* what a session may hold: 13 surfaces (8 references, the picture,
+         * 4 shown or queued) and the rest of the decoder, laid out as the
+         * display driver's user-mode part does (wddm-mali video/vdec.c) */
+        {
+            unsigned long long one8 = v981_av1_out_size(3840, 2160) + v981_av1_ref_size(3840, 2160, 8);
+            unsigned long long one10 = v981_av1_out_size(3840 * 2, 2160) + v981_av1_ref_size(3840, 2160, 10);
+            unsigned long long rest8 = v981_av1_aux_size(3840, 2160, 8) + (16ull << 20);
+            unsigned long long rest10 = v981_av1_aux_size(3840, 2160, 10) + (16ull << 20);
+
+            CHECK(2 * (13 * one8 + rest8) <= V383_MAX_PER_FILE);
+            CHECK(13 * one10 + rest10 <= V383_MAX_PER_FILE);
+            printf("av1 981: 13 surfaces of 3840x2160 take %llu MiB, at 10 bit %llu MiB\n", 13 * one8 >> 20,
+                   13 * one10 >> 20);
+        }
         free(st);
     }
     /* VDPU381: a picture builds; its address registers are the expected
