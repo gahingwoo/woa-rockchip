@@ -220,6 +220,7 @@ PutRecords(_In_ PRTW_WIFI W)
                  W->ScanTasks, W->ScanDone, W->ScanAborted, W->LastScanBss, W->LastScanMs, W->LastScanDropped,
                  W->ScanChErrors, W->ScanDwellMs, W->BssIndicated);
     RtwRegULong(ctx, L"NetTxDrops", ctx->TxDrops);
+    RtwRegULong(ctx, L"KeyEapolWaitMs", W->KeyEapolWaitMs);
     RtwRegULong(ctx, L"LinkRssi", ctx->Linked ? (ULONG)W->ConnRssi : 0);
     RtwRegString(ctx, L"W4Link", L"linked %u, connected %u, ch %u, AKM %u, step '%S'; joins %u (failed %u), auth tries %u "
                                  L"(last status %u), assoc tries %u (last status %u), H2C %u (errors %u)",
@@ -899,7 +900,9 @@ Join(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ UCHAR Channel, _In
     RtlZeroMemory(&ctx->RxDup, sizeof(ctx->RxDup));
     RtlZeroMemory(&ctx->RxPn, sizeof(ctx->RxPn));
     rtw_rx_link(&ctx->W2, Bssid);
+    W->EapolRx0 = ctx->RxEapolKeys;
     WdfInterruptReleaseLock(ctx->Interrupt);
+    W->EapolTx0 = ctx->TxEapolKeys;
     ctx->LastBeaconMs = NowMs();
     RtwNetFlush(ctx);
     /* linked: rtw89's filter again, or (LinkRxFilter 1, default) still
@@ -1458,15 +1461,23 @@ SetAddCipherKeys(_In_ PRTW_WIFI W, _In_ WIFIREQUEST Request, _In_ const WDI_MESS
         }
         if (pairwise) {
             /* message 4 leaves unencrypted before the key goes in: what
-             * Windows queued is sent and its pages come back first */
+             * Windows queued is sent and its pages come back first. It may
+             * not be in our FIFO yet but still in NetAdapterCx's TX ring:
+             * the AP's key frames get one answer each, so wait until as many
+             * went out as came in (as bcmwlsdio does) */
             ULONG waited = 0;
 
-            while ((rtw_fq_count(&ctx->TxData) != 0 || RtwTxBusy(ctx, RTW89_TXCH_ACH0) != 0) && waited < 200 &&
-                   !ctx->WorkerStop) {
+            while ((ctx->TxEapolKeys - W->EapolTx0 < ctx->RxEapolKeys - W->EapolRx0 ||
+                    rtw_fq_count(&ctx->TxData) != 0 || RtwTxBusy(ctx, RTW89_TXCH_ACH0) != 0) &&
+                   waited < 200 && !ctx->WorkerStop) {
                 (VOID)RtwNetTxPump(ctx);
                 RtwDelayMs(1);
                 waited++;
             }
+            W->KeyEapolWaitMs = waited;
+            /* a later rekey counts from here */
+            W->EapolRx0 = ctx->RxEapolKeys;
+            W->EapolTx0 = ctx->TxEapolKeys;
         }
         WdfInterruptAcquireLock(ctx->Interrupt);
         rtw_rx_pn_key(&ctx->RxPn, pairwise, id, k->CCMPKey.pElements, (u32)NowMs());

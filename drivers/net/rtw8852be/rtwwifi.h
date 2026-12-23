@@ -90,6 +90,8 @@ typedef struct _RTW_WIFI {
     BOOLEAN JoinFallback;               /* the last join: heard by a probe response after no beacon */
     CHAR    ConnStep[48];               /* the last step a join reached */
     ULONG   AuthTries, AssocTries, LastAuthStatus, LastAssocStatus, Joins, JoinFailures, Disassociations;
+    /* the EAPOL-Key counters at this link's start or its last pairwise key */
+    ULONG   EapolRx0, EapolTx0, KeyEapolWaitMs;
     ULONG   Keys, KeyErrors, LastKeyStatus, BeaconLosses, PeerDeauths;
     /* W4c */
     ULONG   RateAdaptation, AmpduRx;    /* knobs */

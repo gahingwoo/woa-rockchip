@@ -633,6 +633,14 @@ rtw_is_eapol(const u8 *f, u32 len)
            f[hdr + 7] == 0x8E;
 }
 
+int
+rtw_is_eapol_key(const u8 *f, u32 len)
+{
+    u32 hdr = (rtw_get_le16(f) & 0x80) ? 26u : 24u;
+
+    return rtw_is_eapol(f, len) && len >= hdr + 10 && f[hdr + 9] == 3;     /* version, type */
+}
+
 /* ------------------------------------------------------------ FIFO */
 
 void

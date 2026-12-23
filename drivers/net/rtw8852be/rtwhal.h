@@ -777,6 +777,8 @@ u32 rtw_rx_data_native(const u8 *f, u32 len, int hw_dec, u8 *out, u32 cap);
 int rtw_rx_clear_ok(const u8 *f, const u8 *native, u32 native_len, int secured);
 u32 rtw_tx_data_prepare(rtw_sta *s, const u8 *f, u32 len, u8 *out, u32 cap, u16 *seq_out, int qos_tid);
 int rtw_is_eapol(const u8 *f, u32 len);
+/* an EAPOL-Key frame (the 4-way and group handshakes), not EAP */
+int rtw_is_eapol_key(const u8 *f, u32 len);
 
 #define RTW_FQ_SLOT 2432
 typedef struct rtw_fq {

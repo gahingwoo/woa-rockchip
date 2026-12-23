@@ -1409,6 +1409,18 @@ test_link(void)
     n = make_ppdu(ppdu, 1, 100);
     rtw_rx_handle(&rx, buf, build_rx2(buf, RTW89_CORE_RX_TYPE_PPDU_STAT, ppdu, n, 1, 1));
     CHECK(rx.link_rssis == 0, "link: a report after the link ended");
+
+    /* EAPOL-Key, not EAP: only the first gets exactly one answer */
+    memset(frame, 0, sizeof(frame));
+    frame[0] = 0x08;
+    memcpy(frame + 24, "\xAA\xAA\x03\x00\x00\x00\x88\x8E\x02\x03", 10);
+    CHECK(rtw_is_eapol_key(frame, 34) && !rtw_is_eapol_key(frame, 33), "EAPOL-Key");
+    frame[33] = 0;
+    CHECK(rtw_is_eapol(frame, 34) && !rtw_is_eapol_key(frame, 34), "EAP taken for a key frame");
+    memmove(frame + 26, frame + 24, 10);
+    frame[0] = 0x88;
+    frame[35] = 3;
+    CHECK(rtw_is_eapol_key(frame, 36), "EAPOL-Key with QoS control");
 }
 
 /*
@@ -1929,7 +1941,7 @@ main(int argc, char **argv)
     test_w3_sim(buf, (u32)n, img, info.image_size);
     printf("W4 scan store\n");
     test_scan_store();
-    printf("linked: the signal\n");
+    printf("linked: signal, key frames\n");
     test_link();
     printf("W4b TX descriptors, pool and frames\n");
     test_tx(img, info.image_size);
