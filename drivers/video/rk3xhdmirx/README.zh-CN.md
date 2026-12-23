@@ -67,6 +67,14 @@ reg add "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCPDEE0\0\Device Parameters" /
 python3 tools/hdmirx/raw2png.py hdmirx-frame.raw frame.png W H PIXFMT STRIDEY STRIDEUV UVOFFSET
 ```
 
+## 已知限制：信号源切换到更大的画面
+
+驱动在一帧开始的中断里检查画面大小。在这个中断执行之前，切换到更大画面的信号源仍会写进按旧大小分配的缓冲区：
+按计算最多越过末尾约 1 MB，例如从 640x480 4:2:0 切到 1080p RGB。那段内存不属于驱动。
+按最大画面分配缓冲区可以堵住它，但需要约 44 MB 连续内存，现在约 12 MB。
+
+板子上没有见过，也还没有专门测过。测试方法：泰山派 4M 采集时，让信号源切换分辨率。测试之前，不要接不信任的信号源。
+
 ## 相机应用
 
 相机应用需要 GPU 驱动提供 D3D11 视频设备（NV12 纹理、视频处理器）。在 GPU 驱动支持之前，它会报 0xA00F429F / 0x887A0004 失败。以系统内存读取帧的应用能看到画面。
