@@ -1609,6 +1609,31 @@ test_sta(const u8 *img, u32 len)
     CHECK(n == 34 && out[0] == 0x08 && out[1] == 0x02 && memcmp(out + 24, "\xaa\xaa\x03", 3) == 0 &&
               rtw_is_eapol(out, n), "rx native: %u bytes, fc %02x %02x", n, out[0], out[1]);
     CHECK(rtw_rx_data_native(f, 56, 0, out, sizeof(out)) == 0, "undecrypted frame passed");
+    CHECK(rtw_rx_clear_ok(f, out, n, 1), "decrypted frame refused with a key");
+    f[24] = 0x86;                       /* A-MSDU */
+    CHECK(rtw_rx_data_native(f, 56, 1, out, sizeof(out)) == 0, "A-MSDU passed as one frame");
+    f[24] = 6;
+    f[1] |= 0x04;                       /* the first fragment */
+    CHECK(rtw_rx_data_native(f, 56, 1, out, sizeof(out)) == 0, "first fragment passed as a frame");
+    f[1] &= (u8)~0x04;
+    f[22] = 0x11;                       /* sequence 1, the last fragment */
+    CHECK(rtw_rx_data_native(f, 56, 1, out, sizeof(out)) == 0, "last fragment passed as a frame");
+    f[22] = 0x10;
+    CHECK(rtw_rx_data_native(f, 56, 1, out, sizeof(out)) == 34, "sequence number taken for a fragment");
+    f[22] = 0;
+    {
+        u8 c[64];                       /* the same without encryption */
+
+        memset(c, 0, sizeof(c));
+        c[0] = 0x08; c[1] = 0x02;
+        memcpy(c + 24, "\xaa\xaa\x03\x00\x00\x00\x88\x8e\x01\x03", 10);
+        n = rtw_rx_data_native(c, 38, 0, out, sizeof(out));
+        CHECK(n == 34 && rtw_rx_clear_ok(c, out, n, 0) && rtw_rx_clear_ok(c, out, n, 1), "clear EAPOL refused");
+        c[30] = 0x08; c[31] = 0x00;     /* IPv4 */
+        n = rtw_rx_data_native(c, 38, 0, out, sizeof(out));
+        CHECK(n == 34 && rtw_rx_clear_ok(c, out, n, 0), "clear frame refused on an open network");
+        CHECK(!rtw_rx_clear_ok(c, out, n, 1), "clear frame passed with a key");
+    }
     f[0] = 0xC8;                        /* QoS null */
     CHECK(rtw_rx_data_native(f, 56, 1, out, sizeof(out)) == 0, "null data passed");
     f[0] = 0x80;

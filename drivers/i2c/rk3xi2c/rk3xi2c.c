@@ -121,9 +121,9 @@ static NTSTATUS GetIntegerProperty(
 		goto Exit;
 	}
 
-	if (outputBuffer->Signature != ACPI_EVAL_OUTPUT_BUFFER_SIGNATURE_V1 &&
-		outputBuffer->Count < 1 &&
-		outputBuffer->Argument->Type != ACPI_METHOD_ARGUMENT_INTEGER &&
+	if (outputBuffer->Signature != ACPI_EVAL_OUTPUT_BUFFER_SIGNATURE_V1 ||
+		outputBuffer->Count < 1 ||
+		outputBuffer->Argument->Type != ACPI_METHOD_ARGUMENT_INTEGER ||
 		outputBuffer->Argument->DataLength < 1) {
 		status = STATUS_ACPI_INVALID_ARGUMENT;
 		goto Exit;
@@ -254,6 +254,7 @@ Status
 	PRK3XI2C_CONTEXT pDevice = GetDeviceContext(FxDevice);
 	if (pDevice->MMIOAddress) {
 		MmUnmapIoSpace(pDevice->MMIOAddress, pDevice->MMIOSize);
+		pDevice->MMIOAddress = NULL;
 	}
 
 	return status;

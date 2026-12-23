@@ -87,6 +87,7 @@
   <ItemGroup>
     <ClInclude Include="hdmirx.h" />
     <ClInclude Include="hdmirx_regs.h" />
+    <ClInclude Include="hdmirx_guard.h" />
   </ItemGroup>
 
   <ItemGroup>

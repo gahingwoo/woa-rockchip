@@ -252,7 +252,9 @@ NTSTATUS SubmitAudioDMA(
 	UINT32 srcAddr, UINT32 dstAddr,
 	UINT32 len, UINT32 periodLen
 ) {
-    UNREFERENCED_PARAMETER(pDevice);
+	if (!pDevice || !Thread || !Thread->Req[0].MCcpu)
+		return STATUS_INVALID_PARAMETER;
+
 	UINT32 ccr = fromDevice ? CC_DSTINC : CC_SRCINC;
 
 	ccr |= CC_SRCNS | CC_DSTNS;
@@ -272,13 +274,21 @@ NTSTATUS SubmitAudioDMA(
 	ccr |= (CCTRL0 << CC_DSTCCTRL_SHFT);
 	ccr |= (SWAP_NO << CC_SWAP_SHFT);
 
+	/*
+	 * The lengths come from the size of an audio buffer, which a user mode
+	 * program chooses. At least one whole burst per period and one period
+	 * per buffer (a loop count of 0 means 256 to the PL330), and no wrap
+	 * at 4 GB.
+	 */
+	UINT32 memAddr = fromDevice ? dstAddr : srcAddr;
+	if (periodLen < (UINT32)BURST_TO_BYTE(1, ccr) || len < periodLen ||
+		len - 1 > 0xFFFFFFFFu - memAddr)
+		return STATUS_INVALID_PARAMETER;
+
 	PL330_DBGMC_START(Thread->Req[0].MCbus.LowPart);
 
 	UINT8* buf = Thread->Req[0].MCcpu;
-
-	//DMAMOV CCR, ccr
 	int off = 0;
-	off += _emit_MOV(FALSE, &buf[off], CCR, ccr);
 
 	XFER_SPEC pxs = { 0 };
 	pxs.ccr = ccr;
@@ -291,9 +301,21 @@ NTSTATUS SubmitAudioDMA(
 	pxs.dstAddr = dstAddr;
 	pxs.periodBytes = periodLen;
 
+	UINT32 bursts = BYTE_TO_BURST(periodLen, ccr);
+
+	/*
+	 * Long periods unroll the loop body. The jump back over the whole
+	 * program is 8 bits, and the program has to stay inside this channel's
+	 * part of the microcode buffer: measure before writing anything.
+	 */
+	int size = _loop_cyclic(TRUE, buf, bursts, &pxs, Thread->Id);
+	if (size - SZ_DMALPEND > 0xFF || (unsigned)(SZ_DMAMOV + size) > pDevice->MCBufSz)
+		return STATUS_INVALID_PARAMETER;
+
 	Thread->Req[0].Xfer = pxs;
 
-	UINT32 bursts = BYTE_TO_BURST(periodLen, ccr);
+	//DMAMOV CCR, ccr
+	off += _emit_MOV(FALSE, &buf[off], CCR, ccr);
 	off += _loop_cyclic(FALSE, &buf[off], bursts, &pxs, Thread->Id);
 
 	BOOLEAN started = _start(Thread);

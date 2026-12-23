@@ -677,6 +677,12 @@ FakeApDeauth(fake_chip *F, unsigned Reason)
     }
 }
 
+void
+FakeApFrame(fake_chip *F, unsigned Type, const unsigned char *Body, unsigned Len)
+{
+    queue_data(F, FakeGatewayMac, Type, Body, Len);
+}
+
 static void
 join(fake_chip *F, const unsigned char *d, unsigned dlen)
 {

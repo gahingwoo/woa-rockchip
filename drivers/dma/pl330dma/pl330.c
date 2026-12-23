@@ -126,9 +126,8 @@ static NTSTATUS GetStringProperty(
 		goto Exit;
 	}
 
-	if (outputBuffer->Signature != ACPI_EVAL_OUTPUT_BUFFER_SIGNATURE_V1 &&
-		outputBuffer->Count < 1 &&
-		outputBuffer->Argument->Type != ACPI_METHOD_ARGUMENT_INTEGER &&
+	if (outputBuffer->Signature != ACPI_EVAL_OUTPUT_BUFFER_SIGNATURE_V1 ||
+		outputBuffer->Count < 1 ||
 		outputBuffer->Argument->DataLength < 1) {
 		status = STATUS_ACPI_INVALID_ARGUMENT;
 		goto Exit;
@@ -137,6 +136,7 @@ static NTSTATUS GetStringProperty(
 	if (property) {
 		RtlZeroMemory(property, propertyLen);
 		RtlCopyMemory(property, outputBuffer->Argument->Data, min(propertyLen, outputBuffer->Argument->DataLength));
+		property[propertyLen - 1] = 0;
 	}
 
 Exit:
@@ -255,6 +255,7 @@ Status
 
 	if (pDevice->MMIOAddress) {
 		MmUnmapIoSpace(pDevice->MMIOAddress, pDevice->MMIOSize);
+		pDevice->MMIOAddress = NULL;
 	}
 
 	return status;

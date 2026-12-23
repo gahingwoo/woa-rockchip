@@ -365,6 +365,9 @@ RtwEvtRxAdvance(_In_ NETPACKETQUEUE Queue)
         frag = NetRingGetFragmentAtIndex(fr, fi);
         va = (PUCHAR)NetExtensionGetFragmentVirtualAddress(&q->VirtualAddress, fi)->VirtualAddress;
         n = rtw_rx_data_native(data, len, (int)tag, va, (u32)frag->Capacity);
+        if (n != 0 && !rtw_rx_clear_ok(data, va, n, ctx->Sta.ptk_valid)) {
+            n = 0;
+        }
         if (n != 0 && rtw_is_eapol(va, n)) {
             ctx->RxEapol++;
         }

@@ -30,6 +30,7 @@
     <ClInclude Include="queue_common.h" />
     <ClInclude Include="registers.h" />
     <ClInclude Include="rxqueue.h" />
+    <ClInclude Include="rxlength.h" />
     <ClInclude Include="trace.h" />
     <ClInclude Include="precomp.h" />
     <ClInclude Include="txqueue.h" />

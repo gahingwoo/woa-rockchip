@@ -40,7 +40,7 @@ Rk3xSpiMapTransfer(
     *Length = (ULONG)descriptor.TransferLength;
     *Write = (descriptor.Direction == SpbTransferDirectionToDevice);
 
-    if (mdl == NULL) {
+    if (mdl == NULL || descriptor.TransferLength > MmGetMdlByteCount(mdl)) {
         return NULL;
     }
     return MmGetSystemAddressForMdlSafe(mdl, NormalPagePriority | MdlMappingNoExecute);
@@ -199,6 +199,10 @@ Rk3xSpiEvtIoSequence(
         ULONG len;
         BOOLEAN write;
         (VOID)Rk3xSpiMapTransfer(SpbRequest, i, &len, &write);
+        if (len > MAXULONG - total) {
+            SpbRequestComplete(SpbRequest, STATUS_INVALID_PARAMETER);
+            return;
+        }
         total += len;
     }
 

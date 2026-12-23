@@ -1546,6 +1546,21 @@ jobs:
       - name: Build and test
         run: make -C drivers/usb/rkusbcpd/test run
 
+  driver-bounds:
+    name: driver bounds and parser fuzzing (Linux, gcc)
+    # tools/drvtest: the PL330 audio programs for every buffer size, run on
+    # a PL330 interpreter, and the small checks in front of the decoder, the
+    # HDMI input and Ethernet receive. tools/fuzz: the parsers of what
+    # comes from the air, the USB-C partner and firmware files, with a
+    # fixed seed under ASan and UBSan.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bounds
+        run: make -C tools/drvtest run
+      - name: Fuzz
+        run: make -C tools/fuzz run RUNS=100000
+
   pin40-scripts:
     name: 40-pin PowerShell samples (Windows PowerShell 5.1)
     # The scripts in tools/pin40 load WinRT types (Windows.Devices.Gpio, .I2c,
