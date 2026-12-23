@@ -331,6 +331,7 @@ V383MmuEnable(
         return V981MmuEnable(Ctx);
     KeMemoryBarrier();
     __dsb(_ARM64_BARRIER_SY);          /* table writes (non-cached) before the walk */
+    InterlockedExchange(&Ctx->MmuFaultBurst, 0);
     for (i = 0; i < 2; i++) {
         ULONG b = Ctx->MmuBase[i];
 
@@ -982,7 +983,7 @@ V383EvtDecDpc(
  * core reset (V383Run): the IO address was not one of the caller's
  * buffers, so the picture is wrong whatever else happens. A core that
  * keeps faulting has the IOMMU interrupt masked after
- * V383_MMU_FAULTS_PER_RUN; V383MmuEnable unmasks it.
+ * V383_MMU_FAULTS_MAX (v383_mask_faults()); V383MmuEnable unmasks it.
  */
 BOOLEAN
 V383EvtMmuIsr(
@@ -1036,15 +1037,16 @@ V383EvtMmuIsr(
         }
         V383Wr(ctx, b + RK_MMU_INT_CLEAR, st);
         InterlockedIncrement(&ctx->MmuFaults);
-        if (ctx->RunPending) {
-            if (InterlockedIncrement(&ctx->RunMmuFaults) == 1) {
-                ctx->RunFaultAddr = addr;
-                ctx->RunFaultStatus = mst;
-            }
-            if (ctx->RunMmuFaults > V383_MMU_FAULTS_PER_RUN) {
-                V383Wr(ctx, ctx->MmuBase[0] + RK_MMU_INT_MASK, 0);
-                V383Wr(ctx, ctx->MmuBase[1] + RK_MMU_INT_MASK, 0);
-            }
+        if (ctx->RunPending && InterlockedIncrement(&ctx->RunMmuFaults) == 1) {
+            ctx->RunFaultAddr = addr;
+            ctx->RunFaultStatus = mst;
+        }
+        /* counted whether or not the decode is still pending: the DPC of
+         * the first fault takes RunPending, and the core goes on faulting
+         * until the waiting thread has reset it */
+        if (v383_mask_faults((unsigned)InterlockedIncrement(&ctx->MmuFaultBurst))) {
+            V383Wr(ctx, ctx->MmuBase[0] + RK_MMU_INT_MASK, 0);
+            V383Wr(ctx, ctx->MmuBase[1] + RK_MMU_INT_MASK, 0);
         }
         ours = TRUE;
     }
@@ -1783,8 +1785,8 @@ V383Alloc(
     if (size == 0 || size > 256u * 1024 * 1024)
         return STATUS_INVALID_PARAMETER;
 
-    /* At most V383_MAX_PER_FILE of decoder buffers per open handle: a
-     * 1080p H.264 decoder with 32 surfaces needs about 160 MiB. */
+    /* At most V383_MAX_PER_FILE of decoder buffers per open handle
+     * (vdpu383_check.h). */
     {
         PLIST_ENTRY e;
         SIZE_T held = 0;
@@ -2171,6 +2173,7 @@ V383RunGated(
     Ctx->RunStatus = 0;
     Ctx->RunIsrQpc = 0;
     InterlockedExchange(&Ctx->RunMmuFaults, 0);
+    InterlockedExchange(&Ctx->MmuFaultBurst, 0);
     Ctx->RunFaultAddr = 0;
     Ctx->RunFaultStatus = 0;
 
@@ -2306,9 +2309,11 @@ V383RunGated(
      * An interrupt taken just before the reset may still have its DPC
      * queued; drained here, it cannot complete the next run (mainline
      * "Handle interrupts without a current context" closes the same race
-     * between its watchdog and its interrupt thread).
+     * between its watchdog and its interrupt thread). The same when the
+     * wait ran out but the DPC had taken RunPending: it may not have set
+     * RunDone yet, and must not after the next run has cleared it.
      */
-    if (timedOut || faulted)
+    if (wait == STATUS_TIMEOUT || faulted)
         KeFlushQueuedDpcs();
     /* whether an IP reset undoes the warm-up is not known: run it again */
     if (didReset)

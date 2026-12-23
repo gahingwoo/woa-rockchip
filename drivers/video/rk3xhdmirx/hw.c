@@ -41,6 +41,7 @@ static VOID HrxStreamStop(_In_ PHRX_DEVICE Dev);
 #define HRX_POLL_MS             250
 #define HRX_HPD_TRY_MS          8000
 #define HRX_LOCK_RETRY_MS       2000
+#define HRX_START_RETRY_MS      2000
 #define HRX_MODE_CHECK_MS       1000
 
 /* snps_hdmirx.c: clk_hdmirx_ref, which mainline assumes */
@@ -1586,6 +1587,9 @@ HrxStep(_In_ PHRX_DEVICE Dev)
             rx->StreamRetryAfter = now + 5000;
         } else if (Dev->Stream.Want && !Dev->Stream.Running && now >= rx->StreamRetryAfter) {
             HrxStreamStart(Dev);
+            if (!Dev->Stream.Running) {     /* interlaced, or no contiguous memory: not at every step */
+                rx->StreamRetryAfter = now + HRX_START_RETRY_MS;
+            }
         } else if (!Dev->Stream.Want && Dev->Stream.Running) {
             HrxStreamStop(Dev);
         } else if (Dev->Stream.Running && now >= rx->NextStreamReport) {

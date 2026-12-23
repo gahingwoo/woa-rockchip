@@ -44,4 +44,14 @@ static __inline int v383_paging_ok(int iommu_on, int paging_live)
     return !iommu_on || paging_live;
 }
 
+/* More page faults than this since a decode started (or since the IOMMU was
+ * set up): its interrupt is masked until the decode has been stopped, so a
+ * runaway core cannot storm. */
+#define V383_MMU_FAULTS_MAX     32u
+
+static __inline int v383_mask_faults(unsigned faults)
+{
+    return faults > V383_MMU_FAULTS_MAX;
+}
+
 #endif /* VDPU383_POLICY_H */

@@ -1143,9 +1143,13 @@ VencEncode(_In_ PVENC_DEVICE D, _In_ WDFFILEOBJECT Fo, _In_ const RKVENC_ENCODE_
     wait = KeWaitForSingleObject(&D->RunDone, Executive, KernelMode, FALSE, &timeout);
     t1 = KeQueryPerformanceCounter(NULL);
     /* the DPC may have taken RunPending just after the wait ended: then
-     * the core did finish */
-    if (wait == STATUS_TIMEOUT && !InterlockedExchange(&D->RunPending, 0))
+     * the core did finish. RunDone may not be set yet; it must not be after
+     * the next encode has cleared it, which would end that one at once with
+     * the core still running */
+    if (wait == STATUS_TIMEOUT && !InterlockedExchange(&D->RunPending, 0)) {
+        KeFlushQueuedDpcs();
         wait = STATUS_SUCCESS;
+    }
     __dsb(_ARM64_BARRIER_SY);
 
     /* 6. What happened */

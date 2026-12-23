@@ -60,9 +60,6 @@
 #define V383_IOVA_PAGES         0x100000u           /* 4 GiB / 4 KiB */
 #define V383_IOVA_FIRST         0x01000000u         /* 16 MiB */
 #define V383_PT_COUNT           1024u
-/* more page faults than this in one decode: the IOMMU interrupt is masked
- * until the decode has been stopped, so a runaway core cannot storm */
-#define V383_MMU_FAULTS_PER_RUN 32
 
 /*
  * One IOMMU directory and its page tables (made on first use). Dom0 is the
@@ -116,9 +113,6 @@ typedef struct _V383_ALLOC {
     BOOLEAN         Dead;
     ULONG64         Token;
 } V383_ALLOC, *PV383_ALLOC;
-
-/* Contiguous memory one open handle may hold (V383Alloc). */
-#define V383_MAX_PER_FILE   (384u * 1024 * 1024)
 
 /* The decoders this driver runs (DEVICE_CONTEXT.Ip, VDPU383_INFO.ip). */
 #define V38X_IP_VDPU383     383     /* RK3576 RKVDEC, ACPI\RKCP0383 */
@@ -200,7 +194,8 @@ typedef struct _DEVICE_CONTEXT {
     ULONG           IovaHint;
     ULONG           IovaPagesMapped;
     ULONG           MmuEnables;
-    volatile LONG   RunMmuFaults;   /* fault interrupts during the current decode */
+    volatile LONG   RunMmuFaults;   /* fault interrupts while the current decode is pending */
+    volatile LONG   MmuFaultBurst;  /* fault interrupts since the run started or the IOMMU was set up */
     ULONG           RunFaultAddr;
     ULONG           RunFaultStatus;
     volatile LONG   MmuFaults;      /* all of them */
