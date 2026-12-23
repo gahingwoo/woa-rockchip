@@ -320,6 +320,9 @@ function Invoke-MarkTask([string]$dir) {
     $mlog = Join-Path $dir 'mark-reinstall.log'
     Remove-Item -LiteralPath $mlog -ErrorAction SilentlyContinue
     $task = 'rk3576-drivers-mark'
+    # schtasks warns on stderr about a start time in the past; with stderr
+    # redirected (ssh, 2>&1) 'Stop' would end the script there.
+    $ErrorActionPreference = 'Continue'
     $tr = "powershell -NoProfile -ExecutionPolicy Bypass -File $dir\mark-reinstall.ps1"
     & (Native 'schtasks.exe') /create /tn $task /ru SYSTEM /sc once /st 00:00 /f /tr $tr | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "schtasks /create failed (exit $LASTEXITCODE)" }
@@ -868,8 +871,10 @@ if ($mark.Count -or $unmap.Count -or $repoint.Count) {
         }
         foreach ($u in $unmap) {
             $f = $u -split ' '
-            if (Get-ItemProperty -LiteralPath "HKLM:\DRIVERS\DriverDatabase\DeviceIds\$($f[0])" -Name $f[1] -ErrorAction SilentlyContinue) {
-                Say "$($f[0]): $($f[1]) is still in the DriverDatabase."; $failed++
+            foreach ($h in 'SYSTEM', 'DRIVERS') {
+                if (Get-ItemProperty -LiteralPath "HKLM:\$h\DriverDatabase\DeviceIds\$($f[0])" -Name $f[1] -ErrorAction SilentlyContinue) {
+                    Say "$($f[0]): $($f[1]) is still in the DriverDatabase in HKLM\$h."; $failed++
+                }
             }
         }
         foreach ($r in $repoint) {

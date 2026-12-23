@@ -5,7 +5,7 @@ Storport miniport for NVMe drives, in two packages of the same source:
 | Package | Boards | Windows |
 |---|---|---|
 | `rk3xnvme` | RK3576: ROCK 4D, CM5-IO | 10, build 19041 to 19045 (11 keeps `stornvme.sys`) |
-| `../rk3xnvme11` | RK3588: TaishanPi 4M | 11, build 22000 and later; not run on hardware yet |
+| `../rk3xnvme11` | RK3588: TaishanPi 4M | 11, build 22000 and later |
 
 ## Why
 
@@ -69,7 +69,7 @@ can live on the NVMe drive (ROCK 4D has no eMMC).
 `stornvme.inf` matches the same ID, `PCI\CC_010802`, and an inbox driver
 always outranks a test-signed one, whatever the ID. So the package does not
 rely on ranking: on Windows 10 the value `stornvme.inf` under
-`HKLM\DRIVERS\DriverDatabase\DeviceIds\PCI\CC_010802` is deleted, offline
+`DriverDatabase\DeviceIds\PCI\CC_010802` is deleted in the DRIVERS and SYSTEM hives, offline
 by the package's `win10-nvme.cmd W:\` (which `install.cmd W:\` runs; a tool
 that runs DISM itself, such as Maskrom Studio, has to run it after DISM) and
 online by `install.cmd /online`'s SYSTEM task. That leaves rk3xnvme
@@ -81,7 +81,7 @@ can bring the value back: run `install.cmd /online <board>` again after one.
 
 1. CM5-IO, Windows 10 on eMMC with an NVMe drive: `install.cmd /online cm5io`,
    restart. Device Manager: "NVMe controller (Rockchip, Windows 10)" started,
-   the disk listed. `reg query "HKLM\DRIVERS\DriverDatabase\DeviceIds\PCI\CC_010802"`
+   the disk listed. `reg query "HKLM\SYSTEM\DriverDatabase\DeviceIds\PCI\CC_010802"` (and `HKLM\DRIVERS\...`)
    lists no `stornvme.inf`.
 2. Read the MAIR (no driver needed): `reg query
    HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0 /v "CP 4510"`. Byte 1

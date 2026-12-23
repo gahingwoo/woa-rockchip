@@ -62,6 +62,10 @@ on:
         description: 'Package version (e.g. 0.6.1); empty for ci-<commit>'
         type: string
         default: ''
+      real_images:
+        description: 'Also run install.cmd on real Windows 11 images (22631, 26100; 5 GB each)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -546,16 +550,19 @@ jobs:
           $n = 0
           foreach ($c in @(@(26300, 'tspi4m', $true, 0, $false, 4), @(22621, 'tspi4m', $true, 0, $false, 4), @(26300, 'tspi4m', $false, 1, $false, 0),
                            @(22631, 'cm5io', $true, 0, $true, 0), @(22631, '', $true, 0, $true, 0), @(19045, 'rock4d', $true, 0, $false, 0),
-                           @(22621, 'tspi4m', $true, 0, $false, 4, 'SY'))) {     # WinPE: the database in the SYSTEM hive
+                           @(22621, 'tspi4m', $true, 0, $false, 4, 'SY'), @(26300, 'tspi4m', $true, 0, $false, 4, @('DB', 'SY')),
+                           @(19045, 'rock4d', $true, 0, $false, 0, @('DB', 'SY')))) {     # which hives list NVMe; DB (DRIVERS) when not said
             $n++
             $t = Join-Path $env:RUNNER_TEMP "nv$n"
             New-Item -ItemType Directory -Force "$t\Windows\System32\config" | Out-Null
             reg add 'HKLM\SOFTWARE\NVT\SW\Microsoft\Windows NT\CurrentVersion' /v CurrentBuildNumber /t REG_SZ /d $c[0] /f | Out-Null
-            $in = if ($c.Count -gt 6) { $c[6] } else { 'DB' }
+            $in = @(if ($c.Count -gt 6) { $c[6] } else { 'DB' })
             reg add 'HKLM\SOFTWARE\NVT\DB\DriverDatabase' /f | Out-Null
-            $id = "HKLM\SOFTWARE\NVT\$in\DriverDatabase\DeviceIds\PCI\CC_010802"
-            reg add $id /v stornvme.inf /t REG_BINARY /d 01ff0000 /f | Out-Null
-            if ($c[2]) { reg add $id /v oem7.inf /t REG_BINARY /d 01ff0000 /f | Out-Null }
+            foreach ($i in $in) {
+              $id = "HKLM\SOFTWARE\NVT\$i\DriverDatabase\DeviceIds\PCI\CC_010802"
+              reg add $id /v stornvme.inf /t REG_BINARY /d 01ff0000 /f | Out-Null
+              if ($c[2]) { reg add $id /v oem7.inf /t REG_BINARY /d 01ff0000 /f | Out-Null }
+            }
             reg add 'HKLM\SOFTWARE\NVT\SY\ControlSet001\Services\stornvme' /v Start /t REG_DWORD /d 0 /f | Out-Null
             reg add 'HKLM\SOFTWARE\NVT\SY\ControlSet001\Services\stornvme\StartOverride' /v 0 /t REG_DWORD /d 0 /f | Out-Null
             foreach ($h in @(@('SW', 'SOFTWARE'), @('DB', 'DRIVERS'), @('SY', 'SYSTEM'))) {
@@ -565,10 +572,14 @@ jobs:
             reg delete 'HKLM\SOFTWARE\NVT' /f | Out-Null
             cmd /c "pkg\rk3576-drivers\win10-nvme.cmd $t\ $($c[1])"
             $rc = $LASTEXITCODE
-            reg load HKLM\NVTD "$t\Windows\System32\config\$(if ($in -eq 'SY') { 'SYSTEM' } else { 'DRIVERS' })" | Out-Null
-            reg query 'HKLM\NVTD\DriverDatabase\DeviceIds\PCI\CC_010802' /v stornvme.inf 2>$null | Out-Null
-            $inbox = $LASTEXITCODE -eq 0
-            reg unload HKLM\NVTD | Out-Null
+            $inbox = $false
+            foreach ($h in 'DRIVERS', 'SYSTEM') {
+              reg load HKLM\NVTD "$t\Windows\System32\config\$h" | Out-Null
+              if ($LASTEXITCODE) { throw "reg load $h" }
+              reg query 'HKLM\NVTD\DriverDatabase\DeviceIds\PCI\CC_010802' /v stornvme.inf 2>$null | Out-Null
+              if ($LASTEXITCODE -eq 0) { $inbox = $true }
+              reg unload HKLM\NVTD | Out-Null
+            }
             reg load HKLM\NVTS "$t\Windows\System32\config\SYSTEM" | Out-Null
             $start = [int]((reg query 'HKLM\NVTS\ControlSet001\Services\stornvme' /v Start | Select-String '0x(\d+)').Matches[0].Groups[1].Value)
             reg query 'HKLM\NVTS\ControlSet001\Services\stornvme\StartOverride' 2>$null | Out-Null
@@ -615,6 +626,73 @@ jobs:
           & powershell -NoProfile -ExecutionPolicy Bypass -File tools\rk3576-drivers\test_online.ps1 -Package pkg\rk3576-drivers
           if ($LASTEXITCODE -ne 0) { throw "test_online.ps1: exit $LASTEXITCODE" }
 
+
+  real-images:
+    name: install.cmd on Windows 11 ${{ matrix.build }} (a real image)
+    # Microsoft's own ARM64 image, applied to a folder: the 4M's drivers go
+    # in, and stornvme must be gone from both driver databases.
+    needs: package
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.real_images }}
+    runs-on: windows-2025
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - build: 22631
+            sha1: f2bdb0b494f7a52697a3b155da7794d28b91914a
+            url: http://dl.delivery.mp.microsoft.com/filestreamingservice/files/48c0db41-e529-47bb-8049-b8d2f2708271/22631.2861.231204-0538.23H2_NI_RELEASE_SVC_REFRESH_CLIENTCONSUMER_RET_A64FRE_en-us.esd
+          - build: 26100
+            sha1: c78fd344e845d3b17cb91c40bf4a856459da1b6c
+            url: http://dl.delivery.mp.microsoft.com/filestreamingservice/files/37acc189-7f4f-4e07-976c-1cf0a099ec79/26100.4349.250607-1500.ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_en-us.esd
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rk3576-drivers-arm64
+          path: pkg
+      - name: The image
+        shell: pwsh
+        run: |
+          curl.exe -sSfL --retry 5 -o C:\w.esd '${{ matrix.url }}'
+          if ($LASTEXITCODE) { throw 'download' }
+          if ((Get-FileHash C:\w.esd -Algorithm SHA1).Hash -ne '${{ matrix.sha1 }}') { throw 'not the image Microsoft lists' }
+          $i = (Get-WindowsImage -ImagePath C:\w.esd | Where-Object ImageName -eq 'Windows 11 Pro').ImageIndex
+          New-Item -ItemType Directory C:\img | Out-Null
+          dism /English /Apply-Image /ImageFile:C:\w.esd /Index:$i /ApplyDir:C:\img | Select-Object -Last 2
+          if ($LASTEXITCODE) { throw 'apply' }
+          Remove-Item C:\w.esd
+      - name: install.cmd, then both hives
+        shell: pwsh
+        run: |
+          Expand-Archive pkg\rk3576-drivers-arm64.zip -DestinationPath C:\p
+          function Hives($when) {
+            foreach ($h in 'DRIVERS', 'SYSTEM') {
+              reg load HKLM\RI "C:\img\Windows\System32\config\$h" | Out-Null
+              if ($LASTEXITCODE) { throw "reg load $h" }
+              $k = 'HKLM\RI\DriverDatabase\DeviceIds\PCI\CC_010802'
+              $v = @(reg query $k 2>$null | Select-String '^\s+(\S+\.inf)' | ForEach-Object { $_.Matches[0].Groups[1].Value })
+              $n = @(reg query 'HKLM\RI\DriverDatabase\DriverPackages' 2>$null | Where-Object { $_ }).Count
+              reg unload HKLM\RI | Out-Null
+              Write-Host "${when}: $h hive, $n packages, NVMe: $($v -join ', ')"
+              [pscustomobject]@{ Hive = $h; Infs = $v }
+            }
+          }
+          $a = @(Hives before)
+          if (-not ($a | Where-Object { $_.Infs -contains 'stornvme.inf' })) { throw 'stornvme.inf in neither hive before: the test shows nothing' }
+          cmd /c 'C:\p\rk3576-drivers\install.cmd C:\img\ tspi4m'
+          if ($LASTEXITCODE) { throw "install.cmd: $LASTEXITCODE" }
+          $b = @(Hives after)
+          if ($b | Where-Object { $_.Infs -contains 'stornvme.inf' }) { throw 'stornvme.inf is still registered' }
+          reg load HKLM\RI C:\img\Windows\System32\config\SYSTEM | Out-Null
+          foreach ($s in 'stornvme', 'rk3xnvme11') { Write-Host "$s Start: $((Get-ItemProperty "HKLM:\RI\ControlSet001\Services\$s" -ErrorAction SilentlyContinue).Start)" }
+          $off = (Get-ItemProperty 'HKLM:\RI\ControlSet001\Services\stornvme').Start
+          $on = (Get-ItemProperty 'HKLM:\RI\ControlSet001\Services\rk3xnvme11' -ErrorAction SilentlyContinue).Start
+          [gc]::Collect(); reg unload HKLM\RI | Out-Null
+          if ($off -ne 4) { throw 'stornvme is not disabled' }
+          # Windows starts from an NVMe drive only with these two in the SYSTEM hive.
+          if ($on -ne 0) { throw 'rk3xnvme11 is no boot driver' }
+          if (-not ($b | Where-Object { $_.Hive -eq 'SYSTEM' -and ($_.Infs -like 'oem*.inf') })) { throw 'rk3xnvme11 is not in the boot driver database' }
+
   online-rk3588:
     name: install.cmd /online rk3588 and /uninstall, for real on Windows on ARM
     # The runner has none of the devices, so the plain
@@ -629,6 +707,27 @@ jobs:
         with:
           name: rk3576-drivers-arm64
           path: pkg
+      - name: mark-reinstall.ps1 takes stornvme.inf out of this Windows
+        shell: powershell
+        run: |
+          # As install-online.ps1 runs it: as SYSTEM, in the running Windows.
+          Expand-Archive pkg\rk3576-drivers-arm64.zip -DestinationPath C:\nvpkg
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory C:\nvmark | Out-Null
+          Copy-Item C:\nvpkg\rk3576-drivers\mark-reinstall.ps1 C:\nvmark
+          'PCI\CC_010802 stornvme.inf' | Out-File -Encoding ascii C:\nvmark\unmap.txt
+          $keys = 'SYSTEM', 'DRIVERS' | ForEach-Object { "HKLM:\$_\DriverDatabase\DeviceIds\PCI\CC_010802" }
+          function Listed { @($keys | Where-Object { Get-ItemProperty -LiteralPath $_ -Name stornvme.inf -ErrorAction SilentlyContinue }) }
+          Write-Host "build $([Environment]::OSVersion.Version), DRIVERS loaded: $(Test-Path HKLM:\DRIVERS), config\DRIVERS: $(Test-Path C:\Windows\System32\config\DRIVERS)"
+          $before = @(Listed); Write-Host "listed before: $($before -join ', ')"
+          if (-not $before.Count) { throw 'stornvme.inf is in neither hive: the test shows nothing' }
+          schtasks /create /tn nvmark /ru SYSTEM /sc once /st 00:00 /f /tr "powershell -NoProfile -ExecutionPolicy Bypass -File C:\nvmark\mark-reinstall.ps1" | Out-Null
+          schtasks /run /tn nvmark | Out-Null
+          for ($i = 0; $i -lt 60 -and -not (Test-Path C:\nvmark\mark-reinstall.log); $i++) { Start-Sleep 1 }
+          schtasks /delete /tn nvmark /f | Out-Null
+          Get-Content C:\nvmark\mark-reinstall.log
+          $after = @(Listed)
+          if ($after.Count) { throw "still listed: $($after -join ', ')" }
       - name: Install and uninstall (Windows PowerShell 5.1)
         shell: powershell
         run: |
