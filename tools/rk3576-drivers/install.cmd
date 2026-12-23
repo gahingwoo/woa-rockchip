@@ -122,22 +122,27 @@ for %%L in (%LISTS%) do (
   )
 )
 rem rk3xnvme in the selection (Windows 10): win10-nvme.cmd keeps stornvme off
-rem the NVMe controller, where it faults (bugcheck 0x7E).
-set NV=
-for %%L in (%LISTS%) do findstr /x /i "rk3xnvme" %%L >nul 2>&1 && set NV=1
-rem bcmwlwdi, bcmwlwifi or bcm4345bt in the selection: the module's firmware,
-rem Wi-Fi files and Bluetooth patchram (see the top).
-set WIFI=
-for %%L in (%LISTS%) do findstr /x /i "bcmwlwdi bcmwlwifi bcm4345bt" %%L >nul 2>&1 && set WIFI=1
+rem the NVMe controller, where it faults (bugcheck 0x7E). bcmwlwdi, bcmwlwifi
+rem or bcm4345bt: the module's firmware, Wi-Fi files and Bluetooth patchram.
 rem TaishanPi 4M: the G610 and RTL8852B firmware (see the top).
+rem Compared here, not with findstr: WinPE has no findstr.exe, so none of
+rem these was ever set there.
+set NV=
+set WIFI=
 set ENC=
-for %%L in (%LISTS%) do findstr /x /i "rkvenc" %%L >nul 2>&1 && set ENC=1
 set FWG610=
 set FWRTW=
 set FWRTKBT=
-if /i "%B%"=="tspi4m" for %%L in (%LISTS%) do findstr /x /i "maliwddm" %%L >nul 2>&1 && set FWG610=1
-if /i "%B%"=="tspi4m" for %%L in (%LISTS%) do findstr /x /i "rtw8852bewifi" %%L >nul 2>&1 && set FWRTW=1
-if /i "%B%"=="tspi4m" for %%L in (%LISTS%) do findstr /x /i "rtkbtusb" %%L >nul 2>&1 && set FWRTKBT=1
+for %%L in (%LISTS%) do for /f "usebackq eol=# delims=" %%d in (%%L) do (
+  if /i "%%d"=="rk3xnvme" set NV=1
+  for %%w in (bcmwlwdi bcmwlwifi bcm4345bt) do if /i "%%d"=="%%w" set WIFI=1
+  if /i "%%d"=="rkvenc" set ENC=1
+  if /i "%B%"=="tspi4m" (
+    if /i "%%d"=="maliwddm" set FWG610=1
+    if /i "%%d"=="rtw8852bewifi" set FWRTW=1
+    if /i "%%d"=="rtkbtusb" set FWRTKBT=1
+  )
+)
 if exist "%SEL%" del "%SEL%" >nul 2>&1
 if not "%E%"=="0" exit /b 1
 if defined NV (

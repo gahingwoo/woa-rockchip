@@ -19,12 +19,16 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <vector>
 
 #include "../mftenctest/graystream.h"
 #include "../mftenctest/hevcstream.h"
 
 struct Sim {
+    /* The encoder allocates pictures on one thread and encodes on another. The
+     * real device takes its requests one at a time (a synchronous handle). */
+    std::mutex lock;
     std::map<unsigned int, std::vector<unsigned char>> buffers;
     unsigned int next = 0, encodes = 0, pictures = 0, fail = 0;
     bool have = false, last_idr = false;
@@ -66,6 +70,7 @@ HRESULT RkDevice::Alloc(unsigned int size, RkBuffer *b)
 
     if (!s)
         return E_HANDLE;
+    std::lock_guard<std::mutex> guard(s->lock);
     if (!size || size > 64u << 20 || s->buffers.size() > 8)
         return E_INVALIDARG;
     handle = ++s->next;
@@ -81,8 +86,10 @@ void RkDevice::Free(RkBuffer *b)
 {
     Sim *s = static_cast<Sim *>(impl_);
 
-    if (s)
+    if (s) {
+        std::lock_guard<std::mutex> guard(s->lock);
         s->buffers.erase(b->handle);
+    }
     *b = RkBuffer();
 }
 
@@ -108,6 +115,7 @@ HRESULT RkDevice::Encode(const RKVENC_ENCODE_IN &in, RKVENC_ENCODE_OUT *out)
     memset(out, 0, sizeof(*out));
     if (!s)
         return E_HANDLE;
+    std::lock_guard<std::mutex> guard(s->lock);
     auto src = s->buffers.find(in.source), bs = s->buffers.find(in.bitstream);
 
     out->result = RKVENC_BAD_PARAMETERS;

@@ -6,10 +6,6 @@ On the JLCLab (LCKFB) TaishanPi 4M (RK3588), Windows programs can record
 H.264 and HEVC (H.265) with the chip's encoder. It is experimental and off by
 default. Both formats passed their test on that board.
 
-It is not in release 0.8.1. Until the next release, take the driver package of
-the [`ci`](https://github.com/gahingwoo/woa-rockchip/releases/tag/ci) build,
-which is untested as a whole. The firmware must be newer than v1.1-tspi4m.1.
-
 ## Turn it on
 
 1. In the firmware setup, turn on *Video encoder (experimental)*.
