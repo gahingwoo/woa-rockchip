@@ -704,7 +704,19 @@ jobs:
           diskpart /s C:\dp.txt | Out-Null
           $n = @(Get-Disk | Where-Object BusType -eq 'File Backed Virtual')
           if ($n.Count -ne 1) { throw "$($n.Count) virtual disks" }
-          $o = @(powershell -NoProfile -ExecutionPolicy Bypass -File C:\p\nvme-next.ps1 -Step Write -VirtualDisk $n[0].Number -Minutes 1)
+          $x = 'C:\p\nvme-next.ps1'
+          powershell -NoProfile -ExecutionPolicy Bypass -File $x -Step Show
+          # A wrong text, or a disk in keep.txt, must write nothing.
+          $sys = Get-Disk | Where-Object IsBoot
+          cmd /c "powershell -NoProfile -ExecutionPolicy Bypass -File $x -Step Write -VirtualDisk $($n[0].Number) -Erase ERASE 2>&1"
+          if (-not $LASTEXITCODE -or (Get-Disk -Number $n[0].Number).PartitionStyle -ne 'RAW') { throw 'a wrong text went through' }
+          cmd /c "powershell -NoProfile -ExecutionPolicy Bypass -File $x -Step Write -VirtualDisk $($sys.Number) 2>&1"
+          if (-not $LASTEXITCODE) { throw 'the runner''s own disk was accepted' }
+          $t = "ERASE $("$($n[0].FriendlyName)".Trim()) $("$($n[0].SerialNumber)".Trim())"
+          'kept-1' | Set-Content C:\p\keep.txt
+          cmd /c "powershell -NoProfile -ExecutionPolicy Bypass -File $x -Step Write -Serial kept-1 2>&1"
+          if (-not $LASTEXITCODE) { throw 'a disk in keep.txt was accepted' }
+          $o = @(powershell -NoProfile -ExecutionPolicy Bypass -File C:\p\nvme-next.ps1 -Step Write -VirtualDisk $n[0].Number -Minutes 1 -Erase $t)
           $rc = $LASTEXITCODE; $o
           if ($rc -or @($o -match ': PASS$').Count -ne 2 -or @($o -match ' files, 0 bad$').Count -ne 4) { throw "Write: exit $rc" }
           powershell -NoProfile -ExecutionPolicy Bypass -File C:\p\nvme-next.ps1 -Step Install -VirtualDisk $n[0].Number -Image C:\w.esd | Tee-Object -Variable o

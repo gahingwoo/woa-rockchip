@@ -1,23 +1,30 @@
 # nvme-next.ps1 - TaishanPi 4M, from the Windows on the eMMC, as administrator.
+#   -Step Show                                     every disk, and the text -Erase needs
+#   -Step Card    -Serial <s>                      ERASES the SD card in the slot, NTFS as V:
 #   -Step Unlock  -Serial <s>                      allow writing (then restart)
 #   -Step Write   -Serial <s>                      ERASES the drive, write test
 #   -Step Install -Serial <s> -Image <wim or esd>  ERASES the drive, puts Windows on it
 # <s> is the drive's serial number (Get-Disk | ft Number, SerialNumber).
+# Card, Write and Install ask for the text "ERASE <model> <serial>". Over SSH
+# give it as -Erase '...': it must name the disk exactly, or nothing is written.
+# -Unattend: an answer file for the new Windows. The new Windows writes
+# C:\nvme-boot.txt at its first start (SetupComplete.cmd).
 # keep.txt beside this script: serial numbers of drives never to be written.
 # -VirtualDisk <n> instead of -Serial: a mounted VHD, asked nothing (CI).
 #
 # Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
 # SPDX-License-Identifier: GPL-2.0-only
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('Unlock', 'Write', 'Install')][string]$Step,
+    [Parameter(Mandatory = $true)][ValidateSet('Show', 'Card', 'Unlock', 'Write', 'Install')][string]$Step,
     [string]$Serial, [int]$VirtualDisk = -1,
-    [string]$Image, [string]$Edition = 'Windows 11 Pro', [int]$Minutes = 10
+    [string]$Image, [string]$Edition = 'Windows 11 Pro', [int]$Minutes = 10,
+    [string]$Erase, [string]$Unattend
 )
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Keep = @(Get-Content (Join-Path $here 'keep.txt') -ErrorAction SilentlyContinue | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $Serial = $Serial.Trim()
-if (-not $Serial -and $VirtualDisk -lt 0) { throw 'say which drive: -Serial' }
+if (-not $Serial -and $VirtualDisk -lt 0 -and $Step -ne 'Show') { throw 'say which drive: -Serial' }
 if ($Serial -and $Keep -contains $Serial) { throw "$Serial is in keep.txt and stays read only." }
 $param = 'HKLM:\SYSTEM\CurrentControlSet\Services\rk3xnvme11\Parameters\Device'
 
@@ -30,16 +37,25 @@ function Get-Target {
     $all = @(Get-Disk | Where-Object { "$($_.SerialNumber)".Trim() -eq $Serial })
     if ($all.Count -ne 1) { throw "$($all.Count) disks with serial $Serial" }
     $d = $all[0]
+    if ($d.IsBoot -or $d.IsSystem) { throw 'this Windows runs from that disk' }
+    if ($Step -eq 'Card') {
+        if ($d.BusType -notin 'SD', 'MMC') { throw "disk $($d.Number) is on $($d.BusType), not an SD card" }
+        return $d
+    }
     $pnp = (Get-CimInstance Win32_DiskDrive -Filter "Index=$($d.Number)").PNPDeviceID
     $parent = (Get-PnpDeviceProperty -InstanceId $pnp -KeyName DEVPKEY_Device_Parent).Data
     $svc = (Get-PnpDevice -InstanceId $parent).Service
     if ($svc -ne 'rk3xnvme11') { throw "disk $($d.Number) is on $svc, not rk3xnvme11" }
-    if ($d.IsBoot -or $d.IsSystem) { throw 'this Windows runs from that disk' }
     $d
 }
+function EraseText($d) { "ERASE $("$($d.FriendlyName)".Trim()) $("$($d.SerialNumber)".Trim())" }
 function Confirm-Erase($d) {
     Write-Host "Disk $($d.Number): $($d.FriendlyName), $([int]($d.Size / 1e9)) GB, serial $Serial. EVERYTHING on it will be erased."
-    if ($VirtualDisk -lt 0 -and (Read-Host 'Type ERASE to go on') -cne 'ERASE') { throw 'stopped, nothing written' }
+    $want = EraseText $d
+    if ($VirtualDisk -lt 0 -or $Erase) {
+        $said = if ($Erase) { $Erase } else { Read-Host "Type this to go on: $want" }
+        if ($said -cne $want) { throw "stopped, nothing written: the text for this disk is '$want'" }
+    }
     if ($d.IsReadOnly) { Set-Disk -Number $d.Number -IsReadOnly $false }
     if ($d.IsOffline) { Set-Disk -Number $d.Number -IsOffline $false }
     if ((Get-Disk -Number $d.Number).IsReadOnly) { throw 'still read only: run -Step Unlock and restart first' }
@@ -53,6 +69,21 @@ function Show-Events($from) {
     $e | ForEach-Object { "  $($_.TimeCreated) $($_.ProviderName) $($_.Id) $(($_.Message -split "`n")[0])" }
 }
 
+if ($Step -eq 'Show') {
+    foreach ($x in Get-Disk | Sort-Object Number) {
+        "$($x.Number)  $($x.BusType)  $([int]($x.Size / 1e9)) GB  boot $($x.IsBoot)  offline $($x.IsOffline)  read only $($x.IsReadOnly)  serial '$("$($x.SerialNumber)".Trim())'"
+        "     $(EraseText $x)"
+    }
+    exit 0
+}
+if ($Step -eq 'Card') {
+    $d = Get-Target
+    if (Test-Path V:\) { throw 'V: is in use' }
+    Confirm-Erase $d
+    New-Partition -DiskNumber $d.Number -UseMaximumSize -DriveLetter V | Format-Volume -FileSystem NTFS -NewFileSystemLabel IMAGES -Confirm:$false | Out-Null
+    'READY: V: is the SD card.'
+    exit 0
+}
 if ($Step -eq 'Unlock') {
     $d = Get-Target
     Set-ItemProperty $param ReadOnly 0 -Type DWord
@@ -110,18 +141,36 @@ if (-not $Image -or -not (Test-Path $Image)) { throw 'no -Image' }
 $ix = @(Get-WindowsImage -ImagePath $Image | Where-Object ImageName -eq $Edition)
 if ($ix.Count -ne 1) { Get-WindowsImage -ImagePath $Image | Format-Table ImageIndex, ImageName; throw "no '$Edition' in $Image" }
 foreach ($l in 'S', 'W') { if (Test-Path "${l}:\") { throw "${l}: is in use" } }
+if ($Unattend -and -not (Test-Path $Unattend)) { throw "no $Unattend" }
 Confirm-Erase $d
 Get-Partition -DiskNumber $d.Number -ErrorAction SilentlyContinue | Remove-Partition -Confirm:$false
 New-Partition -DiskNumber $d.Number -Size 260MB -GptType '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}' -DriveLetter S | Format-Volume -FileSystem FAT32 -NewFileSystemLabel ESP -Confirm:$false | Out-Null
 New-Partition -DiskNumber $d.Number -Size 16MB -GptType '{e3c9e316-0b5c-4db8-817d-f92df00215ae}' | Out-Null
 New-Partition -DiskNumber $d.Number -UseMaximumSize -DriveLetter W | Format-Volume -FileSystem NTFS -NewFileSystemLabel WinNVMe -Confirm:$false | Out-Null
 $ErrorActionPreference = 'Continue'
-dism /English /Apply-Image /ImageFile:"$Image" /Index:$($ix[0].ImageIndex) /ApplyDir:W:\ ; if ($LASTEXITCODE) { throw "apply: $LASTEXITCODE" }
+# DISM's temporary files beside nothing else: C: may have too little room.
+New-Item -ItemType Directory -Force W:\scratch | Out-Null
+$t = [Diagnostics.Stopwatch]::StartNew()
+dism /English /Apply-Image /ImageFile:"$Image" /Index:$($ix[0].ImageIndex) /ApplyDir:W:\ /ScratchDir:W:\scratch ; if ($LASTEXITCODE) { throw "apply: $LASTEXITCODE" }
+Remove-Item -Recurse -Force W:\scratch
+"image applied in $([int]$t.Elapsed.TotalMinutes) min"
 cmd /c "`"$pkg`" W:\ tspi4m"; if ($LASTEXITCODE) { throw "install.cmd: $LASTEXITCODE" }
 bcdboot W:\Windows /s S: /f UEFI; if ($LASTEXITCODE) { throw 'bcdboot' }
 bcdedit /store S:\EFI\Microsoft\Boot\BCD /set '{default}' testsigning on; if ($LASTEXITCODE) { throw 'testsigning' }
 New-Item -ItemType Directory -Force S:\EFI\Boot | Out-Null
 Copy-Item S:\EFI\Microsoft\Boot\bootmgfw.efi S:\EFI\Boot\bootaa64.efi -Force
+New-Item -ItemType Directory -Force W:\Windows\Setup\Scripts | Out-Null
+@'
+@echo off
+> C:\nvme-boot.txt (
+  echo first start %DATE% %TIME%
+  ver
+  sc query rk3xnvme11
+  reg query HKLM\SYSTEM\CurrentControlSet\Services\stornvme /v Start
+  reg query HKLM\SYSTEM\CurrentControlSet\Control /v FirmwareBootDevice
+)
+'@ | Set-Content -Encoding ascii W:\Windows\Setup\Scripts\SetupComplete.cmd
+if ($Unattend) { New-Item -ItemType Directory -Force W:\Windows\Panther | Out-Null; Copy-Item $Unattend W:\Windows\Panther\unattend.xml }
 reg load HKLM\NVSW W:\Windows\System32\config\SOFTWARE | Out-Null
 reg add HKLM\NVSW\Microsoft\Windows\CurrentVersion\OOBE /v BypassNRO /t REG_DWORD /d 1 /f | Out-Null
 reg unload HKLM\NVSW | Out-Null
@@ -134,4 +183,4 @@ foreach ($x in @(@('rk3xnvme11', 0), @('stornvme', 4))) {
 [gc]::Collect(); [gc]::WaitForPendingFinalizers(); reg unload HKLM\NVSY | Out-Null
 Get-Partition -DiskNumber $d.Number | Where-Object DriveLetter -eq 'S' | Remove-PartitionAccessPath -AccessPath 'S:\'
 Show-Events $start
-if ($ok) { 'READY: restart, and in the boot menu choose the NVMe drive (not "Windows Boot Manager" of the eMMC).' } else { 'NOT READY: do not start from it.'; exit 1 }
+if ($ok) { "all done in $([int]$t.Elapsed.TotalMinutes) min"; 'READY: restart, and in the boot menu choose the NVMe drive (not "Windows Boot Manager" of the eMMC).' } else { 'NOT READY: do not start from it.'; exit 1 }
