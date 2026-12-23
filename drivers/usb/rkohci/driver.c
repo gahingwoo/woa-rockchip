@@ -221,12 +221,16 @@ static NTSTATUS
 OhciEvtReleaseHardware(WDFDEVICE Device, WDFCMRESLIST Translated)
 {
     POHCI_CONTROLLER Hc = OhciFdoContext(Device)->Hc;
+    PUCHAR regs;
 
     UNREFERENCED_PARAMETER(Translated);
-    if (Hc->Regs != NULL) {
-        MmUnmapIoSpace(Hc->Regs, Hc->RegsLength);
-        Hc->Regs = NULL;
-    }
+    /* under the lock: whoever holds it may be between two register accesses */
+    WdfSpinLockAcquire(Hc->Lock);
+    regs = Hc->Regs;
+    Hc->Regs = NULL;
+    WdfSpinLockRelease(Hc->Lock);
+    if (regs != NULL)
+        MmUnmapIoSpace(regs, Hc->RegsLength);
     return STATUS_SUCCESS;
 }
 
