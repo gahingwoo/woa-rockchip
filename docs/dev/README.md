@@ -9,6 +9,7 @@ Tests without a board: [tools/checks](../../tools/checks/README.md).
 
 | Page | What it covers |
 |---|---|
+| [Overview](overview.md) | start here: the map of the repository, from a change to a board |
 | [Status](status.md) | every feature per board, with drivers and measured details |
 | [Architecture](architecture.md) | how Windows finds the hardware, where the drivers come from |
 | [Building](building.md) | building, signing, the toolchain |

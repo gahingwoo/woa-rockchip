@@ -146,8 +146,8 @@ firmware. Its `install-firmware.ps1` downloads them with the licence text.
   Microsoft system binaries (`storahci.sys`, `stornvme.sys`, `usbehci.sys`).
   Modified Windows binaries are not redistributable, so no package holds
   them. NVMe works with the inbox `stornvme.sys` on the RK3576 and has our own
-  driver (`drivers/storage/rk3xnvme`) on the RK3588. The TaishanPi 1M's USB 2.0 Type-A port needs `usbehci_nointerlocked`
-  below Windows 11 24H2: `tools/woa-deploy/ehci-3rdparty.ps1` and
+  driver (`drivers/storage/rk3xnvme`) on the RK3588. The TaishanPi 1M's
+  USB 2.0 Type-A port needs `usbehci_nointerlocked` below Windows 11 24H2: `tools/woa-deploy/ehci-3rdparty.ps1` and
   `tools/woa-deploy/ehci-3rdparty.sh` download it from worproject's release
   on the user's machine. The `storage_fix` readme and registry file are kept
   for reference.

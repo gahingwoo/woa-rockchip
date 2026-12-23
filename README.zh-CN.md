@@ -32,7 +32,9 @@
 
 ## 开发
 
-[开发文档](docs/dev/README.md)（目录是英文，部分页面有中文）和[怎么帮忙](CONTRIBUTING.md)（英文）。显卡驱动在 [wddm-mali](https://github.com/gahingwoo/wddm-mali)，NPU 驱动在 [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu)；这里的驱动包两个都有。
+想修点什么？看[参与进来](CONTRIBUTING.zh-CN.md)：不需要 Windows 电脑，一个晚上就能编译、测试并提交。然后看[总览](docs/dev/overview.md)和全部[开发文档](docs/dev/README.md)（目录是英文，部分页面有中文）。
+
+显卡驱动在 [wddm-mali](https://github.com/gahingwoo/wddm-mali)，NPU 驱动在 [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu)；这里的驱动包两个都有。
 
 ## 致谢
 

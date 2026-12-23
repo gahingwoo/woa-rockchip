@@ -36,7 +36,11 @@ installs Windows.
 
 ## Change it
 
-[Developer documentation](docs/dev/README.md) and [how to help](CONTRIBUTING.md).
+Want to fix something? [CONTRIBUTING](CONTRIBUTING.md): build, test and send it
+in one evening, without a Windows computer. Then the
+[overview](docs/dev/overview.md) and all
+[developer documentation](docs/dev/README.md).
+
 The graphics driver is in [wddm-mali](https://github.com/gahingwoo/wddm-mali),
 the NPU driver in [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu);
 the driver package here has both.
