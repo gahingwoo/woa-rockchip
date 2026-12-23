@@ -61,6 +61,7 @@ int main(void)
     cr0 = CR0_PERIPH_REQ_SET | 7 << CR0_NUM_CHANS_SHIFT | 31 << CR0_NUM_PERIPH_SHIFT | 15 << CR0_NUM_EVENTS_SHIFT;
     crd = 3 << 4 | 3;
     ReadDmacConfiguration(&dev);
+    CHECK(dev.Config.NumChan == 8, "%u channels", dev.Config.NumChan);
     CHECK(AllocResources(&dev) == STATUS_SUCCESS, "resources");
 
     t = GetHandle(&dev, 2);
