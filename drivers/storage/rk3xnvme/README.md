@@ -29,6 +29,13 @@ first active namespace as LUN 0, 512 B to 4 KiB blocks, transfers up to
 a 10 ms poll while commands are outstanding. Not done: more queues,
 NVMe pass-through, power states.
 
+A command that times out (30 s) resets the controller. The reset runs in short
+steps from the poll timer; new requests wait until it is over, and the
+ones the drive held go back to Windows to be sent again. A drive that does not
+come back, or that is no longer the same one (serial number, size), gets no
+more requests. `tools/nvmetest` runs the driver on Linux against a model of a
+controller.
+
 SSD and TRIM: the drive reports VPD page B1 (non-rotating), so Windows
 shows it as an SSD and Optimize Drives trims instead of defragmenting. If the
 controller has Dataset Management (Identify ONCS bit 2), it also reports VPD
@@ -106,3 +113,8 @@ can bring the value back: run `install.cmd /online <board>` again after one.
    boot. Setup's first boot must reach OOBE without 0x7B
    (INACCESSIBLE_BOOT_DEVICE) or 0x7E. Then repeat steps 3 to 5, restart
    and shut down five times each.
+7. Sleep state S4 and crash dump: `powercfg /h on`, `shutdown /h` with a file
+   copy running, start again, compare the hashes; then a manual crash
+   (`CrashOnCtrlScroll` or `NotMyFault`) and look for `C:\Windows\MEMORY.DMP`.
+8. Clean shutdown: note "unsafe shutdowns" from `nvme smart-log` in Linux,
+   shut Windows down five times, compare: it must not rise.
