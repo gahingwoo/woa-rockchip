@@ -16,8 +16,8 @@ supported yet (needs HDMI 2.0 scrambling).
 
 ## Needs
 
-Firmware with `\_SB.HDRX` (`ACPI\RKCPDEE0`): edk2-rk3588 branch
-`tspi4m-hdmirx`. It sets the pins, clocks and resets.
+Firmware with `\_SB.HDRX` (`ACPI\RKCPDEE0`): edk2-rk3588
+v1.1-tspi4m.1 or later. It sets the pins, clocks and resets.
 
 ## Install
 

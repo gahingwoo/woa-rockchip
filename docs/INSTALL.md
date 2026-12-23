@@ -145,8 +145,9 @@ installation from WinPE without erasing it. Other ways:
 - No eMMC: the firmware is in SPI NOR and Windows goes on the NVMe drive.
 - Needs edk2-rk3576 0.5.0 or later: older releases have no ACPI for this
   board and cannot start Windows.
-- The deploy script on `main` installs to the eMMC only. The NVMe target is
-  on branch `rock4d-nvme`, not merged yet.
+- The deploy script installs to the eMMC only. Use
+  [Maskrom Studio](https://github.com/gahingwoo/maskrom-studio) for this
+  board: it puts Windows on the NVMe drive from an SD card.
 - No Wi-Fi or Bluetooth under Windows (AIC8800D80, no driver on `main`).
   Use Ethernet.
 

@@ -2,7 +2,7 @@
 
 KMDF driver for `ACPI\RKCP1ED0` (`\_SB.LEDS`), which edk2-rk3576 publishes
 only with the setup option **Board LEDs for the OS** on, from the board's
-`AcpiTables/Leds.asl`. Not run on hardware yet.
+`AcpiTables/Leds.asl`.
 
 Each `GpioIo` in `_CRS` is one LED, driven through rk3xgpio. What it shows:
 

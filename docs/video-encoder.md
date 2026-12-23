@@ -40,6 +40,8 @@ HEVC, Main profile, 8 bit:
 
     ffmpeg -i in.mp4 -c:v hevc_mf -hw_encoding 1 -b:v 4M out.mp4
 
+Ordinary 8-bit video (`yuv420p`) goes in as it is; `-pix_fmt nv12` is not needed.
+
 `encoder.ps1 -On` first records a second of each. If HEVC fails there, it says
 so and leaves HEVC out. The encoder has no B pictures.
 

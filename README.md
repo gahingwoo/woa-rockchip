@@ -105,6 +105,9 @@ driver package and the tools of the latest successful build of `main`. Every suc
 it is untested as a whole. Use a tagged release unless you need a change
 that is only on `main`. Maskrom Studio's CI tier uses it.
 
+Update from 0.7.0 and 0.8.0: 0.8.1 fixes security problems in their GPU
+driver ([release notes](https://github.com/gahingwoo/woa-rockchip/releases/tag/0.8.1)).
+
 ## For developers
 
 [Architecture](docs/dev/architecture.md), [building](docs/dev/building.md),

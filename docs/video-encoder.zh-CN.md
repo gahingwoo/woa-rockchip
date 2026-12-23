@@ -35,6 +35,8 @@ HEVC（Main profile，8 bit）：
 
     ffmpeg -i in.mp4 -c:v hevc_mf -hw_encoding 1 -b:v 4M out.mp4
 
+普通的 8 位视频（`yuv420p`）可以直接输入，不需要 `-pix_fmt nv12`。
+
 `encoder.ps1 -On` 会先用两种格式各录一秒；如果 HEVC 失败，它会说明并且只保留 H.264。编码器不支持 B 帧。
 
 板上测得的编码速度，两种格式差不多：720p 每秒 570 帧，1080p 260 帧，2160p（HEVC）66 帧。在带噪点的 720p 测试画面上，同为 4 Mbit/s 时 HEVC 比 H.264 高 0.7 dB；实际效果请用自己的视频比较。

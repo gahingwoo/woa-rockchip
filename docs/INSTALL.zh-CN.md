@@ -94,7 +94,7 @@ Windows 会完成初始设置（不联网也能完成），进入桌面，右下
 
 - 没有 eMMC：固件在 SPI NOR 里，Windows 装在 NVMe 上。
 - 需要 edk2-rk3576 0.5.0 或更新：更早的版本没有这块板的 ACPI，启动不了 Windows。
-- `main` 上的部署脚本只装到 eMMC。装到 NVMe 的功能在 `rock4d-nvme` 分支上，还没合并。
+- 部署脚本只装到 eMMC。这块板请用 [Maskrom Studio](https://github.com/gahingwoo/maskrom-studio)：它用一张 SD 卡把 Windows 装到 NVMe 硬盘。
 - Windows 下没有 Wi-Fi 和蓝牙（AIC8800D80，`main` 上没有驱动）。请用以太网。
 
 ### JLCLab (LCKFB) TaishanPi 1M (RK3566)
