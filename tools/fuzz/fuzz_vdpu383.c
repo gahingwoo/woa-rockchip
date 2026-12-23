@@ -46,6 +46,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *in, size_t size)
             FUZZ_CHECK(!addr || regs[r] == 0 || lookup(NULL, regs[r]) == V383_ADDR_OK);
             FUZZ_CHECK(ip != 381 || (r < 320 && (r != 10 || regs[r] == 0)));
             FUZZ_CHECK(ip != 981 || v981_reg_writable(r));
+            /* the AV1 decoder's 64-bit addresses: the high word 0 */
+            FUZZ_CHECK(ip != 981 || !(r >= 60 && r <= 182 && !(r & 1)) || regs[r] == 0);
         }
     } else {
         FUZZ_CHECK(bad < V383_NUM_REGS && (mask[bad / 32] & 1u << (bad % 32)));
