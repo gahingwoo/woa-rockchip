@@ -26,6 +26,10 @@ With [wddm-mali](https://github.com/gahingwoo/wddm-mali) the desktop is drawn on
 landscape and has a brightness slider, and HDMI hot-plug and HDMI audio
 work (DSI on the TaishanPi 3M only). Its settings are in that repository.
 
+A board without a monitor, or a remote desktop program:
+[rkvdisplay](../drivers/video/rkvdisplay) is a virtual display, installed by
+hand and off by default. Not tested on a board yet.
+
 ## Touch (TaishanPi 3M)
 
 [gt9271](../drivers/input/gt9271) drives the DSI screen's GT9271, ten touch

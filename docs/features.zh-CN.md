@@ -22,6 +22,8 @@
 
 装了 [wddm-mali](https://github.com/gahingwoo/wddm-mali)后，桌面由 Mali-G52 绘制，DSI 屏可以转成横屏，有亮度滑块，HDMI 支持热插拔和 HDMI 音频（DSI 屏只有 TaishanPi 3M 有）。具体设置见那个仓库。
 
+不接显示器的板子，或者远程桌面软件：[rkvdisplay](../drivers/video/rkvdisplay/README.zh-CN.md) 是一台虚拟显示器，手动安装，默认关闭。还没有在板子上测试过。
+
 ## 触摸（TaishanPi 3M）
 
 [gt9271](../drivers/input/gt9271) 驱动 DSI 屏的 GT9271，十点触摸。只有接着屏幕时，固件才声明触摸控制器（`\_SB.I2C0.TCH0`，`RKCP9271`）。

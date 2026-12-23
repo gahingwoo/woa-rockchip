@@ -58,6 +58,8 @@
 `drivers/net/rtw8852be`（RTL8852BE 探测驱动）是本仓库编写的，采用 GPL-2.0-only。它的寄存器值和固件文件格式
 参照 Linux `rtw89`（Copyright Realtek Corporation，GPL-2.0 OR BSD-3-Clause），在 `rtw89_regs.h` 和 `rtwfw.h` 中注明。
 
+`drivers/video/rkvdisplay` 是在这里根据微软的 Indirect Display Driver 文档写的，GPL-2.0-only。微软的 IndirectDisplay 示例是 MS-PL，不能和 GPL-2.0 合并：没有使用它的代码。INF 里有这类驱动都必须写的名字（`IndirectKmd`、`IddCx0102`）。
+
 ## 未附带的固件
 
 `drivers/bluetooth/bcm4345bt` 需要 Broadcom 的 BCM4345C5 patchram，它不在本仓库中，也不在本仓库构建的任何包中。

@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  WDK / EWDK UMDF driver project for rkvdisplay (Windows on ARM64): a virtual
+  display, an Indirect Display Driver (IddCx 1.4 interface, Windows 10 2004
+  and later).
+
+  Build (EWDK prompt, after LaunchBuildEnv.cmd):
+      msbuild rkvdisplay.vcxproj /p:Configuration=Release /p:Platform=ARM64
+  See ..\..\..\docs\dev\building.md.
+-->
+<Project DefaultTargets="Build" ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|ARM64">
+      <Configuration>Debug</Configuration>
+      <Platform>ARM64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|ARM64">
+      <Configuration>Release</Configuration>
+      <Platform>ARM64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{3B5D9E10-6A7C-4C0E-9B21-4F5E1DD0C001}</ProjectGuid>
+    <RootNamespace>rkvdisplay</RootNamespace>
+    <MinimumVisualStudioVersion>14.0</MinimumVisualStudioVersion>
+    <Configuration>Release</Configuration>
+    <Platform Condition="'$(Platform)' == ''">ARM64</Platform>
+  </PropertyGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+
+  <PropertyGroup Label="Configuration">
+    <TargetVersion>Windows10</TargetVersion>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Debug'">true</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Release'">false</UseDebugLibraries>
+    <PlatformToolset>WindowsUserModeDriver10.0</PlatformToolset>
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <DriverType>UMDF</DriverType>
+    <IndirectDisplayDriver>true</IndirectDisplayDriver>
+    <DriverTargetPlatform>Universal</DriverTargetPlatform>
+    <Inf2CatWindowsVersionList>10_VB_ARM64,10_CO_ARM64,10_NI_ARM64,10_GE_ARM64</Inf2CatWindowsVersionList>
+    <!-- Must be declared here: the WDK targets read them at Cpp.props time.
+         UMDF 2.31 and IddCx 1.5 are in Windows 10 2004. -->
+    <UMDF_VERSION_MAJOR>2</UMDF_VERSION_MAJOR>
+    <UMDF_VERSION_MINOR>31</UMDF_VERSION_MINOR>
+    <IDDCX_VERSION_MAJOR>1</IDDCX_VERSION_MAJOR>
+    <IDDCX_VERSION_MINOR>4</IDDCX_VERSION_MINOR>
+  </PropertyGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+
+
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>Level4</WarningLevel>
+      <TreatWarningAsError>true</TreatWarningAsError>
+      <PreprocessorDefinitions>IDDCX_VERSION_MAJOR=1;IDDCX_VERSION_MINOR=4;IDDCX_MINIMUM_VERSION_REQUIRED=4;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ExceptionHandling>false</ExceptionHandling>
+      <!-- static: no vcruntime140.dll on a plain Windows -->
+      <RuntimeLibrary Condition="'$(Configuration)'=='Release'">MultiThreaded</RuntimeLibrary>
+      <RuntimeLibrary Condition="'$(Configuration)'=='Debug'">MultiThreadedDebug</RuntimeLibrary>
+    </ClCompile>
+    <Link>
+      <AdditionalDependencies>d3d11.lib;dxgi.lib;dxguid.lib;cfgmgr32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+    <Inf>
+      <SpecifyArchitecture>true</SpecifyArchitecture>
+      <Architecture>arm64</Architecture>
+    </Inf>
+  </ItemDefinitionGroup>
+
+  <ItemGroup>
+    <ClCompile Include="driver.cpp" />
+    <ClCompile Include="control.cpp" />
+    <ClCompile Include="swapchain.cpp" />
+    <ClCompile Include="modes.c" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ClInclude Include="vdisplay.h" />
+    <ClInclude Include="modes.h" />
+    <ClInclude Include="policy.h" />
+    <ClInclude Include="rkvdisplay_ioctl.h" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Inf Include="rkvdisplay.inf" />
+  </ItemGroup>
+
+
+  <!--
+    Stage the built .dll (and the stamped INF) into the package directory.
+    Without this the package directory holds only the INF, and inf2cat's
+    signability test fails with 22.9.1 "rkvdisplay.dll ... is missing".
+  -->
+  <ItemGroup>
+    <FilesToPackage Include="$(TargetPath)" />
+    <FilesToPackage Include="@(Inf->'%(CopyOutput)')" Condition="'@(Inf)'!=''" />
+  </ItemGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

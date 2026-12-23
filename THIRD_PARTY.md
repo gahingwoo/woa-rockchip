@@ -78,6 +78,12 @@ GPL-2.0-only. Its register values and firmware file layouts follow Linux
 `rtw89` (Copyright Realtek Corporation, GPL-2.0 OR BSD-3-Clause), named in
 `rtw89_regs.h` and `rtwfw.h`.
 
+`drivers/video/rkvdisplay` is written here from Microsoft's documentation of
+the Indirect Display Driver model, under GPL-2.0-only. Microsoft's
+IndirectDisplay sample is MS-PL, which cannot be combined with GPL-2.0: no
+code from it is used. The INF has the names any such driver has to give
+(`IndirectKmd`, `IddCx0102`).
+
 ## Firmware not carried
 
 `drivers/bluetooth/bcm4345bt` needs Broadcom's BCM4345C5 patchram, which is

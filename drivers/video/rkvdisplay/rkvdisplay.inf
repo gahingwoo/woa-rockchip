@@ -1,0 +1,84 @@
+;
+; rkvdisplay.inf - a virtual display (Indirect Display Driver, UMDF)
+;
+; Target: Windows on ARM64, Windows 10 2004 (19041) and later. Binds the
+; root-enumerated device ROOT\RKVDISPLAY, which only tools\rkvdisplay
+; creates: adding this package to a Windows does nothing by itself.
+; Off until "rkvdisplay on" or "rkvdisplay auto" (README.md).
+;
+; The reflector is named here instead of through wudfrd.inf, which Windows
+; 10 does not have.
+;
+; Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+; SPDX-License-Identifier: GPL-2.0-only
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Display
+ClassGuid   = {4d36e968-e325-11ce-bfc1-08002be10318}
+Provider    = %ProviderName%
+DriverVer   = ; set by stampinf during build
+CatalogFile = rkvdisplay.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+rkvdisplay.dll = 1
+
+[Manufacturer]
+%ProviderName% = Standard,NTARM64.10.0...19041
+
+[Standard.NTARM64.10.0...19041]
+%RKVDISPLAY.DeviceDesc% = RKVDISPLAY_Inst,ROOT\RKVDISPLAY
+
+[RKVDISPLAY_Inst.NT]
+CopyFiles = RKVDISPLAY_CopyFiles
+
+[RKVDISPLAY_CopyFiles]
+rkvdisplay.dll
+
+[RKVDISPLAY_Inst.NT.HW]
+AddReg = RKVDISPLAY_Inst.NT.HW.AddReg
+
+[RKVDISPLAY_Inst.NT.HW.AddReg]
+; the kernel half of the Indirect Display class extension
+HKR,,"UpperFilters",0x00010000,"IndirectKmd"
+; a host process of its own
+HKR,"WUDF","DeviceGroupId",0x00000000,"RkVDisplayGroup"
+; status and settings: administrators and the system
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;UD)"
+; Device Parameters; REG_DWORD, kept if already there. 0 off, 1 on, 2 auto
+HKR,,"Mode",0x00010003,0
+
+[RKVDISPLAY_Inst.NT.Services]
+AddService = WUDFRd,0x000001fa,WUDFRD_ServiceInstall
+
+[WUDFRD_ServiceInstall]
+DisplayName   = %WudfRdDisplayName%
+ServiceType   = 1 ; SERVICE_KERNEL_DRIVER
+StartType     = 3 ; SERVICE_DEMAND_START
+ErrorControl  = 1 ; SERVICE_ERROR_NORMAL
+ServiceBinary = %12%\WUDFRd.sys
+
+[RKVDISPLAY_Inst.NT.Wdf]
+UmdfService                = rkvdisplay,RKVDISPLAY_wdfsect
+UmdfServiceOrder           = rkvdisplay
+UmdfKernelModeClientPolicy = AllowKernelModeClients
+UmdfHostProcessSharing     = ProcessSharingDisabled
+
+[RKVDISPLAY_wdfsect]
+UmdfLibraryVersion = 2.31.0
+ServiceBinary      = %13%\rkvdisplay.dll
+UmdfExtensions     = IddCx0102
+
+[Strings]
+ProviderName          = "woa-rk3576"
+DiskName              = "Virtual Display Installation Disk"
+WudfRdDisplayName     = "Windows Driver Foundation - User-mode Driver Framework Reflector"
+RKVDISPLAY.DeviceDesc = "Rockchip WoA Virtual Display"
