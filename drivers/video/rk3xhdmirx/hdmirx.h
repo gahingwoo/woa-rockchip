@@ -104,6 +104,7 @@ typedef struct _HRX_STREAM {
 
     BOOLEAN     Want;               /* a pin is running */
     PKSPIN      ActivePin;          /* under HRX_DEVICE.Lock */
+    PVOID volatile Owner;           /* the pin (HRX_PIN) that has the receiver */
 
     /* ISR state, under the interrupt spin lock */
     BOOLEAN     Running;

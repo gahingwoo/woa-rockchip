@@ -1283,6 +1283,10 @@ HrxStreamStart(_In_ PHRX_DEVICE Dev)
     sizeUv = rows ? ROUND_TO_PAGES((SIZE_T)suv * rows) : 0;
 
     HrxStreamWaitReader(Dev);
+    if (*(volatile LONG *)&s->Reading >= 0) {
+        HrxWriteDiagDword(Dev, L"StreamRefused", 5);    /* a frame is still read: its buffer stays */
+        return;
+    }
     {
         /* StreamCached 0 in Device Parameters: write-combined buffers, as before */
         ULONG cachedParam = 1, v;
@@ -1322,7 +1326,12 @@ HrxStreamStart(_In_ PHRX_DEVICE Dev)
             if (sizeUv != 0) {
                 s->PaUv[i] = MmGetPhysicalAddress(s->VaUv[i]);
             }
-            /* whatever the last owner left dirty must not land on DMA data later */
+            /* a frame that is not written completely must not show what was here before */
+            RtlZeroMemory(s->VaY[i], size);
+            if (sizeUv != 0) {
+                RtlZeroMemory(s->VaUv[i], sizeUv);
+            }
+            /* whatever is left dirty must not land on DMA data later */
             if (s->AllocCache == MmCached) {
                 HrxDcacheCleanInvalidate(s->VaY[i], size);
                 if (sizeUv != 0) {
