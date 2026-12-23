@@ -132,7 +132,8 @@ static NTSTATUS UntilDmacIdle(PPL330DMA_THREAD Thread)
 	}
 }
 
-static inline void _execute_DBGINSN(
+/* DmaLock held: one set of debug registers for every channel. */
+static inline BOOLEAN _execute_DBGINSN(
 	PPL330DMA_THREAD Thread,
 	UINT8 insn[],
 	BOOLEAN AsManager
@@ -146,7 +147,7 @@ static inline void _execute_DBGINSN(
 	if (!NT_SUCCESS(UntilDmacIdle(Thread))) {
 		Pl330DmaPrint(DEBUG_LEVEL_ERROR, DBG_INIT,
 			"DMAC halted!\n");
-		return;
+		return FALSE;
 	}
 
 	val = (insn[0] << 16) | (insn[1] << 24);
@@ -161,6 +162,7 @@ static inline void _execute_DBGINSN(
 
 	/* Get going */
 	write32(pDevice, DBGCMD, 0);
+	return TRUE;
 }
 
 static inline BOOLEAN IsManager(PPL330DMA_THREAD Thread)
@@ -237,32 +239,61 @@ static inline UINT32 _state(PPL330DMA_THREAD Thread)
 	}
 }
 
-void _stop(PPL330DMA_THREAD Thread)
+/* Waits, 5 ms at most, until the thread is in one of the states. */
+static BOOLEAN _wait_state(PPL330DMA_THREAD Thread, UINT32 states)
+{
+	for (int i = 0; i < 5000; i++) {
+		if (_state(Thread) & states)
+			return TRUE;
+		KeStallExecutionProcessor(1);
+	}
+	return FALSE;
+}
+
+/*
+ * DmaLock held. TRUE once the channel has stopped: only then may its buffer
+ * and its microcode be used for something else. Otherwise the channel stays
+ * marked as running, so that nobody gets it.
+ */
+static BOOLEAN _stop_locked(PPL330DMA_THREAD Thread)
 {
 	PPL330DMA_CONTEXT pDevice = Thread->Device;
 	UINT8 insn[6] = { 0, 0, 0, 0, 0, 0 };
-	UINT32 inten = read32(pDevice, INTEN);
+	BOOLEAN stopped = FALSE;
 
 	if (_state(Thread) == PL330_STATE_FAULT_COMPLETING)
-		UNTIL(Thread, PL330_STATE_FAULTING | PL330_STATE_KILLING);
+		(void)_wait_state(Thread, PL330_STATE_FAULTING | PL330_STATE_KILLING);
 
-	/* Return if nothing needs to be done */
-	if (_state(Thread) == PL330_STATE_COMPLETING
-		|| _state(Thread) == PL330_STATE_KILLING
-		|| _state(Thread) == PL330_STATE_STOPPED)
-		return;
+	for (int tries = 0; tries < 2 && !stopped; tries++) {
+		/* Nothing to send when it is on its way already */
+		if (!(_state(Thread) & (PL330_STATE_COMPLETING | PL330_STATE_KILLING | PL330_STATE_STOPPED))) {
+			_emit_KILL(0, insn);
+			(void)_execute_DBGINSN(Thread, insn, IsManager(Thread));
+		}
+		stopped = _wait_state(Thread, PL330_STATE_STOPPED);
+	}
 
-	_emit_KILL(0, insn);
+	/* Stop generating interrupts for SEV, and clear the event */
+	write32(pDevice, INTEN, read32(pDevice, INTEN) & ~(1 << Thread->ev));
+	write32(pDevice, INTCLR, 1 << Thread->ev);
 
-	_execute_DBGINSN(Thread, insn, IsManager(Thread));
-
-	/* clear the event */
-	if (inten & (1 << Thread->ev))
-		write32(pDevice, INTCLR, 1 << Thread->ev);
-	/* Stop generating interrupts for SEV */
-	write32(pDevice, INTEN, inten & ~(1 << Thread->ev));
+	if (!stopped) {
+		Pl330DmaPrint(DEBUG_LEVEL_ERROR, DBG_IOCTL,
+			"channel %d did not stop, state 0x%x\n", Thread->Id, _state(Thread));
+		return FALSE;
+	}
 
 	Thread->ReqRunning = FALSE;
+	return TRUE;
+}
+
+void _stop(PPL330DMA_THREAD Thread)
+{
+	KIRQL irql;
+
+	KeAcquireSpinLock(&Thread->Device->DmaLock, &irql);
+	(void)_stop_locked(Thread);
+	KeReleaseSpinLock(&Thread->Device->DmaLock, irql);
 }
 
 /* Start doing req 'idx' of thread 'Thread' */
@@ -307,7 +338,8 @@ static BOOLEAN _trigger(PPL330DMA_THREAD Thread)
 	__dsb(_ARM64_BARRIER_SY);
 
 	/* Only manager can execute GO */
-	_execute_DBGINSN(Thread, insn, TRUE);
+	if (!_execute_DBGINSN(Thread, insn, TRUE))
+		return FALSE;
 
 	Thread->ReqRunning = TRUE;
 
@@ -316,33 +348,20 @@ static BOOLEAN _trigger(PPL330DMA_THREAD Thread)
 
 BOOLEAN _start(PPL330DMA_THREAD Thread)
 {
-	switch (_state(Thread)) {
-	case PL330_STATE_FAULT_COMPLETING:
-		UNTIL(Thread, PL330_STATE_FAULTING | PL330_STATE_KILLING);
+	BOOLEAN started;
+	KIRQL irql;
 
-		if (_state(Thread) == PL330_STATE_KILLING)
-			UNTIL(Thread, PL330_STATE_STOPPED)
-
-	case PL330_STATE_FAULTING:
-		_stop(Thread);
-
-	case PL330_STATE_KILLING:
-	case PL330_STATE_COMPLETING:
-		UNTIL(Thread, PL330_STATE_STOPPED)
-
-	case PL330_STATE_STOPPED:
-		return _trigger(Thread);
-
-	case PL330_STATE_WFP:
-	case PL330_STATE_QUEUEBUSY:
-	case PL330_STATE_ATBARRIER:
-	case PL330_STATE_UPDTPC:
-	case PL330_STATE_CACHEMISS:
-	case PL330_STATE_EXECUTING:
-		return TRUE;
-
-	case PL330_STATE_WFE: /* For RESUME, nothing yet */
-	default:
-		return FALSE;
+	KeAcquireSpinLock(&Thread->Device->DmaLock, &irql);
+	if (_state(Thread) != PL330_STATE_STOPPED && !Thread->ReqRunning) {
+		/*
+		 * Nobody's transfer any more, but still active: it would go on
+		 * with the addresses of a buffer that is gone. Stop it first.
+		 */
+		started = _stop_locked(Thread) && _trigger(Thread);
 	}
+	else {
+		started = _trigger(Thread);
+	}
+	KeReleaseSpinLock(&Thread->Device->DmaLock, irql);
+	return started;
 }

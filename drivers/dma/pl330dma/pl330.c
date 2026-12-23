@@ -384,6 +384,7 @@ IN PWDFDEVICE_INIT DeviceInit
 	devContext = GetDeviceContext(device);
 
 	devContext->FxDevice = device;
+	KeInitializeSpinLock(&devContext->DmaLock);
 
 	//
 	// Create an interrupt object for hardware notifications
