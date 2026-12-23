@@ -91,6 +91,7 @@ msbuild drivers\bluetooth\bcm4345bt\bcm4345bt.vcxproj /p:Configuration=Release /
 以及列出这六个文件的 `SHA256SUMS.txt`。
 
 GPU 和 NPU 驱动取自 `drivers.yml` 运行时 wddm-mali 和 woa-rockchip-npu 的 `main` 最近一次成功的构建。
+NPU 工具取自 `ci.yml` 里 `NPU_REF` 指定的提交：发布前把它改成和驱动相同的提交。
 
 ## 哪块板子要哪些驱动
 
