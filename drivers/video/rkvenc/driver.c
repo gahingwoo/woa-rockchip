@@ -538,7 +538,7 @@ VencProcessNotify(_In_ HANDLE ParentId, _In_ HANDLE ProcessId, _In_ BOOLEAN Crea
         PVENC_ALLOC a = CONTAINING_RECORD(e, VENC_ALLOC, MapLink);
 
         next = e->Flink;
-        if (a->Process == PsGetCurrentProcess()) {
+        if (a->UserVa && a->Process == PsGetCurrentProcess()) {
             RemoveEntryList(&a->MapLink);
             MmUnmapLockedPages(a->UserVa, a->Mdl);
             a->UserVa = NULL;
