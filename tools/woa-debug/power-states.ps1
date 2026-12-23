@@ -7,6 +7,9 @@
 #   power-states.ps1 -Hibernate Off
 #   power-states.ps1 -ModernStandby Off    override the firmware's S0 idle flag
 #   power-states.ps1 -ModernStandby Default
+#
+# Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+# SPDX-License-Identifier: GPL-2.0-only
 param(
     [ValidateSet('On', 'Off')] [string]$Hibernate,
     [ValidateSet('Off', 'Default')] [string]$ModernStandby
