@@ -769,6 +769,14 @@ test_rx_parsing(void)
               strcmp(b.ssid, "TaishanPi-Test") == 0 && b.interval == 100, "beacon fields: ch %u ssid '%s'",
           b.channel, b.ssid);
 
+    /* decrypted (bit 2 of dword 3) only when the MIC was right (AX_RXD_ICV_ERR) */
+    i = rtw_get_le32(buf + 16);
+    rtw_put_le32(buf + 16, i | BIT(2));
+    CHECK(rtw_rx_parse(buf, sizeof(buf), &p) == RTW_OK && p.hw_dec, "a decrypted frame not marked");
+    rtw_put_le32(buf + 16, i | BIT(2) | BIT(10));
+    CHECK(rtw_rx_parse(buf, sizeof(buf), &p) == RTW_OK && !p.hw_dec, "a wrong MIC counts as decrypted");
+    rtw_put_le32(buf + 16, i);
+
     /* the chip says more than it wrote, or more than the buffer: refused */
     rtw_put_le32(buf, (1u << 15) | (1u << 14) | 10);
     CHECK(rtw_rx_parse(buf, sizeof(buf), &p) != RTW_OK, "write size below the descriptor accepted");

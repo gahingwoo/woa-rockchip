@@ -70,9 +70,11 @@ rtw_rx_parse(const u8 *buf, u32 buf_size, rtw_rx_pkt *p)
     p->data_rate = FIELD_GET32(AX_RXD_RX_DATARATE_MASK, d1);
     p->bw = FIELD_GET32(AX_RXD_BW_MASK, d1);
     p->crc32_err = (d3 & AX_RXD_CRC32_ERR) != 0;
-    p->hw_dec = (d3 & BIT(2)) != 0;         /* AX_RXD_HW_DEC */
     p->a1_match = (d3 & BIT(0)) != 0;       /* AX_RXD_A1_MATCH */
     p->icv_err = (d3 & AX_RXD_ICV_ERR) != 0;
+    /* AX_RXD_HW_DEC. The MAC passes frames whose MIC is wrong up as well
+     * (B_AX_A_ICV_ERR): those do not count as decrypted, as in rtw89 */
+    p->hw_dec = (d3 & BIT(2)) != 0 && !p->icv_err;
 
     /* rtw89: offset = rxbd_info + drv_info (8-byte units); AX does not apply SHIFT */
     rxd_len = p->long_rxdesc ? 32u : 16u;
