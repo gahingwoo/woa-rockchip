@@ -321,16 +321,19 @@ NTSTATUS Status indicating success or failure
 	if (SpbContext->SpbLock != NULL)
 	{
 		WdfObjectDelete(SpbContext->SpbLock);
+		SpbContext->SpbLock = NULL;
 	}
 
 	if (SpbContext->ReadMemory != NULL)
 	{
 		WdfObjectDelete(SpbContext->ReadMemory);
+		SpbContext->ReadMemory = NULL;
 	}
 
 	if (SpbContext->WriteMemory != NULL)
 	{
 		WdfObjectDelete(SpbContext->WriteMemory);
+		SpbContext->WriteMemory = NULL;
 	}
 }
 
