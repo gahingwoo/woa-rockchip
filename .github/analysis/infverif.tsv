@@ -21,6 +21,7 @@ rk3xhdmirx.inf	v k u h w
 rk3xi2c.inf	v k u h w
 rk3xi2sbus.inf	v k u h w
 rk3xnvme.inf	v k u h w
+rk3xnvme11.inf	v k u h w
 rk3xsaradc.inf	v k u h w
 rk3xspi.inf	v k u h w
 rk3xuart.inf	v k u h w

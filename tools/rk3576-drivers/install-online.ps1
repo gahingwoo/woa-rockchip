@@ -46,6 +46,9 @@
 #    On Windows 10 the same task also removes stornvme.inf from the
 #    DriverDatabase entry for PCI\CC_010802 when rk3xnvme is in the list,
 #    so the NVMe controller takes rk3xnvme (see rk3xnvme's README).
+#    On the TaishanPi 4M the same goes for rk3xnvme11 on Windows 11, and the
+#    stornvme service, which hangs Windows on the RK3588, is disabled,
+#    unless an NVMe drive runs on it now (a patched one).
 # 3a. Wi-Fi (bcmwlwdi on Windows 10, bcmwlwifi on Windows 11)
 #    or Bluetooth (bcm4345bt) in the list: runs install-firmware.ps1
 #    -Chip 43456 (TaishanPi 3M), 43752 (CM5-IO) or 43430 (TaishanPi 1M)
@@ -142,12 +145,19 @@ $NeverMark = @{
     'dwcsdhc' = 'eMMC host: Windows may be running from it; staged only, its service image is updated instead (below)'
     'dwcmshc' = 'SD/SDIO host: Windows may be running from it; staged only, its service image is updated instead (below)'
 }
-# Windows 10 only: inbox INFs to take out of the DriverDatabase for an ID,
+# NVMe host of the TaishanPi 4M: a device without a driver or still on the
+# inbox INF named here is marked; one on ours is treated as the hosts above.
+$NeverMark['rk3xnvme11'] = 'NVMe host: Windows may be running from it; staged only, its service image is updated instead (below)'
+$MarkIfOnInbox = @{ 'rk3xnvme11' = 'stornvme.inf' }
+# Inbox INFs to take out of the DriverDatabase for an ID,
 # so the package's driver is the only one Plug and Play finds for it. An
 # inbox driver outranks a test-signed one whatever the ID (rk3xnvme README).
-$UnmapOnWin10 = @{
+$UnmapInbox = @{
     'rk3xnvme' = 'PCI\CC_010802 stornvme.inf'
+    'rk3xnvme11' = 'PCI\CC_010802 stornvme.inf'
 }
+# Inbox services to disable with a driver (TaishanPi 4M: see 3 at the top).
+$DisableInbox = @{ 'rk3xnvme11' = 'stornvme' }
 # Drivers that need firmware this package cannot carry: the chip
 # install-firmware.ps1 fetches the files for, per board (the Wi-Fi files
 # and the Bluetooth patchram of that module).
@@ -310,6 +320,9 @@ function Invoke-MarkTask([string]$dir) {
     $mlog = Join-Path $dir 'mark-reinstall.log'
     Remove-Item -LiteralPath $mlog -ErrorAction SilentlyContinue
     $task = 'rk3576-drivers-mark'
+    # schtasks warns on stderr about a start time in the past; with stderr
+    # redirected (ssh, 2>&1) 'Stop' would end the script there.
+    $ErrorActionPreference = 'Continue'
     $tr = "powershell -NoProfile -ExecutionPolicy Bypass -File $dir\mark-reinstall.ps1"
     & (Native 'schtasks.exe') /create /tn $task /ru SYSTEM /sc once /st 00:00 /f /tr $tr | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "schtasks /create failed (exit $LASTEXITCODE)" }
@@ -614,7 +627,8 @@ foreach ($d in $dirs) {
             $now = if ($cur) { '{0} {1:MM/dd/yyyy},{2}' -f (Split-Path $cur.Inf -Leaf), $cur.Date, $cur.Version } else { 'no driver' }
             if (-not $dev.Present) { $now += ', not present' }
             $what = $null
-            if ($NeverMark.ContainsKey($d)) {
+            $onInbox = $MarkIfOnInbox.ContainsKey($d) -and (-not $cur -or (Split-Path $cur.Inf -Leaf) -ieq $MarkIfOnInbox[$d])
+            if ($NeverMark.ContainsKey($d) -and -not $onInbox) {
                 $what = "not marked ($($NeverMark[$d]))"
             } elseif ($MarkOnlyIfNoDriver.ContainsKey($d) -and $cur) {
                 $what = "not marked ($($MarkOnlyIfNoDriver[$d]))"
@@ -744,12 +758,24 @@ if ($dirs -contains 'rkvenc') {
 }
 
 $unmap = @()
-if ($build -lt 22000) {
-    foreach ($d in $dirs) { if ($UnmapOnWin10.ContainsKey($d)) { $unmap += $UnmapOnWin10[$d] } }
-}
+foreach ($d in $dirs) { if ($UnmapInbox.ContainsKey($d)) { $unmap += $UnmapInbox[$d] } }
 foreach ($u in $unmap) {
     $f = $u -split ' '
-    Say "$(if ($Plan) { 'Would remove' } else { 'Removing' }) $($f[1]) from the DriverDatabase entry for $($f[0]) (Windows 10: the package's driver takes that ID)."
+    Say "$(if ($Plan) { 'Would remove' } else { 'Removing' }) $($f[1]) from the DriverDatabase entry for $($f[0]) (the package's driver takes that ID)."
+}
+foreach ($d in @($dirs | Where-Object { $DisableInbox.ContainsKey($_) })) {
+    $s = $DisableInbox[$d]
+    $id = ($UnmapInbox[$d] -split ' ')[0]
+    $inUse = @($devices | Where-Object { $_.Present -and $_.Ids -contains $id } | Where-Object { $c = Get-DriverOf $_.Id; $c -and (Split-Path $c.Inf -Leaf) -ieq "$s.inf" })
+    if ($inUse.Count) { Say "${d}: a drive runs on $s now ($($inUse[0].Id)), so its service stays enabled."; continue }
+    if ($Plan) { Say "${d}: would disable the service $s (it hangs Windows on this board)."; continue }
+    $k = "HKLM:\SYSTEM\CurrentControlSet\Services\$s"
+    if (-not (Test-Path -LiteralPath $k)) { Say "${d}: no service $s here."; continue }
+    try {
+        if (Test-Path -LiteralPath "$k\StartOverride") { Remove-Item -LiteralPath "$k\StartOverride" -Recurse -Force }
+        Set-ItemProperty -LiteralPath $k -Name Start -Value 4 -Type DWord
+        Say "${d}: disabled the service $s (it hangs Windows on this board; to undo: Start 0 in $k)."
+    } catch { Say "${d}: could not disable the service ${s}: $_"; $failed++ }
 }
 
 # 4a. The audio instances an older package left behind.
@@ -845,8 +871,10 @@ if ($mark.Count -or $unmap.Count -or $repoint.Count) {
         }
         foreach ($u in $unmap) {
             $f = $u -split ' '
-            if (Get-ItemProperty -LiteralPath "HKLM:\DRIVERS\DriverDatabase\DeviceIds\$($f[0])" -Name $f[1] -ErrorAction SilentlyContinue) {
-                Say "$($f[0]): $($f[1]) is still in the DriverDatabase."; $failed++
+            foreach ($h in 'SYSTEM', 'DRIVERS') {
+                if (Get-ItemProperty -LiteralPath "HKLM:\$h\DriverDatabase\DeviceIds\$($f[0])" -Name $f[1] -ErrorAction SilentlyContinue) {
+                    Say "$($f[0]): $($f[1]) is still in the DriverDatabase in HKLM\$h."; $failed++
+                }
             }
         }
         foreach ($r in $repoint) {

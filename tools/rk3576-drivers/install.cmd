@@ -66,7 +66,10 @@ rem newest staged image when they are not on it, and does nothing when they
 rem are.
 rem
 rem The packages are test-signed: the Windows needs test signing on
-rem (bcdedit /set testsigning on). Offline, the certificates are not trusted
+rem (bcdedit /set testsigning on). On the TaishanPi 4M they are trusted
+rem offline too (certs\trust-offline.cmd): an untrusted driver ranks behind
+rem any inbox one, and stornvme would come back at the next re-ranking.
+rem Offline on the other boards, the certificates are not trusted
 rem by this script (Maskrom Studio writes them into the image); Windows then
 rem still loads the drivers, Plug and Play may ask about the publisher once.
 rem
@@ -121,9 +124,10 @@ for %%L in (%LISTS%) do (
     )
   )
 )
-rem rk3xnvme in the selection (Windows 10): win10-nvme.cmd keeps stornvme off
-rem the NVMe controller, where it faults (bugcheck 0x7E). bcmwlwdi, bcmwlwifi
-rem or bcm4345bt: the module's firmware, Wi-Fi files and Bluetooth patchram.
+rem rk3xnvme (Windows 10) or rk3xnvme11 (TaishanPi 4M) in the selection:
+rem win10-nvme.cmd keeps stornvme off the NVMe controller, where it faults
+rem (bugcheck 0x7E) or hangs. bcmwlwdi, bcmwlwifi or bcm4345bt: the module's
+rem firmware, Wi-Fi files and Bluetooth patchram.
 rem TaishanPi 4M: the G610 and RTL8852B firmware (see the top).
 rem Compared here, not with findstr: WinPE has no findstr.exe, so none of
 rem these was ever set there.
@@ -134,7 +138,7 @@ set FWG610=
 set FWRTW=
 set FWRTKBT=
 for %%L in (%LISTS%) do for /f "usebackq eol=# delims=" %%d in (%%L) do (
-  if /i "%%d"=="rk3xnvme" set NV=1
+  for %%w in (rk3xnvme rk3xnvme11) do if /i "%%d"=="%%w" set NV=1
   for %%w in (bcmwlwdi bcmwlwifi bcm4345bt) do if /i "%%d"=="%%w" set WIFI=1
   if /i "%%d"=="rkvenc" set ENC=1
   if /i "%B%"=="tspi4m" (
@@ -146,8 +150,9 @@ for %%L in (%LISTS%) do for /f "usebackq eol=# delims=" %%d in (%%L) do (
 if exist "%SEL%" del "%SEL%" >nul 2>&1
 if not "%E%"=="0" exit /b 1
 if defined NV (
-  call "%HERE%win10-nvme.cmd" %T%\ || exit /b 1
+  call "%HERE%win10-nvme.cmd" %T%\ %B% || exit /b 1
 )
+if /i "%B%"=="tspi4m" call :trust || exit /b 1
 if defined WIFI call :wifi_firmware
 if defined FWG610 call :script_firmware "install-gpu-firmware.ps1" "Mali-G610 firmware mali_csffw.bin"
 if defined FWRTW call :script_firmware "drivers\rtw8852bewifi\install-firmware.ps1" "RTL8852B Wi-Fi firmware"
@@ -155,6 +160,22 @@ if defined FWRTKBT call :script_firmware "drivers\rtkbtusb\install-firmware.ps1"
 if defined ENC echo rkvenc: after the first boot, as administrator: powershell -ExecutionPolicy Bypass -File drivers\rkvenc\encoder.ps1 -On ^(needs "Video encoder (experimental)" on in the firmware setup^).
 echo RK3576 drivers %VER% added to %T%\.
 echo If %T%\ already had RK3576 drivers: after its first boot, run install.cmd /online %B% once, which moves the SD/eMMC host services to the new image if DISM did not and removes the audio devices an older package left behind.
+exit /b 0
+
+:trust
+if not exist "%HERE%certs\trust-offline.cmd" exit /b 0
+reg load HKLM\RKDRVTR "%T%\Windows\System32\config\SOFTWARE" >nul 2>&1 || (
+  echo Could not load the SOFTWARE hive of %T%\.
+  exit /b 1
+)
+call "%HERE%certs\trust-offline.cmd" HKLM\RKDRVTR
+set TR=%errorlevel%
+reg unload HKLM\RKDRVTR >nul 2>&1
+if not "%TR%"=="0" (
+  echo Could not trust the drivers' certificates in %T%\.
+  exit /b 1
+)
+echo The drivers' certificates are trusted in %T%\.
 exit /b 0
 
 :wifi_firmware

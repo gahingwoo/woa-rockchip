@@ -1,8 +1,14 @@
-# rk3xnvme: NVMe on Windows 10
+# rk3xnvme: NVMe where the inbox driver does not work
 
-Storport miniport for NVMe drives on the RK3576 boards (ROCK 4D, CM5-IO),
-for Windows 10 build 19041 to 19045 only. Windows 11 keeps the inbox
-`stornvme.sys`. Board-tested on the CM5-IO: a 4 GiB file read back equal.
+Storport miniport for NVMe drives, in two packages of the same source:
+
+| Package | Boards | Windows |
+|---|---|---|
+| `rk3xnvme` | RK3576: ROCK 4D, CM5-IO | 10, build 19041 to 19045 (11 keeps `stornvme.sys`) |
+| `../rk3xnvme11` | RK3588: TaishanPi 4M | 11, build 22000 and later |
+
+Board-tested on the CM5-IO before the changes for the RK3588: a 4 GiB file
+read back equal.
 
 ## Why
 
@@ -26,11 +32,64 @@ first active namespace as LUN 0, 512 B to 4 KiB blocks, transfers up to
 a 10 ms poll while commands are outstanding. Not done: more queues,
 NVMe pass-through, power states.
 
+A command that times out (30 s) resets the controller. The reset runs in short
+steps from the poll timer; new requests wait until it is over, and the
+ones the drive held go back to Windows to be sent again. A drive that does not
+come back, or that is no longer the same one (serial number, size), gets no
+more requests. `tools/nvmetest` runs the driver on Linux against a model of a
+controller.
+
 SSD and TRIM: the drive reports VPD page B1 (non-rotating), so Windows
 shows it as an SSD and Optimize Drives trims instead of defragmenting. If the
 controller has Dataset Management (Identify ONCS bit 2), it also reports VPD
 B0 and B2 and LBPME, and SCSI UNMAP becomes one DSM deallocate of up to 256
 ranges, one UNMAP at a time.
+
+## RK3588
+
+With an NVMe drive in the PCIe 3.0 slot of the TaishanPi 4M, Windows 11
+freezes at the spinner with `stornvme.sys`. Known for other RK3588 boards:
+[worproject #6](https://github.com/worproject/Rockchip-Windows-Drivers/issues/6).
+
+What `stornvme.sys` (22621.5697 and 26100.9974) does that does not fit this
+SoC: it asks for cached memory for its I/O queues, while the PCIe controller
+does not snoop the caches; and its line interrupt routine returns without
+touching the controller when it sees no completion, so a level interrupt that
+stays active repeats for ever. Which of the two freezes this board is not
+measured.
+
+rk3xnvme keeps its queues in uncached memory. After 10 interrupts in a row
+without a completion it writes the completion doorbells again, after 20 it
+masks the interrupt and polls for 10 ms. The first time each happens it
+logs event 11 from `rk3xnvme11` (unique id 0x100 or 0x200).
+
+On this board the installer also disables the `stornvme` service.
+
+What keeps `stornvme` from coming back: a Windows update may register
+`stornvme.inf` again and enable its service. Windows then picks a driver by
+rank, the signature first. A package whose certificate is not trusted ranks
+behind every inbox driver, whatever its ID (seen in `setupapi.dev.log`). So
+`install.cmd` trusts the package's certificates in the image too, and
+`rk3xnvme11.inf` has a better feature score than `stornvme.inf`. CI asks a
+running Windows for the order (`tools/nvme-test/rank.ps1`). Not covered: a
+feature update, whose temporary Windows has neither our driver nor the
+certificate, and WinRE.
+
+Crash dump and hibernation: the driver writes the data back from the CPU
+caches itself there. Not run on a board yet; keep hibernation and Fast Startup
+off (`powercfg /h off`) on a Windows that runs from NVMe until it has.
+
+Board test, TaishanPi 4M, Windows 11 26300, SSSTC CL1-3D128 (2026-12-23):
+five restarts with the drive in, 4 GiB written and read back after a restart
+with the same SHA-256, ten minutes of four writers with every file compared,
+TRIM, chkdsk clean, no storage event. The interrupt guard logged nothing.
+Reading was about 396 MiB/s including the hash.
+
+## Write protection
+
+`reg add HKLM\SYSTEM\CurrentControlSet\Services\rk3xnvme11\Parameters\Device /v ReadOnly /t REG_DWORD /d 1`
+(or `rk3xnvme`), then restart: the driver refuses every write and TRIM.
+Delete the value and restart to write again.
 
 ## Boot from NVMe
 
@@ -40,7 +99,7 @@ can live on the NVMe drive (ROCK 4D has no eMMC).
 `stornvme.inf` matches the same ID, `PCI\CC_010802`, and an inbox driver
 always outranks a test-signed one, whatever the ID. So the package does not
 rely on ranking: on Windows 10 the value `stornvme.inf` under
-`HKLM\DRIVERS\DriverDatabase\DeviceIds\PCI\CC_010802` is deleted, offline
+`DriverDatabase\DeviceIds\PCI\CC_010802` is deleted in the DRIVERS and SYSTEM hives, offline
 by the package's `win10-nvme.cmd W:\` (which `install.cmd W:\` runs; a tool
 that runs DISM itself, such as Maskrom Studio, has to run it after DISM) and
 online by `install.cmd /online`'s SYSTEM task. That leaves rk3xnvme
@@ -52,7 +111,7 @@ can bring the value back: run `install.cmd /online <board>` again after one.
 
 1. CM5-IO, Windows 10 on eMMC with an NVMe drive: `install.cmd /online cm5io`,
    restart. Device Manager: "NVMe controller (Rockchip, Windows 10)" started,
-   the disk listed. `reg query "HKLM\DRIVERS\DriverDatabase\DeviceIds\PCI\CC_010802"`
+   the disk listed. `reg query "HKLM\SYSTEM\DriverDatabase\DeviceIds\PCI\CC_010802"` (and `HKLM\DRIVERS\...`)
    lists no `stornvme.inf`.
 2. Read the MAIR (no driver needed): `reg query
    HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0 /v "CP 4510"`. Byte 1
@@ -71,3 +130,8 @@ can bring the value back: run `install.cmd /online <board>` again after one.
    boot. Setup's first boot must reach OOBE without 0x7B
    (INACCESSIBLE_BOOT_DEVICE) or 0x7E. Then repeat steps 3 to 5, restart
    and shut down five times each.
+7. Sleep state S4 and crash dump: `powercfg /h on`, `shutdown /h` with a file
+   copy running, start again, compare the hashes; then a manual crash
+   (`CrashOnCtrlScroll` or `NotMyFault`) and look for `C:\Windows\MEMORY.DMP`.
+8. Clean shutdown: note "unsafe shutdowns" from `nvme smart-log` in Linux,
+   shut Windows down five times, compare: it must not rise.

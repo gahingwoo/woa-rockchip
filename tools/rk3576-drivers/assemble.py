@@ -26,6 +26,7 @@ import hashlib
 import json
 import os
 import shutil
+import struct
 import sys
 import zipfile
 
@@ -338,6 +339,21 @@ def main():
         if not os.path.isfile(src):
             sys.exit(f'no signer certificate {src}')
         shutil.copy2(src, os.path.join(certs, name))
+    # trust-offline.cmd <SOFTWARE hive>: the same certificates into Root and
+    # TrustedPublisher of a Windows that is not running, where certutil would
+    # put them (value Blob: the certificate as property 32).
+    cmd = ['@echo off', 'rem trust-offline.cmd HKLM\\X: trust these test certificates in the SOFTWARE hive loaded there.']
+    for name, _ in signers:
+        der = open(os.path.join(certs, name), 'rb').read()
+        blob = struct.pack('<III', 32, 1, len(der)) + der
+        for store in ('ROOT', 'TrustedPublisher'):
+            cmd.append(f'reg add "%~1\\Microsoft\\SystemCertificates\\{store}\\Certificates\\{hashlib.sha1(der).hexdigest().upper()}"'
+                       f' /v Blob /t REG_BINARY /d {blob.hex()} /f >nul || exit /b 1')
+    cmd.append('exit /b 0')
+    if max(map(len, cmd)) > 8000:
+        sys.exit('a certificate is too long for a command line')
+    with open(os.path.join(certs, 'trust-offline.cmd'), 'w', newline='\r\n') as f:
+        f.write('\n'.join(cmd) + '\n')
 
     # boards\<board>-builds.txt (and -builds-optional.txt): each driver with
     # the builds it is for, "dir<TAB>min<TAB>max"; install.cmd and
@@ -386,9 +402,14 @@ def main():
         f.write('\n')
     with open(os.path.join(root, 'VERSION.txt'), 'w', newline='\r\n') as f:
         f.write(a.version + '\n')
-    shutil.copy2(a.install, os.path.join(root, 'install.cmd'))
-    for rd in a.readme + a.script:
-        shutil.copy2(rd, os.path.join(root, os.path.basename(rd)))
+    for f, n in [(a.install, 'install.cmd')] + [(f, os.path.basename(f)) for f in a.readme + a.script]:
+        shutil.copy2(f, os.path.join(root, n))
+        if n.endswith('.cmd'):
+            # cmd.exe can miss a label in a file with LF line ends.
+            with open(f, 'rb') as x:
+                data = x.read().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
+            with open(os.path.join(root, n), 'wb') as x:
+                x.write(data)
     shutil.rmtree(npu_tmp)
 
     # Inside the package too: every file's SHA-256, for a check after copying it around.

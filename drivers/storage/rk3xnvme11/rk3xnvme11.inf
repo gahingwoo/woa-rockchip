@@ -1,0 +1,90 @@
+;
+; rk3xnvme11.inf - NVMe for Windows 11 on the RK3588 (JLCLab (LCKFB)
+; TaishanPi 4M).
+;
+; The inbox stornvme.sys hangs Windows at boot there; this is the driver in
+; ..\rk3xnvme with a guard against that. See ..\rk3xnvme\README.md.
+;
+; Not for the RK3576 boards, which run stornvme on Windows 11: the package
+; lists put it on the TaishanPi 4M only.
+;
+; Boot start: Windows can be installed on and boot from the NVMe drive.
+; It matches PCI\CC_010802 like stornvme.inf does. An inbox driver outranks a
+; test-signed one whose certificate is not trusted, whatever the ID, so install.cmd also removes stornvme.inf
+; from the DriverDatabase entry for PCI\CC_010802 and disables its service.
+;
+; Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+; SPDX-License-Identifier: GPL-2.0-only
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = SCSIAdapter
+ClassGuid   = {4D36E97B-E325-11CE-BFC1-08002BE10318}
+Provider    = %ProviderName%
+DriverVer   = ; set by stampinf during build
+CatalogFile = rk3xnvme11.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+rk3xnvme11.sys = 1
+
+[Manufacturer]
+%ProviderName% = RKNVME,NTARM64.10.0...22000
+
+[RKNVME.NTARM64.10.0...22000]
+%RKNVME.DeviceDesc% = RKNVME_Inst,PCI\CC_010802
+
+[RKNVME_Inst.NT]
+CopyFiles = RKNVME_CopyFiles
+; Ahead of stornvme.inf (FF) for any drive, once the package's certificate is
+; trusted: only then does Windows rank our signature like Microsoft's.
+FeatureScore = 80
+
+[RKNVME_CopyFiles]
+rk3xnvme11.sys
+
+[RKNVME_Inst.NT.HW]
+AddReg = RKNVME_HW_AddReg
+
+[RKNVME_HW_AddReg]
+HKR, Interrupt Management,, 0x00000010
+HKR, Interrupt Management\MessageSignaledInterruptProperties,, 0x00000010
+HKR, Interrupt Management\MessageSignaledInterruptProperties, MSISupported, 0x00010001, 1
+HKR, Interrupt Management\MessageSignaledInterruptProperties, MessageNumberLimit, 0x00010001, 1
+
+[RKNVME_Inst.NT.Services]
+AddService = rk3xnvme11,0x00000002,RKNVME_Service,RKNVME_EventLog
+
+[RKNVME_Service]
+DisplayName    = %RKNVME.SvcDesc%
+ServiceType    = 1 ; SERVICE_KERNEL_DRIVER
+StartType      = 0 ; SERVICE_BOOT_START
+ErrorControl   = 1 ; SERVICE_ERROR_NORMAL
+ServiceBinary  = %13%\rk3xnvme11.sys
+LoadOrderGroup = SCSI Miniport
+AddReg         = RKNVME_Service_AddReg
+
+[RKNVME_Service_AddReg]
+HKR, Parameters\PnpInterface, 5, 0x00010001, 1
+HKR, Parameters, BusType, 0x00010001, 0x00000011
+HKR, Parameters, IoTimeoutValue, 0x00010001, 30
+
+[RKNVME_EventLog]
+AddReg = RKNVME_EventLog_AddReg
+
+[RKNVME_EventLog_AddReg]
+HKR,, EventMessageFile, 0x00020000, "%%SystemRoot%%\System32\IoLogMsg.dll"
+HKR,, TypesSupported, 0x00010001, 7
+
+[Strings]
+ProviderName       = "woa-rk3576"
+DiskName           = "Rockchip NVMe Installation Disk"
+RKNVME.DeviceDesc  = "NVMe controller (Rockchip RK3588)"
+RKNVME.SvcDesc     = "Rockchip NVMe Miniport (RK3588)"

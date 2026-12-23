@@ -20,6 +20,8 @@ Maskrom Studio 按所选的板子安装它。从[最新正式版](https://github
   装到 Windows 10 时还会从 `PCI\CC_010802` 的 DriverDatabase 条目中删去 `stornvme.inf`
   （离线用 `win10-nvme.cmd W:\`，在线由 SYSTEM 任务完成），见[它的 README](../../drivers/storage/rk3xnvme/README.md)。
   自己调用 DISM 而不用 `install.cmd` 的工具，要在 DISM 之后运行 `win10-nvme.cmd W:\`。
+- TaishanPi 4M：NVMe（`rk3xnvme11`，同一个驱动的 Windows 11 版本；自带的 stornvme 会让 Windows 卡死，
+  所以会被停用）。离线用 `win10-nvme.cmd W:\ tspi4m`。
 - TaishanPi 3M 和 CM5-IO：Wi-Fi，带下层过滤驱动 `bwlsdflt.sys`：Windows 10 上是 `bcmwlwdi`（WDI），
   Windows 11（到 23H2）上是 `bcmwlwifi`（WiFiCx）。
 - TaishanPi 3M 和 CM5-IO：蓝牙（`bcm4345bt`）。
