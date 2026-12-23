@@ -69,6 +69,7 @@ run usbc-pd       make -s -C drivers/usb/rkusbcpd/test run
 run sd-dma        host idmactest tools/idmactest/main.c
 run soc-tables    host socidtest tools/socidtest/main.c
 run eqos-dma      host eqosdmatest tools/eqosdmatest/main.c
+run wdi-notify    bash tools/notifytest/run.sh
 run wificx-zeros  hostcpp cxpadtest tools/cxpadtest/main.cpp
 
 {

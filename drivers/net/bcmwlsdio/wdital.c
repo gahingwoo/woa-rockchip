@@ -60,6 +60,7 @@ typedef struct _BWL_TAL {
     BOOLEAN Started, RxStopped, RxPaused, Indicating, StopPending, TxPaused, GroupPeer;
     BOOLEAN ApPeer;                     /* BWL_TAL_AP_PEER exists; RX goes to it */
     BOOLEAN UseApPeer;                  /* Device Parameters TalApPeer (default 1) */
+    ULONG RxResumes;                    /* RxResume calls: one may come before the pause it ends is seen */
     WDI_PORT_ID Port;
 
     /* TxDataSend's scratch (WDI sends from one thread; the lock is for safety) */
@@ -327,13 +328,16 @@ TalTxDataSend(_In_ TAL_TXRX_HANDLE Context, _In_ WDI_PORT_ID PortId, _In_ WDI_PE
         return;
     }
     if (chain == NULL) {
-        /* the FIFO is full: no more until the worker made room */
-        KeAcquireSpinLock(&ctx->DataLock, &irql);
-        T->TxPaused = TRUE;
-        KeReleaseSpinLock(&ctx->DataLock, irql);
+        /* the FIFO is full: no more until the worker made room. TxPaused
+         * after the pause: the worker, on another CPU, answers TxPaused with
+         * the restart, and a restart before its pause leaves WDI paused for
+         * good */
         T->TxPauses++;
         T->Api.TxSendPauseIndication(T->DataPath, WDI_PORT_ANY, WDI_PEER_ANY, WDI_EXT_TID_UNKNOWN,
                                      WDI_TX_PAUSE_REASON_CREDIT);
+        KeAcquireSpinLock(&ctx->DataLock, &irql);
+        T->TxPaused = TRUE;
+        KeReleaseSpinLock(&ctx->DataLock, irql);
         return;
     }
     if (!open) {
@@ -474,11 +478,13 @@ RxKick(_In_ PBWL_TAL T)
     PBWL_DEVICE_CONTEXT ctx = T->Ctx;
     NDIS_STATUS st = NDIS_STATUS_SUCCESS;
     BOOLEAN go, confirm = FALSE;
+    ULONG resumes;
     KIRQL irql;
 
     KeAcquireSpinLock(&ctx->DataLock, &irql);
     go = T->HaveApi && T->Started && T->GroupPeer && T->PendHead != NULL && !ctx->RxHold && !T->RxStopped &&
          !T->RxPaused;
+    resumes = T->RxResumes;
     if (go) {
         T->Indicating = TRUE;
     }
@@ -494,7 +500,8 @@ RxKick(_In_ PBWL_TAL T)
     KeAcquireSpinLock(&ctx->DataLock, &irql);
     T->Indicating = FALSE;
     if (st == NDIS_STATUS_PAUSED) {
-        T->RxPaused = TRUE;             /* until RxResume */
+        /* until RxResume, which may have come already, from another CPU */
+        T->RxPaused = T->RxResumes == resumes;
         T->RxPausedSeen++;
     }
     if (T->StopPending) {
@@ -666,6 +673,7 @@ TalRxResume(_In_ TAL_TXRX_HANDLE Context)
 
     KeAcquireSpinLock(&T->Ctx->DataLock, &irql);
     T->RxPaused = FALSE;
+    T->RxResumes++;
     KeReleaseSpinLock(&T->Ctx->DataLock, irql);
     KeSetEvent(&T->Ctx->WakeEvent, IO_NO_INCREMENT, FALSE);
 }
