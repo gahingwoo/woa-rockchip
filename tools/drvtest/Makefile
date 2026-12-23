@@ -7,11 +7,12 @@ CFLAGS = -std=gnu11 $(SAN)
 D = ../../drivers
 A = $(D)/audio/csaudiork3x/Source
 
-run: pl330test dmactest policytest audiotest
+run: pl330test dmactest policytest audiotest gpiotest
 	./pl330test
 	./dmactest
 	./policytest
 	./audiotest
+	./gpiotest
 
 # insn.c without the WDK (wdkstub.h); it has emitters nobody calls
 pl330test: pl330test.c wdkstub.h $(D)/dma/pl330dma/insn.c $(D)/dma/pl330dma/opcodes.h $(D)/audio/csaudiork3x/Source/Inc/dmabuffer.h
@@ -30,6 +31,9 @@ audiotest: audiotest.cpp $(wildcard audiostub/*.h) $(wildcard $(A)/Utilities/*) 
 	$(CXX) -std=gnu++17 $(SAN) -fshort-wchar -Wno-multichar -Wno-unknown-pragmas -Wno-unused-parameter -Wno-cast-function-type -Wno-missing-field-initializers \
 		-Iaudiostub -I$(A)/Utilities -I$(A)/Main -I$(A)/Inc -I$(D)/include -o $@ audiotest.cpp
 
+gpiotest: gpiotest.c $(wildcard gpiostub/*.h) $(D)/gpio/rk3xgpio/rk3xgpio.c
+	$(CC) $(CFLAGS) -Wno-unknown-pragmas -Wno-unused-function -Wno-switch -Wno-unused-but-set-variable -Igpiostub -o $@ gpiotest.c
+
 clean:
-	rm -f pl330test dmactest policytest audiotest
+	rm -f gpiotest pl330test dmactest policytest audiotest
 .PHONY: run clean
