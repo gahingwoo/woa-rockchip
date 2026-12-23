@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 # Fuzz targets for the drivers' parsers, on any Linux host:
 #   make run              gcc, ASan and UBSan, RUNS mutated inputs each
 #   make libfuzzer        clang: the same targets with libFuzzer (*.lf)

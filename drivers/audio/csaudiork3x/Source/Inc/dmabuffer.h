@@ -4,6 +4,9 @@
  * in the PL330's microcode (drivers/dma/pl330dma/insn.c): each half of the
  * buffer is one period, which needs at least one 32-byte burst and has to
  * fit the program's 8-bit jumps.
+ *
+ * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+ * SPDX-License-Identifier: GPL-2.0-only OR MIT
  */
 #ifndef CSAUDIORK3X_DMABUFFER_H
 #define CSAUDIORK3X_DMABUFFER_H
