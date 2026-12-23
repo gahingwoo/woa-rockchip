@@ -342,8 +342,8 @@ function Get-ServiceValue([string]$service, [string]$key, [string]$name) {
     if ($Plan) { return $null }
     $p = Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$service\$key" -Name $name -ErrorAction SilentlyContinue
     if ($null -eq $p) { return $null }
-    # a DWORD above 0x7FFFFFFF comes back negative
-    return [long]([BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$p.$name), 0))
+    # a DWORD above 0x7FFFFFFF comes back negative or as a UInt32, by the version of PowerShell
+    return ([long]$p.$name -band 0xFFFFFFFFL)
 }
 
 # undo-storage.cmd: the storage hosts' services as they were, for a WinPE.
