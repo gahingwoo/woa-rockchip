@@ -53,7 +53,7 @@ does not have it. The GPU and NPU drivers of the TaishanPi 4M are work in progre
 15. Off by default: [USB-C monitors](display.md#usb-c-monitors).
 16. Turn on *Video decoder (experimental)* in the firmware setup.
 17. Experimental, off by default: [video encoder](video-encoder.md).
-18. 1080p60 and 4K30 as a camera in OBS, ffmpeg and Edge. Not in the Camera app, no sound.
+18. 1080p60 and 4K30 as a camera in OBS, ffmpeg and Edge. Not in the Camera app, no sound. Connect only a source you trust: [known limit](../drivers/video/rk3xhdmirx/README.md#known-limit-a-source-that-changes-to-a-larger-picture).
 19. Tested on Windows 10.
 20. First turn on *Power button (experimental)* in the firmware setup.
 21. The RECOVERY key is the power button.

@@ -53,7 +53,7 @@ TaishanPi 4M 的 GPU 和 NPU 驱动仍在开发中。
 15. 默认关闭：[USB-C 显示器](display.zh-CN.md#usb-c-显示器)。
 16. 在固件设置里打开 *Video decoder (experimental)*。
 17. 实验性，默认关闭：[视频编码器](video-encoder.zh-CN.md)。
-18. 在 OBS、ffmpeg 和 Edge 里作为摄像头，1080p60 和 4K30。相机应用里用不了，没有声音。
+18. 在 OBS、ffmpeg 和 Edge 里作为摄像头，1080p60 和 4K30。相机应用里用不了，没有声音。只接信任的信号源：[已知限制](../drivers/video/rk3xhdmirx/README.zh-CN.md#已知限制信号源切换到更大的画面)。
 19. 在 Windows 10 上测试。
 20. 先在固件设置里打开 *Power button (experimental)*。
 21. RECOVERY 键就是电源键。
