@@ -38,7 +38,7 @@ boot. So the image is applied with DISM from this repository's WinPE.
   written to the eMMC **as the whole image** (it creates the firmware
   partition the script checks for). From the browser:
   [flash.gahingwoo.com](https://flash.gahingwoo.com/), "UEFI firmware, whole
-  image". How: [edk2-rk3576 flashing](https://edk2.gahingwoo.com/flash.html).
+  image". How: [edk2-rk3576 flashing](https://edk2-rk3576.gahingwoo.com/flash.html).
 - The WinPE image from this repository's
   [latest release](https://github.com/gahingwoo/woa-rockchip/releases/latest)
   (`woa-rockchip-winpe-<version>.img.xz`), and a USB stick large enough for it and `install.wim`.

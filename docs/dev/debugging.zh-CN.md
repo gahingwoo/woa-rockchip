@@ -31,8 +31,8 @@ Windows 安装介质时，U 盘根目录的 `autounattend.xml` 会在安装程�
 
 插着 U 盘，在管理员命令提示符里运行。每个脚本都会在 U 盘的 `woa-debug\` 下写一个带时间戳的文件夹。
 
-- `net-debug.cmd`：`dwc_eqos` 的 ETW trace、带各层计数的 pktmon 抓包、一次 DHCP 尝试和一次静态 IP 的 ARP 测试、
-  适配器属性和事件日志。它还会关闭快速启动。`dwc_eqos` 在 `Get-NetAdapterStatistics` 里无论如何都报 0，所以要看
+- `net-debug.cmd`：`dwc_eqos` 的 ETW trace、带各层计数的 pktmon 抓包、一次 DHCP 尝试、
+  适配器属性和事件日志。加上 `-TestAddress <空闲地址> -PingTarget <路由器地址>` 时，还会做一次静态 IP 的 ARP 测试。它还会关闭快速启动。`dwc_eqos` 在 `Get-NetAdapterStatistics` 里无论如何都报 0，所以要看
   pktmon 的数据。
 - `net-update.cmd`：用 U 盘上的 `dwc_eqos` 替换已安装的版本。只用 `pnputil /add-driver` 会保留 DISM 装进去的那份；
   这个脚本会删除其他所有版本，然后由你重启。

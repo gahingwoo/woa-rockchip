@@ -8,7 +8,7 @@ How the drivers fit together, and where they come from.
 
 Windows finds hardware through ACPI. The firmware and its ACPI tables are in
 [edk2-rk3576](https://github.com/gahingwoo/edk2-rk3576) (which device on which
-board: its [ACPI page](https://edk2.gahingwoo.com/dev/acpi.html)). This
+board: its [ACPI page](https://edk2-rk3576.gahingwoo.com/dev/acpi.html)). This
 repository has the drivers for the controllers Windows has no inbox driver
 for. Windows has no clock, reset, power-domain or pin driver for this SoC, so
 the firmware sets each block up once and the drivers only program the block
