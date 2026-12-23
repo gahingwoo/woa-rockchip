@@ -3,11 +3,11 @@ name: repo-policy
 # .github/repo-policy/check.py: licence, SPDX lines, binary files, secrets,
 # personal data, links, dashes and AI trailers.  What is allowed is in
 # config.toml next to it.  Web links are looked at once a week and never block.
+# Branches and pull requests: contributor.yml, on the changed files only.
 
 on:
   push:
-    branches: ["**"]
-  pull_request:
+    branches: [main, 'rel-[0-9]*']
   schedule:
     - cron: "17 5 * * 1"
   workflow_dispatch:

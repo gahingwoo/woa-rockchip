@@ -1,12 +1,22 @@
 name: CI
 
+# Every push that changes more than documents.  Pull requests get the short
+# check (contributor.yml) and the driver builds (drivers.yml); all of this one
+# runs there when a maintainer sets the label "full-test" (full-test.yml).
 on:
   push:
-  pull_request:
+    paths-ignore: ['**.md', 'docs/**']
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
+
+# A newer push ends the older run of a branch.  Runs of main, of release
+# branches and of tags are never ended: releases are made from them.
+concurrency:
+  group: ci-${{ (github.ref_type == 'tag' || github.ref_name == 'main' || startsWith(github.ref_name, 'rel-')) && github.run_id || github.ref }}
+  cancel-in-progress: true
 
 env:
   # Pinned so a runner-image refresh cannot silently change the headers the
