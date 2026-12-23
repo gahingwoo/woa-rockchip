@@ -1562,6 +1562,9 @@ test_sta(const u8 *img, u32 len)
               (mrd32(fx.s, R_AX_BCN_SPACE_CFG_P0) & 0xFFFF) == 100, "assoc: port %08x", mrd32(fx.s, R_AX_PORT_CFG_P0));
     CHECK(rtw_sta_set_key(&fx.d, &st, 1, 0, key) == RTW_OK && st.ptk_valid && st.sec_valid == 1 && st.tx_pn == 1,
           "pairwise key");
+    st.tx_pn = 77;
+    CHECK(rtw_sta_set_key(&fx.d, &st, 1, 0, key) == RTW_OK && st.tx_pn == 77, "a rekey went back to PN %u",
+          (u32)st.tx_pn);
     CHECK(rtw_sta_set_key(&fx.d, &st, 0, 1, key) == RTW_OK && st.sec_valid == 0x05 && st.sec_ent[2] == 1 &&
               st.sec_ent_keyid[2] == 1, "group key: valid %02x", st.sec_valid);
     CHECK(rtw_sta_set_key(&fx.d, &st, 0, 0, key) == RTW_EINVAL, "group key 0 accepted");

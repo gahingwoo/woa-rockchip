@@ -309,6 +309,11 @@ rtw_sta_assoc(rtw_dev *d, rtw_sta *s, u16 aid, u16 beacon_int)
 
     s->aid = aid;
     s->assoc = 1;
+    /* Only here, not in rtw_sta_set_key: a packet number may be used once
+     * per key, and frames already queued, or sent before the firmware has
+     * taken the new key, are numbered from the same counter. A new key does
+     * not need to start at 1. */
+    s->tx_pn = 1;
     port_update(d, 1, beacon_int);
     ret = h2c(d, s, H2C_CL_MAC_MEDIA_RPT, H2C_FUNC_MAC_JOININFO, p, rtw_h2c_join_info(p, 1), 1);
     if (ret == RTW_OK) {
@@ -369,7 +374,6 @@ rtw_sta_set_key(rtw_dev *d, rtw_sta *s, int pairwise, u8 keyid, const u8 *key)
     if (pairwise) {
         s->ptk_valid = 1;
         s->ptk_keyid = (u8)(keyid & 3u);
-        s->tx_pn = 1;
     }
     return send_cam(d, s);
 }
