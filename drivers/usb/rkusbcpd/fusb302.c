@@ -692,7 +692,8 @@ static int OtherLineIsRa(const FUSB_OPS *o, int Cc1)
 }
 
 /* Soft_Reset (MessageID 0) and its Accept: both sides' MessageIDs start
- * over, the contract is negotiated again, modes stay entered. */
+ * over, the contract is negotiated again, modes stay entered. 1 accepted,
+ * 0 only its GoodCRC came, -1 not even that: nobody there speaks PD. */
 static int PdSoftReset(PD_CTX *c)
 {
     PD_MSG m;
@@ -701,7 +702,7 @@ static int PdSoftReset(PD_CTX *c)
     c->Dp->RxId = -1;
     c->Dp->Contract = 0;
     if (!PdTxCtrl(c, PD_CTRL_SOFT_RESET))
-        return 0;
+        return -1;
     return PdWait(c, WantAccept, 0, T_SENDER_RESPONSE, &m) == PdRxMsg;
 }
 
@@ -739,7 +740,14 @@ void FusbDpAltMode(const FUSB_OPS *o, const FUSB_PROBE *P, upd_u32 VbusMilliAmps
             Us(o, 10000);
         Dp->Step = FusbDpPdInit;
         if (adopt) {
-            if (!PdSoftReset(&c)) {
+            int sr = PdSoftReset(&c);
+
+            /* A partner that speaks PD may be started over without VBUS. A
+             * plain USB device may not: what is left of the session is our
+             * own last attempt, and the device is in use. */
+            if (sr >= 0)
+                MayCycleVbus = 1;
+            if (sr <= 0 && MayCycleVbus) {
                 /* No answer: a Hard Reset, then everything from the start. */
                 LOG(o, "adopt: no Accept to Soft_Reset, sending Hard Reset");
                 (void)PdTxHardReset(&c);
@@ -1017,7 +1025,7 @@ upd_u32 RkPortStart(RK_PORT *p)
         if (o->Vbus)
             o->Vbus(o->Ctx, 1);
         LOG(o, "adopting the firmware's PD session on CC%d, PHY %u DP lanes", cc1 ? 1 : 2, lanes);
-        FusbDpAltMode(o, &p->Probe, p->VbusMilliAmps, p->VconnSupply, 1, lanes, &p->Dp);
+        FusbDpAltMode(o, &p->Probe, p->VbusMilliAmps, p->VconnSupply, p->PhyDpOn, lanes, &p->Dp);
         p->Adoptions++;
         p->State = (p->Dp.Configured && (p->Dp.DpLanes == 2 || p->Dp.DpLanes == 4)) ?
                    RkPortSinkDp : RkPortSinkUsb;

@@ -545,6 +545,34 @@ static void TestI2cOutage(int Type, upd_u32 Mode, RK_PORT_STATE State)
     CHECK(Port.State == RkPortIdle && S.Vbus == 0);
 }
 
+/*
+ * The driver starts again (an update, a sleep) with a USB disk on the port:
+ * what it left in the chip looks like a PD session, and the disk must not
+ * lose its power over that.
+ */
+static void TestRestartUsbDisk(void)
+{
+    UDP_TYPEC_MAP m;
+
+    Fresh(T_SINK, 1, 0);
+    Pt.Pd = 0;
+    StartIdle();
+    (void)PollUntilAttached();
+    CHECK(Port.State == RkPortSinkUsb && S.Vbus == 1);
+
+    (void)UdpTypecMap(0, 2, &m);
+    RkPortInit(&Port, &Ops, 1500, 1, 0);
+    RkPortSetPhyMap(&Port, &m, 1);
+    (void)RkPortStart(&Port);
+    CHECK(Port.State == RkPortSinkUsb);
+    CHECK(S.VbusCycles == 0 && S.Vbus == 1);
+    CHECK(Pt.HardResets == 0);
+    Pt.Type = T_OPEN;
+    RkPortPoll(&Port);
+    RkPortPoll(&Port);
+    CHECK(Port.State == RkPortIdle && S.Vbus == 0);
+}
+
 static void TestCharger(void)
 {
     Fresh(T_SOURCE, 1, 0);
@@ -602,6 +630,16 @@ static void TestAdoptNoSoftReset(void)
     CHECK(Pt.HardResets == 1 && S.VbusCycles == 1);
     CHECK(Port.State == RkPortSinkDp && !Port.Dp.Adopted);
     CHECK(SentVdm(0xFF018104u) && SentVdm(0xFF018111u));
+}
+
+/* A DP adapter that stopped answering keeps its way back: VBUS off and on. */
+static void TestAdoptSilent(void)
+{
+    FirmwareLeftDp(0);
+    Port.PhyDpOn = 1;
+    Pt.Pd = 0;
+    (void)RkPortStart(&Port);
+    CHECK(S.VbusCycles == 1 && S.Vbus == 1);
 }
 
 static void TestPartnerSoftAndHardReset(void)
@@ -754,9 +792,11 @@ int main(void)
     TestI2cOutage(T_SINK, 0, RkPortSinkUsb);
     TestI2cOutage(T_SINK, MODE_ADAPTER, RkPortSinkDp);
     TestI2cOutage(T_SOURCE, 0, RkPortSource);
+    TestRestartUsbDisk();
     TestCharger();
     TestAdopt();
     TestAdoptNoSoftReset();
+    TestAdoptSilent();
     TestPartnerSoftAndHardReset();
     TestNoChip();
     TestStuckFifo();
