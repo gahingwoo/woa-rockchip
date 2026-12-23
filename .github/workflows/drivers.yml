@@ -215,7 +215,7 @@ jobs:
             --driver-file rtkbtusb=drivers/bluetooth/rtkbtusb/install-firmware.ps1 \
             --readme tools/rk3576-drivers/README.md \
             --readme tools/rk3576-drivers/README.zh-CN.md \
-            --readme LICENSE --readme THIRD_PARTY.md \
+            --readme LICENSE --readme THIRD_PARTY.md --readme LICENSES.txt \
             --woa in/woa --gpu "$gpuin" --npu in/npu/rknpu-windows-arm64.zip \
             --npumcdm in/npumcdm --wp in/wp \
             --version "$version" \
@@ -349,7 +349,7 @@ jobs:
           # list, and the rk3588 list takes no device it should not
           t="$GITHUB_WORKSPACE/tools/rk3576-drivers"
           python3 -I "$t/check_ids.py" . "$t/board-ids.tsv" "$t/rk3588-ids.tsv"
-          test -s LICENSE && test -s THIRD_PARTY.md
+          test -s LICENSE && test -s THIRD_PARTY.md && test -s LICENSES.txt
 
       - uses: actions/upload-artifact@v4
         with:
