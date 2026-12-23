@@ -14,6 +14,7 @@ Abstract:
 --*/
 #include "definitions.h"
 #include "hw.h"
+#include "dmabuffer.h"
 #include <ntstrsafe.h>
 
 BOOL I2SInterrupt(PVOID pHW) {
@@ -295,7 +296,7 @@ BOOLEAN CCsAudioRk3xHW::rk3x_irq() {
     return TRUE;
 }
 
-NTSTATUS CCsAudioRk3xHW::rk3x_program_dma(eDeviceType deviceType, PMDL mdl, IPortWaveRTStream *stream, UINT32 byteCount) {
+NTSTATUS CCsAudioRk3xHW::rk3x_program_dma(eDeviceType deviceType, PMDL mdl, IPortWaveRTStream *stream, UINT32 byteCount, UINT32 startOffset) {
 #if USERKHW
     struct rk_stream *i2sStream = rk_get_stream(deviceType);
     if (!i2sStream) {
@@ -305,7 +306,7 @@ NTSTATUS CCsAudioRk3xHW::rk3x_program_dma(eDeviceType deviceType, PMDL mdl, IPor
     struct rk_diag* diag = (deviceType == eInputDevice) ? &this->inputDiag : &this->outputDiag;
     diag->programCalls++;
 
-    NTSTATUS status = rk3x_program_dma_inner(deviceType, mdl, stream, byteCount, diag);
+    NTSTATUS status = rk3x_program_dma_inner(deviceType, mdl, stream, byteCount, startOffset, diag);
     diag->programStatus = (ULONG)status;
     diag_save();
     return status;
@@ -314,7 +315,7 @@ NTSTATUS CCsAudioRk3xHW::rk3x_program_dma(eDeviceType deviceType, PMDL mdl, IPor
 #endif
 }
 
-NTSTATUS CCsAudioRk3xHW::rk3x_program_dma_inner(eDeviceType deviceType, PMDL mdl, IPortWaveRTStream *stream, UINT32 byteCount, struct rk_diag* diag) {
+NTSTATUS CCsAudioRk3xHW::rk3x_program_dma_inner(eDeviceType deviceType, PMDL mdl, IPortWaveRTStream *stream, UINT32 byteCount, UINT32 startOffset, struct rk_diag* diag) {
 #if USERKHW
     struct rk_stream *i2sStream = rk_get_stream(deviceType);
     if (!i2sStream) {
@@ -384,25 +385,30 @@ NTSTATUS CCsAudioRk3xHW::rk3x_program_dma_inner(eDeviceType deviceType, PMDL mdl
         dstAddr = this->m_MMIO.PhysAddr.LowPart + deviceReg;
     }
 
-    NTSTATUS submitStatus;
-    if (!i2sStream->recording) {
-        submitStatus = this->m_DMAInterface.SubmitAudioDMA(
+    // After a pause: go on at startOffset. A pl330dma from before
+    // SubmitAudioDMAFrom has NULL there, and a buffer of half a second or
+    // more may not leave room for the extra program: then from the top.
+    NTSTATUS submitStatus = STATUS_NOT_SUPPORTED;
+    if (startOffset != 0 && this->m_DMAInterface.SubmitAudioDMAFrom != NULL) {
+        submitStatus = this->m_DMAInterface.SubmitAudioDMAFrom(
             dmaContext,
             i2sStream->dmaThread,
             i2sStream->recording,
-            i2sStream->bufferBaseAddress.LowPart,
-            this->m_MMIO.PhysAddr.LowPart + deviceReg,
+            srcAddr,
+            dstAddr,
             byteCount,
-            byteCount / 2
+            byteCount / 2,
+            startOffset
         );
     }
-    else {
+    i2sStream->startOffset = NT_SUCCESS(submitStatus) ? startOffset : 0;
+    if (!NT_SUCCESS(submitStatus)) {
         submitStatus = this->m_DMAInterface.SubmitAudioDMA(
             dmaContext,
             i2sStream->dmaThread,
             i2sStream->recording,
-            this->m_MMIO.PhysAddr.LowPart + deviceReg,
-            i2sStream->bufferBaseAddress.LowPart,
+            srcAddr,
+            dstAddr,
             byteCount,
             byteCount / 2
         );
@@ -950,13 +956,12 @@ NTSTATUS CCsAudioRk3xHW::rk3x_current_position(eDeviceType deviceType, UINT32 *l
         &dstAddr
     );
 
-    UINT32 positionOffset;
-    if (i2sStream->recording) {
-        positionOffset = dstAddr - i2sStream->bufferBaseAddress.LowPart;
+    UINT32 bufferBytes = i2sStream->bufferBytes;
+    if (bufferBytes == 0) {
+        return STATUS_INVALID_DEVICE_STATE;     // stopped meanwhile
     }
-    else {
-        positionOffset = sourceAddr - i2sStream->bufferBaseAddress.LowPart;
-    }
+    UINT32 positionOffset = rk_dma_position(i2sStream->recording ? dstAddr : sourceAddr,
+        i2sStream->bufferBaseAddress.LowPart, bufferBytes, i2sStream->startOffset);
 
     if (linkPos)
         *linkPos = positionOffset;

@@ -76,7 +76,8 @@ private:
         _In_ eDeviceType deviceType,
         _In_ PMDL mdl,
         _In_ IPortWaveRTStream* stream,
-        _In_ UINT32 byteCount
+        _In_ UINT32 byteCount,
+        _In_ UINT32 startOffset
     );
 
     STDMETHODIMP_(NTSTATUS) StartDMA(
@@ -836,10 +837,11 @@ CAdapterCommon::PrepareDMA(
     _In_ eDeviceType deviceType,
     _In_ PMDL mdl,
     _In_ IPortWaveRTStream* stream,
-    _In_ UINT32 byteCount
+    _In_ UINT32 byteCount,
+    _In_ UINT32 startOffset
 ) {
     if (m_pHW) {
-        return  m_pHW->rk3x_program_dma(deviceType, mdl, stream, byteCount);
+        return  m_pHW->rk3x_program_dma(deviceType, mdl, stream, byteCount, startOffset);
     }
     return STATUS_NO_SUCH_DEVICE;
 }

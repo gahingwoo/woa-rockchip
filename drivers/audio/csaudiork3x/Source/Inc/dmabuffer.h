@@ -26,4 +26,17 @@ static __inline unsigned long rk_dma_buffer_size(unsigned long requested, unsign
     return size < RK_DMA_BUFFER_MIN ? 0 : size;
 }
 
+/* The DMA's address as a place in the buffer. It stands one past the end
+ * until the next round starts, and at an address of some earlier transfer
+ * until the first round starts: then it is still at start. */
+static __inline unsigned int rk_dma_position(unsigned int address, unsigned int base,
+                                             unsigned int size, unsigned int start)
+{
+    unsigned int offset = address - base;
+
+    if (offset == size)
+        return 0;
+    return offset < size ? offset : start;
+}
+
 #endif

@@ -79,6 +79,7 @@ typedef struct _PCI_BAR {
 
 struct rk_stream {
     UINT32 bufferBytes;
+    UINT32 startOffset;     // where this run started in the buffer
     BOOLEAN isActive;
 
     PHYSICAL_ADDRESS bufferBaseAddress;
@@ -223,8 +224,8 @@ public:
 
     struct rk_stream* rk_get_stream(eDeviceType deviceType);
 
-    NTSTATUS rk3x_program_dma(eDeviceType deviceType, PMDL mdl, IPortWaveRTStream* stream, UINT32 byteCount);
-    NTSTATUS rk3x_program_dma_inner(eDeviceType deviceType, PMDL mdl, IPortWaveRTStream* stream, UINT32 byteCount, struct rk_diag* diag);
+    NTSTATUS rk3x_program_dma(eDeviceType deviceType, PMDL mdl, IPortWaveRTStream* stream, UINT32 byteCount, UINT32 startOffset);
+    NTSTATUS rk3x_program_dma_inner(eDeviceType deviceType, PMDL mdl, IPortWaveRTStream* stream, UINT32 byteCount, UINT32 startOffset, struct rk_diag* diag);
     NTSTATUS rk3x_play(eDeviceType deviceType);
     NTSTATUS rk3x_stop(eDeviceType deviceType);
     NTSTATUS rk3x_current_position(eDeviceType deviceType, UINT32* linkPos, UINT64* linearPos);

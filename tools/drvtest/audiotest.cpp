@@ -1,0 +1,257 @@
+/*
+ * audiotest.cpp - csaudiork3x's streams on the host: hw.cpp, dma.cpp and
+ * minwavertstream.cpp as they are, against a SAI made of plain registers
+ * and a pl330dma that notes what it is asked to do.
+ *
+ * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+ * SPDX-License-Identifier: GPL-2.0-only
+ */
+#include "definitions.h"
+
+#define _CSAUDIOACP3X_MINWAVERT_H_       /* the wave miniport is the stub below */
+#include "../../drivers/audio/csaudiork3x/Source/Utilities/hw.cpp"
+#include "../../drivers/audio/csaudiork3x/Source/Utilities/dma.cpp"
+
+class CMiniportWaveRTStream;
+class CMiniportWaveRT {
+public:
+    CCsAudioRk3xHW *hw;
+    eDeviceType dir;
+    void AddRef() {}
+    void Release() {}
+    void Diag(ULONG, ULONG) {}
+    NTSTATUS UpdateDrmRights() { return STATUS_SUCCESS; }
+    NTSTATUS StreamCreated(ULONG, CMiniportWaveRTStream *) { return STATUS_SUCCESS; }
+    NTSTATUS StreamClosed(ULONG, CMiniportWaveRTStream *) { return STATUS_SUCCESS; }
+    NTSTATUS AcquireDMA(CMiniportWaveRTStream *s, UINT32 bytes, UINT32 start);
+    NTSTATUS StartDMA() { return hw->rk3x_play(dir); }
+    NTSTATUS StopDMA() { return hw->rk3x_stop(dir); }
+    NTSTATUS CurrentPosition(UINT32 *l, UINT64 *p) { return hw->rk3x_current_position(dir, l, p); }
+};
+#include "../../drivers/audio/csaudiork3x/Source/Main/minwavertstream.cpp"
+
+NTSTATUS CMiniportWaveRT::AcquireDMA(CMiniportWaveRTStream *s, UINT32 bytes, UINT32 start)
+{
+    return hw->rk3x_program_dma(dir, s->m_pMDL, s->m_pPortStream, bytes, start);
+}
+
+static int failures;
+static unsigned long checks;
+#define CHECK(c, ...) do { checks++; if (!(c)) { failures++; printf("FAIL line %d: ", __LINE__); \
+    printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+/* ------------------------------------------------------------ the SAI */
+
+int stub_irql, stub_locks;
+static uint32_t regs[0x1000 / 4];
+static void (*meanwhile)(void);         /* another processor, at the next register read */
+
+uint32_t stub_read(const volatile void *addr)
+{
+    size_t off = (const volatile uint8_t *)addr - (const volatile uint8_t *)regs;
+    uint32_t v = off == SAI_STATUS ? 0xF : regs[off / 4];
+
+    if (meanwhile && !stub_locks) {     /* it would wait for a lock */
+        void (*f)(void) = meanwhile;
+        meanwhile = NULL;
+        f();
+    }
+    return v;
+}
+
+void stub_write(volatile void *addr, uint32_t v)
+{
+    size_t off = (volatile uint8_t *)addr - (volatile uint8_t *)regs;
+
+    if (off == SAI_CLR) v = 0;          /* done at once */
+    if (off == SAI_INTCR) v &= ~(SAI_INTCR_RXOIC | SAI_INTCR_TXUIC);
+    regs[off / 4] = v;
+}
+
+/* ------------------------------------------------------------ pl330dma */
+
+#define BUF 0x10000000u
+static struct { int taken, runs; uint32_t sa, da, start; } chan[8];
+static int have_from = 1;
+
+static HANDLE dma_get(PVOID, int i) { if (chan[i].taken) return NULL; chan[i].taken = 1; return &chan[i]; }
+static BOOLEAN dma_free(PVOID, HANDLE h) { ((__typeof__(&chan[0]))h)->taken = 0; return TRUE; }
+static void dma_stop(PVOID, HANDLE h) { ((__typeof__(&chan[0]))h)->runs = 0; }
+static void dma_regs(PVOID, HANDLE h, UINT32 *, UINT32 *sa, UINT32 *da)
+{
+    if (sa) *sa = ((__typeof__(&chan[0]))h)->sa;
+    if (da) *da = ((__typeof__(&chan[0]))h)->da;
+}
+static NTSTATUS dma_from(PVOID, HANDLE h, BOOLEAN, UINT32 s, UINT32 d, UINT32, UINT32, UINT32 start)
+{
+    auto c = (__typeof__(&chan[0]))h;
+    c->runs = 1; c->start = start; c->sa = s + start; c->da = d + start;
+    return STATUS_SUCCESS;
+}
+static NTSTATUS dma_submit(PVOID c, HANDLE h, BOOLEAN r, UINT32 s, UINT32 d, UINT32 l, UINT32 p)
+{
+    return dma_from(c, h, r, s, d, l, p, 0);
+}
+
+struct stub_target { int open; long long context[8]; } target;
+void *stub_context(WDFIOTARGET t) { return t->context; }
+NTSTATUS WdfIoTargetCreate(WDFDEVICE, WDF_OBJECT_ATTRIBUTES *, WDFIOTARGET *t) { *t = &target; return STATUS_SUCCESS; }
+NTSTATUS WdfIoTargetOpen(WDFIOTARGET t, WDF_IO_TARGET_OPEN_PARAMS *) { t->open = 1; return STATUS_SUCCESS; }
+void WdfIoTargetClose(WDFIOTARGET t) { t->open = 0; }
+void WdfIoTargetCloseForQueryRemove(WDFIOTARGET t) { t->open = 0; }
+void WdfObjectDelete(WDFIOTARGET t) { t->open = 0; }
+NTSTATUS WdfIoTargetQueryForInterface(WDFIOTARGET, const GUID *, PINTERFACE i, USHORT, USHORT, PVOID)
+{
+    PPL330DMA_INTERFACE_STANDARD p = (PPL330DMA_INTERFACE_STANDARD)i;
+    p->GetChannel = dma_get; p->FreeChannel = dma_free; p->StopDMA = dma_stop;
+    p->GetThreadRegisters = dma_regs; p->SubmitAudioDMA = dma_submit;
+    p->SubmitAudioDMAFrom = have_from ? dma_from : NULL;
+    return STATUS_SUCCESS;
+}
+
+/* ------------------------------------------------------------ rk3xi2sbus */
+
+static int powered;
+static RK_TPLG tplg;
+static NTSTATUS bus_resources(PVOID, _PCI_BAR *bar, PTPLG_INFO t)
+{
+    bar->Base.Base = regs; bar->PhysAddr.QuadPart = 0x2A610000; bar->Len = sizeof(regs);
+    t->rkTplg = &tplg; t->rkTplgSz = sizeof(tplg);
+    return STATUS_SUCCESS;
+}
+static NTSTATUS bus_power(PVOID, DEVICE_POWER_STATE s) { powered += s == PowerDeviceD0 ? 1 : -1; return STATUS_SUCCESS; }
+static NTSTATUS bus_irq(PVOID, PADSP_INTERRUPT_CALLBACK, PADSP_DPC_CALLBACK, PVOID) { return STATUS_SUCCESS; }
+static NTSTATUS bus_noirq(PVOID) { return STATUS_SUCCESS; }
+
+/* csaudioapi.cpp */
+NTSTATUS CCsAudioRk3xHW::CSAudioAPIInit() { return STATUS_SUCCESS; }
+NTSTATUS CCsAudioRk3xHW::CSAudioAPIDeinit() { return STATUS_SUCCESS; }
+CSAudioEndpointType CCsAudioRk3xHW::GetCSAudioEndpoint(eDeviceType) { return CSAudioEndpointTypeHeadphone; }
+
+PHYSICAL_ADDRESS IPortWaveRTStream::GetPhysicalPageAddress(PMDL, ULONG)
+{
+    PHYSICAL_ADDRESS a; a.QuadPart = BUF; return a;
+}
+static WAVEFORMATEX format = { 1, 2, 48000, 384000, 8, 32, 0 };
+PWAVEFORMATEX GetWaveFormatEx(PKSDATAFORMAT) { return &format; }
+
+/* ------------------------------------------------------------ tests */
+
+static CCsAudioRk3xHW *new_hw(void)
+{
+    static RKDSP_BUS_INTERFACE bus = { sizeof(bus), 1, NULL, NULL, NULL,
+        bus_resources, bus_power, bus_irq, bus_noirq, NULL };
+
+    memset(&tplg, 0, sizeof(tplg));
+    memset(regs, 0, sizeof(regs));
+    memset(chan, 0, sizeof(chan));
+    tplg.magic = RKTPLG_MAGIC; tplg.length = sizeof(tplg);
+    strcpy(tplg.audio_tplg, "i2s-jack"); strcpy(tplg.dma_name, "DMA0");
+    tplg.tx = 2; tplg.rx = 3; tplg.sai = 1; tplg.mclk_fs = 256;
+
+    /* the driver's operator new gives zeroed memory */
+    void *mem = calloc(1, sizeof(CCsAudioRk3xHW));
+    CCsAudioRk3xHW *hw = new (mem) CCsAudioRk3xHW(&bus, NULL);
+    CHECK(hw->ResourcesValidated(), "resources");
+    CHECK(hw->rk3x_init() == STATUS_SUCCESS, "init");
+    return hw;
+}
+
+static void delete_hw(CCsAudioRk3xHW *hw)
+{
+    hw->rk3x_deinit();                  /* as ~CAdapterCommon does */
+    hw->~CCsAudioRk3xHW();
+    free(hw);
+}
+
+static CMiniportWaveRTStream *new_stream(CMiniportWaveRT *w)
+{
+    static IPortWaveRTStream port;
+    KSDATAFORMAT f = { 0 };
+    PMDL mdl; ULONG size, off; MEMORY_CACHING_TYPE cache;
+    void *mem = calloc(1, sizeof(CMiniportWaveRTStream));
+    CMiniportWaveRTStream *s = new (mem) CMiniportWaveRTStream(NULL);
+
+    CHECK(s->Init(w, &port, 0, w->dir == eInputDevice, &f, GUID()) == STATUS_SUCCESS, "stream");
+    CHECK(s->AllocateAudioBuffer(7680, &mdl, &size, &off, &cache) == STATUS_SUCCESS && size == 7680, "buffer");
+    return s;
+}
+
+static void delete_stream(CMiniportWaveRTStream *s) { s->~CMiniportWaveRTStream(); free(s); }
+
+static long long play(CMiniportWaveRTStream *s) { KSAUDIO_POSITION p; s->GetPosition(&p); return (long long)p.PlayOffset; }
+
+static void test_position(eDeviceType dir)
+{
+    CCsAudioRk3xHW *hw = new_hw();
+    CMiniportWaveRT w = { hw, dir };
+    CMiniportWaveRTStream *s = new_stream(&w);
+    int c = dir == eOutputDevice ? 2 : 3;
+    uint32_t *at = dir == eOutputDevice ? &chan[c].sa : &chan[c].da;
+    KSAUDIO_POSITION p;
+
+    CHECK(play(s) == 0, "a new stream is at %lld", play(s));
+    s->SetState(KSSTATE_ACQUIRE);
+    s->SetState(KSSTATE_PAUSE);
+    s->SetState(KSSTATE_RUN);
+    CHECK(chan[c].runs && chan[c].start == 0, "the first run starts at %u", chan[c].start);
+
+    /* the channel's address registers still have an earlier transfer's value */
+    *at = 0x0BAD0000;
+    CHECK(play(s) == 0, "before the first burst at %lld", play(s));
+    for (uint32_t o = 0; o <= 7680; o += 32) {
+        *at = BUF + o;
+        s->GetPosition(&p);
+        CHECK(p.PlayOffset == o % 7680, "at %u: play %llu", o, (unsigned long long)p.PlayOffset);
+        CHECK(p.WriteOffset < 7680, "at %u: write %llu", o, (unsigned long long)p.WriteOffset);
+    }
+
+    /* pause: the position stays, and the next run goes on from there */
+    *at = BUF + 5000;
+    s->SetState(KSSTATE_PAUSE);
+    CHECK(!chan[c].runs && !chan[c].taken, "paused, and the channel runs");
+    CHECK(play(s) == 5000, "paused at 5000, says %lld", play(s));
+    s->SetState(KSSTATE_RUN);
+    CHECK(chan[c].start == 5000, "goes on at %u", chan[c].start);
+    CHECK(play(s) == 5000, "goes on from 5000, says %lld", play(s));
+
+    /* whole frames only: never swap left and right */
+    *at = BUF + 1236;
+    s->SetState(KSSTATE_PAUSE);
+    s->SetState(KSSTATE_RUN);
+    CHECK(chan[c].start == 1232, "goes on inside a frame, at %u", chan[c].start);
+
+    /* stop: back to the start */
+    s->SetState(KSSTATE_PAUSE);
+    s->SetState(KSSTATE_ACQUIRE);
+    s->SetState(KSSTATE_STOP);
+    CHECK(play(s) == 0, "stopped at %lld", play(s));
+    s->SetState(KSSTATE_RUN);
+    CHECK(chan[c].start == 0, "after a stop from %u", chan[c].start);
+    *at = BUF + 640;
+    s->SetState(KSSTATE_STOP);          /* the program went away */
+    CHECK(!chan[c].runs && !chan[c].taken, "stopped, and the channel runs");
+
+    /* a pl330dma without SubmitAudioDMAFrom: from the top, and says so */
+    have_from = 0;
+    hw->ResourcesValidated();
+    s->SetState(KSSTATE_RUN);
+    *at = BUF + 5000;
+    s->SetState(KSSTATE_PAUSE);
+    s->SetState(KSSTATE_RUN);
+    *at = 0;
+    CHECK(chan[c].runs && play(s) == 0, "old pl330dma: at %lld", play(s));
+    s->SetState(KSSTATE_STOP);
+    have_from = 1;
+
+    delete_stream(s);
+    delete_hw(hw);
+}
+
+int main(void)
+{
+    test_position(eOutputDevice);
+    test_position(eInputDevice);
+    printf("audiotest: %lu checks, %d failed\n", checks, failures);
+    return failures != 0;
+}

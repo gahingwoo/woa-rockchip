@@ -1775,7 +1775,7 @@ exit:
 
 #pragma code_seg()
 NTSTATUS
-CMiniportWaveRT::AcquireDMA(_In_ PCMiniportWaveRTStream _Stream, UINT32 byteCount) {
+CMiniportWaveRT::AcquireDMA(_In_ PCMiniportWaveRTStream _Stream, UINT32 byteCount, UINT32 startOffset) {
     if (!m_pAdapterCommon) {
         return STATUS_NO_SUCH_DEVICE;
     }
@@ -1783,7 +1783,7 @@ CMiniportWaveRT::AcquireDMA(_In_ PCMiniportWaveRTStream _Stream, UINT32 byteCoun
     if (_Stream->m_pMDL == NULL || byteCount == 0) {
         return STATUS_INVALID_DEVICE_STATE;
     }
-    return m_pAdapterCommon->PrepareDMA(m_DeviceType, _Stream->m_pMDL, _Stream->m_pPortStream, byteCount);
+    return m_pAdapterCommon->PrepareDMA(m_DeviceType, _Stream->m_pMDL, _Stream->m_pPortStream, byteCount, startOffset);
 }
 
 NTSTATUS
