@@ -3,8 +3,8 @@
 Experimental, off by default. How to use it:
 [video-encoder.md](video-encoder.md). This page is the design. What exists:
 
-- [rkvenc](../drivers/video/rkvenc), a driver that encodes H.264 on the
-  RK3588, and [rkvencrun](../tools/rkvencrun), which runs it. On the TaishanPi 4M it encoded 120 intra pictures without
+- [rkvenc](../drivers/video/rkvenc), a driver that encodes H.264 and
+  HEVC on the RK3588, and [rkvencrun](../tools/rkvencrun), which runs it. On the TaishanPi 4M it encoded 120 intra pictures without
   an error: 1080p in 3.7 ms each, 44.8 dB luma PSNR at QP 26. P pictures
   and rate control ran there too, over 2000 pictures without an error. The bit
   rate came within 4 % of what was asked for, with noise and scene changes.
@@ -188,7 +188,7 @@ project sets it for your browser. Close every Edge window first, or the switch i
 | E1 | Intra pictures on an RK3588 board, decoded by ffmpeg. Done | a board session |
 | E2 | P pictures, rate control, several streams. Done | E1 |
 | E3 | The MFT: ffmpeg and Media Foundation apps record H.264. Done for ffmpeg; other apps not tried | E2 |
-| E4 | HEVC Main, I and P pictures. Written, needs a board test | E3 |
+| E4 | HEVC Main, I and P pictures, and planar input. Done | E3 |
 | E5 | zero-copy from GPU textures, the second core, RK3576, RK3566 | E3 |
 
 E2 comes before the MFT because intra pictures alone need several times the
@@ -269,9 +269,35 @@ less with it at the same rate, so it is off by default.
 
 What CI proves: our register images equal the RFC driver's, and ffmpeg decodes
 our VPS, SPS and PPS with slice headers that say what the registers say, for
-I and P pictures. What it cannot prove: that the encoder writes such headers,
-that its slice data fits them, speed, quality and rate control. That needs the
-board.
+I and P pictures.
+
+On the TaishanPi 4M (2026-12-23) ffmpeg decoded every HEVC picture the encoder
+made, with rate control within 4 % of the target at a constant rate and 10 %
+above it at a variable one. H.264 came out the same byte for byte before and after HEVC. With
+the picture that `rkvencrun` draws:
+
+| | HEVC | H.264 |
+|---|---|---|
+| 720p, QP 26 | 2069 kbit/s, 43.51 dB | 879 kbit/s, 45.78 dB |
+| 1080p, QP 26 | 3949 kbit/s, 45.62 dB | 2711 kbit/s, 45.64 dB |
+| 720p with noise 6, QP 30 | 1666 kbit/s, 35.37 dB | 987 kbit/s, 35.48 dB |
+| 720p with noise 8, 4 Mbit/s asked | 4149 kbit/s, 34.39 dB | 4074 kbit/s, 33.67 dB |
+| Speed, 720p / 1080p / 2160p | 570 / 262 / 66 pictures/s | 597 / 267 / not in this test |
+
+At a fixed QP HEVC looks worse here. That is the picture, not a register: its
+lower quarter is a pattern of 4x4 pixel squares, drawn on a 4x4 grid in the
+first picture, which suits H.264. x264 and x265 on a copy of the scene (luma
+only), with one reference, no B pictures and the same QPs, differ even more:
+
+| | x265 | x264 |
+|---|---|---|
+| clean, QP 26 | 2288 kbit/s, 43.97 dB | 786 kbit/s, 46.41 dB |
+| noise 6, QP 30 | 1986 kbit/s, 36.35 dB | 660 kbit/s, 36.67 dB |
+| clean, QP 26, without the pattern | 58 kbit/s, 53.97 dB | 88 kbit/s, 55.06 dB |
+| noise 6, QP 30, without the pattern | 71 kbit/s, 38.10 dB | 120 kbit/s, 37.87 dB |
+
+So do not judge HEVC's tuning by this scene. The lambda tables, rounding and
+weights are the RFC's and Rockchip's; no natural video was measured yet.
 
 ## Host test
 

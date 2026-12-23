@@ -2,7 +2,7 @@
 
 [English](video-encoder.md) | 简体中文
 
-在 JLCLab (LCKFB) TaishanPi 4M（RK3588）上，Windows 程序可以用芯片的编码器录制 H.264 和 HEVC（H.265）。这是实验功能，默认关闭。HEVC 还没在板子上跑过。
+在 JLCLab (LCKFB) TaishanPi 4M（RK3588）上，Windows 程序可以用芯片的编码器录制 H.264 和 HEVC（H.265）。这是实验功能，默认关闭。两种格式都已在这块板子上通过测试。
 
 ## 打开
 
@@ -21,7 +21,7 @@
 
 | 程序 | 能否使用 |
 |---|---|
-| ffmpeg | 能：`-c:v h264_mf -hw_encoding 1`，HEVC 用 `hevc_mf`。H.264 已板测 |
+| ffmpeg | 能：`-c:v h264_mf -hw_encoding 1`，HEVC 用 `hevc_mf`。两种都已板测 |
 | 其他向 Media Foundation 指定要硬件编码器的程序 | 应该能，未测试 |
 | 由 Windows 选择编码器的程序 | 不能：Windows 优先用微软的软件编码器，已用它的 MP4 写入器测过。相机和 Clipchamp 可能也是这样，未测试 |
 | OBS 33.0.3 | 不能，它没有 Media Foundation 编码器，需要 [PR 11993](https://github.com/obsproject/obs-studio/pull/11993) 或插件 |
@@ -31,11 +31,13 @@
 
     ffmpeg -i in.mp4 -c:v h264_mf -hw_encoding 1 -profile:v 100 -b:v 6M out.mp4
 
-ffmpeg 编码 1080p 约每秒 250 帧。HEVC（Main profile，8 bit）：
+HEVC（Main profile，8 bit）：
 
     ffmpeg -i in.mp4 -c:v hevc_mf -hw_encoding 1 -b:v 4M out.mp4
 
 `encoder.ps1 -On` 会先用两种格式各录一秒；如果 HEVC 失败，它会说明并且只保留 H.264。编码器不支持 B 帧。
+
+板上测得的编码速度，两种格式差不多：720p 每秒 570 帧，1080p 260 帧，2160p（HEVC）66 帧。在带噪点的 720p 测试画面上，同为 4 Mbit/s 时 HEVC 比 H.264 高 0.7 dB；实际效果请用自己的视频比较。
 
 ## Edge 和 Chrome
 
