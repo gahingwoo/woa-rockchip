@@ -499,7 +499,8 @@ jobs:
             }
             # NVMe: rk3xnvme11 only, stornvme off the ID and disabled
             if (-not ($o | Where-Object { $_ -like 'Would remove stornvme.inf from the DriverDatabase entry for PCI\CC_010802*' }) -or
-                -not ($o | Where-Object { $_ -like 'rk3xnvme11: would disable the service stornvme*' }) -or
+                # or the runner itself runs from NVMe, and it stays on
+                -not ($o | Where-Object { $_ -like 'rk3xnvme11: would disable the service stornvme*' -or $_ -like 'rk3xnvme11: a drive runs on stornvme now*' }) -or
                 ($o | Where-Object { $_ -like 'rk3xnvme: would stage *' })) { $o | Out-Host; throw "tspi4m $($case[0]): NVMe plan" }
             # USB 2.0 hosts: rkcp0d20-ehci from 26100, named as skipped before it
             $stage = [bool]($o | Where-Object { $_ -like 'rkcp0d20-ehci: would stage *ACPI\RKCP0D20*' })
@@ -678,6 +679,8 @@ jobs:
           }
           $a = @(Hives before)
           if (-not ($a | Where-Object { $_.Infs -contains 'stornvme.inf' })) { throw 'stornvme.inf in neither hive before: the test shows nothing' }
+          # PowerShell 7's module path would hide Get-FileHash from the scripts' Windows PowerShell.
+          $env:PSModulePath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules"
           cmd /c 'C:\p\rk3576-drivers\install.cmd C:\img\ tspi4m'
           if ($LASTEXITCODE) { throw "install.cmd: $LASTEXITCODE" }
           $b = @(Hives after)
@@ -700,7 +703,9 @@ jobs:
         run: |
           cmd /c 'rd /s /q C:\img 2>nul'
           Copy-Item src\tools\nvme-test\nvme-next.ps1 C:\p\
-          'create vdisk file=C:\t.vhdx maximum=60000 type=expandable', 'attach vdisk' | Set-Content -Encoding ascii C:\dp.txt
+          $big = Get-PSDrive -PSProvider FileSystem | Sort-Object Free -Descending | Select-Object -First 1
+          Get-PSDrive -PSProvider FileSystem | ForEach-Object { Write-Host "$($_.Name): $([int]($_.Free / 1e9)) GB free" }
+          "create vdisk file=$($big.Name):\t.vhdx maximum=60000 type=expandable", 'attach vdisk' | Set-Content -Encoding ascii C:\dp.txt
           diskpart /s C:\dp.txt | Out-Null
           $n = @(Get-Disk | Where-Object BusType -eq 'File Backed Virtual')
           if ($n.Count -ne 1) { throw "$($n.Count) virtual disks" }
