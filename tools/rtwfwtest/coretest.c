@@ -1643,7 +1643,7 @@ test_sta(const u8 *img, u32 len)
         c[30] = 0x08; c[31] = 0x00;     /* IPv4 */
         n = rtw_rx_data_native(c, 38, 0, out, sizeof(out));
         CHECK(n == 34 && rtw_rx_clear_ok(c, out, n, 0), "clear frame refused on an open network");
-        CHECK(!rtw_rx_clear_ok(c, out, n, 1), "clear frame passed with a key");
+        CHECK(!rtw_rx_clear_ok(c, out, n, 1), "clear frame passed on a secured network");
     }
     f[0] = 0xC8;                        /* QoS null */
     CHECK(rtw_rx_data_native(f, 56, 1, out, sizeof(out)) == 0, "null data passed");

@@ -545,16 +545,16 @@ rtw_rx_data_native(const u8 *f, u32 len, int hw_dec, u8 *out, u32 cap)
 }
 
 /*
- * May a received data frame that came without encryption go up? Before the
- * pairwise key is in, yes (an open network, the 4-way handshake). After it,
- * only EAPOL (a rekey may start in the clear): IEEE 802.11 12.6.1.1.2 has
- * the rest discarded. f: the frame as received, native: what
+ * May a received data frame that came without encryption go up? On an open
+ * network, yes. On a secured one only EAPOL (the 4-way handshake, and a
+ * rekey may start in the clear), also before the keys are in: IEEE 802.11
+ * 12.6.1.1.2 has the rest discarded. f: the frame as received, native: what
  * rtw_rx_data_native made of it.
  */
 int
-rtw_rx_clear_ok(const u8 *f, const u8 *native, u32 native_len, int ptk_valid)
+rtw_rx_clear_ok(const u8 *f, const u8 *native, u32 native_len, int secured)
 {
-    return !ptk_valid || (rtw_get_le16(f) & 0x4000) != 0 || rtw_is_eapol(native, native_len);
+    return !secured || (rtw_get_le16(f) & 0x4000) != 0 || rtw_is_eapol(native, native_len);
 }
 
 /*

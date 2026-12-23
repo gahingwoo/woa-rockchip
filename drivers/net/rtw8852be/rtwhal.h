@@ -735,6 +735,7 @@ typedef struct rtw_sta {
     u8 mac[6], bssid[6];
     u16 aid;
     int created, assoc;
+    int secured;            /* the network has keys (AKM not open) */
     u8 sec_valid;           /* address CAM security entries in use (bit n: entry n) */
     u8 sec_ent[7], sec_ent_keyid[7];
     int ptk_valid;
@@ -764,7 +765,7 @@ int rtw_build_assoc_ies(const u8 *body, u32 len, u32 akm, const u8 *ssid, u32 ss
 u32 rtw_txpwr_ref_cw(int ref);
 void rtw_txpwr_default(rtw_dev *d, s8 half_dbm);
 u32 rtw_rx_data_native(const u8 *f, u32 len, int hw_dec, u8 *out, u32 cap);
-int rtw_rx_clear_ok(const u8 *f, const u8 *native, u32 native_len, int ptk_valid);
+int rtw_rx_clear_ok(const u8 *f, const u8 *native, u32 native_len, int secured);
 u32 rtw_tx_data_prepare(rtw_sta *s, const u8 *f, u32 len, u8 *out, u32 cap, u16 *seq_out, int qos_tid);
 int rtw_is_eapol(const u8 *f, u32 len);
 

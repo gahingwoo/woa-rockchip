@@ -869,6 +869,7 @@ Join(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ UCHAR Channel, _In
     }
 
     Step(W, "linked");
+    ctx->Sta.secured = W->ConnAkm != 0;
     ret = rtw_sta_assoc(d, &ctx->Sta, aid, rtw_get_le16(Body + 8));
     if (ret != RTW_OK) {
         return ret;
