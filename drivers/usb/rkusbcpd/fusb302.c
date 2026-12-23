@@ -227,7 +227,8 @@ int FusbWatchPoll(const FUSB_OPS *o, upd_u8 *Lines)
     return 1;
 }
 
-/* Our Rp and the measure block on the attached line: only the threshold moves. */
+/* Our Rp and the measure block on the attached line: only the threshold moves.
+ * 1 there, 0 gone, -1 the chip did not answer: that says nothing about the plug. */
 int FusbSinkPresent(const FUSB_OPS *o)
 {
     upd_u8 st0 = ST0_COMP;
@@ -235,7 +236,7 @@ int FusbSinkPresent(const FUSB_OPS *o)
 
     Us(o, 250);
     ok = ok && Rd(o, REG_STATUS0, &st0);
-    return ok && !(st0 & ST0_COMP);
+    return !ok ? -1 : !(st0 & ST0_COMP);
 }
 
 int FusbSourcePresent(const FUSB_OPS *o)
@@ -248,7 +249,7 @@ int FusbSourcePresent(const FUSB_OPS *o)
         l1 = SinkBcLvl(o, SW0_MEAS_CC1, &ok1);
     l2 = SinkBcLvl(o, SW0_MEAS_CC2, &ok2);
     (void)Wr(o, REG_SWITCHES0, SW0_PDWN1 | SW0_PDWN2);
-    return ok1 && ok2 && (l1 || l2);
+    return !ok1 || !ok2 ? -1 : (l1 || l2);
 }
 
 /* ---- PD (Fusb302Pd.c) ---- */
@@ -791,7 +792,8 @@ upd_u32 FusbDpService(const FUSB_OPS *o, upd_u32 VbusMilliAmps, FUSB_DP *Dp)
     PD_RX rx;
     upd_u32 ev = 0, i, irqHpdBefore = Dp->IrqHpds;
     int hpdBefore = Dp->Hpd;
-    upd_u8 st0 = ST0_COMP, d;
+    int present;
+    upd_u8 d;
 
     c.O = o;
     c.Pdo = UpdSourcePdo(VbusMilliAmps ? VbusMilliAmps : 500);
@@ -824,14 +826,11 @@ upd_u32 FusbDpService(const FUSB_OPS *o, upd_u32 VbusMilliAmps, FUSB_DP *Dp)
         ev |= FUSB_EV_IRQ_HPD;
 
     /* Still attached? Two open readings in a row make a detach. */
-    if (Wr(o, REG_MEASURE, MDAC_1V6)) {
-        Us(o, 250);
-        (void)Rd(o, REG_STATUS0, &st0);
-    }
-    if (st0 & ST0_COMP) {
+    present = FusbSinkPresent(o);
+    if (present == 0) {
         if (++Dp->DetachCount >= GONE_POLLS)
             ev |= FUSB_EV_DETACHED;
-    } else {
+    } else if (present > 0) {
         Dp->DetachCount = 0;
     }
     return ev;
@@ -991,7 +990,7 @@ static int FirmwareSession(RK_PORT *p, int *Cc1)
     if (!(sw1 & SW1_AUTO_GCRC) || pu1 == pu2)
         return 0;
     *Cc1 = pu1;
-    return FusbSinkPresent(o);
+    return FusbSinkPresent(o) > 0;
 }
 
 upd_u32 RkPortStart(RK_PORT *p)
@@ -1047,6 +1046,16 @@ upd_u32 RkPortPollMs(const RK_PORT *p)
     }
 }
 
+/* Two open readings in a row; one that failed neither counts nor clears. */
+static int Gone(RK_PORT *p, int Present)
+{
+    if (Present == 0)
+        p->GoneCount++;
+    else if (Present > 0)
+        p->GoneCount = 0;
+    return p->GoneCount >= GONE_POLLS;
+}
+
 upd_u32 RkPortPoll(RK_PORT *p)
 {
     const FUSB_OPS *o = p->Ops;
@@ -1099,14 +1108,12 @@ upd_u32 RkPortPoll(RK_PORT *p)
         break;
 
     case RkPortSinkUsb:
-        p->GoneCount = FusbSinkPresent(o) ? 0 : (upd_u8)(p->GoneCount + 1);
-        if (p->GoneCount >= GONE_POLLS)
+        if (Gone(p, FusbSinkPresent(o)))
             return GoIdle(p, "unplugged");
         break;
 
     case RkPortSource:
-        p->GoneCount = FusbSourcePresent(o) ? 0 : (upd_u8)(p->GoneCount + 1);
-        if (p->GoneCount >= GONE_POLLS)
+        if (Gone(p, FusbSourcePresent(o)))
             return GoIdle(p, "source unplugged");
         break;
 

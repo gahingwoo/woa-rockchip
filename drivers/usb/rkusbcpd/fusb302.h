@@ -96,6 +96,7 @@ void FusbProbe(const FUSB_OPS *Ops, FUSB_PROBE *P);
 int FusbReset(const FUSB_OPS *Ops);
 int FusbWatchStart(const FUSB_OPS *Ops);
 int FusbWatchPoll(const FUSB_OPS *Ops, upd_u8 *Lines);
+/* 1 there, 0 gone, -1 the chip did not answer */
 int FusbSinkPresent(const FUSB_OPS *Ops);
 int FusbSourcePresent(const FUSB_OPS *Ops);
 
