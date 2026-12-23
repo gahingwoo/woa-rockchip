@@ -32,8 +32,8 @@ A crashed first boot interrupted the specialize pass.
 
 ## Shutdown takes minutes
 
-Fast Startup is on: it hibernates, and the hibernation path through the
-eMMC driver hits a WHEA error. Run `powercfg /h off`. The deploy script and
+Fast Startup is on: it hibernates, and that ends in a WHEA error
+([why](dev/power-states.md)). Run `powercfg /h off`. The deploy script and
 `net-debug.cmd` already do this.
 
 ## The clock is wrong after every boot
