@@ -880,6 +880,10 @@ static void testSleep(void)
     longest = 0;
     control(ScsiStopAdapter);
     CHECK(longest >= 5000000 && longest < 6000000, "%llu us", (unsigned long long)longest);
+    r = req(SRB_FUNCTION_FLUSH);
+    start(r);
+    CHECK(r->done && ST(r) != SRB_STATUS_SUCCESS, "flush after a shutdown that failed");
+    free(r);
 
     /* the poll timer is lost in the sleep, then every interrupt too */
     defaults();
