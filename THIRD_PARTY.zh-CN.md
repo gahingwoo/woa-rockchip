@@ -35,7 +35,8 @@
 | `drivers/video/vdpu383/lib/vpu981_av1_cdf.c`，AV1 默认 CDF 表 | mainline Linux rockchip_av1_entropymode.c，Alliance for Open Media | BSD-2-Clause（文件头） |
 | `drivers/video/vdpu383/warmup.c`，预热数据和顺序 | Rockchip Electronics，厂商内核 mpp_hack_rk3576.c | GPL-2.0+ OR MIT，按 GPL-2.0 使用；该文件为 GPL-2.0-only（文件头） |
 | `drivers/video/rk3xhdmirx/hdmirx_regs.h`，HDMI RX 寄存器布局 | 主线 Linux drivers/media/platform/synopsys/hdmirx/snps_hdmirx.h，Rockchip Electronics | GPL-2.0（文件头） |
-| `drivers/video/rkvenc`，RK3588 编码器的寄存器数值、启动和出错处理顺序 | 基于 "media: rockchip: Add a VEPU580 stateless video encoder driver"，Arun Iyengar，linux-media，2026-11-10 | GPL-2.0（文件头） |
+| `drivers/video/rkvenc`，RK3588 编码器的 H.264 和 HEVC 寄存器数值、启动和出错处理顺序 | 基于 "media: rockchip: Add a VEPU580 stateless H.264/HEVC encoder driver for the RK3588"，Arun Iyengar，linux-media，2026-11-10 | GPL-2.0（文件头） |
+| `tools/rkvenctest/rfc`，该系列的两个文件，测试用，未改动 | Arun Iyengar | GPL-2.0（文件头） |
 
 有两项没有明确的许可证：`dwcsdhc` 和 `csaudiork3x`。
 

@@ -52,7 +52,7 @@ run here.
 | HDMI IN | [rk3xhdmirx](../../drivers/video/rk3xhdmirx) | board-tested | a camera in OBS, ffmpeg and Edge: 1080p60 and 2160p30; not the Camera app yet (needs D3D11 video in the GPU driver); no 4K60, no interlaced sources, no audio |
 | Bluetooth | rtkbtusb (filter under the inbox BthUsb) | board-tested | RTL8852BE card; headset audio, BLE mouse and keyboard; after the 0.8.0 package |
 | Video decoder | vdpu383, [wddm-mali](https://github.com/gahingwoo/wddm-mali) (D3D11) | board-tested | after the 0.8.0 package. Edge, Chrome, ffmpeg: H.264, HEVC Main, VP9 profile 0, and AV1 with firmware newer than v1.1-tspi4m.1; 10-bit with `UmdVideo10Bit` 1. Turn on *ACPI / Device Tree* > *Video decoder (experimental)* in the firmware setup. VP9 under 32x32 px decodes in software |
-| Video encoder, H.264 | [rkvenc](../video-encoder.md) | board-tested, experimental | off by default; needs firmware with the option *Video encoder (experimental)*, newer than v1.1-tspi4m.1. ffmpeg uses it |
+| Video encoder, H.264 and HEVC | [rkvenc](../video-encoder.md) | board-tested, experimental | off by default; needs firmware with the option *Video encoder (experimental)*, newer than v1.1-tspi4m.1. ffmpeg uses it. The chip encodes 260 pictures of 1080p a second, 66 of 2160p (HEVC) |
 
 ## Maintainer notes
 

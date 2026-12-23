@@ -1,13 +1,14 @@
 /*
  * tool.cpp - rkvencmft-tool.exe: installs the encoder MFT and tries it
  *
- *   rkvencmft-tool register          copy rkvencmft.dll to Program Files and register it
- *   rkvencmft-tool unregister        undo that
- *   rkvencmft-tool list              the H.264 encoders Media Foundation returns, in its order
- *   rkvencmft-tool test              the MFT's rules, with short recordings
+ *   rkvencmft-tool register          copy rkvencmft.dll to Program Files and register both encoders
+ *   rkvencmft-tool unregister [hevc] undo that; hevc: only take the HEVC encoder out again
+ *   rkvencmft-tool list              the H.264 and HEVC encoders Media Foundation returns, in its order
+ *   rkvencmft-tool test              the rules of both encoders, with short recordings
  *   rkvencmft-tool encode OUT.h264 [--size WxH] [--count N] [--fps N] [--bitrate KBIT] [--gop N]
- *                  [--profile 66|77|100] [--quality N] [--cbr] [--low-latency] [--save-source OUT.nv12]
- *   rkvencmft-tool record OUT.mp4    let the MP4 writer of Windows choose the encoder
+ *                  [--profile 66|77|100] [--quality N] [--cbr] [--low-latency]
+ *                  [--input nv12|iyuv|i420|yv12] [--2d] [--hevc] [--save-source OUT.nv12]
+ *   rkvencmft-tool record OUT.mp4 [hevc]    let the MP4 writer of Windows choose the encoder
  *   rkvencmft-tool log on|off|show   what programs ask of the encoder
  *
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
@@ -182,6 +183,25 @@ static int LogShow()
     return 0;
 }
 
+/* One of the two encoders; the DLL stays for the other one. */
+static int UnregisterOne(const wchar_t *which)
+{
+    std::wstring dll = Folder(L"ProgramW6432") + L"\\" + RKM_DLL;
+    HMODULE m = LoadLibraryExW(dll.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    HRESULT hr;
+
+    if (!m)
+        return Fail("load the registered DLL", LastError());
+    auto f = reinterpret_cast<HRESULT(STDAPICALLTYPE *)(BOOL, PCWSTR)>(
+        reinterpret_cast<void *>(GetProcAddress(m, "DllInstall")));
+    hr = f ? f(FALSE, which) : LastError();
+    FreeLibrary(m);
+    if (FAILED(hr))
+        return Fail("unregister (run as administrator)", hr);
+    printf("%ls unregistered\n", which);
+    return 0;
+}
+
 static int Unregister()
 {
     std::wstring dir = Folder(L"ProgramW6432"), dll = dir + L"\\" + RKM_DLL;
@@ -227,10 +247,10 @@ typedef HRESULT(STDAPICALLTYPE *ENUM2)(GUID, UINT32, const MFT_REGISTER_TYPE_INF
                                        IMFAttributes *, IMFActivate ***, UINT32 *);
 
 /* Prints what a search returns. True when our encoder is in it. */
-static bool Search(const char *what, const LUID *adapter, UINT32 flags)
+static bool Search(const char *what, const LUID *adapter, UINT32 flags, bool hevc)
 {
     MFT_REGISTER_TYPE_INFO in = { MFMediaType_Video, MFVideoFormat_NV12 };
-    MFT_REGISTER_TYPE_INFO out = { MFMediaType_Video, MFVideoFormat_H264 };
+    MFT_REGISTER_TYPE_INFO out = { MFMediaType_Video, hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264 };
     IMFActivate **list = nullptr;
     ComPtr<IMFAttributes> a;
     UINT32 count = 0;
@@ -249,14 +269,14 @@ static bool Search(const char *what, const LUID *adapter, UINT32 flags)
     } else {
         hr = MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER, flags, &in, &out, &list, &count);
     }
-    printf("%s: 0x%08lx, %u encoder(s)\n", what, (unsigned long)hr, count);
+    printf("%s, %s: 0x%08lx, %u encoder(s)\n", hevc ? "HEVC" : "H.264", what, (unsigned long)hr, count);
     if (FAILED(hr))
         return false;
     for (UINT32 i = 0; i < count; i++) {
         std::wstring name = Text(list[i], MFT_FRIENDLY_NAME_Attribute), url = Text(list[i], MFT_ENUM_HARDWARE_URL_Attribute);
 
-        ours |= url == RKM_URL;
-        printf("  %c %ls  [%ls] %ls\n", url == RKM_URL ? '*' : ' ', name.c_str(),
+        ours |= url == (hevc ? RKM_HEVC_URL : RKM_URL);
+        printf("  %c %ls  [%ls] %ls\n", url == (hevc ? RKM_HEVC_URL : RKM_URL) ? '*' : ' ', name.c_str(),
                Text(list[i], MFT_ENUM_HARDWARE_VENDOR_ID_Attribute).c_str(), url.empty() ? L"software" : L"hardware");
         list[i]->Release();
     }
@@ -270,9 +290,12 @@ static int List()
     ComPtr<IDXGIAdapter1> adapter;
     HRESULT hr;
 
-    Search("every kind, in the order programs see", nullptr,
-           MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER);
-    Search("hardware", nullptr, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER);
+    for (bool hevc : { false, true }) {
+        Search("every kind, in the order programs see", nullptr,
+               MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
+               hevc);
+        Search("hardware", nullptr, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER, hevc);
+    }
     hr = CreateDXGIFactory1(IID_PPV_ARGS(&factory));
     if (FAILED(hr))
         return Fail("CreateDXGIFactory1", hr);
@@ -282,7 +305,8 @@ static int List()
 
         if (SUCCEEDED(adapter->GetDesc1(&d))) {
             snprintf(what, sizeof(what), "hardware, for \"%ls\"", d.Description);
-            Search(what, &d.AdapterLuid, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER);
+            for (bool hevc : { false, true })
+                Search(what, &d.AdapterLuid, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER, hevc);
         }
         adapter.Reset();
     }
@@ -291,6 +315,16 @@ static int List()
 
 /* ------------------------------------------------------------ encoding */
 
+static const struct {
+    const wchar_t *name;
+    const GUID *id;
+} g_inputs[] = {        /* in the order the encoder offers them */
+    { L"nv12", &MFVideoFormat_NV12 },
+    { L"iyuv", &MFVideoFormat_IYUV },
+    { L"i420", &MFVideoFormat_I420 },
+    { L"yv12", &MFVideoFormat_YV12 },
+};
+
 struct Options {
     UINT32 width = 1280, height = 720, count = 60, fps = 30, kbit = 4000, gop = 0, profile = 100, quality = 0;
     bool cbr = false, low_latency = false;
@@ -298,6 +332,10 @@ struct Options {
     /* the tests: at this picture, 0 is never */
     UINT32 force_key = 0, flush = 0, restart = 0, stop = 0;
     bool two_d = false;                 /* every other picture in a 2D buffer with a pitch of its own */
+    const GUID *input = &MFVideoFormat_NV12;
+    bool hevc = false;                  /* profile is not used then */
+
+    const GUID &Coded() const { return hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264; }
 };
 
 struct Result {
@@ -342,33 +380,52 @@ static LONGLONG Time(const Options &o, UINT32 n)
     return 10000000LL * n / o.fps;
 }
 
+/* The NV12 picture p in the input format of o, without gaps */
+static void Store(const Options &o, const std::vector<BYTE> &p, BYTE *to)
+{
+    const size_t luma = (size_t)o.width * o.height, chroma = luma / 4;
+    BYTE *u = to + luma, *v = u + chroma;
+
+    if (*o.input == MFVideoFormat_NV12) {
+        memcpy(to, p.data(), p.size());
+        return;
+    }
+    if (*o.input == MFVideoFormat_YV12)
+        std::swap(u, v);
+    memcpy(to, p.data(), luma);
+    for (size_t i = 0; i < chroma; i++) {
+        u[i] = p[luma + 2 * i];
+        v[i] = p[luma + 2 * i + 1];
+    }
+}
+
 static HRESULT MakeSample(const Options &o, UINT32 n, const std::vector<BYTE> &p, IMFSample **out)
 {
     ComPtr<IMFMediaBuffer> buffer;
     ComPtr<IMF2DBuffer> two;
     ComPtr<IMFSample> sample;
     BYTE *to = nullptr;
-    LONG pitch = 0;
     HRESULT hr;
 
     if (o.two_d && (n & 1)) {
-        hr = MFCreate2DMediaBuffer(o.width, o.height, MFVideoFormat_NV12.Data1, FALSE, &buffer);
+        std::vector<BYTE> packed(p.size());
+
+        /* Media Foundation lays the planes out, so this does not share a mistake with the encoder */
+        Store(o, p, packed.data());
+        hr = MFCreate2DMediaBuffer(o.width, o.height, o.input->Data1, FALSE, &buffer);
         if (SUCCEEDED(hr))
             hr = buffer.As(&two);
         if (SUCCEEDED(hr))
-            hr = two->Lock2D(&to, &pitch);
+            hr = two->ContiguousCopyFrom(packed.data(), (DWORD)packed.size());
         if (FAILED(hr))
             return hr;
-        for (UINT32 r = 0; r < o.height * 3 / 2; r++)
-            memcpy(to + (size_t)r * pitch, p.data() + (size_t)r * o.width, o.width);
-        two->Unlock2D();
     } else {
         hr = MFCreateMemoryBuffer((DWORD)p.size(), &buffer);
         if (SUCCEEDED(hr))
             hr = buffer->Lock(&to, nullptr, nullptr);
         if (FAILED(hr))
             return hr;
-        memcpy(to, p.data(), p.size());
+        Store(o, p, to);
         buffer->Unlock();
         buffer->SetCurrentLength((DWORD)p.size());
     }
@@ -399,10 +456,10 @@ static HRESULT MakeType(const Options &o, const GUID &subtype, IMFMediaType **ou
         hr = MFSetAttributeRatio(t.Get(), MF_MT_FRAME_RATE, o.fps, 1);
     if (SUCCEEDED(hr))
         hr = MFSetAttributeRatio(t.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
-    if (SUCCEEDED(hr) && subtype == MFVideoFormat_H264) {
+    if (SUCCEEDED(hr) && (subtype == MFVideoFormat_H264 || subtype == MFVideoFormat_HEVC)) {
         hr = t->SetUINT32(MF_MT_AVG_BITRATE, o.kbit * 1000);
         if (SUCCEEDED(hr))
-            hr = t->SetUINT32(MF_MT_MPEG2_PROFILE, o.profile);
+            hr = t->SetUINT32(MF_MT_MPEG2_PROFILE, subtype == MFVideoFormat_HEVC ? 1 : o.profile);
     }
     return SUCCEEDED(hr) ? t.CopyTo(out) : hr;
 }
@@ -420,10 +477,11 @@ static HRESULT SetCodec(ICodecAPI *api, const GUID &key, ULONG value, VARTYPE ty
     return api->SetValue(&key, &v);
 }
 
-static HRESULT Create(IMFTransform **mft)
+static HRESULT Create(bool hevc, IMFTransform **mft)
 {
     ComPtr<IMFAttributes> a;
-    HRESULT hr = CoCreateInstance(CLSID_RkVideoEncoder, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(mft));
+    HRESULT hr = CoCreateInstance(hevc ? CLSID_RkHevcEncoder : CLSID_RkVideoEncoder, nullptr, CLSCTX_INPROC_SERVER,
+                                  IID_PPV_ARGS(mft));
 
     if (SUCCEEDED(hr))
         hr = (*mft)->GetAttributes(&a);
@@ -455,7 +513,7 @@ static int Encode(const Options &o, Result *r)
     HRESULT hr;
 
     *r = Result();
-    TRY(Create(&mft));
+    TRY(Create(o.hevc, &mft));
     TRY(mft.As(&api));
     if (o.quality) {
         TRY(SetCodec(api.Get(), CODECAPI_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_Quality));
@@ -467,8 +525,8 @@ static int Encode(const Options &o, Result *r)
     }
     TRY(SetCodec(api.Get(), CODECAPI_AVEncMPVGOPSize, o.gop));
     TRY(SetCodec(api.Get(), CODECAPI_AVLowLatencyMode, o.low_latency, VT_BOOL));
-    TRY(MakeType(o, MFVideoFormat_H264, &out));
-    TRY(MakeType(o, MFVideoFormat_NV12, &in));
+    TRY(MakeType(o, o.Coded(), &out));
+    TRY(MakeType(o, *o.input, &in));
     TRY(mft->SetOutputType(0, out.Get(), 0));
     TRY(mft->SetInputType(0, in.Get(), 0));
     TRY(mft.As(&events));
@@ -603,8 +661,23 @@ static int EncodeCommand(int argc, wchar_t **argv)
             o.low_latency = true;
             continue;
         }
+        if (a == L"--hevc") {
+            o.hevc = true;
+            continue;
+        }
+        if (a == L"--2d") {
+            o.two_d = true;
+            continue;
+        }
         i++;
-        if (a == L"--count")
+        if (a == L"--input") {
+            o.input = nullptr;
+            for (const auto &f : g_inputs)
+                if (!wcscmp(v, f.name))
+                    o.input = f.id;
+            if (!o.input)
+                break;
+        } else if (a == L"--count")
             o.count = wcstoul(v, nullptr, 10);
         else if (a == L"--fps")
             o.fps = wcstoul(v, nullptr, 10);
@@ -656,7 +729,7 @@ static bool Keys(const Result &r, std::vector<UINT32> want)
     return false;
 }
 
-static int Test()
+static int Test(bool hevc)
 {
     ComPtr<IMFTransform> mft;
     ComPtr<ICodecAPI> api;
@@ -668,7 +741,10 @@ static int Test()
     HRESULT hr;
 
     /* the rules without a picture */
-    hr = CoCreateInstance(CLSID_RkVideoEncoder, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&mft));
+    printf("%s\n", hevc ? "HEVC" : "H.264");
+    o.hevc = hevc;
+    hr = CoCreateInstance(hevc ? CLSID_RkHevcEncoder : CLSID_RkVideoEncoder, nullptr, CLSCTX_INPROC_SERVER,
+                          IID_PPV_ARGS(&mft));
     if (FAILED(hr))
         return Fail("create the encoder (is it registered, is rkvenc.sys running, may this program open it?)", hr);
     TRY(mft->GetAttributes(&a));
@@ -680,7 +756,7 @@ static int Test()
     o.width = 320;
     o.height = 180;
     TRY(MakeType(o, MFVideoFormat_NV12, &in));
-    TRY(MakeType(o, MFVideoFormat_H264, &out));
+    TRY(MakeType(o, o.Coded(), &out));
     Check("wants the output type first", mft->SetInputType(0, in.Get(), 0) == MF_E_TRANSFORM_TYPE_NOT_SET);
     Check("refuses a D3D manager", mft->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, 1) == E_NOTIMPL);
     TRY(mft->SetOutputType(0, out.Get(), 0));
@@ -690,10 +766,26 @@ static int Test()
         UINT32 n = 0;
 
         hr = current->GetBlob(MF_MT_MPEG_SEQUENCE_HEADER, blob, sizeof(blob), &n);
-        Check("the output type has an SPS with its profile and level",
-              SUCCEEDED(hr) && n > 8 && (blob[4] & 31) == 7 && blob[5] == 100 &&
-              blob[7] == MFGetAttributeUINT32(current.Get(), MF_MT_MPEG2_LEVEL, 0));
-        printf("     level %u for 320x180 at 30 pictures a second, 4 Mbit/s\n", blob[7]);
+        if (hevc) {
+            /* VPS, SPS and PPS; the level is the last byte of the profile
+             * and level part, and 30 * level */
+            UINT32 vps = 0, sps = 0, pps = 0, level = MFGetAttributeUINT32(current.Get(), MF_MT_MPEG2_LEVEL, 0);
+
+            for (UINT32 k = 0; SUCCEEDED(hr) && k + 5 < n; k++)
+                if (!blob[k] && !blob[k + 1] && blob[k + 2] == 1) {
+                    vps += blob[k + 3] >> 1 == 32;
+                    sps += blob[k + 3] >> 1 == 33;
+                    pps += blob[k + 3] >> 1 == 34;
+                }
+            Check("the output type has a VPS, an SPS and a PPS", vps == 1 && sps == 1 && pps == 1);
+            Check("the level fits", level == 90);
+            printf("     level %u / 30 for 320x180 at 30 pictures a second, 4 Mbit/s\n", level);
+        } else {
+            Check("the output type has an SPS with its profile and level",
+                  SUCCEEDED(hr) && n > 8 && (blob[4] & 31) == 7 && blob[5] == 100 &&
+                  blob[7] == MFGetAttributeUINT32(current.Get(), MF_MT_MPEG2_LEVEL, 0));
+            printf("     level %u for 320x180 at 30 pictures a second, 4 Mbit/s\n", blob[7]);
+        }
     }
     TRY(mft->SetInputType(0, in.Get(), 0));
     Check("no picture before the stream starts", [&] {
@@ -703,6 +795,9 @@ static int Test()
         Draw(o, 0, &p);
         return SUCCEEDED(MakeSample(o, 0, p, &s)) && mft->ProcessInput(0, s.Get(), 0) == MF_E_NOTACCEPTING;
     }());
+    TRY(out->SetGUID(MF_MT_SUBTYPE, hevc ? MFVideoFormat_H264 : MFVideoFormat_HEVC));
+    Check("refuses the other codec", mft->SetOutputType(0, out.Get(), 0) == MF_E_INVALIDMEDIATYPE);
+    TRY(out->SetGUID(MF_MT_SUBTYPE, o.Coded()));
     TRY(MFSetAttributeSize(out.Get(), MF_MT_FRAME_SIZE, 32, 32));
     Check("refuses 32x32", mft->SetOutputType(0, out.Get(), 0) == MF_E_INVALIDMEDIATYPE);
 
@@ -756,13 +851,19 @@ static int Test()
     o.width = 322;
     o.height = 182;
     o.profile = 66;
-    Check("322x182 baseline", !Encode(o, &r) && r.taken == 40);
-    printf("%s\n", g_bad ? "FAIL" : "PASS: every check");
-    return g_bad != 0;
+    Check(hevc ? "322x182" : "322x182 baseline", !Encode(o, &r) && r.taken == 40);
+    for (const auto &f : g_inputs) {
+        char what[40];
+
+        snprintf(what, sizeof(what), "322x182 from %ls", f.name);
+        o.input = f.id;
+        Check(what, !Encode(o, &r) && r.taken == 40);
+    }
+    return 0;
 }
 
 /* The MP4 writer chooses the encoder itself; say which one it took. */
-static int Record(const wchar_t *path)
+static int Record(const wchar_t *path, bool hevc)
 {
     ComPtr<IMFAttributes> a;
     ComPtr<IMFSinkWriter> writer;
@@ -774,10 +875,11 @@ static int Record(const wchar_t *path)
     Options o;
     HRESULT hr;
 
+    o.hevc = hevc;
     TRY(MFCreateAttributes(&a, 1));
     TRY(a->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE));
     TRY(MFCreateSinkWriterFromURL(path, nullptr, a.Get(), &writer));
-    TRY(MakeType(o, MFVideoFormat_H264, &out));
+    TRY(MakeType(o, o.Coded(), &out));
     TRY(MakeType(o, MFVideoFormat_NV12, &in));
     TRY(writer->AddStream(out.Get(), &stream));
     TRY(writer->SetInputMediaType(stream, in.Get(), nullptr));
@@ -793,7 +895,7 @@ static int Record(const wchar_t *path)
             break;
         if (SUCCEEDED(mft->GetAttributes(&t)) && t)
             url = Text(t.Get(), MFT_ENUM_HARDWARE_URL_Attribute);
-        ours |= url == RKM_URL;
+        ours |= url == (hevc ? RKM_HEVC_URL : RKM_URL);
         printf("transform %lu: %s, %ls\n", i, category == MFT_CATEGORY_VIDEO_ENCODER ? "encoder" : "other",
                url.empty() ? L"software" : url.c_str());
     }
@@ -821,6 +923,8 @@ int wmain(int argc, wchar_t **argv)
         return Register();
     if (command == L"unregister" && argc == 2)
         return Unregister();
+    if (command == L"unregister" && argc == 3 && second == L"hevc")
+        return UnregisterOne(L"hevc");
     if (command == L"log" && argc == 3 && second == L"on")
         return LogOn();
     if (command == L"log" && argc == 3 && second == L"off")
@@ -828,10 +932,11 @@ int wmain(int argc, wchar_t **argv)
     if (command == L"log" && argc == 3 && second == L"show")
         return LogShow();
     if (!((command == L"list" || command == L"test") && argc == 2) && !(command == L"encode" && argc >= 3) &&
-        !(command == L"record" && argc == 3)) {
-        printf("rkvencmft-tool register | unregister | list | test | record OUT.mp4 | log on|off|show\n"
+        !(command == L"record" && (argc == 3 || (argc == 4 && !wcscmp(argv[3], L"hevc"))))) {
+        printf("rkvencmft-tool register | unregister [hevc] | list | test | record OUT.mp4 [hevc] | log on|off|show\n"
                "rkvencmft-tool encode OUT.h264 [--size WxH] [--count N] [--fps N] [--bitrate KBIT] [--gop N]\n"
-               "               [--profile 66|77|100] [--quality N] [--cbr] [--low-latency] [--save-source OUT.nv12]\n");
+               "               [--profile 66|77|100] [--quality N] [--cbr] [--low-latency]\n"
+               "               [--input nv12|iyuv|i420|yv12] [--2d] [--hevc] [--save-source OUT.nv12]\n");
         return 2;
     }
     hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -841,10 +946,14 @@ int wmain(int argc, wchar_t **argv)
         return Fail("MFStartup", hr);
     if (command == L"list")
         result = List();
-    else if (command == L"test")
-        result = Test();
-    else if (command == L"record")
-        result = Record(argv[2]);
+    else if (command == L"test") {
+        result = Test(false);
+        if (!result)
+            result = Test(true);
+        result = result || g_bad;
+        printf("%s\n", result ? "FAIL" : "PASS: every check");
+    } else if (command == L"record")
+        result = Record(argv[2], argc == 4);
     else
         result = EncodeCommand(argc - 2, argv + 2);
     MFShutdown();
