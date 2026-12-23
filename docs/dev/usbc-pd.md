@@ -1,8 +1,8 @@
-# USB-C hot-plug (TaishanPi 4M): rkusbcpd
+# USB-C hot-plug: rkusbcpd
 
 English | [简体中文](usbc-pd.zh-CN.md)
 
-Today the firmware negotiates PD and DisplayPort Alt Mode once, at boot.
+On the TaishanPi 4M the firmware negotiates PD and DisplayPort Alt Mode once, at boot.
 Under Windows nothing answers the port, so a DP adapter plugged in later (or
 pulled and plugged back) gives no picture until a reboot. `rkusbcpd` runs
 the port under Windows. Board-tested 2026-12-21 on the TaishanPi 4M: an adapter plugged in after boot, DP cable replug and adapter flip all bring the picture back (with wddm-mali UsbcDp 2). Needs rk3xi2c from main eeffc33 or newer.
@@ -69,6 +69,31 @@ plugged in at boot and runs `MwDpStart` again on `PhyDone`.
 USB3 and DP share the port: pin D is 2 DP lanes + USB3, pins C/E are 4 DP
 lanes and no USB3 (the u3 port is disabled in the USB GRF). Changing the
 mapping resets the PHY, so a running USB3 link drops and re-trains.
+
+## RK3576: the port's 5 V
+
+On the TaishanPi 3M and the CM5-IO nothing watches the port under Windows:
+only a device plugged in before power-on gets its 5 V. Their FUSB302 has the
+ID `ACPI\RKCP7302`, and for it `rkusbcpd` is a host port and no more: it
+looks at CC every 200 ms, switches VBUS on for a sink and off when it leaves,
+and never for a charger or a PC. No PD, no DisplayPort, no PHY register: the
+lanes stay as the firmware set them, so a USB 3 device plugged in later the
+other way round runs at USB 2.0 speed. Off by default (`install.cmd
+/optional`), checked against a simulated chip only, not on a board.
+
+The firmware has to publish the device; none does today. `_CRS` has the
+`I2cSerialBusV2` and one `GpioIo`, the VBUS switch; no interrupt is needed.
+
+| | TaishanPi 3M | CM5-IO |
+|---|---|---|
+| FUSB302 | `\_SB.I2C2` 0x22 | `\_SB.I2C0` 0x22 |
+| VBUS switch | GPIO0_B6 | GPIO2_B6 |
+
+The VBUS `GpioIo` has to be `IoRestrictionNoneAndPreserve`: without
+"preserve", rk3xgpio drives the pin low when the driver is updated, and a disk
+on the port loses its power. On the TaishanPi 3M the bus also carries the RTC,
+which the firmware's runtime services read without asking Windows: a
+collision costs one reading here, but the time read may be wrong.
 
 ## Test plan (board)
 
