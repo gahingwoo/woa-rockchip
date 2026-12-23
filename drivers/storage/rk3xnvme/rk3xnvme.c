@@ -1463,7 +1463,9 @@ BOOLEAN RkNvmeStartIo(PVOID ext, PSCSI_REQUEST_BLOCK srb)
         break;
     case SRB_FUNCTION_FLUSH:
     case SRB_FUNCTION_SHUTDOWN:
-        if (!dx->Ready) {
+        if (dx->ShutDown) {
+            srb->SrbStatus = SRB_STATUS_SUCCESS;    /* the shutdown emptied the cache */
+        } else if (!dx->Ready) {
             srb->SrbStatus = NotReadyStatus(dx);
         } else if (dx->VolatileCache) {
             IssueIo(dx, srb, NVME_NVM_FLUSH, 0, 0, FALSE);
