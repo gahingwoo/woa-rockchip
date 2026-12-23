@@ -827,6 +827,10 @@ static void testDead(int how)
     CHECK(held->done && ST(held) == (how == 2 ? SRB_STATUS_NO_DEVICE : SRB_STATUS_ERROR), "case %d: held %02x", how, held->srb.SrbStatus);
     CHECK(longest == 0, "case %d: stalled %llu us", how, (unsigned long long)longest);
     CHECK(timerAt == NEVER, "case %d: the timer still runs", how);
+    x = req(SRB_FUNCTION_FLUSH);
+    start(x);
+    CHECK(x->done && ST(x) != SRB_STATUS_SUCCESS, "case %d: flush reported done", how);
+    free(x);
     x = rw(0, 0, 8, pg, 0, 0);
     start(x);
     CHECK(x->done && ST(x) != SRB_STATUS_BUSY && ST(x) != SRB_STATUS_SUCCESS, "case %d: %02x", how, x->srb.SrbStatus);
