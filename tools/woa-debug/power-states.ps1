@@ -61,7 +61,7 @@ if ($Hibernate -eq 'On') {
     $skip = [int](Get-Value $sm 'PowerSimulateHiberBugcheck') -band 0x40
     if ($null -eq $fadt) { throw 'No FADT read: cannot tell whether hibernation is safe here.' }
     if ($fadt.Facs -eq 0 -and -not $skip) {
-        throw 'This firmware has no FACS and the workaround is not set: Windows would read physical address 0 and stop with WHEA_UNCORRECTABLE_ERROR. Turn on "Hibernation" in the firmware setup, or import drivers\whea_shutdown_fix.'
+        throw 'This firmware has no FACS and the workaround is not set: Windows would read physical address 0 and stop with a WHEA error. Turn on "Hibernation" in the firmware setup, or import drivers\whea_shutdown_fix.'
     }
     if ($storage -eq 'dwcmshc') {
         throw 'Windows runs from an SD card: the SD driver cannot write the hibernation file (it cannot set the card clock there).'
