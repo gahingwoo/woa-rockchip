@@ -24,9 +24,6 @@
 #include "bwl.h"
 #include "bwl_regs.h"
 
-/* An event is at least the Ethernet header, bcmeth_hdr and the message. */
-#define EV_MIN (14u + 10u + 48u)
-
 typedef struct want {
     int  Active;
     u16  ReqId;
@@ -66,7 +63,6 @@ Dispatch(bwl_dev *Dev, const bwl_frame *F, want *W)
     bwl_event ev;
     const u8 *p;
     u32 plen;
-    int r;
 
     switch (F->Channel) {
     case SDPCM_CH_CONTROL:
@@ -88,31 +84,34 @@ Dispatch(bwl_dev *Dev, const bwl_frame *F, want *W)
         return;
 
     case SDPCM_CH_EVENT:
+        /* The firmware's own events, and only those, come on this channel
+         * (brcmf_sdio_fromevntchan, brcmf_rx_event). */
+        if (BwlBcdcData(F->Payload, F->PayloadLen, &p, &plen, NULL) || BwlEventParse(p, plen, &ev)) {
+            Dev->Stats.RxErrors++;
+            return;
+        }
+        Dev->Stats.EventsRx++;
+        Dev->Stats.LastEvent = ev.Type;
+        Dev->Stats.LastEventStatus = ev.Status;
+        BwlWlanEvent(Dev, &ev);
+        return;
+
     case SDPCM_CH_DATA:
+        /* From the air: data whatever its ethertype, never an event
+         * (brcmf_rx_frame with handle_event false). */
         if (BwlBcdcData(F->Payload, F->PayloadLen, &p, &plen, NULL)) {
             Dev->Stats.RxErrors++;
             return;
         }
-        r = BwlEventParse(p, plen, &ev);
-        if (r == 0) {
-            Dev->Stats.EventsRx++;
-            Dev->Stats.LastEvent = ev.Type;
-            Dev->Stats.LastEventStatus = ev.Status;
-            BwlWlanEvent(Dev, &ev);
-        } else if (r == BWL_E_STATE || plen < EV_MIN) {
-            /* an ordinary data frame (also a short one the event parser refused) */
-            Dev->Stats.DataRx++;
-            if (plen >= 14) {
-                Dev->Wlan.RxData++;
-                if (BwlGetBe16(p + 12) == ETHERTYPE_EAPOL) {
-                    Dev->Wlan.RxEapol++;
-                }
-                if (Dev->Wlan.Net && Dev->Wlan.Net->rx_eth) {
-                    Dev->Wlan.Net->rx_eth(Dev->Ctx, p, plen);
-                }
+        Dev->Stats.DataRx++;
+        if (plen >= 14) {
+            Dev->Wlan.RxData++;
+            if (BwlGetBe16(p + 12) == ETHERTYPE_EAPOL) {
+                Dev->Wlan.RxEapol++;
             }
-        } else {
-            Dev->Stats.RxErrors++;  /* a Broadcom frame that is not a well-formed event */
+            if (Dev->Wlan.Net && Dev->Wlan.Net->rx_eth) {
+                Dev->Wlan.Net->rx_eth(Dev->Ctx, p, plen);
+            }
         }
         return;
 

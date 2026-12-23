@@ -85,20 +85,24 @@ void FreeResources(PPL330DMA_CONTEXT pDevice) {
 		//TODO: Release Channel Threads
 
 		for (UINT32 i = 0; i < pDevice->Config.NumChan; i++) {
-			_stop(pDevice->Channels);
+			_stop(&pDevice->Channels[i]);
 		}
 
 		//Free Channel Memory
 		ExFreePoolWithTag(pDevice->Channels, PL330DMA_POOL_TAG);
+		pDevice->Channels = NULL;
+		pDevice->Manager = NULL;
 	}
 
 	//Free MCode
-	if (pDevice->MCodeCPU)
+	if (pDevice->MCodeCPU) {
 		MmFreeContiguousMemory(pDevice->MCodeCPU);
+		pDevice->MCodeCPU = NULL;
+	}
 }
 
 PPL330DMA_THREAD GetHandle(PPL330DMA_CONTEXT pDevice, int Idx) {
-	if (!pDevice)
+	if (!pDevice || !pDevice->Channels)
 		return NULL;
 	for (UINT32 i = 0; i < pDevice->Config.NumChan; i++) {
 		if (!pDevice->Channels[i].Free) {
@@ -186,8 +190,8 @@ NTSTATUS UnregisterNotificationCallback(
 	BOOLEAN registered = FALSE;
 
 	for (int i = 0; i < MAX_NOTIF_EVENTS; i++) {
-		if (Thread->registeredCallbacks[i].InUse &&
-			Thread->registeredCallbacks[i].NotificationCallback != NotificationCallback &&
+		if (!Thread->registeredCallbacks[i].InUse ||
+			Thread->registeredCallbacks[i].NotificationCallback != NotificationCallback ||
 			Thread->registeredCallbacks[i].CallbackContext != CallbackContext)
 			continue;
 

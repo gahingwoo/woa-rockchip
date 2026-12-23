@@ -386,6 +386,19 @@ BtEvtD0Entry(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STATE Previous)
 }
 
 /*
+ * A write that saw Ready may be on its way into the UART (TryWrite, under
+ * TxLock): after this none is, and none starts. The queues are not power
+ * managed, so nothing else keeps them off the registers.
+ */
+static VOID
+BtNotReady(_In_ PBT_DEVICE_CONTEXT Ctx)
+{
+    WdfSpinLockAcquire(Ctx->TxLock);
+    Ctx->Ready = FALSE;
+    WdfSpinLockRelease(Ctx->TxLock);
+}
+
+/*
  * Stop. The framework has already run BtEvtSelfManagedIoSuspend (no new
  * HCI traffic, pended requests failed) and disabled the interrupt, which
  * quiesced the UART. Nothing here waits on the controller: the module is
@@ -398,7 +411,7 @@ BtEvtD0Exit(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STATE Target)
 
     UNREFERENCED_PARAMETER(Target);
     BtCrumb(ctx, L"D0Exit: start");
-    ctx->Ready = FALSE;
+    BtNotReady(ctx);
     UartQuiesce(ctx);
     BtCancelPending(ctx);
     BtCrumb(ctx, L"D0Exit: power off");
@@ -412,7 +425,7 @@ static VOID
 BtEvtSelfManagedIoSuspend2(_In_ PBT_DEVICE_CONTEXT Ctx)
 {
     BtCrumb(Ctx, L"SelfManagedIoSuspend: start");
-    Ctx->Ready = FALSE;
+    BtNotReady(Ctx);
     BtCancelPending(Ctx);
     BtCrumb(Ctx, L"SelfManagedIoSuspend: done");
 }

@@ -769,6 +769,14 @@ test_rx_parsing(void)
               strcmp(b.ssid, "TaishanPi-Test") == 0 && b.interval == 100, "beacon fields: ch %u ssid '%s'",
           b.channel, b.ssid);
 
+    /* decrypted (bit 2 of dword 3) only when the MIC was right (AX_RXD_ICV_ERR) */
+    i = rtw_get_le32(buf + 16);
+    rtw_put_le32(buf + 16, i | BIT(2));
+    CHECK(rtw_rx_parse(buf, sizeof(buf), &p) == RTW_OK && p.hw_dec, "a decrypted frame not marked");
+    rtw_put_le32(buf + 16, i | BIT(2) | BIT(10));
+    CHECK(rtw_rx_parse(buf, sizeof(buf), &p) == RTW_OK && !p.hw_dec, "a wrong MIC counts as decrypted");
+    rtw_put_le32(buf + 16, i);
+
     /* the chip says more than it wrote, or more than the buffer: refused */
     rtw_put_le32(buf, (1u << 15) | (1u << 14) | 10);
     CHECK(rtw_rx_parse(buf, sizeof(buf), &p) != RTW_OK, "write size below the descriptor accepted");
@@ -1554,6 +1562,9 @@ test_sta(const u8 *img, u32 len)
               (mrd32(fx.s, R_AX_BCN_SPACE_CFG_P0) & 0xFFFF) == 100, "assoc: port %08x", mrd32(fx.s, R_AX_PORT_CFG_P0));
     CHECK(rtw_sta_set_key(&fx.d, &st, 1, 0, key) == RTW_OK && st.ptk_valid && st.sec_valid == 1 && st.tx_pn == 1,
           "pairwise key");
+    st.tx_pn = 77;
+    CHECK(rtw_sta_set_key(&fx.d, &st, 1, 0, key) == RTW_OK && st.tx_pn == 77, "a rekey went back to PN %u",
+          (u32)st.tx_pn);
     CHECK(rtw_sta_set_key(&fx.d, &st, 0, 1, key) == RTW_OK && st.sec_valid == 0x05 && st.sec_ent[2] == 1 &&
               st.sec_ent_keyid[2] == 1, "group key: valid %02x", st.sec_valid);
     CHECK(rtw_sta_set_key(&fx.d, &st, 0, 0, key) == RTW_EINVAL, "group key 0 accepted");
@@ -1609,6 +1620,31 @@ test_sta(const u8 *img, u32 len)
     CHECK(n == 34 && out[0] == 0x08 && out[1] == 0x02 && memcmp(out + 24, "\xaa\xaa\x03", 3) == 0 &&
               rtw_is_eapol(out, n), "rx native: %u bytes, fc %02x %02x", n, out[0], out[1]);
     CHECK(rtw_rx_data_native(f, 56, 0, out, sizeof(out)) == 0, "undecrypted frame passed");
+    CHECK(rtw_rx_clear_ok(f, out, n, 1), "decrypted frame refused with a key");
+    f[24] = 0x86;                       /* A-MSDU */
+    CHECK(rtw_rx_data_native(f, 56, 1, out, sizeof(out)) == 0, "A-MSDU passed as one frame");
+    f[24] = 6;
+    f[1] |= 0x04;                       /* the first fragment */
+    CHECK(rtw_rx_data_native(f, 56, 1, out, sizeof(out)) == 0, "first fragment passed as a frame");
+    f[1] &= (u8)~0x04;
+    f[22] = 0x11;                       /* sequence 1, the last fragment */
+    CHECK(rtw_rx_data_native(f, 56, 1, out, sizeof(out)) == 0, "last fragment passed as a frame");
+    f[22] = 0x10;
+    CHECK(rtw_rx_data_native(f, 56, 1, out, sizeof(out)) == 34, "sequence number taken for a fragment");
+    f[22] = 0;
+    {
+        u8 c[64];                       /* the same without encryption */
+
+        memset(c, 0, sizeof(c));
+        c[0] = 0x08; c[1] = 0x02;
+        memcpy(c + 24, "\xaa\xaa\x03\x00\x00\x00\x88\x8e\x01\x03", 10);
+        n = rtw_rx_data_native(c, 38, 0, out, sizeof(out));
+        CHECK(n == 34 && rtw_rx_clear_ok(c, out, n, 0) && rtw_rx_clear_ok(c, out, n, 1), "clear EAPOL refused");
+        c[30] = 0x08; c[31] = 0x00;     /* IPv4 */
+        n = rtw_rx_data_native(c, 38, 0, out, sizeof(out));
+        CHECK(n == 34 && rtw_rx_clear_ok(c, out, n, 0), "clear frame refused on an open network");
+        CHECK(!rtw_rx_clear_ok(c, out, n, 1), "clear frame passed on a secured network");
+    }
     f[0] = 0xC8;                        /* QoS null */
     CHECK(rtw_rx_data_native(f, 56, 1, out, sizeof(out)) == 0, "null data passed");
     f[0] = 0x80;
@@ -1741,6 +1777,51 @@ test_w4c(void)
               "ra report: mode %u rate %u %u kb/s", r.mode, r.rate, r.kbps);
         rtw_put_le32(c2h + 12, 11u);                                /* legacy 54M */
         CHECK(rtw_parse_ra_rpt(c2h, 16, &r) == RTW_OK && r.mode == 0 && r.kbps == 54000, "ra report legacy");
+    }
+
+    /* replays: the CCMP packet number, per TID and per group key */
+    {
+        static const u8 k1[16] = { 1 }, k2[16] = { 2 };
+        rtw_rxpn pn;
+        u32 v;
+
+#define PN(tid, val, now) (g[24] = (u8)(tid), rtw_put_le16(g + 26, (u16)(val)), \
+                           rtw_put_le32(g + 30, (u32)((u64)(val) >> 16)), rtw_rx_pn_ok(&pn, g, 60, (now)))
+        u8 g[64];
+
+        memset(&pn, 0, sizeof(pn));
+        memset(g, 0, sizeof(g));
+        g[0] = 0x88; g[1] = 0x42; memcpy(g + 4, me, 6); g[29] = 0x20;
+        rtw_rx_pn_key(&pn, 1, 0, k1, 0);
+        CHECK(!PN(0, 0, 0), "packet number 0 taken");
+        CHECK(PN(0, 1, 0) && !PN(0, 1, 0), "packet number 1 not taken once");
+        for (v = 200; v > 137; v--)     /* a block ack session, last frame first */
+            CHECK(PN(0, v, 0), "PN %u refused", v);
+        for (v = 200; v > 137; v--)
+            CHECK(!PN(0, v, 0), "PN %u taken twice", v);
+        CHECK(PN(0, 137, 0) && !PN(0, 136, 0) && !PN(0, 2, 0), "the window's lower end");
+        CHECK(PN(5, 3, 0), "another TID's numbers mixed in");
+        CHECK(PN(0, 0xFFFFFFFFFFFFull, 0) && !PN(0, 200, 0) && !PN(0, 0xFFFFFFFFFFFFull, 0), "48 bits");
+        CHECK(rtw_rx_pn_ok(&pn, g, 33, 0) == 0, "a frame without its CCMP header");
+        /* the same key again starts nothing over */
+        rtw_rx_pn_key(&pn, 1, 0, k1, 0);
+        CHECK(!PN(0, 1, 0) && !PN(0, 1, 9000), "same key again: a replay taken");
+        /* a new key: late frames of the old one, then low numbers */
+        memset(&pn, 0, sizeof(pn));
+        rtw_rx_pn_key(&pn, 1, 0, k1, 0);
+        CHECK(PN(0, 5000, 0), "old key");
+        rtw_rx_pn_key(&pn, 1, 0, k2, 100);
+        CHECK(PN(0, 5001, 101) && !PN(0, 5001, 101), "a late frame of the old key");
+        CHECK(PN(0, 1, 102) && PN(0, 2, 103) && !PN(0, 1, 104) && !PN(0, 2, 9000), "the new key's numbers");
+        CHECK(PN(5, 7, 9000) && !PN(5, 7, 9001) && !PN(5, 6, 9001) && PN(5, 8, 9002), "a TID quiet since the rekey");
+        /* group keys: each key ID its own numbers */
+        g[4] = 0xFF; g[29] = 0x20 | 1 << 6;
+        CHECK(PN(0, 10, 0) && !PN(0, 10, 0), "group key 1");
+        g[29] = 0x20 | 2 << 6;
+        CHECK(PN(0, 10, 0) && !PN(0, 10, 0), "group key 2");
+        g[1] = 0x02;
+        CHECK(PN(0, 10, 0) && pn.replays != 0, "a clear frame checked for its number");
+#undef PN
     }
 
     /* duplicates */

@@ -117,6 +117,9 @@ typedef struct _PL330DMA_CONTEXT
 
     //Interrupt Context
     UINT32 irqLastEvents;
+
+    //The debug registers, INTEN and a channel's start and stop
+    KSPIN_LOCK DmaLock;
 } PL330DMA_CONTEXT, *PPL330DMA_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(PL330DMA_CONTEXT, GetDeviceContext)

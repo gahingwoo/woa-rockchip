@@ -18,6 +18,7 @@
 #include "lib/vpu981_av1.h"     /* the RK3588 AV1 decoder (registers, IOMMU) */
 #include "vdpu383_import.h"
 #include "vdpu383_check.h"
+#include "vdpu383_policy.h"
 #include "../../include/rk_devmem.h"   /* uncached DMA memory: aligned accesses */
 
 #define V383_LOG(fmt, ...) \
@@ -82,6 +83,7 @@ typedef struct _V383_DOMAIN {
  * process Pid; vdpu383_check.h). */
 typedef struct _V383_FILE {
     BOOLEAN         Session;
+    BOOLEAN         Closed;         /* cleanup ran: nothing may be added (AllocLock) */
     BOOLEAN         CountedUser;    /* a user-mode open counted against UserAccess 0's one handle */
     HANDLE          Pid;
     PV383_DOMAIN    Dom;            /* session: its directory, NULL with the IOMMU off */
@@ -104,7 +106,8 @@ typedef struct _V383_ALLOC {
     ULONG           Dma;        /* what the decoder is given: IO address or physical */
     SIZE_T          Size;
     PMDL            Mdl;
-    PVOID           UserVa;
+    PVOID           UserVa;     /* V383MapLock */
+    LIST_ENTRY      MapLink;    /* in V383Maps while UserVa is there */
     /* IOCTL_VDPU383_IMPORT: another driver's pages at Dma (Iova TRUE, no
      * Mdl, no UserVa, no Process). Dead: the exporter took them back (or
      * they were never entered), the entries are clear, the IO addresses
@@ -209,6 +212,7 @@ typedef struct _DEVICE_CONTEXT {
      * mutex: the registry breadcrumbs of a run need PASSIVE_LEVEL. Taken
      * before AllocLock and MmuLock. */
     KEVENT          RunGate;
+    VDPU383_RUN_IN  RunIn;          /* the decode's own copy of its request (under RunGate) */
     ULONG           Imports, Revokes, ImportFailures;
 
     /* sessions (vdpu383_check.h) and user-mode opens, under AllocLock */

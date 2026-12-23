@@ -47,6 +47,8 @@
 
 DRIVER_INITIALIZE DriverEntry;
 EVT_WDF_DRIVER_DEVICE_ADD VencEvtDeviceAdd;
+EVT_WDF_DRIVER_UNLOAD VencEvtDriverUnload;
+VOID VencProcessNotify(_In_ HANDLE ParentId, _In_ HANDLE ProcessId, _In_ BOOLEAN Create);
 EVT_WDF_DEVICE_PREPARE_HARDWARE VencEvtPrepareHardware;
 EVT_WDF_DEVICE_RELEASE_HARDWARE VencEvtReleaseHardware;
 EVT_WDF_DEVICE_D0_ENTRY VencEvtD0Entry;
@@ -124,7 +126,8 @@ typedef struct _VENC_ALLOC {
     SIZE_T          Size;
     PMDL            Mdl;
     PEPROCESS       Process;        /* where UserVa is; NULL for a working buffer */
-    PVOID           UserVa;
+    PVOID           UserVa;         /* MapLock */
+    LIST_ENTRY      MapLink;        /* in Maps while UserVa is there */
 } VENC_ALLOC, *PVENC_ALLOC;
 
 typedef struct _VENC_STREAM {
@@ -494,11 +497,59 @@ MmuInit(_In_ PVENC_DEVICE D)
 
 /* ----------------------------------------------------------- buffers */
 
+/*
+ * The buffers mapped into a program. A handle can outlive the process that
+ * made the buffers (a child inherits it, or it was duplicated), and an
+ * address space that is gone must not be unmapped from. So the mappings of a
+ * process end with it (VencProcessNotify), and the lock keeps the process
+ * there while somebody else unmaps.
+ */
+static WDFWAITLOCK MapLock;
+static LIST_ENTRY Maps;
+
 static VOID
-VencFreeAlloc(_In_ PVENC_DEVICE D, _In_opt_ PVENC_ALLOC A)
+VencUnmapUser(_In_ PVENC_ALLOC A)
 {
     KAPC_STATE apc;
 
+    WdfWaitLockAcquire(MapLock, NULL);
+    if (A->UserVa) {
+        RemoveEntryList(&A->MapLink);
+        KeStackAttachProcess(A->Process, &apc);
+        MmUnmapLockedPages(A->UserVa, A->Mdl);
+        KeUnstackDetachProcess(&apc);
+        A->UserVa = NULL;
+    }
+    WdfWaitLockRelease(MapLock);
+}
+
+/* On the last thread of a process that ends, its address space still there. */
+VOID
+VencProcessNotify(_In_ HANDLE ParentId, _In_ HANDLE ProcessId, _In_ BOOLEAN Create)
+{
+    PLIST_ENTRY e, next;
+
+    UNREFERENCED_PARAMETER(ParentId);
+    UNREFERENCED_PARAMETER(ProcessId);
+    if (Create)
+        return;
+    WdfWaitLockAcquire(MapLock, NULL);
+    for (e = Maps.Flink; e != &Maps; e = next) {
+        PVENC_ALLOC a = CONTAINING_RECORD(e, VENC_ALLOC, MapLink);
+
+        next = e->Flink;
+        if (a->Process == PsGetCurrentProcess()) {
+            RemoveEntryList(&a->MapLink);
+            MmUnmapLockedPages(a->UserVa, a->Mdl);
+            a->UserVa = NULL;
+        }
+    }
+    WdfWaitLockRelease(MapLock);
+}
+
+static VOID
+VencFreeAlloc(_In_ PVENC_DEVICE D, _In_opt_ PVENC_ALLOC A)
+{
     if (!A)
         return;
     /* the core loses the pages first */
@@ -509,11 +560,7 @@ VencFreeAlloc(_In_ PVENC_DEVICE D, _In_opt_ PVENC_ALLOC A)
         RtlClearBits(&D->IovaMap, A->Iova >> PAGE_SHIFT, (ULONG)(A->Size >> PAGE_SHIFT));
         ExReleaseFastMutex(&D->MmuLock);
     }
-    if (A->UserVa) {
-        KeStackAttachProcess(A->Process, &apc);
-        MmUnmapLockedPages(A->UserVa, A->Mdl);
-        KeUnstackDetachProcess(&apc);
-    }
+    VencUnmapUser(A);
     if (A->Process)
         ObDereferenceObject(A->Process);
     /* a core that could not be reset may still write to them: the pages
@@ -596,6 +643,9 @@ VencIoctlAlloc(_In_ PVENC_DEVICE D, _In_ WDFREQUEST Request, _Out_ ULONG_PTR *In
     }
     a->Process = PsGetCurrentProcess();
     ObReferenceObject(a->Process);
+    WdfWaitLockAcquire(MapLock, NULL);
+    InsertTailList(&Maps, &a->MapLink);
+    WdfWaitLockRelease(MapLock);
     a->Owner = fo;
 
     WdfWaitLockAcquire(D->AllocLock, NULL);
@@ -1524,11 +1574,27 @@ VencEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit)
     return WdfDeviceCreateSymbolicLink(device, &link);
 }
 
+/* Not called when DriverEntry fails. */
+VOID
+VencEvtDriverUnload(_In_ WDFDRIVER Driver)
+{
+    UNREFERENCED_PARAMETER(Driver);
+    (VOID)PsSetCreateProcessNotifyRoutine(VencProcessNotify, TRUE);
+}
+
 NTSTATUS
 DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING RegistryPath)
 {
     WDF_DRIVER_CONFIG config;
+    NTSTATUS status;
 
+    InitializeListHead(&Maps);
     WDF_DRIVER_CONFIG_INIT(&config, VencEvtDeviceAdd);
-    return WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &config, WDF_NO_HANDLE);
+    config.EvtDriverUnload = VencEvtDriverUnload;
+    status = WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &config, WDF_NO_HANDLE);
+    if (NT_SUCCESS(status))
+        status = WdfWaitLockCreate(WDF_NO_OBJECT_ATTRIBUTES, &MapLock);
+    if (NT_SUCCESS(status))
+        status = PsSetCreateProcessNotifyRoutine(VencProcessNotify, FALSE);
+    return status;
 }

@@ -735,6 +735,7 @@ typedef struct rtw_sta {
     u8 mac[6], bssid[6];
     u16 aid;
     int created, assoc;
+    int secured;            /* the network has keys (AKM not open) */
     u8 sec_valid;           /* address CAM security entries in use (bit n: entry n) */
     u8 sec_ent[7], sec_ent_keyid[7];
     int ptk_valid;
@@ -764,6 +765,7 @@ int rtw_build_assoc_ies(const u8 *body, u32 len, u32 akm, const u8 *ssid, u32 ss
 u32 rtw_txpwr_ref_cw(int ref);
 void rtw_txpwr_default(rtw_dev *d, s8 half_dbm);
 u32 rtw_rx_data_native(const u8 *f, u32 len, int hw_dec, u8 *out, u32 cap);
+int rtw_rx_clear_ok(const u8 *f, const u8 *native, u32 native_len, int secured);
 u32 rtw_tx_data_prepare(rtw_sta *s, const u8 *f, u32 len, u8 *out, u32 cap, u16 *seq_out, int qos_tid);
 int rtw_is_eapol(const u8 *f, u32 len);
 
@@ -809,6 +811,26 @@ int rtw_sta_ba_cam(rtw_dev *d, rtw_sta *s, int valid, u8 entry, u8 tid, u16 ssn,
 int rtw_parse_addba_req(const u8 *f, u32 len, rtw_addba *a);
 u32 rtw_build_addba_resp(u8 *f, u32 cap, const u8 *sa, const u8 *bssid, const rtw_addba *a);
 int rtw_rx_dup(rtw_rxdup *r, const u8 *f, u32 len);
+
+/* CCMP replay detection: which packet numbers have been received */
+#define RTW_PN_REKEY_MS 2000u
+
+typedef struct rtw_pn_win {
+    u64 top, seen;          /* the highest, and bit n: top - n was received */
+    u32 rekey_ms;
+    u8 rekey;               /* a new key went in, its first frame is not known yet */
+} rtw_pn_win;
+
+typedef struct rtw_rxpn {
+    rtw_pn_win ptk[17];     /* per TID, 16: non-QoS */
+    rtw_pn_win gtk[4];      /* per key ID */
+    u8 key[5][16];          /* the group keys by key ID, 4: the pairwise key */
+    u8 have;
+    u32 replays;
+} rtw_rxpn;
+
+void rtw_rx_pn_key(rtw_rxpn *r, int pairwise, u8 keyid, const u8 *key, u32 now_ms);
+int rtw_rx_pn_ok(rtw_rxpn *r, const u8 *f, u32 len, u32 now_ms);
 
 /* W4c: TX block ack, the firmware's RA report */
 typedef struct rtw_ra_rpt {

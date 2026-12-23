@@ -1173,6 +1173,27 @@ test_wlan(int model)
     for (i = 0; i < 3 && seen.NRx == 0; i++) CHECK(BwlService(&d) >= 0);
     CHECK_EQ(f.ArpReplies - before, 1);
     CHECK_EQ(seen.NRx, 1);
+    /* A frame from the air laid out like a firmware event is data: only the
+     * event channel carries events. */
+    {
+        u8 ev[10 + 48];
+        u32 events = d.Stats.EventsRx, data = d.Stats.DataRx;
+
+        memset(ev, 0, sizeof(ev));
+        ev[6] = 0x10; ev[7] = 0x18;
+        ev[9] = BRCM_SUBTYPE_EVENT;
+        ev[10 + 7] = E_DEAUTH_IND;
+        memcpy(ev + 10 + 24, d.Wlan.Bssid, 6);
+        d.Wlan.Events = 0;
+        seen.NRx = 0;
+        FakeApFrame(&f, ETHERTYPE_BRCM, ev, sizeof(ev));
+        for (i = 0; i < 3 && seen.NRx == 0; i++) CHECK(BwlService(&d) >= 0);
+        CHECK_EQ(seen.NRx, 1);
+        CHECK_EQ(d.Stats.DataRx - data, 1);
+        CHECK_EQ(d.Stats.EventsRx, events);
+        CHECK_EQ(d.Wlan.Events & BWL_EV_DISCONNECT, 0);
+        CHECK_EQ(d.Wlan.Link, BWL_LINK_UP);
+    }
     /* the AP leaves */
     FakeApDeauth(&f, 7);
     CHECK_EQ(service_until(&d, BWL_EV_DISCONNECT, 5), 0);

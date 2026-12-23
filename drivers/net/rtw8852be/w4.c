@@ -292,8 +292,16 @@ RtwOnFrame(void *C, const rtw_rx_pkt *P)
         }
     } else if (type == 2 && ctx->Linked && MacEq(f + 10, ctx->ConnBssid) &&
                ((f[4] & 1u) != 0 || MacEq(f + 4, ctx->Core.mac_addr))) {
+        if ((fc & 0x4000) != 0 && !P->hw_dec) {
+            ctx->RxDataDrops++;
+            return;     /* no key for it, or its MIC is wrong */
+        }
         if (rtw_rx_dup(&ctx->RxDup, f, P->len)) {
             return;     /* a retry of a frame already taken (our ACK did not get through) */
+        }
+        if (!rtw_rx_pn_ok(&ctx->RxPn, f, P->len, (u32)(KeQueryInterruptTime() / 10000))) {
+            ctx->RxDataDrops++;
+            return;     /* sent before: a replay */
         }
         if (rtw_fq_push(&ctx->RxData, f, P->len, (u32)P->hw_dec)) {
             ctx->RxPending = 1;
