@@ -222,6 +222,7 @@ RtwNetTxPump(_In_ PRTW_DEVICE_CONTEXT Ctx)
             if (ret == RTW_OK) {
                 Ctx->TxDataFrames++;
                 Ctx->TxEapol += eapol ? 1u : 0u;
+                Ctx->TxEapolKeys += rtw_is_eapol_key(frame, len) ? 1u : 0u;
                 sent = TRUE;
             } else {
                 Ctx->TxDataErrors++;
@@ -372,6 +373,7 @@ RtwEvtRxAdvance(_In_ NETPACKETQUEUE Queue)
         }
         if (n != 0 && rtw_is_eapol(va, n)) {
             ctx->RxEapol++;
+            ctx->RxEapolKeys += rtw_is_eapol_key(va, n) ? 1u : 0u;
         }
         rtw_fq_pop(&ctx->RxData);
         if (n == 0) {

@@ -22,6 +22,7 @@
 #include <rk_soc_km.h>
 #include "rk_eqos_soc.h"
 #include "eqos_dma_state.h"
+#include "eqos_link_work.h"
 
 /*
 Lifecycle:
@@ -104,7 +105,7 @@ struct DeviceContext
     // Mutable.
 
     ChannelStatus_t interruptStatus;    // Channel0 + InterruptLinkStatus. Interlocked update.
-    char updateLinkStateBusy;           // 0 = idle, 1 = busy. Interlocked update.
+    long volatile updateLinkStatePending; // 0 = idle (eqos_link_work.h). Interlocked update.
 
     // Receive filter at the last D0 exit, for the software reset at the next D0 entry.
     MacPacketFilter_t savedPacketFilter;
@@ -624,11 +625,10 @@ DeviceLinkStateWorkItem(
     // PASSIVE_LEVEL, nonpaged (resume path)
     auto const context = DeviceGetContext(WdfWorkItemGetParentObject(workItem));
     NT_ASSERT(context->updateLinkStateWorkItem == workItem);
-    if (0 == InterlockedExchangeNoFence8(&context->updateLinkStateBusy, 1))
-    {
-        UpdateLinkState(context);
-        InterlockedExchangeNoFence8(&context->updateLinkStateBusy, 0);
-    }
+    EqosLinkWorkRun(
+        &context->updateLinkStatePending,
+        [](void* p) { UpdateLinkState(static_cast<DeviceContext const*>(p)); },
+        context);
 }
 
 static EVT_NET_ADAPTER_CREATE_TXQUEUE AdapterCreateTxQueue;
@@ -1331,7 +1331,7 @@ DeviceD0Entry(
 
     // Clear any pending interrupts, then unmask them.
 
-    NT_ASSERT(ReadNoFence8(&context->updateLinkStateBusy) == 0);
+    NT_ASSERT(ReadNoFence(&context->updateLinkStatePending) == 0);
     UpdateLinkState(context); // Clears LinkStatus interrupt.
     Write32(&context->regs->Dma_Ch[0].Status, ChannelStatus_t(~0u));
 
@@ -1371,7 +1371,7 @@ DeviceD0Exit(
     context->interruptsWanted = InterruptsNone;
 
     WdfWorkItemFlush(context->updateLinkStateWorkItem);
-    NT_ASSERT(ReadNoFence8(&context->updateLinkStateBusy) == 0);
+    NT_ASSERT(ReadNoFence(&context->updateLinkStatePending) == 0);
 
     NT_ASSERT(context->txQueue == nullptr);
     NT_ASSERT(context->rxQueue == nullptr);

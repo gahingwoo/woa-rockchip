@@ -72,6 +72,7 @@ run sd-dma        host idmactest tools/idmactest/main.c
 run sd-busy       tools/mshcbusytest/run.sh
 run soc-tables    host socidtest tools/socidtest/main.c
 run eqos-dma      host eqosdmatest tools/eqosdmatest/main.c
+run wdi-notify    bash tools/notifytest/run.sh
 run wificx-zeros  hostcpp cxpadtest tools/cxpadtest/main.cpp
 
 {

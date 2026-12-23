@@ -33,6 +33,7 @@
     <ClInclude Include="..\dwc_eqos\descriptors.h" />
     <ClInclude Include="..\dwc_eqos\device.h" />
     <ClInclude Include="..\dwc_eqos\eqos_dma_state.h" />
+    <ClInclude Include="..\dwc_eqos\eqos_link_work.h" />
     <ClInclude Include="..\dwc_eqos\dwc_eqos_perf_data.h" />
     <ClInclude Include="..\dwc_eqos\queue_common.h" />
     <ClInclude Include="..\dwc_eqos\registers.h" />

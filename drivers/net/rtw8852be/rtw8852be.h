@@ -137,6 +137,7 @@ typedef struct _RTW_DEVICE_CONTEXT {
     volatile LONG JoinWatch;
     ULONG JoinFrames, JoinBeacons, JoinSeenCount, JoinTargetBeacons, JoinTargetProbeResp;
     UCHAR JoinSeen[4][6];
+    ULONG RxEapolKeys, TxEapolKeys;
     ULONG RxDataFrames, RxDataDrops, RxDelivered, RxEapol, TxDataFrames, TxDataErrors, TxEapol, TxMgmtFrames;
     /* W4c */
     ULONG TxDropsNotLinked, TxDropsTooBig;

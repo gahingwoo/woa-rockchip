@@ -10,8 +10,8 @@
  * data frames inside the firmware's credit window.
  *
  * The receive loop is OpenBSD bwfm's bwfm_sdio_rx_frames and
- * bwfm_sdio_task; the abort after a bad frame is Linux brcmfmac's
- * brcmf_sdio_rxfail.
+ * bwfm_sdio_task; the aborts after a bad frame are Linux brcmfmac's
+ * brcmf_sdio_rxfail and brcmf_sdio_txfail.
  *
  * Copyright (c) 2010-2016 Broadcom Corporation
  * Copyright (c) 2016,2017 Patrick Wildt <patrick@blueri.se>
@@ -53,6 +53,31 @@ RxAbort(bwl_dev *Dev)
             break;
         }
         Dev->Ops->delay_us(Dev->Ctx, 10);
+    }
+}
+
+/*
+ * brcmf_sdio_txfail: a frame goes out in several CMD53s, and one of them
+ * failed. The chip holds the first part and would take the next frame for
+ * the rest of it; every frame after that would be garbage. Abort F2 and end
+ * the write frame. The sequence number stays: the firmware saw no frame.
+ */
+static void
+TxAbort(bwl_dev *Dev)
+{
+    u8 hi = 0, lo = 0;
+    int i;
+
+    Dev->Stats.TxAborts++;
+    (void)BwlWrite8(Dev, CCCR_ABORT, 2);
+    (void)BwlWrite8(Dev, F1_FRAMECTRL, FRAMECTRL_WF_TERM);
+    for (i = 0; i < 3; i++) {
+        if (BwlRead8(Dev, F1_WFRAMEBCHI, &hi) || BwlRead8(Dev, F1_WFRAMEBCLO, &lo)) {
+            break;
+        }
+        if (hi == 0 && lo == 0) {
+            break;
+        }
     }
 }
 
@@ -200,7 +225,12 @@ RxGlom(bwl_dev *Dev, const bwl_frame *Desc, want *W, u32 *NextLen)
     return BWL_OK;
 }
 
-/* Read frames until the firmware has none left (header 0/0), at most 64. */
+/*
+ * Read frames until the firmware has none left (header 0/0), at most 64.
+ * RxPending stays set when it stops before that, at the 64 or after an
+ * error: the frame indication was acknowledged already, and the firmware
+ * gives another only for the next frame.
+ */
 static int
 RxFrames(bwl_dev *Dev, want *W)
 {
@@ -224,6 +254,7 @@ RxFrames(bwl_dev *Dev, want *W)
         }
         r = BwlSdpcmParseHeader(b, have, &f);
         if (r == BWL_E_STATE) {
+            Dev->RxPending = 0;     /* the only proof that nothing is left */
             return BWL_OK;
         }
         if (r || (nextlen && f.FrameLen > nextlen)) {
@@ -308,6 +339,9 @@ Poll(bwl_dev *Dev, want *W)
         }
     }
     if (st & INTSTATUS_HMB_FRAME_IND) {
+        Dev->RxPending = 1;
+    }
+    if (Dev->RxPending) {
         return RxFrames(Dev, W);
     }
     return BWL_OK;
@@ -388,6 +422,7 @@ BwlTxEth(bwl_dev *Dev, const u8 *Eth, u32 Len, unsigned Prio)
     }
     r = BwlFrameRw(Dev, b, (u32)len, 1);
     if (r) {
+        TxAbort(Dev);
         Dev->Wlan.TxDataDrops++;
         return r;
     }
@@ -453,6 +488,7 @@ BwlDcmd(bwl_dev *Dev, u32 Cmd, int Set, const u8 *In, u32 InLen, u8 *Out, u32 Ou
     }
     r = BwlFrameRw(Dev, b, (u32)len, 1);
     if (r) {
+        TxAbort(Dev);
         return r;
     }
     Dev->TxSeq++;

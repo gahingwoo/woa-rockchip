@@ -27,8 +27,9 @@ EXTERN_C_END
 #define RTW_WIFI_SCAN_MS        15000       /* a scan task ends (aborted) after this */
 #define RTW_WIFI_RADIO_WAIT_MS  5000        /* a request that needs the radio waits this long for D0 entry */
 #define RTW_WIFI_SCAN_CH_MAX    64
-#define RTW_WIFI_CANDIDATES     4
-#define RTW_WIFI_SCAN_SSIDS     4           /* directed probe SSIDs per scan */           /* BSSIDs of one network tried per connect */
+#define RTW_WIFI_CANDIDATES     4           /* BSSIDs of one network tried per connect */
+#define RTW_WIFI_JOIN_MS        5000        /* no further one after this */
+#define RTW_WIFI_SCAN_SSIDS     4           /* directed probe SSIDs per scan */
 
 #ifndef NDIS_STATUS_REQUEST_ABORTED
 #define NDIS_STATUS_REQUEST_ABORTED ((NDIS_STATUS)0xC001000CL)
@@ -89,6 +90,8 @@ typedef struct _RTW_WIFI {
     BOOLEAN JoinFallback;               /* the last join: heard by a probe response after no beacon */
     CHAR    ConnStep[48];               /* the last step a join reached */
     ULONG   AuthTries, AssocTries, LastAuthStatus, LastAssocStatus, Joins, JoinFailures, Disassociations;
+    /* the EAPOL-Key counters at this link's start or its last pairwise key */
+    ULONG   EapolRx0, EapolTx0, KeyEapolWaitMs;
     ULONG   Keys, KeyErrors, LastKeyStatus, BeaconLosses, PeerDeauths;
     /* W4c */
     ULONG   RateAdaptation, AmpduRx;    /* knobs */
