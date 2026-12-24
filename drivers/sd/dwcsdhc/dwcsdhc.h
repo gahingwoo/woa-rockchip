@@ -146,6 +146,7 @@ Environment:
 #define DWCMSHC_ATCTRL_TUNING                        ((0x1 << 16) | (0x3 << 17) | (0x3 << 19))
 #define DWCMSHC_DLL_DLYENA                           (1 << 27)
 #define DWCMSHC_DLL_TAPNUM_FROM_SW                   (1 << 24)
+#define DWCMSHC_DLL_RXCLK_NO_INVERTER                (1 << 29)
 #define DWCMSHC_DLL_TXCLK_NO_INVERTER                (1 << 29)
 #define DWCMSHC_DLL_TXCLK_TAPNUM                     0x10
 #define DWCMSHC_DLL_STRBIN_TAPNUM                    0x4

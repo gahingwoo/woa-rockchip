@@ -27,6 +27,14 @@
  *   xin24m, gpll_200m, gpll_150m, cpll_100m, cpll_50m, clk_osc0_div_375k.
  *   Mainline clk-rk3568.c (cclk_emmc_p); the same values the firmware's own
  *   Emmc.asl _DSM writes for the BSDs.
+ *   HS200: 200 MHz is gpll_200m, mux value 1. Mainline runs the RK3568
+ *   through the same dwcmshc_rk3568_set_clock() as the others, as revision
+ *   0 (sdhci-of-dwcmshc.c sdhci_dwcmshc_rk3568_pdata), and revision 0 differs
+ *   in one write: the receive clock delay line also gets
+ *   DLL_RXCLK_NO_INVERTER, bit 29 (RxNoInverter below). The TaishanPi 1M
+ *   has an 8 bit eMMC on 1.8 V with max-frequency 200 MHz
+ *   (rk3566-lckfb-tspi.dts, &sdhci). Its firmware has no setup option, so
+ *   only Parameters\Hs200 turns it on.
  *
  * RK3588 (edk2-rk3588 Emmc.asl, which the TaishanPi 4M uses: RKCP0D40, the
  * same HID as the RK3576, sdhci at 0xFE2E0000; the register base is what
@@ -69,6 +77,7 @@ typedef struct _RK_EMMC_SOC {
     unsigned int SlowestDiv;
     int NoUhs;                          /* offer SDR50, DDR50, SDR104 never */
     int Hs200;                          /* HS200 may be offered, if it is asked for */
+    int RxNoInverter;                   /* controller revision 0: bit 29 of DLL_RXCLK */
 } RK_EMMC_SOC;
 
 static const RK_EMMC_SOC RkEmmcSocTable[] = {
@@ -77,26 +86,26 @@ static const RK_EMMC_SOC RkEmmcSocTable[] = {
         14, 2, 8, 6,
         3, { 1188000000u, 1000000000u, 24000000u },
         2, 64,
-        0, 1
+        0, 1, 0
     },
     {
         /*
          * The RK3566's own firmware masks SDR50, SDR104 and DDR50 out of
-         * the capabilities (Emmc.asl sdhci-caps-mask), and this driver has
-         * no DLL setup for anything above 52 MHz: high speed only.
+         * the capabilities (Emmc.asl sdhci-caps-mask): none of them is
+         * offered. HS200 only when it is asked for, as on the others.
          */
         "RKCP6D40", RkSocRk3566, 0xFE310000ULL, 0xFDD20170ULL,
         12, 3, 0, 0,
         6, { 24000000u, 200000000u, 150000000u, 100000000u, 50000000u, 375000u },
         5, 1,
-        1, 0
+        1, 1, 1
     },
     {
         "RKCP0D40", RkSocRk3588, 0xFE2E0000ULL, 0xFD7C0434ULL,
         14, 2, 8, 6,
         3, { 1188000000u, 1500000000u, 24000000u },
         2, 64,
-        0, 1
+        0, 1, 0
     },
 };
 
