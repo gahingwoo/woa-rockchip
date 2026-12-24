@@ -862,6 +862,7 @@ Join(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ UCHAR Channel, _In
     Step(W, "channel");
     W->LinkBw = rtw_width_from_body(Body, BodyLen, Channel,
                                     (u8)(W->ChannelWidth >= 80 ? RTW_BW_80 : W->ChannelWidth >= 40 ? RTW_BW_40 : RTW_BW_20));
+    W->LinkVht = rtw_link_vht(Body, BodyLen, Channel, W->LinkBw, W->PhyMode) != 0;
     ret = RtwJoinChannel(ctx, Channel, W->LinkBw, W->Iqk != 0);
     if (ret != RTW_OK) {
         return ret;
@@ -942,7 +943,7 @@ Join(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ UCHAR Channel, _In
     ret = rtw_build_assoc_ies(Body, BodyLen, Akm, hidden ? W->ConnSsid : NULL, hidden ? W->ConnSsidLen : 0, ies,
                               sizeof(ies), &ieLen);
     if (ret == RTW_OK) {
-        ret = rtw_assoc_ies_add(ies, sizeof(ies), &ieLen, W->LinkBw, W->TxLdpc != 0);
+        ret = rtw_assoc_ies_mode(ies, sizeof(ies), &ieLen, W->LinkBw, W->TxLdpc != 0, W->LinkVht);
     }
     if (ret != RTW_OK) {
         return ret;
@@ -997,7 +998,7 @@ Join(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ UCHAR Channel, _In
     W->LastRaKbps = 0;
     if (W->RateAdaptation) {
         rtw_ra_from_body(Body, BodyLen, Channel > 14, (int)W->ConnRssi, &W->Ra);
-        rtw_ra_wide(&W->Ra, Body, BodyLen, W->LinkBw);
+        rtw_ra_mode(&W->Ra, Body, BodyLen, W->LinkBw, W->LinkVht);
         W->RaStatus = (ULONG)rtw_sta_set_ra(d, &ctx->Sta, &W->Ra);
         ctx->TxLdpc = W->TxLdpc && W->Ra.ldpc;
         ctx->TxStbc = W->TxLdpc && W->Ra.stbc;
@@ -1092,9 +1093,11 @@ IndicateLinkState(_In_ PRTW_WIFI W)
 
         if (ctx->RaOn && W->LastRaKbps != 0) {
             best = W->LastRaKbps;               /* what the firmware reports it uses */
+        } else if (ctx->RaOn && (W->Ra.mode & RTW_RA_MODE_VHT)) {
+            /* VHT: MCS 9, or 8 at 20 MHz where 9 does not exist */
+            best = rtw_rate_kbps(2, (u8)(W->LinkBw == RTW_BW_20 ? 8 : 9), (u8)(W->Ra.ss_num + 1), W->LinkBw, W->Ra.sgi);
         } else if (ctx->RaOn && W->LinkBw != RTW_BW_20) {
-            best = rtw_rate_kbps((u8)(W->LinkBw == RTW_BW_80 ? 2 : 1), (u8)(W->LinkBw == RTW_BW_80 ? 9 : 7),
-                                 (u8)(W->Ra.ss_num + 1), W->LinkBw, W->Ra.sgi);
+            best = rtw_rate_kbps(1, 7, (u8)(W->Ra.ss_num + 1), W->LinkBw, W->Ra.sgi);
         } else if (ctx->RaOn && (W->Ra.mode & RTW_RA_MODE_HT)) {
             best = W->Ra.ss_num ? (W->Ra.sgi ? 144400 : 130000) : (W->Ra.sgi ? 72200 : 65000);
         } else if (ctx->RaOn) {
@@ -1845,6 +1848,7 @@ RtwWifiRun(_In_ PRTW_DEVICE_CONTEXT Ctx)
     Ctx->RxReorderMs = Knob(Ctx, L"RxReorderMs", Ctx->SpeedUp ? 100 : 0, 0, 1000);
     W->Iqk = Knob(Ctx, L"Iqk", 0, 0, 1);
     W->ChannelWidth = Knob(Ctx, L"ChannelWidth", 20, 20, 80);
+    W->PhyMode = Knob(Ctx, L"PhyMode", 0, 0, 1);
     W->Edca = Knob(Ctx, L"Edca", Ctx->SpeedUp, 0, 1);
     RtwRegString(Ctx, L"W4Worker", L"running");
     while (!Ctx->WorkerStop) {

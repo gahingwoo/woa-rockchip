@@ -971,38 +971,79 @@ rtw_width_from_body(const u8 *body, u32 len, u8 channel, u8 max)
     return (ht[2] & 0x02u) != 0 ? RTW_BW_40 : RTW_BW_20;
 }
 
-/* rtw89_phy_ra_sta_update's VHT branch, and HT at 40 MHz; Ra comes from rtw_ra_from_body */
+/*
+ * VHT for this link or not. At 80 MHz always (there is no HT at that width).
+ * Below that only with Phy_mode 1 (registry PhyMode), on 5 GHz, and only
+ * when the AP itself runs at this width (VHT operation says 20 or 40 MHz,
+ * and HT operation says which): a station that sends VHT capabilities is
+ * taken to receive 80 MHz, whatever its HT capabilities say, so on a wider
+ * AP a narrower link stays HT. (mac80211 sends an Operating Mode
+ * Notification element there; this driver has none.)
+ */
+int
+rtw_link_vht(const u8 *body, u32 len, u8 channel, u8 bw, u32 phy_mode)
+{
+    const u8 *vht = rtw_ie_find(body, len, 12, 191), *vop = rtw_ie_find(body, len, 12, 192);
+
+    if (bw == RTW_BW_80) {
+        return 1;
+    }
+    return phy_mode >= 1 && channel > 14 && rtw_ie_find(body, len, 12, 45) != 0 && vht != 0 && vht[1] >= 12 &&
+           vop != 0 && vop[1] >= 3 && vop[2] == 0 && (rtw_get_le16(vht + 6) & 3u) != 3u &&
+           rtw_width_from_body(body, len, channel, RTW_BW_40) == bw;
+}
+
+/*
+ * rtw89_phy_ra_sta_update's VHT branch, and HT at 40 MHz; Ra comes from
+ * rtw_ra_from_body. Vht: rtw_link_vht's answer. The VHT rates are what
+ * get_mcs_ra_mask gives: up to MCS 9 at 40 and 80 MHz, and at 20 MHz one
+ * less than the AP's map says (MCS 9 does not exist there for one or two
+ * streams; rtw89 takes one off each of the three steps).
+ */
 void
-rtw_ra_wide(rtw_ra *ra, const u8 *body, u32 len, u8 bw)
+rtw_ra_mode(rtw_ra *ra, const u8 *body, u32 len, u8 bw, int vht_link)
 {
     const u8 *ht = rtw_ie_find(body, len, 12, 45), *vht = rtw_ie_find(body, len, 12, 191);
-    u32 cap, map, i;
+    u32 cap, map, i, top = bw == RTW_BW_20 ? 0x80u : 0x100u;
     u64 mask = 0;
+    int is_vht = 0;
 
-    if (bw == RTW_BW_40 && ht != 0 && ht[1] >= 26) {
-        ra->bw = bw;
-        ra->sgi = (ht[2] & 0x40u) != 0;
-    } else if (bw == RTW_BW_80 && vht != 0 && vht[1] >= 12) {
+    if (vht_link && bw <= RTW_BW_80 && vht != 0 && vht[1] >= 12) {
+        is_vht = 1;
         cap = rtw_get_le32(vht + 2);
         map = rtw_get_le16(vht + 6);        /* what the AP receives, 2 bits a stream */
-        ra->bw = bw;
         ra->mode = (u8)((ra->mode & ~RTW_RA_MODE_HT) | RTW_RA_MODE_VHT);
         ra->ss_num = 0;
         for (i = 0; i < 2; i++, map >>= 2) {
             if ((map & 3u) != 3u) {         /* 0: MCS 0..7, 1: 0..8, 2: 0..9 */
-                mask |= (u64)((0x100u << (map & 3u)) - 1u) << (12 + 12 * i);
+                mask |= (u64)((top << (map & 3u)) - 1u) << (12 + 12 * i);
                 ra->ss_num = (u8)i;
             }
         }
         ra->mask = (ra->mask & 0x10ull) | mask;     /* RA_MASK_SUBOFDM_RATES, 5 GHz only */
         ra->ldpc = (cap & BIT(4)) != 0;
-        ra->sgi = (cap & BIT(5)) != 0;
         ra->stbc = (cap & GENMASK(10, 8)) != 0;
+        /* short GI is the width's: HT's at 20 and 40 MHz, VHT's at 80 */
+        if (bw == RTW_BW_80) {
+            ra->sgi = (cap & BIT(5)) != 0;
+        }
+    }
+    if (bw == RTW_BW_40 && ht != 0 && ht[1] >= 26) {
+        ra->bw = bw;
+        ra->sgi = (ht[2] & 0x40u) != 0;
+    } else if (bw == RTW_BW_80 && is_vht) {
+        ra->bw = bw;
     }
 }
 
+void
+rtw_ra_wide(rtw_ra *ra, const u8 *body, u32 len, u8 bw)
+{
+    rtw_ra_mode(ra, body, len, bw, bw == RTW_BW_80);
+}
+
 int
-rtw_assoc_ies_add(u8 *ies, u32 cap, u32 *len, u8 bw, int ldpc)
+rtw_assoc_ies_mode(u8 *ies, u32 cap, u32 *len, u8 bw, int ldpc, int vht_link)
 {
     /* RX LDPC, short GI at 80 MHz, RX STBC 1, A-MPDU up to 1 MB, MPDUs up to
      * 3895 bytes; two streams, MCS 0..9 both ways */
@@ -1018,7 +1059,7 @@ rtw_assoc_ies_add(u8 *ies, u32 cap, u32 *len, u8 bw, int ldpc)
         }
         at += 2u + ies[at + 1];
     }
-    if (bw != RTW_BW_80 || !ht) {
+    if (!vht_link || !ht) {
         return RTW_OK;
     }
     if (*len + sizeof(vht) > cap) {
@@ -1032,6 +1073,12 @@ rtw_assoc_ies_add(u8 *ies, u32 cap, u32 *len, u8 bw, int ldpc)
     }
     *len += (u32)sizeof(vht);
     return RTW_OK;
+}
+
+int
+rtw_assoc_ies_add(u8 *ies, u32 cap, u32 *len, u8 bw, int ldpc)
+{
+    return rtw_assoc_ies_mode(ies, cap, len, bw, ldpc, bw == RTW_BW_80);
 }
 
 u32

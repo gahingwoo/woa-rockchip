@@ -2407,6 +2407,148 @@ test_pn_after_reorder(void)
     rtw_ro_stop(&ro, pn_got, &b);
 }
 
+/*
+ * Width and mode of a link (registry ChannelWidth, PhyMode): which links
+ * are VHT, the association request's elements at 20, 40 and 80 MHz, the
+ * rate adaptation command's bytes, and that a data frame's descriptor
+ * leaves rate and width to the firmware.
+ */
+static void
+test_width_modes(void)
+{
+    /* an AP on channel 48: HT with LDPC, 40 MHz, both short GIs, two streams; VHT 80 around channel 42 */
+    static const u8 htc[26] = { 0x63, 0x00, 0x17, 0xFF, 0xFF }, hop[22] = { 48, 0x07 };
+    static const u8 vcap[12] = { 0xB2, 0x01, 0x80, 0x03, 0xFA, 0xFF, 0, 0, 0xFA, 0xFF, 0, 0 }, vop[5] = { 1, 42 };
+    static const u8 vht_ie[14] = { 191, 12, 0x30, 0x01, 0x80, 0x03, 0xFA, 0xFF, 0x00, 0x00, 0xFA, 0xFF, 0x00, 0x00 };
+    u8 b[256], b_ht[256], base[256], ies[256], old[256], p[16], wd[64];
+    u32 m, m_ht, n, k, ko, bw;
+    rtw_ra ra, ra0, ra_old;
+    rtw_tx_desc t;
+    const u8 *e;
+
+    memset(b, 0, sizeof(b));
+    m = rtw_ie_put(b, 12, sizeof(b), 1, (const u8 *)"\x8c\x12\x98\x24", 4);
+    m = rtw_ie_put(b, m, sizeof(b), 45, htc, sizeof(htc));
+    m = rtw_ie_put(b, m, sizeof(b), 61, hop, sizeof(hop));
+    m_ht = m;
+    memcpy(b_ht, b, sizeof(b));
+    m = rtw_ie_put(b, m, sizeof(b), 191, vcap, sizeof(vcap));
+    m = rtw_ie_put(b, m, sizeof(b), 192, vop, sizeof(vop));
+    m = rtw_ie_put(b, m, sizeof(b), 221, (const u8 *)"\x00\x50\xf2\x02\x01\x01\x00", 7);
+    m_ht = rtw_ie_put(b_ht, m_ht, sizeof(b_ht), 221, (const u8 *)"\x00\x50\xf2\x02\x01\x01\x00", 7);
+
+    /* which links are VHT: 80 MHz always; below it only with PhyMode 1 and an AP that runs VHT at that width */
+    CHECK(rtw_link_vht(b, m, 48, RTW_BW_80, 0) == 1 && rtw_link_vht(b_ht, m_ht, 48, RTW_BW_80, 0) == 1, "80 MHz is VHT");
+    CHECK(rtw_link_vht(b, m, 48, RTW_BW_20, 0) == 0 && rtw_link_vht(b, m, 48, RTW_BW_40, 0) == 0,
+          "PhyMode 0: VHT below 80 MHz");
+    CHECK(rtw_link_vht(b, m, 48, RTW_BW_20, 1) == 0 && rtw_link_vht(b, m, 48, RTW_BW_40, 1) == 0,
+          "VHT at 20 or 40 MHz with an AP that sends at 80");
+    CHECK(rtw_link_vht(b_ht, m_ht, 48, RTW_BW_40, 1) == 0, "VHT with an AP that has none");
+    {
+        u8 v[256];
+        u8 *vo, *ho;
+
+        memcpy(v, b, sizeof(v));
+        vo = v + (rtw_ie_find(v, m, 12, 192) - v);
+        ho = v + (rtw_ie_find(v, m, 12, 61) - v);
+        vo[2] = 0;                      /* VHT at the width HT operation says: 40 MHz, 44 below 48 */
+        vo[3] = 0;
+        CHECK(rtw_link_vht(v, m, 48, RTW_BW_40, 1) == 1 && rtw_link_vht(v, m, 48, RTW_BW_40, 0) == 0 &&
+                  rtw_link_vht(v, m, 48, RTW_BW_20, 1) == 0, "VHT with an AP at 40 MHz");
+        ho[3] = 0;                      /* and at 20 MHz */
+        CHECK(rtw_link_vht(v, m, 48, RTW_BW_20, 1) == 1 && rtw_link_vht(v, m, 48, RTW_BW_40, 1) == 0,
+              "VHT with an AP at 20 MHz");
+        vo[2] = 2;                      /* 160 MHz */
+        CHECK(rtw_link_vht(v, m, 48, RTW_BW_20, 1) == 0, "VHT at 20 MHz with an AP that sends at 160");
+        ho[2] = 6;
+        vo[2] = 0;
+        CHECK(rtw_link_vht(v, m, 6, RTW_BW_20, 1) == 0, "VHT on 2.4 GHz");
+    }
+
+    /* the association request: nothing new at 20 MHz HT, and the old function's bytes at 40 and 80 */
+    CHECK(rtw_build_assoc_ies(b, m, 0, (const u8 *)"x", 1, base, sizeof(base), &n) == RTW_OK, "assoc IEs");
+    for (bw = RTW_BW_20; bw <= RTW_BW_80; bw++) {
+        memcpy(ies, base, n);
+        memcpy(old, base, n);
+        k = ko = n;
+        CHECK(rtw_assoc_ies_mode(ies, sizeof(ies), &k, (u8)bw, 0, bw == RTW_BW_80) == RTW_OK &&
+                  rtw_assoc_ies_add(old, sizeof(old), &ko, (u8)bw, 0) == RTW_OK && k == ko && memcmp(ies, old, k) == 0,
+              "assoc IEs at width %u differ from before", bw);
+        e = rtw_ie_find(ies, k, 0, 45);
+        CHECK(e != 0 && e[2] == (bw == RTW_BW_20 ? 0x2C : 0x6E) && e[3] == 0x01 && e[5] == 0xFF && e[6] == 0xFF,
+              "HT capabilities at width %u: %02x", bw, e ? e[2] : 0);
+        CHECK((rtw_ie_find(ies, k, 0, 191) != 0) == (bw == RTW_BW_80) && k == n + (bw == RTW_BW_80 ? 14u : 0u),
+              "VHT element at width %u", bw);
+        if (bw == RTW_BW_20) {
+            CHECK(k == n && memcmp(ies, base, n) == 0, "20 MHz HT: the request changed");
+        }
+        /* PhyMode 1: the VHT element at every width, before the vendor elements; HT's as without */
+        memcpy(ies, base, n);
+        k = n;
+        CHECK(rtw_assoc_ies_mode(ies, sizeof(ies), &k, (u8)bw, 1, 1) == RTW_OK && k == n + 14 &&
+                  (e = rtw_ie_find(ies, k, 0, 191)) != 0 && memcmp(e, vht_ie, 14) == 0 && e[14] == 221 &&
+                  rtw_ie_find(ies, k, 0, 45)[2] == (bw == RTW_BW_20 ? 0x2D : 0x6F) && rtw_ie_find(ies, k, 0, 221)[1] == 7,
+              "VHT assoc IEs at width %u", bw);
+    }
+
+    /* the rate table. HT at 20 MHz: rtw_ra_from_body's, untouched */
+    rtw_ra_from_body(b, m, 1, -52, &ra0);
+    ra = ra0;
+    rtw_ra_mode(&ra, b, m, RTW_BW_20, 0);
+    CHECK(ra.mode == ra0.mode && ra.mask == ra0.mask && ra.sgi == ra0.sgi && ra.ldpc == ra0.ldpc && ra.stbc == ra0.stbc &&
+              ra.ss_num == ra0.ss_num && ra.init_lv == ra0.init_lv && ra.mode == (RTW_RA_MODE_OFDM | RTW_RA_MODE_HT) &&
+              ra.bw == 0 && ra.mask == (0xFF0FF000ull | 0x10ull), "ra HT20 changed");
+    /* as before at 40 (HT) and 80 (VHT) */
+    for (bw = RTW_BW_40; bw <= RTW_BW_80; bw++) {
+        ra = ra_old = ra0;
+        rtw_ra_mode(&ra, b, m, (u8)bw, bw == RTW_BW_80);
+        rtw_ra_wide(&ra_old, b, m, (u8)bw);
+        CHECK(ra.mode == ra_old.mode && ra.bw == ra_old.bw && ra.mask == ra_old.mask && ra.sgi == ra_old.sgi &&
+                  ra.ldpc == ra_old.ldpc && ra.stbc == ra_old.stbc && ra.ss_num == ra_old.ss_num && ra.bw == bw,
+              "ra at width %u differs from before", bw);
+    }
+    /* VHT at 20 MHz: MCS 0..8 a stream (get_mcs_ra_mask(map, 8, 1)), HT's short GI at 20 MHz */
+    ra = ra0;
+    rtw_ra_mode(&ra, b, m, RTW_BW_20, 1);
+    CHECK(ra.mode == (RTW_RA_MODE_OFDM | RTW_RA_MODE_VHT) && ra.bw == 0 && ra.ss_num == 1 && ra.sgi && ra.ldpc && ra.stbc &&
+              ra.mask == (0x1FF1FF000ull | 0x10ull), "ra VHT20: mode %u mask %llx", ra.mode, (unsigned long long)ra.mask);
+    /* VHT at 40 MHz: MCS 0..9, HT's short GI at 40 MHz */
+    ra = ra0;
+    rtw_ra_mode(&ra, b, m, RTW_BW_40, 1);
+    CHECK(ra.mode == (RTW_RA_MODE_OFDM | RTW_RA_MODE_VHT) && ra.bw == 1 && ra.ss_num == 1 && ra.sgi &&
+              ra.mask == (0x3FF3FF000ull | 0x10ull), "ra VHT40: mode %u mask %llx", ra.mode, (unsigned long long)ra.mask);
+    CHECK(rtw_h2c_ra(p, &ra) == 16 &&
+              rtw_get_le32(p) == ((0x0Au << 1) | (1u << 6) | (1u << 18) | BIT(20) | BIT(21) | BIT(22) | BIT(23) | (1u << 24)) &&
+              rtw_get_le32(p + 4) == 0xFF3FF010u && rtw_get_le32(p + 8) == 3 && rtw_get_le32(p + 12) == 0,
+          "ra h2c VHT40 %08x %08x %08x", rtw_get_le32(p), rtw_get_le32(p + 4), rtw_get_le32(p + 8));
+    /* VHT at 80 MHz, every byte of the command */
+    ra = ra0;
+    rtw_ra_mode(&ra, b, m, RTW_BW_80, 1);
+    CHECK(rtw_h2c_ra(p, &ra) == 16 &&
+              rtw_get_le32(p) == ((0x0Au << 1) | (2u << 6) | (1u << 18) | BIT(20) | BIT(21) | BIT(22) | BIT(23) | (1u << 24)) &&
+              rtw_get_le32(p + 4) == 0xFF3FF010u && rtw_get_le32(p + 8) == 3 && rtw_get_le32(p + 12) == 0,
+          "ra h2c VHT80 %08x %08x %08x", rtw_get_le32(p), rtw_get_le32(p + 4), rtw_get_le32(p + 8));
+    /* an AP that receives one VHT stream up to MCS 7: one stream, 8 rates (7 at 20 MHz, as rtw89 has it) */
+    memcpy(b_ht, b, sizeof(b));
+    e = rtw_ie_find(b_ht, m, 12, 191);
+    b_ht[(u32)(e - b_ht) + 6] = 0xFC;
+    rtw_ra_from_body(b_ht, m, 1, -52, &ra);
+    rtw_ra_mode(&ra, b_ht, m, RTW_BW_80, 1);
+    CHECK(ra.ss_num == 0 && ra.mask == (0xFF000ull | 0x10ull), "ra VHT80 one stream: mask %llx", (unsigned long long)ra.mask);
+    rtw_ra_from_body(b_ht, m, 1, -52, &ra);
+    rtw_ra_mode(&ra, b_ht, m, RTW_BW_20, 1);
+    CHECK(ra.ss_num == 0 && ra.mask == (0x7F000ull | 0x10ull), "ra VHT20 one stream: mask %llx", (unsigned long long)ra.mask);
+
+    /* a data frame under rate adaptation: no rate and no width in the descriptor (the firmware's, from
+     * the command above), LDPC and STBC as the caller sets them, retries down to 6 Mbit/s on 5 GHz */
+    rtw_tx_desc_data(&t, 1500, 0, 0, RTW89_BAND_5G, 0, 0x123);
+    t.ldpc = 1;
+    t.stbc = 1;
+    CHECK(rtw_txwd_fill(&t, wd) == 48 && rtw_get_le32(wd + 24) == (BIT(11) | BIT(12)) &&
+              ((rtw_get_le32(wd + 28) >> 16) & 0x1FF) == RTW89_HW_RATE_OFDM6,
+          "data descriptor: info0 %08x info1 %08x", rtw_get_le32(wd + 24), rtw_get_le32(wd + 28));
+}
+
 int
 main(int argc, char **argv)
 {
@@ -2476,6 +2618,8 @@ main(int argc, char **argv)
     printf("data path: block ack sessions\n");
     test_ro_session();
     test_pn_after_reorder();
+    printf("width and mode: VHT at 20, 40 and 80 MHz\n");
+    test_width_modes();
 
     free(buf);
     printf("%s (%d failures)\n", failures ? "FAIL" : "PASS", failures);

@@ -888,6 +888,11 @@ u8 rtw_width_from_body(const u8 *body, u32 len, u8 channel, u8 max);
 void rtw_ra_wide(rtw_ra *ra, const u8 *body, u32 len, u8 bw);
 /* rtw_build_assoc_ies' elements with LDPC, 40 MHz and VHT for 80 MHz added; RTW_EINVAL: no room */
 int rtw_assoc_ies_add(u8 *ies, u32 cap, u32 *len, u8 bw, int ldpc);
+/* VHT on this link: at 80 MHz always, below it with Phy_mode 1 on 5 GHz when the AP runs VHT at that width */
+int rtw_link_vht(const u8 *body, u32 len, u8 channel, u8 bw, u32 phy_mode);
+/* the two above with VHT said by the caller (rtw_link_vht), so also at 20 and 40 MHz */
+void rtw_ra_mode(rtw_ra *ra, const u8 *body, u32 len, u8 bw, int vht_link);
+int rtw_assoc_ies_mode(u8 *ies, u32 cap, u32 *len, u8 bw, int ldpc, int vht_link);
 int rtw_sta_set_ra(rtw_dev *d, rtw_sta *s, const rtw_ra *ra);
 u32 rtw_h2c_ba_cam(u8 *p, int valid, u8 entry, u8 tid, u16 ssn, u16 buf_size);
 int rtw_sta_ba_cam(rtw_dev *d, rtw_sta *s, int valid, u8 entry, u8 tid, u16 ssn, u16 buf_size);

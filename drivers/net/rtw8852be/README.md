@@ -250,11 +250,14 @@ read when the device starts (disable and enable it):
 | `AssocTable` | 0 | 1 | the firmware alone picks the rate of a repeated frame |
 | `Edca` | 0 | 1 | the access point's WMM channel access parameters |
 | `Iqk` | 0 | 0 | IQ calibration of both paths when joining (`W4Iqk` shows the result) |
-| `ChannelWidth` | 20 | 20 | 40 or 80: the access point's width on 5 GHz, up to this |
+| `ChannelWidth` | 20 | 20 | 40 or 80: the access point's width on 5 GHz, up to this. 40 MHz is HT (300 Mbit/s), 80 MHz is VHT (867 Mbit/s) |
+| `PhyMode` | 0 | 0 | 1: VHT rates also with a 5 GHz access point that runs VHT at 20 or 40 MHz (173 and 400 Mbit/s). On an 80 MHz access point a narrower link stays HT |
 | `TxPowerDbm` | 14 | 14 | transmit power for every rate |
 
 Read the result while a copy runs, or up to its last 5 seconds after it:
 `W4SpeedRx` (rate, MCS, streams, width, frames per PPDU, retries, gaps),
 `W4SpeedTx` (the firmware's rate and retry ratio, the queue, release
 statuses) and `W4Speed` (the settings in use, time spent in the DPC).
+`W4Rate` has the mode of the link's rate table (6 or 7: HT, 10: VHT) and
+its streams. 2.4 GHz stays at 20 MHz; there are no HE rates yet.
 

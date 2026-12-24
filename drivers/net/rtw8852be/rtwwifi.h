@@ -97,6 +97,8 @@ typedef struct _RTW_WIFI {
     ULONG   RateAdaptation, AmpduRx;    /* knobs */
     ULONG   Iqk, ChannelWidth;          /* knobs, not part of SpeedUp: IQ calibration at a join, MHz at most */
     UCHAR   LinkBw;                     /* RTW_BW_* */
+    ULONG   PhyMode;                    /* knob: 1: VHT also with an AP that runs it at 20 or 40 MHz; 0: only at 80 MHz */
+    BOOLEAN LinkVht;                    /* this link's rates are VHT (rtw_link_vht) */
     ULONG   TxLdpc, AssocTable, Edca;   /* knobs: 0 leaves out what rtw89 sets and this driver did not */
     rtw_ra  Ra;
     ULONG   RaStatus;
