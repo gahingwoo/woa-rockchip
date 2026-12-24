@@ -99,6 +99,8 @@
     <ClCompile Include="rtwphy.c" />
     <ClCompile Include="rtwrfk.c" />
     <ClCompile Include="rtwiqk.c" />
+    <ClCompile Include="rtwrfk89.c" />
+    <ClCompile Include="rtw89rfk.c" />
     <ClCompile Include="rtwtx.c" />
     <ClCompile Include="rtwsta.c" />
     <ClCompile Include="w1.c" />

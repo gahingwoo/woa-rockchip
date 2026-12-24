@@ -2549,6 +2549,221 @@ test_width_modes(void)
           "data descriptor: info0 %08x info1 %08x", rtw_get_le32(wd + 24), rtw_get_le32(wd + 28));
 }
 
+/*
+ * rtw89's own calibrations (rtw89rfk.c: Linux rtw8852b_rfk.c compiled as
+ * it is) on the simulated chip. The calibrations written again for this
+ * driver (rtwrfk.c, rtwiqk.c) are held against them: from the same chip
+ * state both must make the same register writes in the same order.
+ */
+typedef struct wr_log { u32 n, over; u32 at[1 << 16][2]; } wr_log;
+static wr_log *rec;
+
+/*
+ * Left out of the comparison: the address of an RF read (rtw89's IQK reads
+ * the channel register twice more) and the two registers rtw89's IQK notes
+ * its version and channel in for a debugger, which ours does not write.
+ */
+static void
+rec_put(u32 o, u32 v)
+{
+    if (rec == NULL || o == RTW_PHY_CR_BASE + 0x0378 || o == RTW_PHY_CR_BASE + 0x9fe0 || o == RTW_PHY_CR_BASE + 0x9fe8) {
+        return;
+    }
+    if (rec->n < sizeof(rec->at) / sizeof(rec->at[0])) {
+        rec->at[rec->n][0] = o;
+        rec->at[rec->n][1] = v;
+        rec->n++;
+    } else {
+        rec->over++;
+    }
+}
+
+static void r_wr32(void *c, u32 o, u32 v) { rec_put(o, v); s_wr32(c, o, v); }
+static void r_wr16(void *c, u32 o, u16 v) { rec_put(o | 0x40000000u, v); s_wr16(c, o, v); }
+static void r_wr8(void *c, u32 o, u8 v) { rec_put(o | 0x80000000u, v); s_wr8(c, o, v); }
+
+static const rtw_hal_ops rec_ops = {
+    s_rd32, s_rd16, s_rd8, r_wr32, r_wr16, r_wr8, s_cfg_rd8, s_cfg_wr8, s_delay, s_time, 0, s_log,
+};
+
+typedef void (*rfk_fn)(rtw_dev *d);
+static void own_rck(rtw_dev *d) { rtw_rfk_rck(d); }
+static void own_dack(rtw_dev *d) { rtw_rfk_dack(d); }
+static void own_rx_dck(rtw_dev *d) { rtw_rfk_rx_dck(d); }
+static void own_iqk(rtw_dev *d) { (void)rtw_rfk_iqk(d); }
+static void l_rck(rtw_dev *d) { rtw_rfk89_run(d, RTW89B_RCK); }
+static void l_dack(rtw_dev *d) { rtw_rfk89_run(d, RTW89B_DACK); }
+static void l_rx_dck(rtw_dev *d) { rtw_rfk89_run(d, RTW89B_RX_DCK); }
+static void l_iqk(rtw_dev *d) { rtw_rfk89_run(d, RTW89B_IQK); }
+static void l_tssi(rtw_dev *d) { rtw_rfk89_run(d, RTW89B_TSSI); }
+static void l_dpk(rtw_dev *d) { rtw_rfk89_run(d, RTW89B_DPK); }
+static void l_all(rtw_dev *d) { rtw_rfk89_run(d, RTW89B_RX_DCK | RTW89B_IQK | RTW89B_TSSI | RTW89B_DPK); }
+
+/* Fn from the saved chip state; the writes into Log, the simulated time it took in ms */
+static u32
+rfk_from(fixture *f, const sim *chip, const rtw_dev *dev, rfk_fn fn, wr_log *log)
+{
+    u64 t0;
+
+    memcpy(f->s, chip, sizeof(sim));
+    memcpy(&f->d, dev, sizeof(rtw_dev));
+    f->d.ops = &rec_ops;
+    log->n = log->over = 0;
+    rec = log;
+    t0 = f->s->now;
+    fn(&f->d);
+    rec = NULL;
+    f->d.ops = &sim_ops;
+    return (u32)((f->s->now - t0) / 1000);
+}
+
+static void
+test_rfk89(const u8 *file, u32 file_len, const u8 *img, u32 len)
+{
+    static const rtw_w3_cfg cfg = { 1, 1, 1 };
+    static const struct { const char *name; rfk_fn own, linux; } pair[] = {
+        { "RCK", own_rck, l_rck }, { "DACK", own_dack, l_dack }, { "RX DCK", own_rx_dck, l_rx_dck },
+        { "IQK", own_iqk, l_iqk },
+    };
+    static const struct { u8 ch, bw; } chans[] = { { 48, RTW_BW_80 }, { 36, RTW_BW_40 }, { 149, RTW_BW_20 }, { 6, RTW_BW_20 } };
+    wr_log *a = malloc(sizeof(wr_log)), *b = malloc(sizeof(wr_log));
+    sim *chip = malloc(sizeof(sim)), *chip0 = malloc(sizeof(sim));
+    rtw_dev *dev = malloc(sizeof(rtw_dev)), *dev0 = malloc(sizeof(rtw_dev));
+    rtw89b_cfg ec;
+    fixture f;
+    u32 i, k, c, ms, engine;
+
+    fixture_init(&f, img, len);
+    CHECK(rtw_core_chip_setup(&f.d) == RTW_OK && rtw_core_start(&f.d) == RTW_OK, "W1 for the calibrations failed");
+    f.d.fw_file = file;
+    f.d.fw_file_len = file_len;
+    CHECK(rtw_phy_init(&f.d, &cfg) == RTW_OK, "phy init for the calibrations");
+    CHECK(rtw89b_size() <= sizeof(f.d.phy.rfk89) && rtw89b_size() > 1000, "rtw89 state %u bytes of %u", rtw89b_size(),
+          (u32)sizeof(f.d.phy.rfk89));
+
+    /* the efuse: TSSI offsets of both paths, the thermal values, the trim counted downwards */
+    for (i = 0; i < 32; i++) {
+        f.d.efuse_log[0x210 + i] = (u8)(0x10 + i);
+        f.d.efuse_log[0x23A + i] = (u8)(0x90 + i);
+    }
+    f.d.efuse_log[0x2D0] = 0x21;
+    f.d.efuse_log[0x2D1] = 0x22;
+    for (i = 0; i < 8; i++) {
+        f.d.efuse_phy[0x5D6 - i] = (u8)(0xF0 + i);
+        f.d.efuse_phy[0x5AB - i] = 0xFF;
+    }
+    rtw_rfk89_cfg(&f.d, &ec);
+    CHECK(ec.cv == f.d.cv && ec.thermal[0] == 0x21 && ec.thermal[1] == 0x22 && ec.tssi_cck[0][0] == 0x10 &&
+              ec.tssi_cck[0][5] == 0x15 && ec.tssi_mcs[0][0] == 0x16 && ec.tssi_mcs[0][4] == 0x1A &&
+              ec.tssi_mcs[0][5] == 0x10 + 18 && ec.tssi_mcs[0][18] == 0x10 + 31 && ec.tssi_cck[1][0] == (signed char)0x90 &&
+              ec.tssi_mcs[1][18] == (signed char)(0x90 + 31) && ec.tssi_trim[0][0] == (signed char)0xF0 &&
+              ec.tssi_trim[0][7] == (signed char)0xF7 && ec.tssi_trim[1][0] == (signed char)0xFF,
+          "efuse TSSI: %x %x, %x %x %x %x, %x", ec.thermal[0], ec.thermal[1], ec.tssi_cck[0][0], ec.tssi_mcs[0][0],
+          ec.tssi_mcs[0][5], ec.tssi_mcs[0][18], ec.tssi_trim[0][7]);
+    for (i = 0; i < 8; i++) {
+        f.d.efuse_phy[0x5D6 - i] = 0xFF;
+    }
+    rtw_rfk89_cfg(&f.d, &ec);
+    CHECK(ec.tssi_trim[0][0] == 0 && ec.tssi_trim[1][7] == 0, "no trim programmed: zero");
+
+    /* rtw8852b_dpk_init writes the back-off once */
+    rec = a;
+    a->n = a->over = 0;
+    f.d.ops = &rec_ops;
+    rtw_rfk89_setup(&f.d);
+    rtw_rfk89_setup(&f.d);
+    f.d.ops = &sim_ops;
+    rec = NULL;
+    CHECK(a->n == 2 && f.d.phy.rfk89_ready == 1, "setup: %u writes", a->n);
+    memcpy(chip0, f.s, sizeof(sim));
+    memcpy(dev0, &f.d, sizeof(rtw_dev));
+
+    for (c = 0; c < sizeof(chans) / sizeof(chans[0]); c++) {
+        for (engine = 0; engine < 3; engine++) {
+            /* a chip no rtw89 calibration has touched, on this channel */
+            memcpy(f.s, chip0, sizeof(sim));
+            memcpy(&f.d, dev0, sizeof(rtw_dev));
+            CHECK(rtw_set_channel_bw(&f.d, chans[c].ch, chans[c].bw, &cfg) == RTW_OK, "channel %u", chans[c].ch);
+            for (k = 0; k < 2; k++) {
+                f.s->rf[k][0x58] = (0x10u << 15) | (0x10u << 10);
+                f.s->rf[k][0x0a] = (0x20u << 14) | (0x20u << 4);
+                f.s->rf[k][0x42] = (0x30u + k) << 1;
+            }
+            f.s->iqk = (int)engine;     /* silent, works, reports failure */
+            memcpy(chip, f.s, sizeof(sim));
+            memcpy(dev, &f.d, sizeof(rtw_dev));
+            for (i = 0; i < sizeof(pair) / sizeof(pair[0]); i++) {
+                u32 ms_own = rfk_from(&f, chip, dev, pair[i].own, a);
+
+                ms = rfk_from(&f, chip, dev, pair[i].linux, b);
+                for (k = 0; k < a->n && k < b->n && a->at[k][0] == b->at[k][0] && a->at[k][1] == b->at[k][1]; k++) {
+                }
+                CHECK(a->n == b->n && k == a->n && a->over == 0 && a->n != 0,
+                      "%s, channel %u, engine %u: ours %u writes, rtw89 %u, the same up to %u: ours %08x=%08x, rtw89 %08x=%08x",
+                      pair[i].name, chans[c].ch, engine, a->n, b->n, k, k < a->n ? a->at[k][0] : 0, k < a->n ? a->at[k][1] : 0,
+                      k < b->n ? b->at[k][0] : 0, k < b->n ? b->at[k][1] : 0);
+                if (c == 0 && engine == 1) {
+                    printf("  %s: %u register writes, %u ms (ours %u ms)\n", pair[i].name, b->n, ms, ms_own);
+                    if (getenv("CORETEST_RFK") != NULL) {
+                        for (k = 0; k < a->n || k < b->n; k++) {
+                            printf("    %s %4u  ours %08x=%08x  rtw89 %08x=%08x\n", pair[i].name, k, k < a->n ? a->at[k][0] : 0,
+                                   k < a->n ? a->at[k][1] : 0, k < b->n ? b->at[k][0] : 0, k < b->n ? b->at[k][1] : 0);
+                        }
+                    }
+                }
+                if (i == 3) {
+                    CHECK(f.d.phy.rfk89_res.iqk_fail == (engine == 1 ? 0u : 0x66u), "rtw89 IQK, engine %u: failed %02x",
+                          engine, f.d.phy.rfk89_res.iqk_fail);
+                }
+            }
+            /* TSSI and DPK have no second version to hold against: they end, and leave what they say */
+            ms = rfk_from(&f, chip, dev, l_tssi, a);
+            CHECK(a->n > 100 && a->over == 0 && ms < 2000 && f.d.phy.rfk89_res.tssi_mode[0] == 1 &&
+                      f.d.phy.rfk89_res.tssi_mode[1] == 1 && f.d.phy.rfk89_sch_tx == 2 && f.d.phy.rfk89_coex == 2,
+                  "TSSI, channel %u: %u writes, %u ms, mode %u %u, scheduler stops %u", chans[c].ch, a->n, ms,
+                  f.d.phy.rfk89_res.tssi_mode[0], f.d.phy.rfk89_res.tssi_mode[1], f.d.phy.rfk89_sch_tx);
+            if (c == 0 && engine == 1) {
+                printf("  TSSI: %u register writes, %u ms\n", a->n, ms);
+            }
+            ms = rfk_from(&f, chip, dev, l_dpk, a);
+            CHECK(a->n > 100 && a->over == 0 && ms < 5000, "DPK, channel %u, engine %u: %u writes, %u ms", chans[c].ch,
+                  engine, a->n, ms);
+            if (c == 0) {
+                printf("  DPK, engine %u: %u register writes, %u ms, failed %x, txagc %x %x\n", engine, a->n, ms,
+                       f.d.phy.rfk89_res.dpk_fail, f.d.phy.rfk89_res.dpk_txagc[0], f.d.phy.rfk89_res.dpk_txagc[1]);
+            }
+            /* all four of a channel change, then two rounds of tracking */
+            ms = rfk_from(&f, chip, dev, l_all, a);
+            CHECK(a->over == 0 && ms < 8000 && f.d.phy.rfk89_runs == 1 && f.d.phy.rfk89_coex != 0, "all, channel %u: %u ms",
+                  chans[c].ch, ms);
+            /* in TSSI mode the thermal value is the baseband's */
+            mwr32(f.s, RTW_PHY_CR_BASE + 0x1c10, 0x30u << 24);
+            mwr32(f.s, RTW_PHY_CR_BASE + 0x3c10, 0x32u << 24);
+            rtw_rfk89_track(&f.d);
+            rtw_rfk89_track(&f.d);
+            CHECK(f.d.phy.rfk89_tracks == 2 && f.d.phy.rfk89_thermal[0] == 0x30 && f.d.phy.rfk89_thermal[1] == 0x32, "tracking ran %u times, thermal %u %u",
+                  f.d.phy.rfk89_tracks, f.d.phy.rfk89_thermal[0], f.d.phy.rfk89_thermal[1]);
+            if (c == 0 && engine == 1) {
+                printf("  all four %u ms; tracking: thermal %u %u\n", ms, f.d.phy.rfk89_thermal[0], f.d.phy.rfk89_thermal[1]);
+            }
+        }
+    }
+    /* nothing calibrated: tracking does nothing, and no bit does nothing */
+    memcpy(&f.d, dev0, sizeof(rtw_dev));
+    rtw_rfk89_reset(&f.d);
+    rtw_rfk89_track(&f.d);
+    rtw_rfk89_run(&f.d, 0);
+    rtw_rfk89_run(&f.d, RTW89B_DPK_TRK);
+    CHECK(f.d.phy.rfk89_tracks == 0 && f.d.phy.rfk89_ready == 0, "off is off");
+    free(a);
+    free(b);
+    free(chip);
+    free(dev);
+    free(chip0);
+    free(dev0);
+    fixture_free(&f);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -2620,6 +2835,8 @@ main(int argc, char **argv)
     test_pn_after_reorder();
     printf("width and mode: VHT at 20, 40 and 80 MHz\n");
     test_width_modes();
+    printf("rtw89's calibrations against ours\n");
+    test_rfk89(buf, (u32)n, img, info.image_size);
 
     free(buf);
     printf("%s (%d failures)\n", failures ? "FAIL" : "PASS", failures);

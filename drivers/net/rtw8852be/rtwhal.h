@@ -107,6 +107,8 @@ typedef int s32;
 #define RTW_EFUSE_PHY_SIZE  1216    /* physical_efuse_size */
 #define RTW_EFUSE_LOG_SIZE  2048    /* logical_efuse_size */
 
+#include "rtw89/rtw89_bridge.h"
+
 typedef struct rtw_hal_ops {
     u32 (*rd32)(void *ctx, u32 off);
     u16 (*rd16)(void *ctx, u32 off);
@@ -247,6 +249,14 @@ typedef struct rtw_phy_state {
     u32 swsi_timeouts;
     u32 iqk_runs, iqk_timeouts;
     u32 iqk_fail;           /* the last run: LOK, TX, RX of path A in bits 0..2, of path B in 4..6 */
+
+    /* rtw89's own calibrations (rtwrfk89.c, rtw89rfk.c): their state, and what they did */
+    u64 rfk89[RTW89B_WORDS];
+    int rfk89_ready;
+    u32 rfk89_runs, rfk89_last, rfk89_tracks;
+    u32 rfk89_coex, rfk89_sch_tx;   /* coexistence notices and TX scheduler stops asked for, not done */
+    u8 rfk89_thermal[2];
+    rtw89b_result rfk89_res;
 
     rtw_chan chan;          /* the channel the radio is on (channel 0: none yet) */
     u8 rf_h2c_buf[RTW_RF_H2C_MAX * 4];  /* little-endian (addr << 20) | data words */
@@ -675,6 +685,12 @@ void rtw_scan_rx_filter(rtw_dev *d, int on, u32 override_fltr);
 void rtw_rfk_rck(rtw_dev *d);
 void rtw_rfk_dack(rtw_dev *d);
 void rtw_rfk_rx_dck(rtw_dev *d);
+/* rtwrfk89.c: rtw89's calibrations as Linux has them; What is RTW89B_* bits */
+void rtw_rfk89_cfg(const rtw_dev *d, rtw89b_cfg *cfg);
+void rtw_rfk89_setup(rtw_dev *d);
+void rtw_rfk89_reset(rtw_dev *d);
+void rtw_rfk89_run(rtw_dev *d, u32 what);
+void rtw_rfk89_track(rtw_dev *d);
 u32 rtw_rfk_iqk(rtw_dev *d);    /* rtwiqk.c: TX and RX IQ calibration; 0, or what failed (iqk_fail) */
 
 /*

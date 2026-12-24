@@ -664,7 +664,8 @@ jobs:
     name: rtw8852be firmware parser and core (Linux, gcc)
     # The firmware parser (drivers/net/rtw8852be/rtwfw.c) and the portable
     # core (rtwmac.c, rtwpci.c, rtwh2c.c, rtwcore.c, rtwrx.c, rtwphy.c,
-    # rtwrfk.c, rtwdata.c, rtwiqk.c) are plain C. Build them
+    # rtwrfk.c, rtwdata.c, rtwiqk.c, rtwrfk89.c, and rtw89rfk.c with Linux
+    # rtw89's calibrations in rtw89/) are plain C. Build them
     # freestanding (as in the driver) and with tools/rtwfwtest, then run the
     # parser over the two files install-firmware.ps1 fetches, at the same
     # pinned commit and hashes: fw-2 must select 0.29.29.19 for cut B and C
@@ -706,13 +707,15 @@ jobs:
           head -c 100 rtw8852b_fw-2.bin > short.bin
           if ./rtwfwtest short.bin 1; then echo "short file should fail"; exit 1; fi
           # the core: freestanding with -Wconversion, then the simulator tests
-          CORE="$D/rtwmac.c $D/rtwpci.c $D/rtwh2c.c $D/rtwcore.c $D/rtwrx.c $D/rtwfw.c $D/rtwphy.c $D/rtwrfk.c $D/rtwtx.c $D/rtwsta.c $D/rtwdata.c $D/rtwiqk.c"
+          CORE="$D/rtwmac.c $D/rtwpci.c $D/rtwh2c.c $D/rtwcore.c $D/rtwrx.c $D/rtwfw.c $D/rtwphy.c $D/rtwrfk.c $D/rtwtx.c $D/rtwsta.c $D/rtwdata.c $D/rtwiqk.c $D/rtwrfk89.c $D/rtw89rfk.c"
           for f in $CORE; do
             gcc -std=c99 -ffreestanding -Wall -Wextra -Wconversion -Wno-sign-conversion -Werror -c $f -o /dev/null
           done
           gcc -std=c99 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror \
               -o coretest tools/rtwfwtest/coretest.c $CORE
           ./coretest rtw8852b_fw-2.bin
+          # rtw89/ is generated: ISO C only, as the Windows compiler wants it
+          gcc -std=c99 -pedantic -ffreestanding -Wall -Wextra -Werror -c $D/rtw89rfk.c -o /dev/null
 
   rtkfwtest:
     name: rtkbtusb Bluetooth patch parser (Linux, gcc)

@@ -877,6 +877,7 @@ rtw_phy_init(rtw_dev *d, const rtw_w3_cfg *cfg)
     p->rx_dck_runs = p->lck_retries = p->lck_timeouts = p->swsi_timeouts = 0;
     p->dack_done = 0;
     p->dack_timeouts = 0;
+    p->rfk89_ready = 0;     /* the chip was off: rtw89's calibrations start over (rtwrfk89.c) */
     p->chan.channel = 0;
     p->chan.band = RTW89_BAND_2G;
 
