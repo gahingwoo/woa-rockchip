@@ -49,12 +49,12 @@ Board use, to keep apart:
 
 ## 2. The RK3576 PWM controller
 
-- Mainline (linux-next-v8) has no driver: `drivers/pwm/` holds only
+- Mainline (linux-next-v8) has no driver: `linux/drivers/pwm/` holds only
   `pwm-rockchip.c`, nothing in `drivers/` or `Documentation/` matches
   `rk3576-pwm`, and `rk3576.dtsi` has no `pwm@` node.
 - Sources that do have it, as cited in
   `Silicon/Rockchip/RK3576/Library/Rk3576PwmLib/Rk3576PwmLib.c` (edk2-rk3576
-  `origin/main`): the vendor kernel's `drivers/pwm/pwm-rockchip.c`
+  `origin/main`): the vendor kernel's `linux/drivers/pwm/pwm-rockchip.c`
   (`pwm_data_v4_rk3576`), and the PWMv4 patch Armbian carries
   (`patch/kernel/archive/rockchip64-7.3/rk3576-pwm-v5-with-fix-for-v7.2.patch`).
   Rk3576PwmLib itself is working code for PWM2 and runs the 3M's fan and
@@ -127,7 +127,7 @@ Checked against `~/Desktop/wdk-headers-26100/wdk-headers-10.0.26100.0` only.
    Windows pin numbers.
 5. Start with PWM2 channels only (pins 22 or 33, and 36): Rk3576PwmLib
    already covers PWM2. Add PWM0 and PWM1 once their bases are confirmed.
-6. Driver: `drivers/pwm/rk3xpwm`, KMDF, one device per channel, implementing
+6. Driver: `rk3xpwm` (drivers/pwm), KMDF, one device per channel, implementing
    the `shared/pwm.h` IOCTLs and `GUID_DEVINTERFACE_PWM_CONTROLLER`.
 7. The driver never touches PWM2 ch2 and ch3 (backlight, fan); the firmware
    simply does not describe them.

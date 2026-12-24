@@ -44,11 +44,11 @@ GPIO3_A0 到 A3、GPIO2_A6、GPIO2_A7、GPIO2_B0、GPIO2_B6、GPIO2_B7。
 
 ## 2. RK3576 PWM 控制器
 
-- 主线(linux-next-v8)没有驱动:`drivers/pwm/` 下只有 `pwm-rockchip.c`,
+- 主线(linux-next-v8)没有驱动:`linux/drivers/pwm/` 下只有 `pwm-rockchip.c`,
   `drivers/` 和 `Documentation/` 中没有 `rk3576-pwm`,`rk3576.dtsi` 中没有 `pwm@` 节点。
 - 有驱动的来源,见 edk2-rk3576 `origin/main` 的
   `Silicon/Rockchip/RK3576/Library/Rk3576PwmLib/Rk3576PwmLib.c` 中的引用:
-  厂商内核的 `drivers/pwm/pwm-rockchip.c`(`pwm_data_v4_rk3576`),以及 Armbian
+  厂商内核的 `linux/drivers/pwm/pwm-rockchip.c`(`pwm_data_v4_rk3576`),以及 Armbian
   携带的 PWMv4 补丁
   (`patch/kernel/archive/rockchip64-7.3/rk3576-pwm-v5-with-fix-for-v7.2.patch`)。
   Rk3576PwmLib 本身是可用的 PWM2 代码,驱动着 3M 的风扇和背光,应以它为起点。
@@ -69,7 +69,7 @@ GPIO3_A0 到 A3、GPIO2_A6、GPIO2_A7、GPIO2_B0、GPIO2_B6、GPIO2_B7。
   Fan.asl)。PERIOD、DUTY、OFFSET 没有掩码。先写 PERIOD 和 DUTY 再使能;
   库中记录了相反的顺序在 3M 上失败。
 - PWM2 时钟(CRU 在 0x27200000):PCLK_PWM2 门控 CLKGATE_CON(20) bit 4;
-  CLK_PWM2 选择 CLKSEL_CON(74) bits [7:6](cpll/10、cpll/20、xin24m),门控
+  CLK_PWM2 选择 CLKSEL_CON(74) bits 7:6 (cpll/10、cpll/20、xin24m),门控
   CLKGATE_CON(20) bit 5。固件选择 xin24m,计数器以 24 MHz 运行。
 - 待核实:PWM0(2 通道)和 PWM1(6 通道)的基地址、通道块布局、时钟和复位。
   磁盘上的主线代码没有这些信息,需从厂商的 `rk3576.dtsi` 和 `clk-rk3576.c` 取得。
@@ -112,7 +112,7 @@ GPIO3_A0 到 A3、GPIO2_A6、GPIO2_A7、GPIO2_B0、GPIO2_B6、GPIO2_B7。
    把可作 PWM 的引脚放在 GPIO 列表末尾,其余引脚的 Windows 编号不变。
 5. 先只做 PWM2 通道(引脚 22 或 33,以及 36):Rk3576PwmLib 已覆盖 PWM2。
    PWM0 和 PWM1 在基地址确认后再加。
-6. 驱动:`drivers/pwm/rk3xpwm`,KMDF,每个通道一个设备,实现 `shared/pwm.h`
+6. 驱动:`rk3xpwm` (drivers/pwm),KMDF,每个通道一个设备,实现 `shared/pwm.h`
    的 IOCTL 和 `GUID_DEVINTERFACE_PWM_CONTROLLER`。
 7. 驱动不碰 PWM2 ch2 和 ch3(背光、风扇);固件不描述它们即可。
 8. 用户访问:如果第 3 节的核实成立,用 `Windows.Devices.Pwm`;另附一个小命令行工具
