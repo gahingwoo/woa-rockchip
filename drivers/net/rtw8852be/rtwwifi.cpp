@@ -1433,8 +1433,14 @@ BlockAck(_In_ PRTW_WIFI W, _In_reads_(Len) const UCHAR *F, _In_ ULONG Len)
     if (!W->AmpduRx) {
         return;                         /* unanswered: the AP sends without aggregation */
     }
+    /* the entry this TID has already, else a free one: never two for one TID */
+    for (i = 0; i < 2; i++) {
+        if (W->BaTid[i] == a.tid + 1) {
+            slot = i;
+        }
+    }
     for (i = 0; i < 2 && slot == MAXULONG; i++) {
-        if (W->BaTid[i] == a.tid + 1 || W->BaTid[i] == 0) {
+        if (W->BaTid[i] == 0) {
             slot = i;
         }
     }

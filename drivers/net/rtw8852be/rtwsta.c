@@ -1275,10 +1275,11 @@ rtw_rx_dup(rtw_rxdup *r, const u8 *f, u32 len)
  * The hardware checks a frame's MIC but not its packet number, and Windows
  * never sees the CCMP header, so the numbers are checked here (IEEE 802.11
  * 12.5.3.4.4), per TID for the pairwise key and per key ID for the group
- * keys. A block ack session delivers up to 64 frames out of order and
- * nothing puts them in order here, so not "greater than the last" but a
- * window: a number is taken once, and not at all when it is 64 or more
- * below the highest.
+ * keys. A block ack session delivers up to 64 frames out of order; with
+ * RxReorderMs the check runs after they are in order again (w4.c PushRx),
+ * without it on arrival, so not "greater than the last" but a window: a
+ * number is taken once, and not at all when it is 64 or more below the
+ * highest.
  *
  * A new key starts again at a low number, but frames of the old one can
  * still come until the firmware has taken the new one. So the window goes
