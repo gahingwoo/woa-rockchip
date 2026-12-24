@@ -189,7 +189,7 @@ foreach ($t in $st, $i2c) { if (-not (Test-Path $t)) { throw "missing $t" } }
 
 $pw = [guid]::NewGuid().ToString()
 $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=woa-rk3576 test signing' `
-          -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)
+          -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotBefore (Get-Date '2026-01-01') -NotAfter (Get-Date).AddYears(5)
 $pfx = Join-Path $env:RUNNER_TEMP 'woa-pkg.pfx'
 if (-not $env:RUNNER_TEMP) { $pfx = Join-Path $env:TEMP 'woa-pkg.pfx' }
 Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString $pw -Force -AsPlainText) | Out-Null

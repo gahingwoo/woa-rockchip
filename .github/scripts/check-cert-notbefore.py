@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Every New-SelfSignedCertificate in the workflows must carry -NotBefore.
+"""Every New-SelfSignedCertificate in the workflows and tools must carry -NotBefore.
 
 A board without a clock battery starts at the firmware build date. A
 certificate that begins at the driver build time is then "not yet valid"
@@ -11,11 +11,14 @@ import os
 import sys
 
 root = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "..", "workflows")
+    os.path.dirname(os.path.abspath(__file__)), "..", "..")
+paths = glob.glob(os.path.join(root, ".github", "workflows", "*.yml"))
+# build-woa.ps1 signs the driver package.
+paths += glob.glob(os.path.join(root, "tools", "**", "*.ps1"), recursive=True)
 bad = 0
 seen = 0
-for path in sorted(glob.glob(os.path.join(root, "*.yml"))):
-    with open(path, encoding="utf-8") as f:
+for path in sorted(paths):
+    with open(path, encoding="utf-8", errors="replace") as f:
         lines = f.read().split("\n")
     i = 0
     while i < len(lines):
