@@ -91,6 +91,18 @@ int main(void)
         CHECK(FreeHandle(&dev, t), "free after that");
     }
 
+    /* D0 exit and removal with a client that never stopped its channel */
+    dev.MMIOAddress = &dev;
+    t = GetHandle(&dev, 2);
+    CHECK(t && _start(t) && inten != 0, "start before the exit");
+    CHECK(StopAllThreads(&dev), "exit");
+    CHECK(cs[2] == DS_ST_STOP && inten == 0, "state %x INTEN %x after the exit", cs[2], inten);
+    CHECK(_start(t) && cs[2] == DS_ST_EXEC, "start after the next entry");
+    deaf = 1;
+    CHECK(!StopAllThreads(&dev), "says that a deaf channel stopped");
+    CHECK(inten == 0, "INTEN %x", inten);
+    deaf = 0;
+
     FreeResources(&dev);
     printf("dmactest: %lu checks, %d failed\n", checks, failures);
     return failures != 0;
