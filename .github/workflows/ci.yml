@@ -1541,6 +1541,7 @@ jobs:
     name: Fix Wi-Fi (install-firmware.ps1's sources, woa-wifi-fix.ps1; Windows PowerShell 5.1)
     # The boards' Windows: an ARM64 client, with the WLAN API.
     runs-on: windows-11-arm
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -1561,7 +1562,7 @@ jobs:
           $g = [guid]::NewGuid()
           "has $([WoaWlan]::Has($g)), radio $([WoaWlan]::Radio($g, $false)), scan $([WoaWlan]::Scan($g)), count $([WoaWlan]::Count($g))"
           if ([WoaWlan]::Has($g) -or [WoaWlan]::Radio($g, $false) -ne -1 -or [WoaWlan]::Count($g) -ge 0) { throw 'an interface that does not exist' }
-          exit 77
+          [Environment]::Exit(77)
           '@
           & powershell -NoProfile -ExecutionPolicy Bypass -File tools\wifi-fix\woa-wifi-fix.ps1 -TestHooks (Resolve-Path wlan.ps1)
           if ($LASTEXITCODE -ne 77) { throw "exit $LASTEXITCODE" }
