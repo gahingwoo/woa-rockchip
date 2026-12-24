@@ -12,15 +12,29 @@ service name), and Windows only records the devices' resources.
 |---|---|---|---|
 | `ACPI\HYMB0001` | `\_SB.I2C2.RTC0` | HYM8563 real-time clock (not used by Windows) | Windows reads the time through UEFI runtime services, which the firmware serves from this chip |
 | `ACPI\RKCP0806` | `\_SB.I2C1.PMC0` | RK806 power management IC (managed by the firmware) | rails and power-off are the firmware's |
-| `ACPI\RKCP3005` | `\_SB.PINC` | RK3576 pin controller (managed by the firmware) | the firmware sets the pins before Windows starts |
-| `ACPI\HISI0031` | `\_SB.UAR2` | RK3576 UART2 (no Windows driver) | inbox serial.sys handles byte-spaced 16550 registers only |
-| `ACPI\AMZN0001` | `\_SB.PCIn.RES0` | RK3576 PCIe controller registers (not used by Windows) | Windows reaches PCIe config space through the MCFG's ECAM window; the range is described for other OSes |
+| `ACPI\RKCP3005` | `\_SB.PINC` | Rockchip pin controller (managed by the firmware) | the firmware sets the pins before Windows starts |
+| `ACPI\HISI0031` | `\_SB.UAR2` | Rockchip debug serial port (not used by Windows) | inbox serial.sys handles byte-spaced 16550 registers only |
+| `ACPI\AMZN0001` | `\_SB.PCIn.RES0` | Rockchip PCIe controller registers (not used by Windows) | Windows reaches PCIe config space through the MCFG's ECAM window; the range is described for other OSes |
 
 `RKCP0806` and `RKCP3005` need edk2-rk3576 with commits "give the RK806 PMIC
 its own _HID" and "give the pin controller its own _HID" (2026-11-24).
 Older firmware names both `PRP0001`, a generic ID this INF does not match,
 so they keep their yellow mark there. The JLCLab (LCKFB) TaishanPi 3M firmware no longer
-declares UART2 at all; the CM5-IO still does.
+declares UART2 at all; the CM5-IO still does, and so do the TaishanPi 1M and
+4M.
+
+On the TaishanPi 4M (RK3588) these are UART2, the PCIe registers and the pin
+controller. The last one needs edk2-rk3588 with "give the pin controller its
+own _HID"; older firmware names it `PRP0001`.
+
+## Not for the Wi-Fi chip's SDIO functions
+
+The two *Generic SDIO Device* entries of the TaishanPi 3M and CM5-IO (one on
+the TaishanPi 1M) are functions 2 and 3 of the Wi-Fi chip. Do not add them
+here. With any driver, a null one too, Windows starts the function: sdbus sets
+its enable bit and waits about 31 seconds for each, because function 2 is
+ready only after bcmwlsdio has loaded the firmware (27a9ca6). Without a driver
+they are never started, and Wi-Fi works.
 
 ## Install (stage, mark, restart)
 

@@ -45,7 +45,8 @@ has the untested build of `main`).
   hot-plug on USB-C (`rkusbcpd`), the GPU
   (maliwddm, Mali-G610) and the NPU: `rknpu-kmdf` (rknpu, KMDF) below
   24H2, `rknpumcdm` (MCDM) from 24H2; both bind RKCP3588, so the build
-  picks one. SD card
+  picks one. `rk3576-null` names the debug UART, the PCIe registers and the
+  pin controller. SD card
   and audio are worproject's RK3588 builds from their v0.2 release,
   unchanged (`wp-dwcmshc`, `wp-rk3xi2sbus`, `wp-csaudiork3x`, `wp-es8323`):
   ours of the same name drive the RK3576 blocks. Also the Recovery key

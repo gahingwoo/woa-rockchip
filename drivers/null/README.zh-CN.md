@@ -10,13 +10,22 @@
 |---|---|---|---|
 | `ACPI\HYMB0001` | `\_SB.I2C2.RTC0` | HYM8563 real-time clock (not used by Windows) | Windows 通过 UEFI 运行时服务读取时间，固件用这颗芯片提供这项服务 |
 | `ACPI\RKCP0806` | `\_SB.I2C1.PMC0` | RK806 power management IC (managed by the firmware) | 电源轨和关机都由固件负责 |
-| `ACPI\RKCP3005` | `\_SB.PINC` | RK3576 pin controller (managed by the firmware) | 固件在 Windows 启动前就设置好了引脚 |
-| `ACPI\HISI0031` | `\_SB.UAR2` | RK3576 UART2 (no Windows driver) | 系统自带的 serial.sys 只能处理按字节排列的 16550 寄存器 |
-| `ACPI\AMZN0001` | `\_SB.PCIn.RES0` | RK3576 PCIe controller registers (not used by Windows) | Windows 通过 MCFG 的 ECAM 窗口访问 PCIe 配置空间；这段寄存器范围是写给别的系统用的 |
+| `ACPI\RKCP3005` | `\_SB.PINC` | Rockchip pin controller (managed by the firmware) | 固件在 Windows 启动前就设置好了引脚 |
+| `ACPI\HISI0031` | `\_SB.UAR2` | Rockchip debug serial port (not used by Windows) | 系统自带的 serial.sys 只能处理按字节排列的 16550 寄存器 |
+| `ACPI\AMZN0001` | `\_SB.PCIn.RES0` | Rockchip PCIe controller registers (not used by Windows) | Windows 通过 MCFG 的 ECAM 窗口访问 PCIe 配置空间；这段寄存器范围是写给别的系统用的 |
 
 `RKCP0806` 和 `RKCP3005` 需要带有 "give the RK806 PMIC its own _HID" 和 "give the pin controller its own _HID"
 这两个提交（2026-11-24）的 edk2-rk3576。旧固件把它们都叫做 `PRP0001`，这是一个通用 ID，本 INF 不匹配它，
-所以在旧固件上它们仍然带黄色感叹号。JLCLab (LCKFB) TaishanPi 3M 固件已经完全不再声明 UART2；CM5-IO 还在声明。
+所以在旧固件上它们仍然带黄色感叹号。JLCLab (LCKFB) TaishanPi 3M 固件已经完全不再声明 UART2；CM5-IO、TaishanPi 1M 和 4M 还在声明。
+
+TaishanPi 4M（RK3588）上是这三种：UART2、PCIe 寄存器和引脚控制器。引脚控制器需要带有
+"give the pin controller its own _HID" 这个提交的 edk2-rk3588；旧固件把它叫做 `PRP0001`。
+
+## 不能用在 Wi-Fi 芯片的 SDIO 功能上
+
+TaishanPi 3M 和 CM5-IO 上的两个 *Generic SDIO Device*（TaishanPi 1M 上是一个）是 Wi-Fi 芯片的功能 2 和 3。
+不要把它们加进来：只要装了驱动，空驱动也算，Windows 就会启动这个功能，sdbus 打开它的使能位，然后每个等大约 31 秒，
+因为功能 2 要等 bcmwlsdio 装好固件才会就绪（27a9ca6）。没有驱动时它们不会被启动，Wi-Fi 正常。
 
 ## 安装（暂存、标记、重启）
 

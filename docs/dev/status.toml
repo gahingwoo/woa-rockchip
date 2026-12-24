@@ -217,7 +217,7 @@ dev = "Firmware option, off by default. Test with [wdthang](../../tools/wdthang/
 [[features]]
 name = ["RTC, PMIC, pin controller", "RTC、PMIC、引脚控制器"]
 drivers = ["rk3576-null"]
-cells = { cm5io = "yes", tspi3m = "yes", rock4d = "yes", tspi1m = "untested", tspi4m = "none" }
+cells = { cm5io = "yes", tspi3m = "yes", rock4d = "yes", tspi1m = "untested", tspi4m = "untested" }
 dev_only = true
 dev = "No driver needed, [null](../../drivers/null/README.md) only names the devices."
 [[features]]

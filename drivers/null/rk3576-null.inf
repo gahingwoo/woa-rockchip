@@ -1,6 +1,6 @@
 ;
-; rk3576-null.inf - names the RK3576 ACPI devices that Windows needs no
-; driver for, and installs them with no driver.
+; rk3576-null.inf - names the ACPI devices of the RK3576, RK3566 and RK3588
+; boards that Windows needs no driver for, and installs them with no driver.
 ;
 ; Without an INF, Windows lists each of these as an unknown device with a
 ; yellow mark (problem code 28). With this one it installs them in raw mode
@@ -22,17 +22,20 @@
 ;                  1M, edk2-rk356x). The firmware sets the rails; nothing
 ;                  for Windows to do.
 ;   ACPI\RKCP3005  \_SB.PINC       pin controller (IOC). The firmware sets
-;                  the pins Windows drivers rely on. Same firmware note.
+;                  the pins Windows drivers rely on. Same firmware note;
+;                  edk2-rk3588 did the same on 2026-12-24.
 ;   ACPI\HISI0031  \_SB.UAR2       UART2, a DesignWare UART that inbox
 ;                  serial.sys cannot drive (32-bit registers). Declared on
 ;                  the CM5-IO; the TaishanPi 3M firmware no longer declares
-;                  it from 2026-11-24.
+;                  it from 2026-11-24. The TaishanPi 1M and 4M (RK3588)
+;                  declare it: Linux finds its console by it.
 ;   ACPI\AMZN0001  \_SB.PCIn.RES0  the PCIe controller registers (DBI) of
-;                  each root complex (edk2-rk3576 Pcie.asl). The device only
+;                  each root complex (edk2-rk3576, edk2-rk3588 Pcie.asl). The device only
 ;                  describes that range, for an OS that reaches config space
 ;                  through the DBI; Windows uses the MCFG's ECAM window and
 ;                  needs no driver. Its _CID PNP0C02 does not get it a
 ;                  driver on ARM64 Windows (code 28, one per segment).
+;                  Linux (pcie-al.c) looks the range up by this ID.
 ;
 ; Install: stage it (pnputil /add-driver rk3576-null.inf, no /install),
 ; then tools\null-devices-reinstall.ps1 as SYSTEM, then restart. See
@@ -75,6 +78,6 @@ ProviderName       = "woa-rk3576"
 HYM8563.DeviceDesc = "HYM8563 real-time clock (not used by Windows)"
 RK806.DeviceDesc   = "RK806 power management IC (managed by the firmware)"
 RK809.DeviceDesc   = "RK809 power management IC (managed by the firmware)"
-PINC.DeviceDesc    = "RK3576 pin controller (managed by the firmware)"
-UART2.DeviceDesc   = "RK3576 UART2 (no Windows driver)"
-PCIEDBI.DeviceDesc = "RK3576 PCIe controller registers (not used by Windows)"
+PINC.DeviceDesc    = "Rockchip pin controller (managed by the firmware)"
+UART2.DeviceDesc   = "Rockchip debug serial port (not used by Windows)"
+PCIEDBI.DeviceDesc = "Rockchip PCIe controller registers (not used by Windows)"

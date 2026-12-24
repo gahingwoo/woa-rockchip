@@ -84,6 +84,10 @@ tspi4m                      ACPI\RKCP6543             22000-  dwc_eqos
 tspi4m                      ACPI\RKCP0ADC             22000-  rk3xsaradc
 tspi4m                      ACPI\RKCP1ED0             22000-  rkled
 tspi4m                      ACPI\RKCP9271             22000-  gt9271
+tspi4m                      ACPI\HISI0031             22000-  rk3576-null
+tspi4m                      ACPI\AMZN0001             22000-  rk3576-null
+# Firmware before "give the pin controller its own _HID" names it PRP0001.
+tspi4m                      ACPI\RKCP3005             22000-  rk3576-null
 tspi4m                      ACPI\RKCP3003             22000-  wp-rk3xi2sbus
 tspi4m                      CSAUDIO\RK&CLTR           22000-  wp-csaudiork3x
 tspi4m                      ACPI\ESSX8388             22000-  wp-es8323
