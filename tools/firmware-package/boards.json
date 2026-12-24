@@ -1,0 +1,9 @@
+{
+  "_note": "fw_class must equal the ESRT FirmwareClass GUID the firmware of that board publishes. The values here are uuid5(NAMESPACE_DNS, 'firmware.<id>.rockchip.gahingwoo.com') until the firmware side fixes them; change both sides together.",
+  "boards": {
+    "tspi3m": {"name": "JLCLab (LCKFB) TaishanPi 3M", "asset_prefix": "TaishanPi3M-emmc-edk2-", "stamp": "rk3576-TaishanPi3M-", "fw_class": "AUTO"},
+    "cm5io":  {"name": "ArmSoM CM5-IO", "asset_prefix": "CM5IO-emmc-edk2-", "stamp": "rk3576-CM5IO-", "fw_class": "AUTO"},
+    "rock4d": {"name": "Radxa ROCK 4D", "asset_prefix": "ROCK4D-", "stamp": "rk3576-ROCK4D-", "fw_class": "AUTO"},
+    "tspi4m": {"name": "JLCLab (LCKFB) TaishanPi 4M", "asset_prefix": "tspi-4m_UEFI_Release_", "stamp": "-tspi4m.", "fw_class": "AUTO"}
+  }
+}
