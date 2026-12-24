@@ -1880,6 +1880,7 @@ RtwWifiRun(_In_ PRTW_DEVICE_CONTEXT Ctx)
         ScanStep(W);
         LinkEvents(W);
         (VOID)RtwNetTxPump(Ctx);
+        RtwRfkTrack(Ctx);
         if (NowMs() - W->LastRecordMs > 5000) {
             W->LastRecordMs = NowMs();
             PutSpeed(W);

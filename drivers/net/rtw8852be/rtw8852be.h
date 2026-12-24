@@ -163,6 +163,8 @@ typedef struct _RTW_DEVICE_CONTEXT {
     rtw_perf Perf;                  /* the DPC's, under the interrupt lock */
     ULONG64 DpcQpc, TxBytes;        /* time in the DPC's service routine; 802.11 bytes submitted */
     ULONG DpcMaxUs, TxQueued;       /* the longest; the sum of ACH0's queue at each submit */
+    ULONG Rfk89, RfkTrackMs;        /* registry Rfk89 (RTW89B_*) at the last join; the worker's */
+    UCHAR RfkChannel, RfkBw;        /* what was calibrated */
     BOOLEAN TxLdpc, TxStbc;         /* what the AP receives, for the descriptors (the RA table says the same) */
     rtw_rxdup RxDup;                /* the DPC's, under the interrupt lock */
     rtw_rxpn RxPn;                  /* the same */
@@ -234,6 +236,8 @@ VOID RtwScanBegin(_In_ PRTW_DEVICE_CONTEXT Ctx);
 int RtwScanChannel(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ UCHAR Channel);
 /* the channel of a join: at its width (RTW_BW_*), with the IQ calibration when Iqk is set */
 int RtwJoinChannel(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ UCHAR Channel, _In_ UCHAR Bw, _In_ BOOLEAN Iqk);
+/* rtw89's calibration tracking, from the worker's loop (Rfk89 bit 0x40) */
+VOID RtwRfkTrack(_In_ PRTW_DEVICE_CONTEXT Ctx);
 VOID RtwScanEnd(_In_ PRTW_DEVICE_CONTEXT Ctx);
 /* a wildcard probe request on the current channel (ScanProbe); RTW_OK or an error */
 int RtwScanProbe(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ UCHAR Channel);

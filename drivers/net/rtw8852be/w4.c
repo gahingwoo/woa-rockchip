@@ -672,25 +672,93 @@ RtwScanChannel(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ UCHAR Channel)
     return ret;
 }
 
+/* what rtw89's calibrations did (W4Rfk89); PASSIVE_LEVEL, the worker */
+static VOID
+RfkReport(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ ULONG Ms)
+{
+    const rtw_phy_state *p = &Ctx->Core.phy;
+    const rtw89b_result *r = &p->rfk89_res;
+
+    RtwRegString(Ctx, L"W4Rfk89", L"Rfk89 0x%02X, runs %u, channel %u, width %u, %u ms; IQK failed 0x%02X (path A LOK 1, TX 2, "
+                                  L"RX 4; B 10, 20, 40), DACK timeouts 0x%02X, DPK failed 0x%X, txagc 0x%02X 0x%02X, TSSI %u %u; "
+                                  L"tracking %u rounds, thermal %u %u; not done: %u coexistence notices, %u TX stops",
+                 Ctx->Rfk89, p->rfk89_runs, p->chan.channel, 20u << p->chan.bw, Ms, r->iqk_fail, r->dack_timeouts, r->dpk_fail,
+                 r->dpk_txagc[0], r->dpk_txagc[1], r->tssi_mode[0], r->tssi_mode[1], p->rfk89_tracks, p->rfk89_thermal[0],
+                 p->rfk89_thermal[1], p->rfk89_coex, p->rfk89_sch_tx);
+}
+
+/*
+ * rtw89's track work (rtw8852b_rfk_track): every two seconds while linked
+ * and on the channel that was calibrated, when Rfk89 has RTW89B_DPK_TRK.
+ * The worker, PASSIVE_LEVEL: it is the only thread that uses the radio.
+ */
+VOID
+RtwRfkTrack(_In_ PRTW_DEVICE_CONTEXT Ctx)
+{
+    ULONG now = (ULONG)(KeQueryInterruptTime() / 10000);
+    const rtw_chan *c = &Ctx->Core.phy.chan;
+
+    if ((Ctx->Rfk89 & RTW89B_DPK_TRK) == 0 || !Ctx->Linked || !Ctx->RadioReady || now - Ctx->RfkTrackMs < 2000 ||
+        c->channel == 0 || c->channel != Ctx->RfkChannel || c->bw != Ctx->RfkBw) {
+        return;
+    }
+    Ctx->RfkTrackMs = now;
+    rtw_rfk89_track(&Ctx->Core);
+    if ((Ctx->Core.phy.rfk89_tracks & 15u) == 1) {
+        RfkReport(Ctx, 0);      /* every half minute */
+    }
+}
+
 int
 RtwJoinChannel(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ UCHAR Channel, _In_ UCHAR Bw, _In_ BOOLEAN Iqk)
 {
     rtw_w3_cfg cfg;
-    ULONG t0;
+    rtw_dev *d = &Ctx->Core;
+    ULONG t0, rfk;
     int ret = RTW_OK;
 
     if (!Ctx->RadioReady) {
         return RTW_EPERM;
     }
     W4Config(Ctx, &cfg);
+    /* Rfk89: which calibrations run as Linux rtw89 has them (rtw89rfk.c), RTW89B_* bits; 0: none */
+    rfk = Knob(Ctx, L"Rfk89", 0, 0, RTW89B_ALL);
+    Ctx->Rfk89 = rfk;
     if (Ctx->Core.phy.chan.channel != Channel || Ctx->Core.phy.chan.bw != Bw) {
         ret = rtw_set_channel_bw(&Ctx->Core, Channel, Bw, &cfg);
     }
     WdfInterruptAcquireLock(Ctx->Interrupt);
     Ctx->W2.channel = Channel;
     WdfInterruptReleaseLock(Ctx->Interrupt);
-    if (ret == RTW_OK && Iqk) {
-        /* rtw8852b_rfk_channel, as far as it is ported */
+    if (ret == RTW_OK && rfk != 0) {
+        /*
+         * rtw8852b_rfk_init's RCK and DACK once after power on, then
+         * rtw8852b_rfk_channel in its order: RX DCK, IQK, TSSI, DPK. A
+         * calibration without its bit is ours when Iqk is set (RX DCK, IQK)
+         * or does not run (TSSI, DPK).
+         */
+        t0 = (ULONG)(KeQueryInterruptTime() / 10000);
+        if (!d->phy.rfk89_ready) {
+            rtw_rfk89_run(d, rfk & (RTW89B_RCK | RTW89B_DACK));
+        }
+        if ((rfk & RTW89B_RX_DCK) != 0) {
+            rtw_rfk89_run(d, RTW89B_RX_DCK);
+        } else if (Iqk) {
+            rtw_rfk_rx_dck(d);
+        }
+        if ((rfk & RTW89B_IQK) != 0) {
+            rtw_rfk89_run(d, RTW89B_IQK);
+        } else if (Iqk) {
+            (VOID)rtw_rfk_iqk(d);
+        }
+        rtw_rfk89_run(d, rfk & (RTW89B_TSSI | RTW89B_DPK));
+        rtw_rfk89_setup(d);     /* tracking alone, too */
+        Ctx->RfkChannel = Channel;
+        Ctx->RfkBw = Bw;
+        Ctx->RfkTrackMs = (ULONG)(KeQueryInterruptTime() / 10000);
+        RfkReport(Ctx, (ULONG)(KeQueryInterruptTime() / 10000) - t0);
+    } else if (ret == RTW_OK && Iqk) {
+        /* rtw8852b_rfk_channel, as far as it is written again here */
         t0 = (ULONG)(KeQueryInterruptTime() / 10000);
         rtw_rfk_rx_dck(&Ctx->Core);
         (VOID)rtw_rfk_iqk(&Ctx->Core);

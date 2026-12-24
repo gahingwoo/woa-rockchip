@@ -254,6 +254,27 @@ read when the device starts (disable and enable it):
 | `PhyMode` | 0 | 0 | 1: VHT rates also with a 5 GHz access point that runs VHT at 20 or 40 MHz (173 and 400 Mbit/s). On an 80 MHz access point a narrower link stays HT |
 | `CapsWide` | 0 | 0 | 1: Windows is told the widths `ChannelWidth` allows, and of VHT; 0: of 20 MHz HT only, whatever the link runs at |
 | `TxPowerDbm` | 14 | 14 | transmit power for every rate |
+| `Rfk89` | 0 | 0 | RF calibrations as Linux rtw89 has them, one bit each (table below); read at each join |
+
+`Rfk89` bits. Add them one at a time; `W4Rfk89` shows what ran and what it
+found:
+
+| Bit | Calibration | When |
+|---|---|---|
+| 0x01 | RCK | once after power on |
+| 0x02 | DACK | once after power on |
+| 0x04 | RX DCK | each join (instead of ours) |
+| 0x08 | IQK | each join (instead of ours with `Iqk`) |
+| 0x10 | TSSI (transmit power control) | each join |
+| 0x20 | DPK (predistortion) | each join |
+| 0x40 | DPK tracking by temperature | every 2 seconds while connected |
+
+TSSI runs without its alignment packets, and Bluetooth is not told of a
+calibration: keep Bluetooth idle while testing these.
+
+The calibration code in `rtw89/` is Linux rtw89's `rtw8852b_rfk.c` and its
+tables (Copyright Realtek Corporation, GPL-2.0 OR BSD-3-Clause), generated
+by `tools/rtwregs/rtw89rfk.py`; do not edit it, regenerate it.
 
 Read the result while a copy runs, or up to its last 5 seconds after it:
 `W4SpeedRx` (rate, MCS, streams, width, frames per PPDU, retries, gaps),
