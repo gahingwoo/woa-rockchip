@@ -41,11 +41,12 @@ static IDWriteRenderingParams *s_params;
 static wchar_t s_locale[LOCALE_NAME_MAX_LENGTH];    /* picks the fallback font for Chinese */
 static int s_tw, s_th;
 
-/* The formats in use: three for the widget, one for the tray icon. */
+/* The formats in use: three for the widget, and the sizes the tray icon tries
+ * every second. */
 static struct {
     TextFont f;
     IDWriteTextFormat *fmt;
-} s_formats[6];
+} s_formats[32];
 static unsigned s_nextFormat;
 
 template <class T> static void Drop(T *&p)
