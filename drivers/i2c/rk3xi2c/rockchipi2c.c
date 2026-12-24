@@ -430,9 +430,13 @@ NTSTATUS i2c_xfer_single(
 	LARGE_INTEGER Deadline;
 	BOOLEAN done = FALSE;
 
-	/* Same 100 ms the driver always waited (100 ns units, absolute). */
-	KeQuerySystemTime(&Deadline);
-	Deadline.QuadPart += 10LL * 100 * WAIT_TIMEOUT;
+	/*
+	 * The same 100 ms the driver always waited (100 ns units), now counted
+	 * on the interrupt time, which only goes up. The system time is set
+	 * during a start (the RTC, then the network), and a wait until an
+	 * absolute system time grows by whatever the clock is set back.
+	 */
+	Deadline.QuadPart = (LONGLONG)KeQueryInterruptTime() + 10LL * 100 * WAIT_TIMEOUT;
 
 	/*
 	 * Wait until the ISR says this transfer is over (isBusy cleared). The
@@ -441,7 +445,10 @@ NTSTATUS i2c_xfer_single(
 	 * would complete the request while the ISR still uses its buffers.
 	 */
 	for (;;) {
-		Timeout = Deadline;
+		/* What is left, as a relative (negative) time; zero only polls. */
+		Timeout.QuadPart = (LONGLONG)KeQueryInterruptTime() - Deadline.QuadPart;
+		if (Timeout.QuadPart > 0)
+			Timeout.QuadPart = 0;
 		status = KeWaitForSingleObject(&pDevice->waitEvent, Executive, KernelMode, FALSE, &Timeout);
 
 		/* Clear first: a completion after the check below sets it again. */
