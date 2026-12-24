@@ -22,17 +22,29 @@
 #include "definitions.h"
 #include "hw.h"
 
+// Not paged, and nothing here is: ExNotifyCallback calls at the notifier's
+// IRQL, up to DISPATCH_LEVEL, in the notifier's thread (Microsoft Learn,
+// ExNotifyCallback).  The display driver's poll thread must not wait for
+// the registry or the port's event list either, so everything but the copy
+// is the work item's.
+#pragma code_seg()
+
 static VOID HdmiSinkCallback(PVOID Context, PVOID Code, PVOID Arg)
 {
 	CCsAudioRk3xHW* hw = (CCsAudioRk3xHW*)Context;
-	const RK_HDMI_SINK_STATE* s = (const RK_HDMI_SINK_STATE*)Arg;
 
 	// QUERY is ours (maliwddm answers it); only CHANGED is taken.
-	if (hw == NULL || Code != RK_HDMI_SINK_CHANGED || s == NULL || s->Size < sizeof(*s))
+	if (hw == NULL || Code != RK_HDMI_SINK_CHANGED || Arg == NULL)
 		return;
-	if (KeGetCurrentIrql() != PASSIVE_LEVEL)
-		return;
-	hw->hdmi_state(s);
+	hw->hdmi_take((const RK_HDMI_SINK_STATE*)Arg);
+}
+
+static IO_WORKITEM_ROUTINE HdmiSinkWork;
+
+static VOID HdmiSinkWork(PDEVICE_OBJECT DeviceObject, PVOID Context)
+{
+	UNREFERENCED_PARAMETER(DeviceObject);
+	((CCsAudioRk3xHW*)Context)->hdmi_apply();
 }
 
 static ULONG HdmiSetting(PDEVICE_OBJECT Pdo, PCWSTR Name, ULONG Default)
@@ -66,35 +78,66 @@ NTSTATUS CCsAudioRk3xHW::hdmi_open() {
 	RK_HDMI_SINK_STATE q;
 	NTSTATUS status;
 
+	if (this->hdmiObj != NULL || this->diagPdo == NULL)
+		return STATUS_SUCCESS;
 	if (HdmiSetting(this->diagPdo, L"HdmiJack", 0) == 0)
 		return STATUS_SUCCESS;
 	this->hdmiPort = HdmiSetting(this->diagPdo, L"HdmiPort", RK_HDMI_SINK_PORT_HDMI0);
+	if (this->hdmiPort >= RK_HDMI_SINK_PORTS)
+		this->hdmiPort = RK_HDMI_SINK_PORT_HDMI0;
+
+	// Before anything can call: the work item and the rundown reference
+	// (run down by an earlier close).
+	this->hdmiWork = IoAllocateWorkItem(this->diagPdo);
+	if (this->hdmiWork == NULL)
+		return STATUS_INSUFFICIENT_RESOURCES;
+	if (this->hdmiRanDown) {
+		ExReInitializeRundownProtection(&this->hdmiRundown);
+		this->hdmiRanDown = FALSE;
+	}
 
 	RtlInitUnicodeString(&name, RK_HDMI_SINK_CALLBACK_NAME);
 	InitializeObjectAttributes(&oa, &name, RK_HDMI_SINK_OBJ_ATTRIBUTES, NULL, NULL);
 	status = ExCreateCallback(&this->hdmiObj, &oa, TRUE, TRUE);
-	if (!NT_SUCCESS(status)) {
+	if (NT_SUCCESS(status)) {
+		this->hdmiReg = ExRegisterCallback(this->hdmiObj, HdmiSinkCallback, this);
+		if (this->hdmiReg == NULL)
+			status = STATUS_INSUFFICIENT_RESOURCES;
+	} else {
 		this->hdmiObj = NULL;
+	}
+	if (!NT_SUCCESS(status)) {
+		hdmi_close();
 		return status;
 	}
-	this->hdmiReg = ExRegisterCallback(this->hdmiObj, HdmiSinkCallback, this);
 
-	// The display driver may have started first.
+	// The display driver may have started first.  Its answer goes the way
+	// of a CHANGED, so one that is older than a CHANGED already taken
+	// loses.
 	RtlZeroMemory(&q, sizeof(q));
 	q.Size = sizeof(q);
 	q.Port = this->hdmiPort;
 	ExNotifyCallback(this->hdmiObj, RK_HDMI_SINK_QUERY, &q);
 	if (q.Version != 0)
-		hdmi_state(&q);
+		hdmi_take(&q);
 	else
 		jack_diag_save();
 	return STATUS_SUCCESS;
 }
 
+// PASSIVE_LEVEL, from hw_quiesce (twice: Cleanup and the destructor).
+// ExUnregisterCallback waits for a call in progress, so after it nobody
+// takes a new reference; then the work item ends; then the memory goes.
 void CCsAudioRk3xHW::hdmi_close() {
 	if (this->hdmiReg) {
 		ExUnregisterCallback(this->hdmiReg);
 		this->hdmiReg = NULL;
+	}
+	if (this->hdmiWork) {
+		ExWaitForRundownProtectionRelease(&this->hdmiRundown);
+		this->hdmiRanDown = TRUE;
+		IoFreeWorkItem(this->hdmiWork);
+		this->hdmiWork = NULL;
 	}
 	if (this->hdmiObj) {
 		ObDereferenceObject(this->hdmiObj);
@@ -102,30 +145,62 @@ void CCsAudioRk3xHW::hdmi_close() {
 	}
 }
 
-void CCsAudioRk3xHW::hdmi_state(_In_ const RK_HDMI_SINK_STATE* state) {
+void CCsAudioRk3xHW::hdmi_take(_In_ const RK_HDMI_SINK_STATE* state) {
 	RK_HDMI_SINK_STATE s;
-	BOOLEAN connected, other;
+	BOOLEAN queue = FALSE;
 	KIRQL irql;
 
-	if (state->Port != this->hdmiPort)
+	if (!RkHdmiSinkTake(state, this->hdmiPort, &s))
 		return;
-	RtlCopyMemory(&s, state, sizeof(s));
-	s.Name[sizeof(s.Name) - 1] = 0;
+	if (!ExAcquireRundownProtection(&this->hdmiRundown))
+		return;
 
 	KeAcquireSpinLock(&this->hdmiLock, &irql);
-	// Another monitor or another name: the endpoint builder reads the sink
-	// information again on the event.
-	other = s.ManufacturerId != this->hdmiSink.ManufacturerId ||
-		s.ProductId != this->hdmiSink.ProductId ||
-		s.Serial != this->hdmiSink.Serial ||
-		RtlCompareMemory(s.Name, this->hdmiSink.Name, sizeof(s.Name)) != sizeof(s.Name);
-	RtlCopyMemory(&this->hdmiSink, &s, sizeof(s));
-	this->hdmiUpdates++;
+	if (RkHdmiSinkNewer(&this->hdmiSink, &s)) {
+		// Another monitor or another name: the endpoint builder reads
+		// the sink information again on the event.
+		if (RkHdmiSinkOther(&this->hdmiSink, &s))
+			this->hdmiForce = TRUE;
+		RtlCopyMemory(&this->hdmiSink, &s, sizeof(s));
+		this->hdmiUpdates++;
+		this->hdmiDirty = TRUE;
+		if (!this->hdmiQueued) {
+			this->hdmiQueued = TRUE;
+			queue = TRUE;
+		}
+	}
 	KeReleaseSpinLock(&this->hdmiLock, irql);
 
-	// Version 0: the display driver went away, back to "unknown".
-	connected = (s.Version == 0) ? TRUE : (s.Connected != 0 && s.Audio != 0);
-	jack_report(connected, other);
+	if (queue) {
+		// The reference goes with the work item.
+		IoQueueWorkItem(this->hdmiWork, HdmiSinkWork, DelayedWorkQueue, this);
+	} else {
+		ExReleaseRundownProtection(&this->hdmiRundown);
+	}
+}
+
+// One at a time (hdmiQueued), so two reports cannot overtake each other.
+void CCsAudioRk3xHW::hdmi_apply() {
+	BOOLEAN connected, force;
+	KIRQL irql;
+
+	for (;;) {
+		KeAcquireSpinLock(&this->hdmiLock, &irql);
+		if (!this->hdmiDirty) {
+			this->hdmiQueued = FALSE;
+			KeReleaseSpinLock(&this->hdmiLock, irql);
+			break;
+		}
+		this->hdmiDirty = FALSE;
+		force = this->hdmiForce;
+		this->hdmiForce = FALSE;
+		// Version 0: the display driver went away, back to "unknown".
+		connected = RkHdmiSinkPlugged(&this->hdmiSink) ? TRUE : FALSE;
+		KeReleaseSpinLock(&this->hdmiLock, irql);
+
+		jack_report(connected, force);
+	}
+	ExReleaseRundownProtection(&this->hdmiRundown);
 }
 
 BOOLEAN CCsAudioRk3xHW::hdmi_known() {

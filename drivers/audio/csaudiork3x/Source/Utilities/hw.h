@@ -157,15 +157,27 @@ public:
     //
     BOOLEAN hdmi_sink_info(_Out_ PKSJACK_SINK_INFORMATION info);
     BOOLEAN hdmi_known();
-    void hdmi_state(_In_ const RK_HDMI_SINK_STATE* state);
+    // From the callback, at any IRQL up to DISPATCH_LEVEL: keeps the
+    // state and queues hdmi_apply.
+    void hdmi_take(_In_ const RK_HDMI_SINK_STATE* state);
+    // The work item, PASSIVE_LEVEL: the jack event and the diagnostics.
+    void hdmi_apply();
 
 private:
     PCALLBACK_OBJECT hdmiObj;
     PVOID hdmiReg;
-    KSPIN_LOCK hdmiLock;
+    KSPIN_LOCK hdmiLock;            // hdmiSink, hdmiDirty, hdmiQueued, hdmiForce
     RK_HDMI_SINK_STATE hdmiSink;    // Version 0: unknown
     ULONG hdmiPort;                 // HdmiPort, RK_HDMI_SINK_PORT_*
     ULONG hdmiUpdates;
+    // A callback in progress and a queued work item each hold one;
+    // hdmi_close waits for them.
+    EX_RUNDOWN_REF hdmiRundown;
+    PIO_WORKITEM hdmiWork;
+    BOOLEAN hdmiRanDown;            // hdmi_close ran: reinitialise before the next open
+    BOOLEAN hdmiDirty;              // a state the work item has not applied
+    BOOLEAN hdmiQueued;             // the work item is queued or running
+    BOOLEAN hdmiForce;              // another monitor since the last event
     NTSTATUS hdmi_open();
     void hdmi_close();
 

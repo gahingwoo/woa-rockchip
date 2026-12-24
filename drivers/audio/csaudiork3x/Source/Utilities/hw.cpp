@@ -91,6 +91,12 @@ Return Value:
     RtlZeroMemory(&this->hdmiSink, sizeof(this->hdmiSink));
     this->hdmiPort = RK_HDMI_SINK_PORT_HDMI0;
     this->hdmiUpdates = 0;
+    ExInitializeRundownProtection(&this->hdmiRundown);
+    this->hdmiWork = NULL;
+    this->hdmiRanDown = FALSE;
+    this->hdmiDirty = FALSE;
+    this->hdmiQueued = FALSE;
+    this->hdmiForce = FALSE;
     this->isHdmi = FALSE;
 
     m_rkdspInterface = *RKdspInterface;
