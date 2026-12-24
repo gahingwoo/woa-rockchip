@@ -522,7 +522,8 @@ echo It is worproject's patched Microsoft usbehci, a third-party driver that
 echo woa-rk3576 does not ship. Without it the USB 2.0 Type-A port has no driver
 echo on this Windows build; with the inbox one it crashes Windows.
 set YN=
-set /p YN=Add it to the installed Windows? [Y/n]
+rem An unattended install has no keyboard: the answer is yes.
+if not defined WOA_STATE_DIR set /p YN=Add it to the installed Windows? [Y/n]
 if /i "%YN%"=="n" (
   echo Skipped.
   exit /b 0
