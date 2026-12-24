@@ -88,8 +88,6 @@ Return Value:
     m_rkdspInterface = *RKdspInterface;
     m_wdfDevice = wdfDevice;
 
-    this->m_rkdspInterface.RegisterInterrupt(this->m_rkdspInterface.Context, &I2SInterrupt, NULL, this);
-    this->interruptRegistered = TRUE;
 
     if (tplgInfo.rkTplg && tplgInfo.rkTplgSz > offsetof(RK_TPLG, length)) {
         PRK_TPLG rawSofTplg = (PRK_TPLG)tplgInfo.rkTplg;
@@ -101,6 +99,10 @@ Return Value:
     }
 
     this->isSai = (this->rkTPLG.sai != 0);
+
+    // Last: the handler needs the mapping and has to know which block it is.
+    this->m_rkdspInterface.RegisterInterrupt(this->m_rkdspInterface.Context, &I2SInterrupt, NULL, this);
+    this->interruptRegistered = TRUE;
 #endif
     
     MixerReset();

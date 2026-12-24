@@ -159,7 +159,17 @@ static NTSTATUS bus_resources(PVOID, _PCI_BAR *bar, PTPLG_INFO t)
 static NTSTATUS bus_power(PVOID, DEVICE_POWER_STATE s) { CHECK(!unmapped, "power call to a bus device that is gone"); powered += s == PowerDeviceD0 ? 1 : -1; return STATUS_SUCCESS; }
 static int handler;
 #define ENABLES (SAI_INTCR_TXUIE | SAI_INTCR_RXOIE)
-static NTSTATUS bus_irq(PVOID, PADSP_INTERRUPT_CALLBACK, PADSP_DPC_CALLBACK, PVOID) { handler++; return STATUS_SUCCESS; }
+static NTSTATUS bus_irq(PVOID, PADSP_INTERRUPT_CALLBACK isr, PADSP_DPC_CALLBACK, PVOID hw)
+{
+    /* the interrupt is connected: one that is pending comes right here */
+    regs[SAI_INTCR / 4] = SAI_INTCR_TXUIE;
+    regs[SAI_INTSR / 4] = SAI_INTSR_TXUI_ACT;
+    isr(hw);
+    CHECK((regs[SAI_INTCR / 4] & SAI_INTCR_TXUIE) == 0, "the first interrupt is not served and comes for ever");
+    regs[SAI_INTSR / 4] = 0;
+    handler++;
+    return STATUS_SUCCESS;
+}
 static NTSTATUS bus_noirq(PVOID)
 {
     CHECK(!unmapped, "interrupt call to a bus device that is gone");
