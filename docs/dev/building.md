@@ -73,8 +73,8 @@ which `/WX` turns into an error in every file.
 driver table or the workflow itself.
 
 On `main`, both put their result on the rolling `ci` pre-release:
-`winpe.yml` the WinPE image, `ci.yml` the RK3576 tools bundle as
-`rk3576-tools-arm64.zip`. Both go through `.github/scripts/ci-release.sh`,
+`winpe.yml` the WinPE image, `ci.yml` the Rockchip Tools bundle as
+`rockchip-tools-arm64.zip`. Both go through `.github/scripts/ci-release.sh`,
 which uploads the new files first, keeps the other workflow's files and
 their `SHA256SUMS.txt` lines, moves the tag, and only then removes the files
 it replaced. It never deletes the release, so a failed step leaves the
@@ -109,7 +109,7 @@ about 6 minutes, and fails on a finding that
 `.github/scripts/make-release.sh` makes the files: the WinPE image, the driver
 package and the tools, each a second time under its name from before 0.9.0
 (`woa-rk3576-winpe-`, `rk3576-drivers-arm64-`, `rk3576-tools-arm64-`; Maskrom
-Studio looks for those), and `SHA256SUMS.txt` with all six.
+Studio 0.3 looks for those), and `SHA256SUMS.txt` with all six.
 
 The GPU and NPU drivers come from the latest successful `main` builds of
 wddm-mali and woa-rockchip-npu at the time `drivers.yml` runs. For a board

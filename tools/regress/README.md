@@ -55,7 +55,7 @@ sudo ./regress.sh [--board auto|tspi3m|cm5io|rock4d] [--quick] [--out DIR]
 | `-Stress`, `-StressSeconds N` | FurMark through GpuTest for N seconds (default 300), 1024x640, in the user's session. Stopped at once when any thermal zone or the GPU reaches 90 C, and refused when anything is at 80 C or more before it starts |
 | `-GpuTest PATH` | GpuTest.exe; the default is the path on the boards (`C:\图吧工具箱\...\GpuTest_Windows x64\GpuTest.exe`) |
 | `-Out DIR` | results folder (default `C:\RK3576-regress\<board>-<time>`) |
-| `-ToolsDir DIR` | where `rknputest.exe` and `vdpu383test.exe` are; also searched: `bin\` next to the script, `%ProgramFiles%\RK3576`, `%ProgramFiles%\RK3576\npu` (the RK3576 tools bundle), `PATH` |
+| `-ToolsDir DIR` | where `rknputest.exe` and `vdpu383test.exe` are; also searched: `bin\` next to the script, `%ProgramFiles%\Rockchip Tools` and its `npu` (the Rockchip Tools; `%ProgramFiles%\RK3576` for 0.8.1 and earlier), `PATH` |
 | `-User NAME` | the desktop user for the session checks (default: the signed-in user) |
 | `-ExpectFirmware REGEX` | also require the firmware version string to match, for example a release tag |
 | `-Require nvme,sd,...` | treat optional parts as required for this run: `nvme`, `sd`, `emmc`, `wifi`, `bluetooth`, `npu`, `vdec`, `analog`, `hdmiaudio`, and `jack` (the headphone endpoint must be active: plug something into the jack) |

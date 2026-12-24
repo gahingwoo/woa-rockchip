@@ -29,7 +29,7 @@ device stays silent, the cause is as often in the firmware as in the driver.
 | `tools/rk3576-drivers` | the driver package: which board gets what, and `install.cmd` |
 | `tools/woa-deploy` | the scripts that install Windows from a WinPE stick |
 | `tools/checks` | the quick tests, on Linux |
-| `tools/rk3576-tools`, `tools/rk-monitor` | the user tools and their installer |
+| `tools/rockchip-tools`, `tools/rk-monitor` | the user tools and their installer |
 
 ## From a change to a board
 

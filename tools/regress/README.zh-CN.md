@@ -44,7 +44,7 @@ sudo ./regress.sh [--board auto|tspi3m|cm5io|rock4d] [--quick] [--out DIR]
 | `-Stress`、`-StressSeconds N` | 在用户会话里用 GpuTest 跑 FurMark N 秒（默认 300），1024x640。任一热区或 GPU 达到 90 C 立即停止；开始前若有任何温度达到 80 C 或以上则拒绝运行 |
 | `-GpuTest PATH` | GpuTest.exe 的路径；默认是板子上的路径（`C:\图吧工具箱\...\GpuTest_Windows x64\GpuTest.exe`） |
 | `-Out DIR` | 结果文件夹（默认 `C:\RK3576-regress\<板子>-<时间>`） |
-| `-ToolsDir DIR` | `rknputest.exe` 和 `vdpu383test.exe` 所在目录；还会查找脚本旁的 `bin\`、`%ProgramFiles%\RK3576`、`%ProgramFiles%\RK3576\npu`（RK3576 工具包）和 `PATH` |
+| `-ToolsDir DIR` | `rknputest.exe` 和 `vdpu383test.exe` 所在目录；还会查找脚本旁的 `bin\`、`%ProgramFiles%\Rockchip Tools` 和其中的 `npu`（Rockchip Tools；0.8.1 及更早是 `%ProgramFiles%\RK3576`）和 `PATH` |
 | `-User NAME` | 会话类检查使用的桌面用户（默认：当前已登录用户） |
 | `-ExpectFirmware REGEX` | 额外要求固件版本字符串匹配，例如某个发布标签 |
 | `-Require nvme,sd,...` | 本次运行把可选部件当作必需：`nvme`、`sd`、`emmc`、`wifi`、`bluetooth`、`npu`、`vdec`、`analog`、`hdmiaudio`，以及 `jack`（耳机端点必须处于活动状态：耳机孔要插着东西） |

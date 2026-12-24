@@ -17,7 +17,7 @@ function Check([string]$what, [int]$want) {
     if (-not $ok) { $script:bad++ }
     Write-Host "$(if ($ok) { 'ok  ' } else { 'FAIL' }) $what (exit $LASTEXITCODE, want $want)"
 }
-if ((Test-Path $svc) -or (Test-Path 'HKLM:\SOFTWARE\RK3576')) { throw 'the RK3576 tools or maliwddm are installed here' }
+if ((Test-Path $svc) -or (Test-Path 'HKLM:\SOFTWARE\RK3576')) { throw 'the Rockchip Tools or maliwddm are installed here' }
 $guid = @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Perflib\_V2Providers')[0].PSChildName
 try {
     Check 'no driver, nothing registered' 0

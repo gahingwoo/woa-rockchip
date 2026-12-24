@@ -1,5 +1,5 @@
 @echo off
-rem uninstall.cmd - remove the Rockchip tools: files, shortcuts, autostart,
+rem uninstall.cmd - remove the Rockchip Tools: files, shortcuts, autostart,
 rem the counter task and the counter registrations, every user's rk-monitor
 rem settings (rk3576-setup.ps1 -Action Uninstall lists them).
 rem
@@ -25,7 +25,7 @@ if errorlevel 1 (
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%TEMP%\rk3576-setup-uninstall.ps1" -Action Uninstall
   del /f /q "%TEMP%\rk3576-setup-uninstall.ps1" >nul 2>&1
   echo.
-  echo Rockchip tools removed.
+  echo Rockchip Tools removed.
   if not defined QUIET pause
   (goto) 2>nul & exit /b 0
 )

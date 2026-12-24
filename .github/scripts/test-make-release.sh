@@ -9,12 +9,12 @@ export XZ_LEVEL=0
 sha=0123456789abcdef0123456789abcdef01234567
 
 head -c 300000 /dev/urandom > winpe.img
-mkdir -p rk3576-drivers tools/RK3576
+mkdir -p rk3576-drivers tools/files
 printf '9.8.7\r\n' > rk3576-drivers/VERSION.txt
 echo x > rk3576-drivers/install.cmd
 zip -q -r drivers.zip rk3576-drivers
 echo x > tools/offline-install.cmd
-printf '9.8.7\r\nwoa-rk3576 %s\r\n' "$sha" > tools/RK3576/VERSION.txt
+printf '9.8.7\r\nwoa-rockchip %s\r\n' "$sha" > tools/files/VERSION.txt
 
 SOURCE_SHA=$sha CHECK_TOOLS_VERSION=1 "$here/make-release.sh" 9.8.7 winpe.img drivers.zip tools rel >/dev/null
 [ "$(find rel -type f | wc -l)" -eq 7 ]
@@ -30,6 +30,6 @@ refuse "$here/make-release.sh" 9.8.7 winpe.img drivers.zip tools rel
 refuse "$here/make-release.sh" 9.8.6 winpe.img drivers.zip tools out1
 refuse "$here/make-release.sh" latest winpe.img drivers.zip tools out2
 refuse env SOURCE_SHA=ffff "$here/make-release.sh" 9.8.7 winpe.img drivers.zip tools out3
-printf '0.1.0+0123456\r\nwoa-rk3576 %s\r\n' "$sha" > tools/RK3576/VERSION.txt
+printf '0.1.0+0123456\r\nwoa-rockchip %s\r\n' "$sha" > tools/files/VERSION.txt
 refuse env CHECK_TOOLS_VERSION=1 "$here/make-release.sh" 9.8.7 winpe.img drivers.zip tools out4
 echo "make-release.sh: ok"

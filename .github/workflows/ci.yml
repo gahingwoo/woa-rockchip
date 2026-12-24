@@ -842,7 +842,7 @@ jobs:
           if-no-files-found: error
 
   npu-charsiu:
-    name: charsiu for the RK3576 tools (llvm-mingw)
+    name: charsiu for the Rockchip Tools (llvm-mingw)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -893,7 +893,7 @@ jobs:
 
   browser-gpu:
     name: Browser GPU switch cleanup (tests on Windows PowerShell 5.1, the runner's own Edge and Chrome)
-    # tools/rk3576-tools/setup/rk3576-browser-gpu.ps1 (BROWSER-GPU.md) only
+    # tools/rockchip-tools/setup/rk3576-browser-gpu.ps1 (BROWSER-GPU.md) only
     # takes out --disable-direct-composition, which its version 1 added. The
     # unit tests work on a made-up machine under HKCU and on .lnk files in a
     # temporary folder. Then the real thing on the runner: version 1 (from
@@ -909,7 +909,7 @@ jobs:
       - name: Parse under Windows PowerShell 5.1
         shell: powershell
         run: |
-          foreach ($f in 'tools\rk3576-tools\setup\rk3576-browser-gpu.ps1', 'tools\rk3576-tools\tests\browser-gpu.tests.ps1') {
+          foreach ($f in 'tools\rockchip-tools\setup\rk3576-browser-gpu.ps1', 'tools\rockchip-tools\tests\browser-gpu.tests.ps1') {
             $e = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$null, [ref]$e)
             if ($e) { $e | Out-Host; throw "parse errors in $f" }
@@ -918,12 +918,12 @@ jobs:
       - name: Unit tests (Windows PowerShell 5.1)
         shell: powershell
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File tools\rk3576-tools\tests\browser-gpu.tests.ps1
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\rockchip-tools\tests\browser-gpu.tests.ps1
           if ($LASTEXITCODE -ne 0) { throw "browser-gpu.tests.ps1 failed" }
       - name: Unit tests (PowerShell 7)
         shell: pwsh
         run: |
-          & tools\rk3576-tools\tests\browser-gpu.tests.ps1
+          & tools\rockchip-tools\tests\browser-gpu.tests.ps1
           if ($LASTEXITCODE -ne 0) { throw "browser-gpu.tests.ps1 failed under pwsh" }
       - name: Version 1 of the script, from git
         shell: bash
@@ -935,10 +935,10 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          $s = (Resolve-Path tools\rk3576-tools\setup\rk3576-browser-gpu.ps1).Path
+          $s = (Resolve-Path tools\rockchip-tools\setup\rk3576-browser-gpu.ps1).Path
           $v1 = Join-Path $env:RUNNER_TEMP 'bg-v1.ps1'
           $copy = "$env:ProgramFiles\RK3576\browser-gpu\rk3576-browser-gpu.ps1"
-          $log = "$env:ProgramData\RK3576\browser-gpu.log"
+          $log = "$env:ProgramData\Rockchip Tools\browser-gpu.log"
           $SW = '--disable-direct-composition'
           function Snap {
             $o = [ordered]@{}
@@ -1083,10 +1083,10 @@ jobs:
           sys.exit(subprocess.run([sys.executable, "compare.py", "before", "after"]).returncode)
           PY
 
-  rk3576-tools:
-    name: RK3576 tools bundle (install, uninstall, offline install)
+  rockchip-tools:
+    name: Rockchip Tools bundle (install, update, uninstall, offline install)
     # rk-monitor, rknputest and charsiu_run in the layout of
-    # %ProgramFiles%\RK3576, with install.cmd, uninstall.cmd and
+    # %ProgramFiles%\Rockchip Tools, with install.cmd, uninstall.cmd and
     # offline-install.cmd. The runner (x64, administrator) installs an x64
     # build of the same bundle, checks every file, registry value, shortcut
     # and task, uninstalls and checks that nothing is left; then the
@@ -1123,31 +1123,31 @@ jobs:
         shell: pwsh
         run: |
           function Bundle([string]$plat, [string]$out) {
-            $p = Join-Path $out 'RK3576'
+            $p = Join-Path $out 'files'
             New-Item -ItemType Directory -Force -Path "$p\npu\licenses", "$p\setup" | Out-Null
             Copy-Item "tools\rk-monitor\$plat\Release\rk-monitor.exe" $p
             Copy-Item npu\tools\rknputest\ARM64\Release\rknputest.exe "$p\npu"
             Copy-Item npu-built\charsiu_run.exe, npu-built\rknpu-perfcounters.ps1 "$p\npu"
             Copy-Item npu-built\licenses\* "$p\npu\licenses"
             Copy-Item npu-built\charsiu\* "$p\npu" -Recurse -Force
-            Copy-Item tools\rk3576-tools\setup\* "$p\setup"
-            Copy-Item tools\rk3576-tools\README.md, tools\rk3576-tools\BROWSER-GPU.md $p
-            Copy-Item tools\rk3576-tools\README.md, tools\rk3576-tools\*.cmd $out
+            Copy-Item tools\rockchip-tools\setup\* "$p\setup"
+            Copy-Item tools\rockchip-tools\README.md, tools\rockchip-tools\BROWSER-GPU.md $p
+            Copy-Item tools\rockchip-tools\README.md, tools\rockchip-tools\*.cmd $out
             Copy-Item LICENSE "$p\LICENSE.txt"
             Copy-Item LICENSES.txt, THIRD_PARTY.md $p
             # A release tag's name (0.6.1) on a tag run, else 0.1.0+<commit>.
             $ver = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "0.1.0+$($env:GITHUB_SHA.Substring(0,7))" }
-            @($ver, "woa-rk3576 $env:GITHUB_SHA") + (Get-Content npu-built\commits.txt) |
+            @($ver, "woa-rockchip $env:GITHUB_SHA") + (Get-Content npu-built\commits.txt) |
               Set-Content -Path "$p\VERSION.txt" -Encoding ascii
           }
-          Bundle 'ARM64' 'stage\rk3576-tools'
-          Bundle 'x64' 'test\rk3576-tools'
+          Bundle 'ARM64' 'stage\rockchip-tools'
+          Bundle 'x64' 'test\rockchip-tools'
           Get-ChildItem stage -Recurse -File | Select-Object FullName, Length | Format-Table -AutoSize | Out-String | Write-Host
-          Get-Content stage\rk3576-tools\RK3576\VERSION.txt
+          Get-Content stage\rockchip-tools\files\VERSION.txt
       - name: Scripts parse
         shell: pwsh
         run: |
-          foreach ($f in Get-ChildItem tools\rk3576-tools -Recurse -Filter *.ps1) {
+          foreach ($f in Get-ChildItem tools\rockchip-tools -Recurse -Filter *.ps1) {
             $e = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$e)
             if ($e) { $e; throw "parse errors in $($f.Name)" }
@@ -1155,27 +1155,27 @@ jobs:
       - name: The counter task's check (rk3576-counters.cmd)
         shell: pwsh
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File tools\rk3576-tools\tests\counters.tests.ps1
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\rockchip-tools\tests\counters.tests.ps1
           if ($LASTEXITCODE -ne 0) { throw 'counters.tests.ps1' }
       - name: The charsiu command, from the bundle (Windows PowerShell 5.1, then pwsh)
         shell: pwsh
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File tools\rk3576-tools\tests\charsiu-cli.tests.ps1 -Npu test\rk3576-tools\RK3576\npu
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\rockchip-tools\tests\charsiu-cli.tests.ps1 -Npu test\rockchip-tools\files\npu
           if ($LASTEXITCODE -ne 0) { throw 'charsiu-cli.tests.ps1 (5.1)' }
-          & tools\rk3576-tools\tests\charsiu-cli.tests.ps1 -Npu test\rk3576-tools\RK3576\npu
+          & tools\rockchip-tools\tests\charsiu-cli.tests.ps1 -Npu test\rockchip-tools\files\npu
           if ($LASTEXITCODE -ne 0) { throw 'charsiu-cli.tests.ps1 (pwsh)' }
       - name: Install, check, uninstall, check (x64 build)
         shell: pwsh
         run: |
-          $dir = Join-Path $env:ProgramFiles 'RK3576'
-          $menu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Rockchip'
+          $dir = Join-Path $env:ProgramFiles 'Rockchip Tools'
+          $menu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Rockchip Tools'
           # the Start menu folder an older bundle made, which the install replaces
           $oldMenu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\RK3576'
           New-Item -ItemType Directory -Force -Path $oldMenu | Out-Null
           New-Item -ItemType File -Force -Path (Join-Path $oldMenu 'RK3576 Monitor.lnk') | Out-Null
-          & test\rk3576-tools\install.cmd /quiet /nostart
-          if ($LASTEXITCODE -ne 0) { Get-Content "$env:ProgramData\RK3576\setup.log"; throw "install.cmd exited $LASTEXITCODE" }
-          Get-Content "$env:ProgramData\RK3576\setup.log"
+          & test\rockchip-tools\install.cmd /quiet /nostart
+          if ($LASTEXITCODE -ne 0) { Get-Content "$env:ProgramData\Rockchip Tools\setup.log"; throw "install.cmd exited $LASTEXITCODE" }
+          Get-Content "$env:ProgramData\Rockchip Tools\setup.log"
           foreach ($f in 'rk-monitor.exe', 'npu\rknputest.exe', 'npu\charsiu_run.exe', 'npu\rknpu-perfcounters.ps1',
                          'npu\charsiu.ps1', 'npu\bin\charsiu.cmd', 'npu\charsiu_serve.exe', 'npu\charsiu_check.exe',
                          'npu\config.ini', 'npu\zoo.txt', 'npu\VERSION',
@@ -1185,8 +1185,8 @@ jobs:
             if (-not (Test-Path (Join-Path $dir $f))) { throw "missing $f" }
           }
           # rk-monitor starts from a logon task for the Users group, not from a Run entry
-          if ((Get-Item 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run').GetValue('RK3576 Monitor')) { throw 'a Run entry next to the logon task' }
-          $lt = Get-ScheduledTask -TaskPath '\RK3576\' -TaskName 'RK3576 Monitor'
+          if ((Get-Item 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run').GetValue('Rockchip Monitor')) { throw 'a Run entry next to the logon task' }
+          $lt = Get-ScheduledTask -TaskPath '\Rockchip Tools\' -TaskName 'Rockchip Monitor'
           $lt.Principal | Format-List | Out-String | Write-Host
           if ($lt.Principal.GroupId -notmatch 'S-1-5-32-545|Users') { throw "logon task principal: $($lt.Principal.GroupId)" }
           if ($lt.Principal.RunLevel -ne 'Limited') { throw 'logon task elevated' }
@@ -1196,52 +1196,52 @@ jobs:
           if ((Get-ItemProperty 'HKLM:\SOFTWARE\RK3576\Monitor').Widget -ne 1) { throw 'Widget default' }
           if (-not (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RK3576Tools').UninstallString) { throw 'ARP' }
           if (Test-Path $oldMenu) { throw 'the old RK3576 Start menu folder is still there' }
-          if ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RK3576Tools').DisplayName -ne 'Rockchip tools') { throw 'ARP DisplayName' }
-          foreach ($l in 'Rockchip Monitor.lnk', 'Rockchip tools folder.lnk', 'Charsiu chat.lnk', 'Uninstall Rockchip tools.lnk') {
+          if ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RK3576Tools').DisplayName -ne 'Rockchip Tools') { throw 'ARP DisplayName' }
+          foreach ($l in 'Rockchip Monitor.lnk', 'Rockchip Tools folder.lnk', 'Charsiu chat.lnk', 'Uninstall Rockchip Tools.lnk') {
             if (-not (Test-Path (Join-Path $menu $l))) { throw "missing shortcut $l" }
           }
           # an offline install's Run entry, which the install must replace with the task
-          New-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'RK3576 Monitor' -Value 'x' -Force | Out-Null
-          $t = Get-ScheduledTask -TaskPath '\RK3576\' -TaskName 'Performance counters'
+          New-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'Rockchip Monitor' -Value 'x' -Force | Out-Null
+          $t = Get-ScheduledTask -TaskPath '\Rockchip Tools\' -TaskName 'Performance counters'
           if ($t.Principal.UserId -ne 'SYSTEM') { throw 'task principal' }
           # the task runs the check, and a run of it ends well
           if ($t.Actions[0].Arguments -notmatch 'rk3576-counters\.cmd') { throw "counter task: $($t.Actions[0].Arguments)" }
-          Start-ScheduledTask -TaskPath '\RK3576\' -TaskName 'Performance counters'
+          Start-ScheduledTask -TaskPath '\Rockchip Tools\' -TaskName 'Performance counters'
           $r = 0x41303
-          for ($i = 0; $i -lt 60 -and $r -in 0x41301, 0x41303; $i++) { Start-Sleep 1; $r = (Get-ScheduledTaskInfo -TaskPath '\RK3576\' -TaskName 'Performance counters').LastTaskResult }
+          for ($i = 0; $i -lt 60 -and $r -in 0x41301, 0x41303; $i++) { Start-Sleep 1; $r = (Get-ScheduledTaskInfo -TaskPath '\Rockchip Tools\' -TaskName 'Performance counters').LastTaskResult }
           if ($r -ne 0) { throw "counter task: result $r" }
           # the browser switch cleanup ran and left no task or copy of its own
-          if (Get-ScheduledTask -TaskPath '\RK3576\' -TaskName 'Browser GPU' -ErrorAction SilentlyContinue) { throw 'a Browser GPU task' }
+          if (Get-ScheduledTask -TaskPath '\Rockchip Tools\' -TaskName 'Browser GPU' -ErrorAction SilentlyContinue) { throw 'a Browser GPU task' }
           if (Test-Path (Join-Path $dir 'browser-gpu')) { throw 'a browser-gpu folder' }
-          Get-Content "$env:ProgramData\RK3576\browser-gpu.log"
-          Get-Content "$env:ProgramData\RK3576\counters.log"
+          Get-Content "$env:ProgramData\Rockchip Tools\browser-gpu.log"
+          Get-Content "$env:ProgramData\Rockchip Tools\counters.log"
           # the installed program runs (no RK3576 counters on the runner)
           $p = Start-Process -FilePath (Join-Path $dir 'rk-monitor.exe') -ArgumentList '--once' -Wait -PassThru -NoNewWindow -RedirectStandardOutput once.txt
           Get-Content once.txt
           if ($p.ExitCode -ne 0) { throw 'rk-monitor --once' }
           # charsiu on the machine Path, a new console finds it; no NPU here, so no UserAccess
-          powershell -NoProfile -ExecutionPolicy Bypass -File tools\rk3576-tools\tests\charsiu-cli.tests.ps1 -Npu (Join-Path $dir 'npu') -Installed
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\rockchip-tools\tests\charsiu-cli.tests.ps1 -Npu (Join-Path $dir 'npu') -Installed
           if ($LASTEXITCODE -ne 0) { throw 'charsiu-cli.tests.ps1 on the installed tools' }
           if ((Get-ItemProperty 'HKLM:\SOFTWARE\RK3576' -Name NpuUserAccess -ErrorAction SilentlyContinue)) { throw 'NpuUserAccess without an NPU' }
-          if (Get-ScheduledTask -TaskPath '\RK3576\' -TaskName 'NPU access*' -ErrorAction SilentlyContinue) { throw 'the NPU access task was left behind' }
+          if (Get-ScheduledTask -TaskPath '\Rockchip Tools\' -TaskName 'NPU access*' -ErrorAction SilentlyContinue) { throw 'the NPU access task was left behind' }
           # a per-user setting, to see the uninstall take it away
           New-Item -Path 'HKCU:\Software\RK3576\Monitor' -Force | New-ItemProperty -Name WidgetX -Value 5 -PropertyType DWord | Out-Null
           # upgrade in place
-          & test\rk3576-tools\install.cmd /quiet /nostart
+          & test\rockchip-tools\install.cmd /quiet /nostart
           if ($LASTEXITCODE -ne 0) { throw "second install.cmd exited $LASTEXITCODE" }
-          if ((Get-Item 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run').GetValue('RK3576 Monitor')) { throw 'the upgrade kept the Run entry' }
+          if ((Get-Item 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run').GetValue('Rockchip Monitor')) { throw 'the upgrade kept the Run entry' }
 
           & "$dir\setup\uninstall.cmd" /quiet
           if ($LASTEXITCODE -ne 0) { throw "uninstall.cmd exited $LASTEXITCODE" }
           $left = @()
-          foreach ($x in $dir, $menu, "$env:ProgramData\RK3576", 'HKLM:\SOFTWARE\RK3576', 'HKCU:\Software\RK3576',
+          foreach ($x in $dir, (Join-Path $env:ProgramFiles 'RK3576'), $menu, "$env:ProgramData\Rockchip Tools", 'HKLM:\SOFTWARE\RK3576', 'HKCU:\Software\RK3576',
                          'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RK3576Tools') {
             if (Test-Path $x) { $left += $x }
           }
-          if ((Get-Item 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run').GetValue('RK3576 Monitor')) { $left += 'Run value' }
-          if (Get-ScheduledTask -TaskPath '\RK3576\' -ErrorAction SilentlyContinue) { $left += 'task' }
+          if ((Get-Item 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run').GetValue('Rockchip Monitor')) { $left += 'Run value' }
+          if (Get-ScheduledTask -TaskPath '\Rockchip Tools\' -ErrorAction SilentlyContinue) { $left += 'task' }
           $mp = (Get-Item 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')
-          if ($mp -match 'RK3576\\npu\\bin') { $left += 'Path entry' }
+          if ($mp -match '(Rockchip Tools|RK3576)\\npu\\bin') { $left += 'Path entry' }
           if ($left) { throw "left after uninstall: $($left -join ', ')" }
           Write-Host 'uninstall removed everything'
       - name: Install and uninstall from an x86 PowerShell (the Windows 10 on Arm case)
@@ -1255,15 +1255,15 @@ jobs:
           $ps86 = Join-Path $env:SystemRoot 'SysWOW64\WindowsPowerShell\v1.0\powershell.exe'
           $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64')
           $k = $hklm.CreateSubKey('SOFTWARE\WOW6432Node\RK3576\Counters'); $k.SetValue('seed', 'from x86'); $k.Close()
-          $src = (Resolve-Path test\rk3576-tools\RK3576).Path
+          $src = (Resolve-Path test\rockchip-tools\files).Path
           & $ps86 -NoProfile -ExecutionPolicy Bypass -Command '[IntPtr]::Size; $env:PROCESSOR_ARCHITEW6432'
           & $ps86 -NoProfile -ExecutionPolicy Bypass -File "$src\setup\rk3576-setup.ps1" -Action Install -Source $src -NoStart
-          if ($LASTEXITCODE -ne 0) { Get-Content "$env:ProgramData\RK3576\setup.log"; throw "x86 install exited $LASTEXITCODE" }
-          Get-Content "$env:ProgramData\RK3576\setup.log"
-          Get-Content "$env:ProgramData\RK3576\counters.log"
-          $dir = Join-Path $env:ProgramW6432 'RK3576'
+          if ($LASTEXITCODE -ne 0) { Get-Content "$env:ProgramData\Rockchip Tools\setup.log"; throw "x86 install exited $LASTEXITCODE" }
+          Get-Content "$env:ProgramData\Rockchip Tools\setup.log"
+          Get-Content "$env:ProgramData\Rockchip Tools\counters.log"
+          $dir = Join-Path $env:ProgramW6432 'Rockchip Tools'
           if (-not (Test-Path (Join-Path $dir 'rk-monitor.exe'))) { throw "no $dir" }
-          if (Test-Path (Join-Path ${env:ProgramFiles(x86)} 'RK3576')) { throw 'files in Program Files (x86)' }
+          if (Test-Path (Join-Path ${env:ProgramFiles(x86)} 'Rockchip Tools')) { throw 'files in Program Files (x86)' }
           $b = $hklm.OpenSubKey('SOFTWARE\RK3576')
           if (-not $b -or -not $b.GetValue('InstallDir')) { throw 'no InstallDir in the 64-bit view' }
           $b.Close()
@@ -1275,18 +1275,37 @@ jobs:
           if (-not (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RK3576Tools').UninstallString) { throw 'ARP (64-bit view)' }
           if ($hklm.OpenSubKey('SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\RK3576Tools')) { throw 'ARP in WOW6432Node' }
           $mp = $hklm.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')
-          if ($mp -notmatch 'RK3576\\npu\\bin') { throw 'no Path entry' }
+          if ($mp -notmatch '(Rockchip Tools|RK3576)\\npu\\bin') { throw 'no Path entry' }
           Copy-Item "$dir\setup\rk3576-setup.ps1" "$env:RUNNER_TEMP\rk3576-setup-x86.ps1"
           & $ps86 -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\rk3576-setup-x86.ps1" -Action Uninstall
           if ($LASTEXITCODE -ne 0) { throw "x86 uninstall exited $LASTEXITCODE" }
           $left = @()
-          foreach ($x in $dir, 'HKLM:\SOFTWARE\RK3576', 'HKLM:\SOFTWARE\WOW6432Node\RK3576',
+          foreach ($x in $dir, (Join-Path $env:ProgramW6432 'RK3576'), 'HKLM:\SOFTWARE\RK3576', 'HKLM:\SOFTWARE\WOW6432Node\RK3576',
                          'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RK3576Tools') {
             if (Test-Path $x) { $left += $x }
           }
-          if (Get-ScheduledTask -TaskPath '\RK3576\' -ErrorAction SilentlyContinue) { $left += 'task' }
+          if (Get-ScheduledTask -TaskPath '\Rockchip Tools\' -ErrorAction SilentlyContinue) { $left += 'task' }
           if ($left) { throw "left after the x86 uninstall: $($left -join ', ')" }
           Write-Host 'x86 PowerShell: native Program Files and 64-bit registry view'
+      - name: Update from 0.8.0 and 0.8.1, twice, and uninstall (update.tests.ps1)
+        shell: pwsh
+        run: |
+          # The old bundles, with the scripts of their tag around today's x64 programs.
+          foreach ($tag in '0.8.0', '0.8.1') {
+            git fetch --no-tags --depth=1 origin "refs/tags/${tag}:refs/tags/$tag"
+            if ($LASTEXITCODE -ne 0) { throw "tag $tag" }
+            $old = "old-$tag"
+            New-Item -ItemType Directory -Force $old | Out-Null
+            Copy-Item test\rockchip-tools\files "$old\RK3576" -Recurse
+            Remove-Item "$old\RK3576\setup" -Recurse
+            git archive --format=zip -o "$old.zip" $tag tools/rk3576-tools
+            Expand-Archive "$old.zip" "$old\src"
+            Copy-Item "$old\src\tools\rk3576-tools\setup" "$old\RK3576\setup" -Recurse
+            Copy-Item "$old\src\tools\rk3576-tools\*.cmd" $old
+            Write-Host "== from $tag"
+            powershell -NoProfile -ExecutionPolicy Bypass -File tools\rockchip-tools\tests\update.tests.ps1 -New test\rockchip-tools -Old $old
+            if ($LASTEXITCODE -ne 0) { throw "update.tests.ps1 from $tag" }
+          }
       - name: Offline install into a stand-in Windows root
         shell: pwsh
         run: |
@@ -1296,22 +1315,25 @@ jobs:
           reg add HKCU\Software\Rk3576HiveSeed /f | Out-Null
           reg save HKCU\Software\Rk3576HiveSeed "$root\Windows\System32\config\SOFTWARE" /y | Out-Null
           reg delete HKCU\Software\Rk3576HiveSeed /f | Out-Null
-          & stage\rk3576-tools\offline-install.cmd $root /hook
+          & stage\rockchip-tools\offline-install.cmd $root /hook
           if ($LASTEXITCODE -ne 0) { throw "offline-install.cmd exited $LASTEXITCODE" }
-          if (-not (Test-Path "$root\Program Files\RK3576\rk-monitor.exe")) { throw 'files' }
+          if (-not (Test-Path "$root\Program Files\Rockchip Tools\rk-monitor.exe")) { throw 'files' }
+          $stub = Get-Content -Raw "$root\Program Files\RK3576\setup\firstboot.cmd"
+          if ($stub.Trim() -ne '@"%ProgramFiles%\Rockchip Tools\setup\firstboot.cmd"') { throw "the old path's firstboot.cmd: $stub" }
+          if (@(Get-ChildItem "$root\Program Files\RK3576" -Recurse -File).Count -ne 1) { throw 'more than firstboot.cmd under the old path' }
           $sc = Get-Content -Raw "$root\Windows\Setup\Scripts\SetupComplete.cmd"
           Write-Host $sc
-          if ($sc -notmatch [regex]::Escape('call "%ProgramFiles%\RK3576\setup\firstboot.cmd"')) { throw 'SetupComplete hook' }
+          if ($sc -notmatch [regex]::Escape('call "%ProgramFiles%\Rockchip Tools\setup\firstboot.cmd"')) { throw 'SetupComplete hook' }
           reg load HKLM\RKTEST "$root\Windows\System32\config\SOFTWARE" | Out-Null
           try {
             reg query HKLM\RKTEST /s
-            $run = (Get-Item 'HKLM:\RKTEST\Microsoft\Windows\CurrentVersion\Run').GetValue('RK3576 Monitor', $null, 'DoNotExpandEnvironmentNames')
-            $kind = (Get-Item 'HKLM:\RKTEST\Microsoft\Windows\CurrentVersion\Run').GetValueKind('RK3576 Monitor')
-            if ($run -ne '"%ProgramFiles%\RK3576\rk-monitor.exe" --autostart' -or $kind -ne 'ExpandString') { throw "Run: $kind $run" }
+            $run = (Get-Item 'HKLM:\RKTEST\Microsoft\Windows\CurrentVersion\Run').GetValue('Rockchip Monitor', $null, 'DoNotExpandEnvironmentNames')
+            $kind = (Get-Item 'HKLM:\RKTEST\Microsoft\Windows\CurrentVersion\Run').GetValueKind('Rockchip Monitor')
+            if ($run -ne '"%ProgramFiles%\Rockchip Tools\rk-monitor.exe" --autostart' -or $kind -ne 'ExpandString') { throw "Run: $kind $run" }
             if ((Get-ItemProperty 'HKLM:\RKTEST\RK3576\Monitor').Widget -ne 1) { throw 'Widget' }
             if ((Get-ItemProperty 'HKLM:\RKTEST\RK3576').FirstBootPending -ne 1) { throw 'FirstBootPending' }
             $u = (Get-Item 'HKLM:\RKTEST\Microsoft\Windows\CurrentVersion\Uninstall\RK3576Tools').GetValue('UninstallString', $null, 'DoNotExpandEnvironmentNames')
-            if ($u -ne '"%ProgramFiles%\RK3576\setup\uninstall.cmd"') { throw "UninstallString: $u" }
+            if ($u -ne '"%ProgramFiles%\Rockchip Tools\setup\uninstall.cmd"') { throw "UninstallString: $u" }
           } finally {
             [GC]::Collect()
             reg unload HKLM\RKTEST | Out-Null
@@ -1319,20 +1341,20 @@ jobs:
           Write-Host 'offline install wrote what the README says'
       - uses: actions/upload-artifact@v4
         with:
-          name: rk3576-tools-arm64
-          path: stage/rk3576-tools
+          name: rockchip-tools-arm64
+          path: stage/rockchip-tools
           if-no-files-found: error
 
   # The tools bundle on the rolling "ci" pre-release, as
-  # rk3576-tools-arm64.zip with its line in SHA256SUMS.txt, for Maskrom
-  # Studio's "install RK3576 tools" on the CI channel (it takes the first
-  # rk3576-tools-arm64*.zip of the release). The zip holds one folder,
-  # rk3576-tools/, with offline-install.cmd at its top. winpe.yml writes the
+  # rockchip-tools-arm64.zip and, the same bytes, rk3576-tools-arm64.zip
+  # (the name Maskrom Studio 0.3 looks for), with their lines in
+  # SHA256SUMS.txt, for Maskrom Studio on the CI channel. The zip holds one
+  # folder, rockchip-tools/, with offline-install.cmd at its top. winpe.yml writes the
   # WinPE image to the same release; ci-release.sh keeps each workflow's
   # files and serialises on the same concurrency group.
   tools-release:
-    name: Rolling "ci" release (RK3576 tools)
-    needs: [checks, rk3576-tools, solution, build, null-devices]
+    name: Rolling "ci" release (Rockchip Tools)
+    needs: [checks, rockchip-tools, solution, build, null-devices]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -1346,20 +1368,21 @@ jobs:
           sparse-checkout: .github/scripts
       - uses: actions/download-artifact@v4
         with:
-          name: rk3576-tools-arm64
-          path: pkg/rk3576-tools
+          name: rockchip-tools-arm64
+          path: pkg/rockchip-tools
       - name: Zip
         run: |
           set -eu
-          test -f pkg/rk3576-tools/offline-install.cmd
+          test -f pkg/rockchip-tools/offline-install.cmd
           mkdir rel
-          (cd pkg && zip -q -r -X ../rel/rk3576-tools-arm64.zip rk3576-tools)
-          unzip -l rel/rk3576-tools-arm64.zip
-          cat pkg/rk3576-tools/RK3576/VERSION.txt
+          (cd pkg && zip -q -r -X ../rel/rockchip-tools-arm64.zip rockchip-tools)
+          cp rel/rockchip-tools-arm64.zip rel/rk3576-tools-arm64.zip
+          unzip -l rel/rockchip-tools-arm64.zip
+          cat pkg/rockchip-tools/files/VERSION.txt
       - name: Update the ci release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: .github/scripts/ci-release.sh '^rk3576-tools-arm64.*\.zip$' rel/rk3576-tools-arm64.zip
+        run: .github/scripts/ci-release.sh '^(rockchip|rk3576)-tools-arm64.*\.zip$' rel/rockchip-tools-arm64.zip rel/rk3576-tools-arm64.zip
 
   null-devices:
     name: rk3576-null.inf (no-driver devices, test-signed)

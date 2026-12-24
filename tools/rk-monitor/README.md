@@ -74,7 +74,7 @@ It comes back with the tray icon if Explorer restarts. If the desktop
 window cannot take a child, it falls back to a bottom-most ordinary window,
 which Win+D hides.
 
-Installed with the tools ([../rk3576-tools](../rk3576-tools/README.md)),
+Installed with the tools ([../rockchip-tools](../rockchip-tools/README.md)),
 the compact view is on the desktop by default (`HKLM\Software\RK3576\Monitor`,
 `Widget` = 1); each user's choices are kept in `HKCU\Software\RK3576\Monitor`
 (`WidgetPlace` 0 desktop, 1 on top, 2 when opened; `CompactView`,
@@ -88,8 +88,8 @@ logs every placement decision to `%LOCALAPPDATA%\rk-monitor\rk-monitor.log`
 ## Use
 
 It is one portable exe, `rk-monitor.exe`. Copy it anywhere and run it, or
-install it for every user with the RK3576 tools bundle
-([../rk3576-tools](../rk3576-tools/README.md)), which also registers the
+install it for every user with the Rockchip Tools bundle
+([../rockchip-tools](../rockchip-tools/README.md)), which also registers the
 GPU and NPU counters. Right-click the icon for **Start with Windows** (an
 entry under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, pointing
 at the exe where it is now; shown checked and greyed when the installer

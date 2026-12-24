@@ -834,7 +834,7 @@ jobs:
   # pre-release, never "latest", replaced by every successful build, its
   # notes saying it is untested. The image is named as the releases name it
   # (woa-rk3576-winpe-<tag>.img.xz) with "ci-<sha>" as the tag part. The
-  # release also carries ci.yml's rk3576-tools-arm64.zip; ci-release.sh
+  # release also carries ci.yml's rockchip-tools-arm64.zip; ci-release.sh
   # replaces only this job's files and never deletes the release.
   ci-release:
     name: Rolling "ci" release

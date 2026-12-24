@@ -4,8 +4,8 @@
 # Memory") are kernel-mode counter providers. Windows shows their counters
 # only after lodctr /m has registered the manifest each driver package puts
 # next to its .sys in the driver store, and no INF can do that. The driver
-# store folder changes with every driver update, so the "RK3576\Performance
-# counters" task looks at every start, as SYSTEM (rk3576-counters.cmd), and
+# store folder changes with every driver update, so the "Rockchip Tools\
+# Performance counters" task looks at every start, as SYSTEM (rk3576-counters.cmd), and
 # runs this when something changed: for each driver whose
 # manifest is not the one registered last time (or whose registration is
 # gone), it unregisters the old one by provider GUID and registers the new.
@@ -20,7 +20,7 @@
 # State: HKLM\SOFTWARE\RK3576\Counters (<service> = the manifest
 # registered, <service>Guid = its provider GUID), always in the 64-bit
 # registry view; a state an x86 PowerShell left in WOW6432Node is moved
-# there. Log: %ProgramData%\RK3576\counters.log.
+# there. Log: %ProgramData%\Rockchip Tools\counters.log.
 #
 # Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
 # SPDX-License-Identifier: GPL-2.0-only
@@ -68,7 +68,7 @@ function Test-Hklm([string]$sub) {
     if ($k) { $k.Close(); return $true }
     return $false
 }
-$logDir = Join-Path $env:ProgramData 'RK3576'
+$logDir = Join-Path $env:ProgramData 'Rockchip Tools'
 $log = Join-Path $logDir 'counters.log'
 
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null

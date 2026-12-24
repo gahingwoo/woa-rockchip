@@ -1,7 +1,7 @@
-# charsiu-cli.tests.ps1 - tests of the charsiu command the RK3576 tools install
+# charsiu-cli.tests.ps1 - tests of the charsiu command the Rockchip Tools install
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File charsiu-cli.tests.ps1
-#       [-Setup <rk3576-setup.ps1>] [-Npu <a bundle's RK3576\npu>] [-Installed]
+#       [-Setup <rk3576-setup.ps1>] [-Npu <a bundle's files\npu>] [-Installed]
 #
 # Windows PowerShell 5.1 (and pwsh). Always: the machine Path edits of
 # rk3576-setup.ps1, as strings. On Windows also: the NPU's UserAccess on a
@@ -39,21 +39,21 @@ function Eq([string]$Name, $Got, $Want) {
 
 # --- the Path, as strings ------------------------------------------------------
 $env:RKTEST_PF = 'C:\PF'
-$E = '%RKTEST_PF%\RK3576\npu\bin'
+$E = '%RKTEST_PF%\Rockchip Tools\npu\bin'
 Eq 'added at the end' (Add-PathEntry 'C:\a;C:\b' $E) "C:\a;C:\b;$E"
 Eq 'added to an empty Path' (Add-PathEntry '' $E) $E
 Eq 'a trailing ; does not leave an empty entry' (Add-PathEntry 'C:\a;' $E) "C:\a;$E"
 Eq 'there already: unchanged' (Add-PathEntry "C:\a;$E;C:\b" $E) "C:\a;$E;C:\b"
-Eq 'there already, expanded, other case, backslash: unchanged' (Add-PathEntry 'C:\a;c:\pf\rk3576\NPU\bin\' $E) 'C:\a;c:\pf\rk3576\NPU\bin\'
-Eq 'there already, quoted: unchanged' (Add-PathEntry '"C:\PF\RK3576\npu\bin"' $E) '"C:\PF\RK3576\npu\bin"'
+Eq 'there already, expanded, other case, backslash: unchanged' (Add-PathEntry 'C:\a;c:\pf\rockchip tools\NPU\bin\' $E) 'C:\a;c:\pf\rockchip tools\NPU\bin\'
+Eq 'there already, quoted: unchanged' (Add-PathEntry '"C:\PF\Rockchip Tools\npu\bin"' $E) '"C:\PF\Rockchip Tools\npu\bin"'
 Eq 'other variables stay unexpanded' (Add-PathEntry '%SystemRoot%\system32;%USERPROFILE%\x' $E) "%SystemRoot%\system32;%USERPROFILE%\x;$E"
-Eq 'a longer folder is not ours' (Add-PathEntry 'C:\PF\RK3576\npu\bin2' $E) "C:\PF\RK3576\npu\bin2;$E"
+Eq 'a longer folder is not ours' (Add-PathEntry 'C:\PF\Rockchip Tools\npu\bin2' $E) "C:\PF\Rockchip Tools\npu\bin2;$E"
 Eq 'removed' (Remove-PathEntry "C:\a;$E;C:\b" $E) 'C:\a;C:\b'
-Eq 'removed in every spelling' (Remove-PathEntry "C:\PF\RK3576\npu\bin\;C:\a;$E" $E) 'C:\a'
+Eq 'removed in every spelling' (Remove-PathEntry "C:\PF\Rockchip Tools\npu\bin\;C:\a;$E" $E) 'C:\a'
 Eq 'removed, the only entry' (Remove-PathEntry $E $E) ''
 Eq 'nothing to remove' (Remove-PathEntry '%SystemRoot%\system32;C:\a' $E) '%SystemRoot%\system32;C:\a'
 Eq 'add then remove gives the Path back' (Remove-PathEntry (Add-PathEntry '%SystemRoot%;C:\a' $E) $E) '%SystemRoot%;C:\a'
-Eq 'the entry the install writes' $NpuBin '%ProgramFiles%\RK3576\npu\bin'
+Eq 'the entry the install writes' $NpuBin '%ProgramFiles%\Rockchip Tools\npu\bin'
 
 $onWindows = ($env:OS -eq 'Windows_NT')
 if (-not $onWindows) {
