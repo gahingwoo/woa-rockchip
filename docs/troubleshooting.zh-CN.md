@@ -6,7 +6,26 @@
 
 ## 初始设置停在白屏
 
-在 TaishanPi 3M 上用 0.8.0 和 0.8.1 驱动包时会出现，0.8.3 已修复。
+在 TaishanPi 3M 上用 0.8.0 和 0.8.1 驱动包时会出现，0.8.3 已修复。触摸键盘卡住也是同一个原因。
+
+### 板上有 Armbian
+
+1. 按板子上的 RESET，启动 Armbian。
+2. 在 Armbian 里运行：
+
+       curl -fsSLO https://raw.githubusercontent.com/gahingwoo/woa-rockchip/main/tools/armbian/windows-gpu-update.sh
+       sudo bash windows-gpu-update.sh
+
+3. 重启，选择 Windows，做完初始设置。
+
+脚本把最新的配套驱动包里的显卡文件放进 Windows，并备份原来的文件；运行 `sudo bash windows-gpu-update.sh --undo` 可以换回去。如果板子连不上 GitHub，在别的电脑上从[发布页](https://github.com/gahingwoo/woa-rockchip/releases)下载 `rockchip-drivers-arm64-<版本>.zip`，拷到板子上，把文件名写在脚本名后面。以后再在 Windows 里安装完整的驱动包：`install.cmd /online <板子>`。
+
+如果脚本拒绝更新，就改为关掉 Windows 的显卡驱动。画面会慢一些，安装 0.8.3 或更新的驱动包后显卡自动恢复：
+
+    curl -fsSLO https://raw.githubusercontent.com/gahingwoo/woa-rockchip/main/tools/armbian/windows-gpu-off.sh
+    sudo bash windows-gpu-off.sh
+
+### 板上没有 Armbian
 
 1. 接上 USB 键盘，按板子上的 RESET。
 2. 出现第一个设置页面时按 Shift+F10，运行下面这行。如果提示要重启，运行 `shutdown /r /t 0`。
@@ -21,13 +40,6 @@
        shutdown /r /t 0
 
 `RKCP7402` 是 CM5-IO、TaishanPi 3M 和 ROCK 4D 的 GPU。
-
-如果板上还有 Armbian，就更简单。启动 Armbian，运行：
-
-    curl -fsSLO https://raw.githubusercontent.com/gahingwoo/woa-rockchip/main/tools/armbian/windows-gpu-off.sh
-    sudo bash windows-gpu-off.sh
-
-它只改一个文件名，关掉 Windows 的显卡驱动。重启，选择 Windows，做完初始设置，再做第 4 步，不用运行 `enable-device` 那一行：新驱动包会让显卡恢复。
 
 ## 按 RECOVERY 键会关机
 

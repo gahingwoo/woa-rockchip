@@ -41,6 +41,12 @@ jobs:
         run: |
           shellcheck -S warning .github/scripts/make-release.sh .github/scripts/find-run.sh .github/scripts/test-make-release.sh
           .github/scripts/test-make-release.sh
+      - name: Graphics driver update from Armbian (NTFS images)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends ntfs-3g zip
+          shellcheck -S warning tools/armbian/windows-gpu-update.sh .github/scripts/test-windows-gpu-update.sh
+          sudo .github/scripts/test-windows-gpu-update.sh
 
   hcd:
     name: bcm4345bt patchram walker (Linux, gcc)

@@ -9,6 +9,34 @@ collect data from Windows, see [debugging](dev/debugging.md).
 ## White page in the first setup
 
 Seen on the TaishanPi 3M with driver packages 0.8.0 and 0.8.1; 0.8.3 fixes it.
+A touch keyboard that hangs has the same cause.
+
+### With Armbian on the board
+
+1. Press RESET on the board and start Armbian.
+2. Run there:
+
+       curl -fsSLO https://raw.githubusercontent.com/gahingwoo/woa-rockchip/main/tools/armbian/windows-gpu-update.sh
+       sudo bash windows-gpu-update.sh
+
+3. Restart, choose Windows and finish the setup.
+
+The script puts the graphics files of the newest fitting driver package into
+Windows and keeps the old ones; `sudo bash windows-gpu-update.sh --undo` brings
+them back. If the board cannot reach GitHub, download
+`rockchip-drivers-arm64-<version>.zip` from the
+[releases](https://github.com/gahingwoo/woa-rockchip/releases) on another
+computer, copy it to the board and give its name after the script's. Later
+install the whole package in Windows: `install.cmd /online <board>`.
+
+If the script refuses, switch the graphics driver of Windows off instead. The
+picture is slower until you install driver package 0.8.3 or later, which
+switches it on again:
+
+    curl -fsSLO https://raw.githubusercontent.com/gahingwoo/woa-rockchip/main/tools/armbian/windows-gpu-off.sh
+    sudo bash windows-gpu-off.sh
+
+### Without Armbian
 
 1. Connect a USB keyboard and press RESET on the board.
 2. At the first setup page press Shift+F10 and run this. If it asks for a
@@ -25,15 +53,6 @@ Seen on the TaishanPi 3M with driver packages 0.8.0 and 0.8.1; 0.8.3 fixes it.
        shutdown /r /t 0
 
 `RKCP7402` is the GPU of the CM5-IO, the TaishanPi 3M and the ROCK 4D.
-
-If the board also has Armbian, that is easier. Start Armbian and run:
-
-    curl -fsSLO https://raw.githubusercontent.com/gahingwoo/woa-rockchip/main/tools/armbian/windows-gpu-off.sh
-    sudo bash windows-gpu-off.sh
-
-It switches the graphics driver of Windows off by renaming one file. Restart,
-choose Windows, finish the setup, then do step 4 without the `enable-device`
-line: the new driver package switches the graphics on again.
 
 ## The RECOVERY key switches Windows off
 
