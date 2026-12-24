@@ -39,7 +39,10 @@ function RunValue([string]$hive, [string]$name) { (Get-Item "${hive}:\$run").Get
 function Task([string]$path, [string]$name) { Get-ScheduledTask -TaskPath $path -TaskName $name -ErrorAction SilentlyContinue }
 function MachinePath { (Get-Item 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames') }
 function Monitors { @(Get-Process -Name rk-monitor -ErrorAction SilentlyContinue) }
-function Lnk([string]$file, [string]$target) { $s = $sh.CreateShortcut($file); $s.TargetPath = $target; $s.Save() }
+# WScript.Shell takes only names of the system's code page: by a plain name
+$plain = Join-Path $env:TEMP 'update-tests.lnk'
+function Lnk([string]$file, [string]$target) { $s = $sh.CreateShortcut($plain); $s.TargetPath = $target; $s.Save(); Move-Item -LiteralPath $plain -Destination $file -Force }
+function LnkTarget([string]$file) { Copy-Item -LiteralPath $file -Destination $plain -Force; $sh.CreateShortcut($plain).TargetPath }
 function LogTail { Get-ChildItem "$env:ProgramData\Rockchip Tools", "$env:ProgramData\RK3576" -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { "--- $($_.FullName)"; Get-Content $_.FullName -Tail 60 } | Out-Host }
 function Install([string]$bundle) {
     & (Join-Path $bundle 'install.cmd') /quiet /nostart | Out-Host
@@ -133,7 +136,8 @@ try {
     $l = "$desk\Rockchip Tools\Rockchip Monitor.lnk"
     Check 'updated: the desktop folder' ((Test-Path $l) -and (Test-Path "$desk\Rockchip Tools\Self-test.lnk") -and (Test-Path "$desk\Rockchip Tools\User guide.url") -and -not (Test-Path "$desk\Rockchip Tools\RK3576 Monitor.lnk"))
     Check 'updated: its monitor shortcut' ($sh.CreateShortcut($l).TargetPath -eq "$dir\rk-monitor.exe") $sh.CreateShortcut($l).TargetPath
-    Check 'updated: the Chinese desktop folder' (Test-Path -LiteralPath "$desk\Rockchip $zhTools\Rockchip $zhMon.lnk")
+    $z = "$desk\Rockchip $zhTools\Rockchip $zhMon.lnk"
+    Check 'updated: the Chinese desktop folder' ((Test-Path -LiteralPath $z) -and (LnkTarget $z) -eq "$dir\rk-monitor.exe")
     Check 'updated: the old logs are kept' (@(Get-ChildItem "$env:ProgramData\Rockchip Tools" -Filter '*setup.log').Count -ge 1)
 
     # ---- again, with the task switched off by an administrator -------------------

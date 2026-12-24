@@ -481,9 +481,13 @@ function Rename-DesktopFolder([string]$Desktop = [Environment]::GetFolderPath('C
         foreach ($m in 'Monitor', $ZhMonitor) {
             foreach ($l in @(Get-ChildItem -LiteralPath $f -Filter "RK35?? $m.lnk" -ErrorAction SilentlyContinue)) {
                 $new = Join-Path $f "Rockchip $m.lnk"
+                # WScript.Shell writes only names of the system's code page, so
+                # under a plain one first: Move-Item takes any name
+                $tmp = Join-Path $LogDir 'monitor.lnk'
                 try {
+                    New-Shortcut $tmp (Join-Path $Dir 'rk-monitor.exe') '' 'CPU, GPU and NPU use and the temperatures'
+                    Move-Item -LiteralPath $tmp -Destination $new -Force
                     Remove-Item -LiteralPath $l.FullName -Force
-                    New-Shortcut $new (Join-Path $Dir 'rk-monitor.exe') '' 'CPU, GPU and NPU use and the temperatures'
                     Say "desktop: $($l.Name) -> $(Split-Path -Leaf $new)"
                 } catch { Say "  $($l.Name): $($_.Exception.Message)"; $script:NotMoved = $true }
             }
