@@ -1643,6 +1643,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Bounds
         run: make -C tools/drvtest run
+      - name: Disk choice of the install (woa-disk)
+        run: cc -Wall -Wextra -Werror -fsanitize=address,undefined -o /tmp/picktest tools/woa-disk/picktest.c && /tmp/picktest
       - name: Fuzz
         run: make -C tools/fuzz run RUNS=100000
 

@@ -27,6 +27,7 @@ on:
     paths:
       - 'tools/woa-debug/**'
       - 'tools/woa-deploy/**'
+      - 'tools/woa-disk/**'
       - 'tools/winpe-kit/**'
       - 'tools/rk3576-drivers/drivers.tsv'
       - '.github/workflows/winpe.yml'
@@ -215,6 +216,13 @@ jobs:
                   /p:WindowsTargetPlatformVersion=$env:WDK_VERSION /m /nologo /v:minimal
           if ($LASTEXITCODE -ne 0) { throw "msbuild failed for adctest" }
           Copy-Item tools\adctest\ARM64\Release\adctest.exe C:\rk-tools\ -Force
+          # Which disk the install writes, from numbers only (no words of
+          # diskpart, which change with the language of the WinPE). The deploy
+          # scripts call it from woa-tools\ and take a disk only on exit 0.
+          msbuild tools\woa-disk\woa-disk.vcxproj /p:Configuration=Release /p:Platform=ARM64 `
+                  /p:WindowsTargetPlatformVersion=$env:WDK_VERSION /m /nologo /v:minimal
+          if ($LASTEXITCODE -ne 0) { throw "msbuild failed for woa-disk" }
+          Copy-Item tools\woa-disk\ARM64\Release\woa-disk.exe C:\rk-tools\ -Force
           # The EEPROM reader (needs rkeeprom), and the watchdog test driver,
           # which is signed below with the drivers but never injected: it
           # hangs the machine when started (tools\wdthang\README.md).
