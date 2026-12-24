@@ -597,7 +597,7 @@ Return Value:
 } // PropertyHandlerDevSpecific
 
 //=============================================================================
-#pragma code_seg("PAGE")
+#pragma code_seg()
 VOID
 CMiniportTopologyCsAudioRk3x::AddEventToEventList
 (
@@ -615,7 +615,6 @@ Arguments:
 
 --*/
 {
-    PAGED_CODE();
     DPF_ENTER(("[CMiniportTopology::AddEventToEventList]"));
 
     ASSERT(m_PortEvents != NULL);
