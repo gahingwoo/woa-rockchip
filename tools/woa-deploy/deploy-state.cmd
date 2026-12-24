@@ -99,6 +99,16 @@ call :st_read
 exit /b 0
 
 :st_read
+rem A complete state.new is a write that was cut between its two renames:
+rem finish it. An incomplete one was cut while being written: drop it.
+if exist "%ST_F%.new" (
+  find "end=1" "%ST_F%.new" >nul 2>&1 && (
+    del /q "%ST_F%.bak" 2>nul
+    if exist "%ST_F%.txt" ren "%ST_F%.txt" state.bak
+    ren "%ST_F%.new" state.txt
+  )
+  if exist "%ST_F%.new" del /q "%ST_F%.new"
+)
 rem The first complete file wins: .new (newest, when the cut came between the
 rem two renames), .txt, .bak. None: a fresh install.
 set ST_SRC=

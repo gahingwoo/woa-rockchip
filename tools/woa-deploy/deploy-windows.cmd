@@ -95,7 +95,8 @@ set HERE=%~dp0
 set STICK=%~d0
 set DRIVERS=%~d0\woa-drivers
 set LOG=%~d0\woa-deploy\deploy.log
-echo woa-rk3576 deploy, %DATE% %TIME% > "%LOG%"
+rem An unattended install keeps the log of the runs before this one.
+if defined WOA_STATE_DIR (echo woa-rk3576 deploy, %DATE% %TIME% >> "%LOG%") else (echo woa-rk3576 deploy, %DATE% %TIME% > "%LOG%")
 
 for %%L in (S W) do (
   if exist %%L:\ (
@@ -260,6 +261,7 @@ if not "%OK%"=="ERASE" (
   goto :end
 )
 
+call :st begin 1 "About 1 minute."
 > "%TEMP%\dp.txt" (
   echo select disk %DISK%
   echo list partition
@@ -310,14 +312,26 @@ if not "%P0OFF%"=="%P0WANT%" (
 )
 
 rem --- 4. apply, drivers, boot ------------------------------------------------
+call :st done 1
+call :st begin 2 "About 20 to 40 minutes on eMMC; the percentage is below."
 echo.
-echo Applying the image. This takes a while on eMMC.
+echo Applying the image. This takes a while on eMMC. Do not switch off.
 rem RK3588 (TaishanPi 4M): no /Compact. Code Integrity re-reads every catalog
 rem in CatRoot at boot for the test-signed drivers, and decompressing them adds
 rem seconds to the boot.
 set COMPACT=/Compact
 if "%SOC%"=="RK3588" set COMPACT=
-dism /English /Apply-Image /ImageFile:"%WIM%" /Index:%IDX% /ApplyDir:W:\ %COMPACT% >> "%LOG%" 2>&1 || goto :faillog
+dism /English /Apply-Image /ImageFile:"%WIM%" /Index:%IDX% /ApplyDir:W:\ %COMPACT%
+rem Not into the log: DISM's percentage is the only progress the user has
+rem for the longest step. The log gets the result.
+if errorlevel 1 (
+  echo dism /apply-image failed, see X:\Windows\Logs\DISM\dism.log >> "%LOG%"
+  copy /y X:\Windows\Logs\DISM\dism.log "%STICK%\woa-deploy\dism-apply.log" >nul 2>&1
+  goto :faillog
+)
+echo dism /apply-image index %IDX% ok >> "%LOG%"
+call :st done 2
+call :st begin 3 "A few minutes."
 
 if "%SOC%"=="RK3566" goto :drv3566
 echo Adding the drivers.
@@ -334,6 +348,8 @@ goto :drvdone
 call :drivers3566 W: || goto :faillog
 :drvdone
 
+call :st done 3
+call :st begin 4 "About 1 minute."
 echo Writing the boot files.
 bcdboot W:\Windows /s S: /f UEFI >> "%LOG%" 2>&1 || goto :faillog
 bcdedit /store S:\EFI\Microsoft\Boot\BCD /set {default} testsigning on >> "%LOG%" 2>&1 || goto :faillog
@@ -376,8 +392,12 @@ reg unload HKLM\WOASYS >> "%LOG%" 2>&1
 echo Letting OOBE finish without a network.
 reg load HKLM\WOAOFF W:\Windows\System32\config\SOFTWARE >> "%LOG%" 2>&1 || goto :faillog
 reg add HKLM\WOAOFF\Microsoft\Windows\CurrentVersion\OOBE /v BypassNRO /t REG_DWORD /d 1 /f >> "%LOG%" 2>&1
+rem The first sign-in leaves a mark. WinPE never erases a Windows that has
+rem it (autodeploy.cmd), and it is how WinPE knows the first start worked.
+reg add HKLM\WOAOFF\Microsoft\Windows\CurrentVersion\RunOnce /v WoaDesktopReached /t REG_SZ /d "cmd /c echo 1 > %%SystemRoot%%\woa-desktop-reached.txt" /f >> "%LOG%" 2>&1
 reg unload HKLM\WOAOFF >> "%LOG%" 2>&1
 
+call :st done 4
 echo.
 echo Done. Log: %LOG%
 echo Take the stick out and the SD card out, then reboot. The firmware's boot
@@ -571,7 +591,16 @@ for /d %%d in ("%BR%\*") do (
 )
 exit /b 0
 
+:st
+rem %1 %2 = a deploy-state.cmd verb and step, %3 = how long, for the screen.
+rem Only in an unattended install (autodeploy.cmd sets WOA_STATE_DIR).
+if not defined WOA_STATE_DIR exit /b 0
+call "%HERE%deploy-state.cmd" %1 %2
+if /i "%1"=="begin" call "%HERE%deploy-screen.cmd" step %2 "%~3"
+exit /b 0
+
 :faillog
+if defined WOA_STATE_DIR call "%HERE%deploy-state.cmd" reason "step !ST_STEP! failed, see deploy.log"
 echo Something failed. Full log follows; it is also in %LOG%.
 type "%LOG%"
 if "%SOC%"=="RK3566" (

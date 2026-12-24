@@ -12,7 +12,7 @@ function Run([string]$verbs, [string]$cut = '') {
   $env:WOA_STATE_DIR = $dir
   $env:WOA_STATE_CUT = $cut
   $line = ($verbs -split ';' | ForEach-Object { "call `"$cmd`" $_" }) -join ' & '
-  $out = cmd /d /c "$line & echo RC=!errorlevel!& call `"$cmd`" load & set ST_" 2>&1
+  $out = cmd /d /v:on /c "$line & echo RC=!errorlevel!& call `"$cmd`" load & set ST_" 2>&1
   $env:WOA_STATE_CUT = ''
   return ($out -join "`n")
 }

@@ -1502,6 +1502,12 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File tools\woa-deploy\tests\extras3566.ps1
           if ($LASTEXITCODE -ne 0) { throw 'extras3566.ps1 failed' }
 
+      - name: Install state file under every cut point (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\woa-deploy\tests\deploy-state.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'deploy-state.ps1 failed' }
+
       - name: RK3588 rule of soc-drivers.cmd (Windows PowerShell 5.1)
         shell: powershell
         run: |
