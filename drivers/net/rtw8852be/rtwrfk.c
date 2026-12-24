@@ -167,16 +167,24 @@ wait_rx_mode(rtw_dev *d)
     }
 }
 
-/* _rx_dck + _set_rx_dck (no path is in TSSI mode yet) */
+/*
+ * _rx_dck + _set_rx_dck. A path is in TSSI mode only after rtw89's own TSSI
+ * ran (Rfk89, rtwrfk89.c): its tracking waits while the offset is measured.
+ */
 void
 rtw_rfk_rx_dck(rtw_dev *d)
 {
     u32 path, rf_reg5, dck_tune;
+    int tssi;
 
     wait_rx_mode(d);
     for (path = 0; path < RTW_RF_PATHS; path++) {
+        tssi = d->phy.rfk89_ready && d->phy.rfk89_res.tssi_mode[path] != 0;
         rf_reg5 = rtw_read_rf(d, path, RR_RSV1, RFREG_MASK);
         dck_tune = rtw_read_rf(d, path, RR_DCK, RR_DCK_FINE);
+        if (tssi) {
+            rtw_phy_wr32_mask(d, R_P0_TSSI_TRK + (path << 13), B_P0_TSSI_TRK_EN, 0x1);
+        }
         rtw_write_rf(d, path, RR_RSV1, RR_RSV1_RST, 0x0);
         rtw_write_rf(d, path, RR_DCK, RR_DCK_FINE, 0x0);
         rtw_write_rf(d, path, RR_MOD, RR_MOD_MASK, RR_MOD_V_RX);
@@ -186,6 +194,9 @@ rtw_rfk_rx_dck(rtw_dev *d)
         rtw_delay(d, 1000);
         rtw_write_rf(d, path, RR_DCK, RR_DCK_FINE, dck_tune);
         rtw_write_rf(d, path, RR_RSV1, RFREG_MASK, rf_reg5);
+        if (tssi) {
+            rtw_phy_wr32_mask(d, R_P0_TSSI_TRK + (path << 13), B_P0_TSSI_TRK_EN, 0x0);
+        }
     }
     d->phy.rx_dck_runs++;
 }

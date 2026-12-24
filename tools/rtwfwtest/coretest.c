@@ -2746,6 +2746,17 @@ test_rfk89(const u8 *file, u32 file_len, const u8 *img, u32 len)
             if (c == 0 && engine == 1) {
                 printf("  all four %u ms; tracking: thermal %u %u\n", ms, f.d.phy.rfk89_thermal[0], f.d.phy.rfk89_thermal[1]);
             }
+            /* with TSSI running our RX DCK holds its tracking as rtw89's does (a scan's band change runs ours) */
+            memcpy(chip, f.s, sizeof(sim));
+            memcpy(dev, &f.d, sizeof(rtw_dev));
+            (void)rfk_from(&f, chip, dev, own_rx_dck, a);
+            (void)rfk_from(&f, chip, dev, l_rx_dck, b);
+            for (k = 0; k < a->n && k < b->n && a->at[k][0] == b->at[k][0] && a->at[k][1] == b->at[k][1]; k++) {
+            }
+            CHECK(a->n == b->n && k == a->n && a->n == 34, "RX DCK in TSSI mode: ours %u writes, rtw89 %u, the same up to %u",
+                  a->n, b->n, k);
+            memcpy(f.s, chip, sizeof(sim));
+            memcpy(&f.d, dev, sizeof(rtw_dev));
             /* a scan on the other band with TSSI running: its tables for that band, once */
             rec = a;
             a->n = a->over = 0;
