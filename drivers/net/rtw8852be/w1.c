@@ -286,7 +286,7 @@ AllocDma(_In_ PRTW_DEVICE_CONTEXT Ctx)
     for (ch = 0; ch < RTW89_RXCH_NUM; ch++, slot++) {
         d->rx[ch].va = va + slot * RTW_W1_RING_STRIDE;
         d->rx[ch].dma = (u64)la.QuadPart + slot * RTW_W1_RING_STRIDE;
-        d->rx[ch].len = (u16)Ctx->RxBdNum;
+        d->rx[ch].len = (u16)(ch == RTW89_RXCH_RPQ && Ctx->RxBdNum > RTW_W1_RPQ_BDS ? RTW_W1_RPQ_BDS : Ctx->RxBdNum);
         d->rx[ch].rx_va = Ctx->RxVa[ch];
         d->rx[ch].rx_dma = Ctx->RxDma[ch];
         d->rx[ch].rx_buf_size = RTW_RX_BUF_SIZE;
@@ -311,12 +311,16 @@ AllocDma(_In_ PRTW_DEVICE_CONTEXT Ctx)
 
     /* one buffer per RX BD */
     for (ch = 0; ch < RTW89_RXCH_NUM; ch++) {
-        for (i = 0; i < Ctx->RxBdNum; i++) {
+        for (i = 0; i < d->rx[ch].len; i++) {
             status = WdfCommonBufferCreate(Ctx->Dma, RTW_RX_BUF_SIZE, WDF_NO_OBJECT_ATTRIBUTES,
                                            &Ctx->RxBuf[ch][i]);
             if (!NT_SUCCESS(status)) {
                 Ctx->RxBuf[ch][i] = NULL;
-                return status;
+                if (i < 64 && i < Ctx->RxBdNum) {
+                    return status;
+                }
+                d->rx[ch].len = (u16)i;     /* memory in pieces: a shorter ring works too */
+                break;
             }
             Ctx->RxVa[ch][i] = (u8 *)WdfCommonBufferGetAlignedVirtualAddress(Ctx->RxBuf[ch][i]);
             Ctx->RxDma[ch][i] = (u64)WdfCommonBufferGetAlignedLogicalAddress(Ctx->RxBuf[ch][i]).QuadPart;
@@ -327,9 +331,9 @@ AllocDma(_In_ PRTW_DEVICE_CONTEXT Ctx)
         }
     }
 
-    RtwRegString(Ctx, L"W1Dma", L"rings 0x%I64X (%u x 4 KiB), H2C 0x%I64X (%u x %u B), RX %u x 2 x %u B, below 4G %u",
-                 la.QuadPart, n, d->h2c_dma, RTW_H2C_SLOTS, RTW_H2C_SLOT_SIZE, Ctx->RxBdNum, RTW_RX_BUF_SIZE,
-                 below4g);
+    RtwRegString(Ctx, L"W1Dma", L"rings 0x%I64X (%u x 4 KiB), H2C 0x%I64X (%u x %u B), RX %u + %u x %u B, below 4G %u",
+                 la.QuadPart, n, d->h2c_dma, RTW_H2C_SLOTS, RTW_H2C_SLOT_SIZE, d->rx[RTW89_RXCH_RXQ].len,
+                 d->rx[RTW89_RXCH_RPQ].len, RTW_RX_BUF_SIZE, below4g);
     /* the PCIe address registers take 36 bits; the 32-bit profile keeps everything below 4 GiB */
     return STATUS_SUCCESS;
 }
@@ -387,7 +391,7 @@ RtwW1Run(_In_ PRTW_DEVICE_CONTEXT Ctx)
     RtwRegString(Ctx, L"W1State", L"running");
     RtwRegString(Ctx, L"W1Error", L"");
 
-    if (!NT_SUCCESS(RtwRegQueryULong(Ctx, L"RxBdNum", &n)) || n < 16 || n > RTW_W1_RXBD_MAX) {
+    if (!NT_SUCCESS(RtwRegQueryULong(Ctx, L"RxBdNum", &n)) || n < RTW_W1_RXBD_MIN || n > RTW_W1_RXBD_MAX) {
         n = RTW_W1_RXBD_DEFAULT;
     }
     Ctx->RxBdNum = n;

@@ -150,7 +150,7 @@ BOOLEAN
 RtwNetTxPump(_In_ PRTW_DEVICE_CONTEXT Ctx)
 {
     NETPACKETQUEUE notify = NULL;
-    BOOLEAN sent = FALSE;
+    BOOLEAN sent = FALSE, armed = FALSE;
     KIRQL irql;
 
     ULONG budget = 64, t0 = (ULONG)(KeQueryInterruptTime() / 10000), took;
@@ -210,14 +210,23 @@ RtwNetTxPump(_In_ PRTW_DEVICE_CONTEXT Ctx)
             if (ret == RTW_ENOSPC) {
                 /* no page or BD free: the DPC wakes the worker when the
                  * release reports come back (before, it slept up to 1 s,
-                 * which stalled sustained TX) */
-                InterlockedExchange(&Ctx->TxWaitingPages, 1);
-                Ctx->TxPoolFull++;
+                 * which stalled sustained TX). They may have come back just
+                 * before the DPC could see that we wait: one more try */
                 Ctx->Sta.tx_seq = seq;          /* the same frame again */
                 if (Ctx->Sta.ptk_valid) {
                     Ctx->Sta.tx_pn--;
                 }
+                if (!armed) {
+                    InterlockedExchange(&Ctx->TxWaitingPages, 1);
+                    armed = TRUE;
+                    continue;
+                }
+                Ctx->TxPoolFull++;
                 break;
+            }
+            if (armed) {
+                InterlockedExchange(&Ctx->TxWaitingPages, 0);
+                armed = FALSE;
             }
             if (ret == RTW_OK) {
                 Ctx->TxDataFrames++;

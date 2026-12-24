@@ -46,8 +46,10 @@ enum {
 #define RTW_W3_DWELL_DEFAULT    150     /* ms per channel; W3DwellMs overrides, 20..2000 */
 #define RTW_W3_CHANNELS_MAX     RTW_RX_CHANNELS_MAX
 
-#define RTW_W1_RXBD_DEFAULT 64  /* RX BDs per ring (RXQ, RPQ); RxBdNum overrides, 16..256 */
+#define RTW_W1_RXBD_DEFAULT 256 /* RX BDs on RXQ, as rtw89; RxBdNum overrides, 16..256 */
+#define RTW_W1_RXBD_MIN     16
 #define RTW_W1_RXBD_MAX     256
+#define RTW_W1_RPQ_BDS      64  /* at most, on RPQ: one buffer carries many release reports */
 
 /* W2/W3: what the DPC saw (written at DISPATCH_LEVEL under the interrupt lock) */
 typedef rtw_rx_stats RTW_W2_STATS, *PRTW_W2_STATS;
@@ -81,7 +83,7 @@ typedef struct _RTW_DEVICE_CONTEXT {
     BOOLEAN BusValid;
     WDFCOMMONBUFFER BdRings;    /* every TX and RX BD ring, 4 KiB apart */
     WDFCOMMONBUFFER H2cBuf;     /* RTW_H2C_SLOTS firmware command slots */
-    ULONG RxBdNum;
+    ULONG RxBdNum;              /* asked for; the rings' len says how many there are */
     WDFCOMMONBUFFER RxBuf[RTW89_RXCH_NUM][RTW_W1_RXBD_MAX];
     u8 *RxVa[RTW89_RXCH_NUM][RTW_W1_RXBD_MAX];
     u64 RxDma[RTW89_RXCH_NUM][RTW_W1_RXBD_MAX];

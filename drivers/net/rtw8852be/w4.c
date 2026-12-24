@@ -97,7 +97,7 @@ RtwEvent(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ PCWSTR What)
 
 #define RTW_W4_MGMT_SLOTS   32      /* CH8 */
 #define RTW_W4_DATA_SLOTS   128     /* ACH0 */
-#define RTW_W4_RXDATA_FQ    128
+#define RTW_W4_RXDATA_FQ    512     /* several full aggregates while NetAdapter's thread waits for a CPU */
 #define RTW_W4_RXMGMT_FQ    16
 #define RTW_W4_TXDATA_FQ    128
 
@@ -588,6 +588,9 @@ RtwWorkerMain(_In_ PVOID Context)
 {
     PRTW_DEVICE_CONTEXT ctx = (PRTW_DEVICE_CONTEXT)Context;
 
+    /* every sent frame passes through here: ahead of the programs that make
+     * them (a budget per round keeps the pump from holding the CPU) */
+    (VOID)KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY);
     (VOID)ExSetTimerResolution(10000, TRUE);    /* 1 ms waits while a scan steps */
     RtwWifiRun(ctx);
     (VOID)ExSetTimerResolution(0, FALSE);

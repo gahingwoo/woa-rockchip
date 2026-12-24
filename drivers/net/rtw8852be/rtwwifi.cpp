@@ -1739,8 +1739,13 @@ RtwWifiRun(_In_ PRTW_DEVICE_CONTEXT Ctx)
         } else {
             LARGE_INTEGER t;
 
-            /* frames still to send: look again soon even without a wake */
-            t.QuadPart = -10000LL * (LONGLONG)ScanWaitMs(W, rtw_fq_count(&Ctx->TxData) != 0 ? 5 : 1000);
+            /* the pump stopped at its budget: go on at once. Without free
+             * pages the DPC wakes us, and 5 ms is for a lost wake */
+            if (rtw_fq_count(&Ctx->TxData) != 0 && Ctx->Linked && Ctx->RadioReady && !Ctx->TxWaitingPages) {
+                t.QuadPart = 0;
+            } else {
+                t.QuadPart = -10000LL * (LONGLONG)ScanWaitMs(W, rtw_fq_count(&Ctx->TxData) != 0 ? 5 : 1000);
+            }
             (VOID)KeWaitForSingleObject(&Ctx->WakeEvent, Executive, KernelMode, FALSE, &t);
         }
         ScanStep(W);
