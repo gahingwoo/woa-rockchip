@@ -380,7 +380,7 @@ reg unload HKLM\WOAOFF >> "%LOG%" 2>&1
 
 echo Checking the new Windows before its first start.
 rem The last step: what would stop the first start is said now, while it can
-rem still be put right from here (precheck.cmd, boot-set.tsv).
+rem still be put right from here (precheck.cmd, precheck-services.tsv).
 call "%HERE%precheck.cmd" W: S: %SOC% "%LOG%"
 if errorlevel 2 goto :blocked
 if errorlevel 1 echo The check could not run; the installation itself is complete.

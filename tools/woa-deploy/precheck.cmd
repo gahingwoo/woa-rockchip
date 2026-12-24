@@ -11,7 +11,8 @@ rem is on the screen in English and Chinese), 1 the check could not run.
 rem
 rem Only cmd, reg, bcdedit, fsutil and find: the WinPE of a Windows ISO has no
 rem PowerShell and no WMI. The rules are in woa-precheck.exe (precheck\,
-rem one C file, the same code CI runs on Linux) and boot-set.tsv.
+rem one C file, the same code CI runs on Linux), precheck-services.tsv
+rem and boot-set.tsv.
 rem ---------------------------------------------------------------------------
 setlocal
 set HERE=%~dp0
@@ -38,7 +39,7 @@ if not exist "%HERE%woa-precheck.exe" (
   exit /b 1
 )
 if not exist %W%\Windows\Logs mkdir %W%\Windows\Logs
-"%HERE%woa-precheck.exe" --windows %W%\Windows --bcd %BCD% --boot-set "%HERE%boot-set.tsv" --soc %SOC% --out %W%\Windows\Logs\woa-precheck.txt
+"%HERE%woa-precheck.exe" --windows %W%\Windows --bcd %BCD% --services "%HERE%precheck-services.tsv" --boot-set "%HERE%boot-set.tsv" --soc %SOC% --out %W%\Windows\Logs\woa-precheck.txt
 set RC=%errorlevel%
 if not "%LOG%"=="nul" type %W%\Windows\Logs\woa-precheck.txt >> "%LOG%" 2>nul
 if "%RC%"=="0" exit /b 0

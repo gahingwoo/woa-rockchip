@@ -28,10 +28,11 @@
 | `BUILD-TOO-OLD`、`BUILD-TOO-NEW` | 驱动集和 Windows 版本不配 |
 | `BOOTSTART-FILE-MISSING`、`ELAM-THIRD-PARTY` | 别家的启动驱动 |
 | `ACPI-ID-TWICE` | 一个设备有两个驱动包 |
+| `BOOT-SET-NOT-STAGED` | `boot-set.tsv` 里的包没有装进这份 Windows |
 | `PENDING-ACTIONS`、`VOLUME-DIRTY` | 第一次启动很久或反复 |
 
 哪些服务必须开机加载、必须关闭、适用哪些版本，写在
-`tools/woa-deploy/boot-set.tsv` 里，一行一个。
+`tools/woa-deploy/precheck-services.tsv` 里，一行一个。
 
 ## 第一次启动还是蓝屏时
 

@@ -1,5 +1,6 @@
-# The drivers and services a new Windows needs to reach its disk at the first
-# start. Read by precheck (woa-precheck) and by the driver injection.
+# The services a new Windows cannot start without, and the state each must
+# be in. Read by precheck (woa-precheck); a line that does not hold blocks
+# the restart. Which packages are injected at all is in boot-set.tsv.
 #
 # Tab separated, 7 columns, "-" for none:
 #   soc       RK3566, RK3576, RK3588 or * for all

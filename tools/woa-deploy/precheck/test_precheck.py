@@ -138,6 +138,11 @@ class Tree:
                                                         ('sdport.sys', ['SdPortInitialize'])]),
         }
         self.testsigning = b'\x01'
+        # the format of small-boot-set's boot-set.tsv
+        self.boot_set = ('# soc\tboard\tpackage\tinf\twhere\treason\n'
+                         'all\tall\tdwcsdhc\tdwcsdhc.inf\twinpe,offline\teMMC host (boot-start).\n'
+                         'RK3588\ttspi4m\trk3xnvme11\trk3xnvme.inf\twinpe,offline\tNVMe on the RK3588\n'
+                         'all\tall\tmaliwddm\tmaliwddm.inf\tafter-sign-in\tGPU.\n')
         self.tsv = ('# soc\tservice\tinf\tstart\tminbuild\tmaxbuild\tnote\n'
                     '*\tsdstor\t-\t0\t-\t-\tinbox SD disk\n'
                     '*\tsdbus\t-\t4\t-\t-\tkept off the eMMC\n'
@@ -171,7 +176,8 @@ class Tree:
                                                          'Elements': ({}, elements)}),
         })})
         open(os.path.join(root, 'BCD'), 'wb').write(hive(bcd))
-        open(os.path.join(root, 'boot-set.tsv'), 'w', newline='\n').write(self.tsv)
+        open(os.path.join(root, 'services.tsv'), 'w', newline='\n').write(self.tsv)
+        open(os.path.join(root, 'boot-set.tsv'), 'w', newline='\n').write(self.boot_set)
 
 
 def run(exe, t, soc='RK3576'):
@@ -179,7 +185,8 @@ def run(exe, t, soc='RK3576'):
     try:
         t.write(root)
         r = subprocess.run([exe, '--windows', os.path.join(root, 'Windows'), '--bcd', os.path.join(root, 'BCD'),
-                            '--boot-set', os.path.join(root, 'boot-set.tsv'), '--soc', soc,
+                            '--services', os.path.join(root, 'services.tsv'), '--boot-set', os.path.join(root, 'boot-set.tsv'),
+                            '--soc', soc,
                             '--out', os.path.join(root, 'report.txt')], capture_output=True, text=True, encoding='utf-8')
         assert open(os.path.join(root, 'report.txt'), encoding='utf-8').read() == r.stdout
         lines = [line for line in r.stdout.splitlines() if '\t' in line]
@@ -237,6 +244,7 @@ def host_not_installed(t):
 @case('block', 'NOT-STAGED', 'dwcsdhc')
 def not_in_driver_database(t):
     t.packages = {'dwcsdhcx.inf_arm64_0123456789abcdef': ({}, {})}
+    t.boot_set = '# the service list alone must catch it\n'
 
 
 @case('block', 'IMAGE-MISSING', 'dwcsdhc')
@@ -299,6 +307,12 @@ def two_packages_one_acpi_id(t):
 @case('block', 'START-TYPE', 'stornvme', soc='RK3588')
 def stornvme_on_rk3588(t):
     t.services['stornvme'] = svc(0, r'System32\drivers\disk.sys')
+    t.packages['rk3xnvme.inf_arm64_0123456789abcdef'] = ({}, {})
+
+
+@case('warn', 'BOOT-SET-NOT-STAGED', 'gt9271')
+def boot_set_package_absent(t):
+    t.boot_set += 'RK3576\ttspi3m\tgt9271\tgt9271.inf\toffline\tTouch on the setup pages\n'
 
 
 @case('block', 'NOT-ARM64-WINDOWS')
@@ -311,7 +325,7 @@ def pending_xml(t):
     t.files['WinSxS/pending.xml'] = b'<x/>'
 
 
-@case('block', 'BOOT-SET-FORMAT')
+@case('block', 'SERVICE-LIST-FORMAT')
 def bad_tsv(t):
     t.tsv += 'RK3576 dwcsdhc with spaces\n'
 

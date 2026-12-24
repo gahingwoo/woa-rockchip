@@ -8,7 +8,8 @@
  * on Linux in CI against a synthetic tree, so both use the same rules.
  *
  *   woa-precheck --windows W:\Windows --bcd S:\EFI\Microsoft\Boot\BCD
- *                --soc RK3576 --boot-set boot-set.tsv [--out report.txt]
+ *                --soc RK3576 --services precheck-services.tsv
+ *                [--boot-set boot-set.tsv] [--out report.txt]
  *                [--system FILE] [--software FILE]
  *
  * --system and --software name hive files to read in place of the ones
@@ -697,14 +698,14 @@ static void check_row(const struct row *r)
 	free(pe.b.p);
 }
 
-static void check_boot_set(const char *tsv)
+static void check_services(const char *tsv)
 {
 	FILE *f = open_ci(tsv);
 	char line[512];
 	int rows = 0;
 
 	if (!f) {
-		finding(1, "NO-BOOT-SET", "boot-set.tsv",
+		finding(1, "NO-SERVICE-LIST", "precheck-services.tsv",
 			"The list of boot drivers (%s) cannot be read, so nothing was checked.",
 			"读不到启动驱动清单（%s），无法检查。", tsv);
 		return;
@@ -718,7 +719,7 @@ static void check_boot_set(const char *tsv)
 			continue;
 		if (sscanf(line, "%15[^\t]\t%63[^\t]\t%79[^\t]\t%15[^\t]\t%15[^\t]\t%15[^\t]",
 			   r.soc, r.svc, r.inf, start, minb, maxb) != 6) {
-			finding(1, "BOOT-SET-FORMAT", "boot-set.tsv",
+			finding(1, "SERVICE-LIST-FORMAT", "precheck-services.tsv",
 				"Bad line in the boot driver list: %s",
 				"启动驱动清单里有一行格式不对：%s", line);
 			continue;
@@ -733,9 +734,49 @@ static void check_boot_set(const char *tsv)
 	}
 	fclose(f);
 	if (!rows)
-		finding(1, "BOOT-SET-EMPTY", g_soc,
+		finding(1, "SERVICE-LIST-EMPTY", g_soc,
 			"The boot driver list has no entry for %s.",
 			"启动驱动清单里没有 %s 的条目。", g_soc);
+}
+
+/*
+ * boot-set.tsv: soc, board, package, inf, where, reason. Every package with
+ * "offline" for this SoC should be in the driver database. The file has no
+ * Windows build per row and some packages are for one build only, so a miss
+ * warns; what the first start cannot do without is in precheck-services.tsv.
+ */
+static void check_boot_set(const char *tsv)
+{
+	FILE *f = open_ci(tsv);
+	char line[1024], soc[16], board[32], pkg[64], inf[80], where[48];
+	uint32_t dp = open_key(&g_sys, hive_root(&g_sys),
+			       "DriverDatabase\\DriverPackages");
+
+	if (!f) {
+		finding(0, "NO-BOOT-SET", "boot-set.tsv",
+			"The boot set list (%s) cannot be read; the packages were not compared with it.",
+			"读不到启动集清单（%s），没有和它核对驱动包。", tsv);
+		return;
+	}
+	while (fgets(line, sizeof(line), f)) {
+		struct pkg_find pf = { inf, 0 };
+
+		if (line[0] == '#' ||
+		    sscanf(line, "%15s %31s %63s %79s %47s", soc, board, pkg,
+			   inf, where) != 5)
+			continue;
+		if ((strcasecmp(soc, "all") && strcasecmp(soc, g_soc)) ||
+		    !strstr(where, "offline"))
+			continue;
+		if (dp != NOCELL)
+			each_subkey(&g_sys, dp, pkg_cb, &pf);
+		if (!pf.hit)
+			finding(0, "BOOT-SET-NOT-STAGED", pkg,
+				"%s (%s) is in the boot set of %s but not in this Windows. If it is meant for this Windows build, run the driver injection again.",
+				"%s（%s）在 %s 的启动集里，但没有装进这份 Windows。如果它适用于这个版本，请重新执行驱动注入。",
+				pkg, inf, g_soc);
+	}
+	fclose(f);
 }
 
 /* Boot-start services that are not ours: every one must load, or no start. */
@@ -866,14 +907,14 @@ static void check_bcd(const char *path)
 static void usage(void)
 {
 	fprintf(stderr,
-		"usage: woa-precheck --windows DIR --bcd FILE --boot-set TSV [--soc RK3576] [--out FILE] [--system HIVE] [--software HIVE]\n");
+		"usage: woa-precheck --windows DIR --bcd FILE --services TSV [--boot-set TSV] [--soc RK3576] [--out FILE] [--system HIVE] [--software HIVE]\n");
 	exit(1);
 }
 
 int main(int argc, char **argv)
 {
 	const char *bcd = NULL, *tsv = NULL, *out = NULL;
-	const char *sysf = NULL, *swf = NULL;
+	const char *sysf = NULL, *swf = NULL, *svcs = NULL;
 	char path[900], s[64];
 	uint32_t sel, cur = 1, k;
 	struct pe pe;
@@ -890,6 +931,8 @@ int main(int argc, char **argv)
 			g_soc = argv[i + 1];
 		else if (!strcmp(argv[i], "--out"))
 			out = argv[i + 1];
+		else if (!strcmp(argv[i], "--services"))
+			svcs = argv[i + 1];
 		else if (!strcmp(argv[i], "--system"))
 			sysf = argv[i + 1];
 		else if (!strcmp(argv[i], "--software"))
@@ -897,7 +940,7 @@ int main(int argc, char **argv)
 		else
 			usage();
 	}
-	if (!g_win || !bcd || !tsv || i != argc)
+	if (!g_win || !bcd || !svcs || i != argc)
 		usage();
 	if (out)
 		g_out = fopen(out, "wb");
@@ -948,7 +991,9 @@ int main(int argc, char **argv)
 	free(pe.b.p);
 
 	check_bcd(bcd);
-	check_boot_set(tsv);
+	check_services(svcs);
+	if (tsv)
+		check_boot_set(tsv);
 
 	k = open_key(&g_sys, g_cs, "Services");
 	if (k != NOCELL)
