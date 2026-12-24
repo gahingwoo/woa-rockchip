@@ -338,6 +338,7 @@ windows() { # $m is mounted for writing
         t=$m/$store/$folder/maliwddm.sys
         if [ -f "$keep/was-off" ] && [ -f "$t" ] && [ ! -e "$t.off" ]; then
             mv -T "$t" "$t.off" || return 1
+            rm -f "${keep:?}/was-off"
             changed=1
             say "$p: the graphics driver is switched off, as it was.  显卡驱动又关上了，和原来一样。"
         fi
@@ -366,7 +367,6 @@ windows() { # $m is mounted for writing
                     return 1
                 fi
             done
-            [ -z "$off" ] || : > "$keep.tmp/was-off"
             sync
             mv -T "$keep.tmp" "$keep" || return 1
             sync
@@ -379,6 +379,7 @@ windows() { # $m is mounted for writing
     fi
     while IFS= read -r t; do
         [ -n "$t" ] && [ ! -e "${t%.off}" ] || continue
+        [ ! -d "$keep" ] || : > "$keep/was-off" # for --undo
         mv -T "$t" "${t%.off}" || return 1
         changed=1
         say "$p: the graphics driver is switched on again.  显卡驱动已重新打开。"
