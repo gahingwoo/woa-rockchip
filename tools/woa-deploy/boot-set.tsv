@@ -22,6 +22,9 @@
 #            after-sign-in named here only to say why it is NOT in the set
 #   reason   why
 #
+# The Windows builds a package is for are not repeated here: column os of
+# tools\rk3576-drivers\drivers.tsv has them, under the same package name.
+#
 # Inbox, so in no row: USB 3 host (usbxhci on the DWC3, PNP0D10), USB
 # keyboard, mouse and storage (hidusb, kbdhid, mouhid, usbstor, uaspstor),
 # the PCIe host (pci.sys on the firmware's ECAM), NVMe on the RK3576 with
@@ -34,8 +37,8 @@ all	all	dwcsdhc	dwcsdhc.inf	winpe,offline	eMMC host (boot-start). Without it INA
 RK3576	all	dwcmshc	dwcmshc.inf	winpe,offline	SD slot host: Windows on an SD card, and WinPE reading its files from one.
 RK3566	tspi1m	dwcmshc	dwcmshc.inf	winpe,offline	SD slot host: Windows on an SD card, and WinPE reading its files from one.
 RK3588	tspi4m	wp-dwcmshc	dwcmshc.inf	offline	SD slot host of the RK3588 (worproject's build; ours refuses that controller). Not in the WinPE kit, which holds only our own drivers.
-RK3588	tspi4m	rk3xnvme11	rk3xnvme.inf	winpe,offline	NVMe on the RK3588: inbox stornvme hangs Windows there. win10-nvme.cmd takes stornvme.inf out of PCI\CC_010802 and disables its service in the same image.
-RK3576	cm5io	rk3xnvme	rk3xnvme.inf	winpe,offline	NVMe under Windows 10 only (19041-21999): stornvme faults there (0x7E). Windows 11 keeps stornvme. win10-nvme.cmd unbinds stornvme.
+RK3588	tspi4m	rk3xnvme11	rk3xnvme.inf	winpe,offline	NVMe on the RK3588 (build 22000 and later): inbox stornvme hangs Windows there. winpe.yml (the PE image) and soc-drivers.cmd (the offline Windows) run win10-nvme.cmd, which takes stornvme.inf out of PCI\CC_010802 and disables its service.
+RK3576	cm5io	rk3xnvme	rk3xnvme.inf	winpe,offline	NVMe under Windows 10 only (19041-21999): stornvme faults there (0x7E). Windows 11 keeps stornvme. win10-nvme.cmd unbinds stornvme where install.cmd or Maskrom Studio run it; soc-drivers.cmd does not on the RK3576.
 RK3576	rock4d	rk3xnvme	rk3xnvme.inf	winpe,offline	As on the CM5-IO.
 RK3588	tspi4m	rkcp0d20-ehci	rkcp0d20-ehci.inf	offline	USB 2.0 ports from build 26100 (INF only, inbox usbehci): a keyboard or mouse there must work on the setup pages.
 RK3566	tspi1m	rkcp0d20-ehci	rkcp0d20-ehci.inf	offline	The USB 2.0 Type-A port, the only place for a keyboard on the 1M. deploy-windows.cmd adds it with the third-party usbehci (ehci-3rdparty.ps1).

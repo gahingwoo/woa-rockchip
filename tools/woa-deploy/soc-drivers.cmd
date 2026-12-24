@@ -44,6 +44,10 @@ rem boot-set.tsv is missing.
 rem WOA_DEPLOY_MINDRIVERS=1 (autodeploy.cmd, the install after three starts
 rem without a desktop) wins over these three: the boot set only.
 rem
+rem RK3588: once rk3xnvme11 is in, win10-nvme.cmd (beside this script on the
+rem medium) takes the inbox stornvme off the NVMe controller of that Windows;
+rem see :nvme88. deploy-windows.cmd and add-drivers.cmd both come through here.
+rem
 rem /plan takes the processor name from WOA_PLAN_CPU, prints "add <dir>",
 rem "late <dir>" or "skip <dir>" for each driver folder, then "soc=<SoC>" and
 rem "set=boot" or "set=all", and changes nothing. CI runs it
@@ -99,11 +103,13 @@ if not "!LATE:~-1!"=="\" set "LATE=!LATE!\"
 set "WINROOT=!LATE!"
 set "LATE=!LATE!woa-late"
 set ANYLATE=
+set NVME11=
 for /d %%d in ("%DRV%\*") do (
   call :class "%%~nxd"
   if "!CLASS!"=="skip" echo skip %%~nxd >> "%LOG%"
   if "!CLASS!"=="add" (
     echo add %%~nxd >> "%LOG%"
+    if /i "%%~nxd"=="rk3xnvme11" set NVME11=1
     dism /English /Image:%IMG% /Add-Driver /Driver:"%%~fd" /Recurse /ForceUnsigned >> "%LOG%" 2>&1 || exit /b 1
   )
   if "!CLASS!"=="late" (
@@ -118,6 +124,7 @@ for /d %%d in ("%DRV%\*") do (
     >> "!LATE!\order.txt" echo %%~nxd
   )
 )
+if defined NVME11 call :nvme88 || exit /b 1
 if not defined ANYLATE exit /b 0
 echo The other drivers are installed after the first sign-in ^(C:\woa-late^).
 copy /y "%HERE%late-drivers.ps1" "!LATE!\" >> "%LOG%" 2>&1 || exit /b 1
@@ -136,6 +143,27 @@ for /d %%d in ("%DRV%\*") do (
 )
 echo soc=%SOC%
 echo set=%SET%
+exit /b 0
+
+:nvme88
+rem RK3588 with rk3xnvme11 added: the inbox stornvme hangs Windows there and,
+rem being inbox, outranks a test-signed driver. win10-nvme.cmd (from
+rem tools\rk3576-drivers, beside this script on the medium) takes
+rem stornvme.inf out of PCI\CC_010802 in this Windows and disables its
+rem service. Without it a board with an NVMe drive may hang at its first
+rem start, so a medium that lacks the script stops here.
+if not exist "%HERE%win10-nvme.cmd" (
+  echo win10-nvme.cmd is not on this medium ^(%HERE%^). Stopping: without it
+  echo Windows may hang on the NVMe controller of the RK3588. Make the medium again.
+  echo win10-nvme.cmd missing beside soc-drivers.cmd >> "%LOG%"
+  exit /b 1
+)
+echo RK3588: taking the inbox NVMe driver off the NVMe controller.
+call "%HERE%win10-nvme.cmd" "!WINROOT!" tspi4m >> "%LOG%" 2>&1
+if errorlevel 1 (
+  echo win10-nvme.cmd failed: the inbox NVMe driver is still in place. Stopping.
+  exit /b 1
+)
 exit /b 0
 
 :class

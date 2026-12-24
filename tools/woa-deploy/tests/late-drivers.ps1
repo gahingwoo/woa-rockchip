@@ -87,6 +87,13 @@ try {
     Check ($rows.Count -gt 5 -and -not $bad.Count) "boot-set.tsv: $($rows.Count) rows, six tab-separated columns each"
     $gpu = @($rows | Where-Object { $_[2] -match '^mali' -and $_[4] -ne 'after-sign-in' })
     Check (-not $gpu.Count) 'boot-set.tsv: the GPU is after-sign-in'
+    # The builds of a package are in drivers.tsv: every package named here
+    # must be a row there, or its build range is unknown.
+    $dt = Join-Path (Join-Path (Join-Path $PSScriptRoot '..') '..') 'rk3576-drivers\drivers.tsv'
+    $dt = $dt -replace '\\', [IO.Path]::DirectorySeparatorChar
+    $dirs = @(Get-Content $dt | Where-Object { $_ -and -not $_.StartsWith('#') } | ForEach-Object { ($_ -split '\s+')[0] })
+    $unknown = @($rows | ForEach-Object { $_[2] } | Select-Object -Unique | Where-Object { $dirs -notcontains $_ })
+    Check (-not $unknown.Count) "boot-set.tsv: every package is a row of drivers.tsv ($($unknown -join ', '))"
     $emmc = @($rows | Where-Object { $_[2] -eq 'dwcsdhc' -and $_[0] -eq 'all' -and $_[4] -eq 'winpe,offline' })
     Check ($emmc.Count -eq 1) 'boot-set.tsv: the eMMC host is in WinPE and offline on every SoC'
 } finally {
