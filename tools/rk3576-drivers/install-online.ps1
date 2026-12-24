@@ -489,11 +489,22 @@ if ($FakeDevices) {
 }
 if ($FakeServices) { $fakeSvc = Get-Content -LiteralPath $FakeServices -Raw | ConvertFrom-Json }
 
+# The day of a driver, as its INF has it. Windows keeps it as midnight UTC and
+# DEVPKEY_Device_DriverDate comes back in local time: west of UTC that is the
+# day before (2026-12-24, TaishanPi 3M in Pacific time: every device looked
+# older than its package). A date without a zone, from an INF or a file, stays.
+function Get-DriverDay($v) {
+    if (-not $v) { return $null }
+    $d = [DateTime]$v
+    if ($d.Kind -eq [DateTimeKind]::Local) { $d = $d.ToUniversalTime() }
+    return $d.Date
+}
+
 function Get-DriverOf([string]$instance) {
     if ($FakeDevices) {
         $f = $fake[$instance].Driver
         if (-not $f) { return $null }
-        return [pscustomobject]@{ Inf = $f.Inf; Date = ([DateTime]$f.Date).Date; Version = [version]$f.Version }
+        return [pscustomobject]@{ Inf = $f.Inf; Date = (Get-DriverDay $f.Date); Version = [version]$f.Version }
     }
     $keys = 'DEVPKEY_Device_DriverInfPath', 'DEVPKEY_Device_DriverDate', 'DEVPKEY_Device_DriverVersion'
     $p = @{}
@@ -504,8 +515,7 @@ function Get-DriverOf([string]$instance) {
     if (-not $inf) { return $null }
     $ver = $null
     try { $ver = [version]$p['DEVPKEY_Device_DriverVersion'] } catch { $ver = [version]'0.0.0.0' }
-    $date = $null
-    if ($p['DEVPKEY_Device_DriverDate']) { $date = ([DateTime]$p['DEVPKEY_Device_DriverDate']).Date }
+    $date = Get-DriverDay $p['DEVPKEY_Device_DriverDate']
     [pscustomobject]@{ Inf = $inf; Date = $date; Version = $ver }
 }
 

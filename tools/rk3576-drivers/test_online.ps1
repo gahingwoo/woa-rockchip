@@ -63,6 +63,9 @@
 #    image, a number under Parameters is written first, another ID, an
 #    interrupt setting or Parameters\Device stop it. undo-storage.cmd.
 # 14. The same DriverVer on another file: said, not called up to date.
+# 15. Driver dates in the time zone of the machine, and with -Live in one
+#    west and one east of UTC too: a driver of the package's own day is up to
+#    date, for the plan and for the boot check.
 # 6. -Live only, for a throwaway machine (CI): CHANGES IT. Sets up the
 #    follow-up check with install-online.ps1's own functions in
 #    %ProgramData%\RK3576\drivers for one present device made to look stale
@@ -595,6 +598,31 @@ if ($gl -match '\((\d\d/\d\d/\d{4}),([\d.]+);') {
     }
 } else { Check $false "no DriverVer in: $gl" }
 
+# Windows gives a driver date as midnight UTC in local time ("...Z" cast to
+# a DateTime is the same). The scripts run in processes of their own, which
+# see a zone that was just set.
+function Test-Zone {
+    [TimeZoneInfo]::ClearCachedData()
+    $z = [TimeZoneInfo]::Local.Id
+    Write-Host "--- 15. driver dates, time zone $z ($([TimeZoneInfo]::Local.BaseUtcOffset))"
+    foreach ($f in 'install-online.ps1', 'verify-bound.ps1') {
+        $a = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $pkg $f), [ref]$null, [ref]$null)
+        foreach ($x in $a.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Get-DriverDay' }, $true)) { Invoke-Expression $x.Extent.Text }
+        $got = @([DateTime]'2026-12-23T00:00:00Z', [DateTime]'2026-06-23T00:00:00Z', '2026-12-23', (New-Object DateTime 2026, 12, 23)) | ForEach-Object { (Get-DriverDay $_).ToString('yyyy-MM-dd') }
+        Check (($got -join ' ') -eq '2026-12-23 2026-06-23 2026-12-23 2026-12-23' -and $null -eq (Get-DriverDay $null)) "${f}: the day of the INF ($($got -join ' '))"
+    }
+    $utc = @{ Inf = 'oem71.inf'; Date = "$($same.Date)T00:00:00Z"; Version = $same.Version }
+    Write-Json @(@{ Id = $GPU; Name = 'GPU'; Ids = @('ACPI\RKCP7402'); Driver = $utc }) (Join-Path $tmp 'zone.json')
+    $r = & powershell -NoProfile -ExecutionPolicy Bypass -File $src -Board $board -Plan -FakeDevices (Join-Path $tmp 'zone.json') -Build 22631
+    Check (Has $r "    $GPU *: up to date") 'the plan: a device on the package is up to date'
+    Reset-State 0
+    $x = $exp.devices | Where-Object { $_.id -eq $ETH }
+    $r = Invoke-Verify @{ inf = 'oem99.inf'; date = "$($g.date)T00:00:00Z"; version = $g.version; problem = 0 } $user @{ dwcmshc = $newPath } $null `
+        @{ inf = 'oem90.inf'; date = "$($x.date)T00:00:00Z"; version = $x.version; problem = 0 }
+    Check ((Has $r "$GPU (maliwddm): done*") -and (Has $r "$ETH (dwc_eqos): done*") -and -not (Has $r 'WOULD mark*')) 'the boot check: both are done, nothing is marked'
+}
+Test-Zone
+
 function Invoke-Live {
     $here = $pkg
     $src = Join-Path $pkg 'install-online.ps1'
@@ -715,6 +743,15 @@ function Invoke-Live {
     Check (-not (Get-ScheduledTask -TaskName 'rk3576-drivers-restart-notice' -ErrorAction SilentlyContinue)) 'the sign-in notice is gone'
     & sc.exe delete $svc | Out-Null
     Remove-Item -Recurse -Force $lw -ErrorAction SilentlyContinue
+
+    $zone = (& tzutil.exe /g)
+    try {
+        foreach ($z in 'Pacific Standard Time', 'China Standard Time') {
+            & tzutil.exe /s $z
+            Check ((& tzutil.exe /g) -eq $z) "the time zone is $z"
+            Test-Zone
+        }
+    } finally { & tzutil.exe /s $zone; [TimeZoneInfo]::ClearCachedData() }
 
     Write-Host '--- 6c. live, the endpoint name number'
     $vb = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $pkg 'verify-bound.ps1'), [ref]$tok, [ref]$err)

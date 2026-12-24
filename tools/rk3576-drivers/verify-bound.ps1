@@ -131,9 +131,19 @@ function Test-Older($a, $b) {
     return $a.Version -lt $b.Version
 }
 
+# The day of a driver, as its INF has it. Windows keeps it as midnight UTC and
+# DEVPKEY_Device_DriverDate comes back in local time: west of UTC that is the
+# day before (2026-12-24, TaishanPi 3M in Pacific time: every device looked
+# older than its package). A date without a zone, from an INF or a file, stays.
+function Get-DriverDay($v) {
+    if (-not $v) { return $null }
+    $d = [DateTime]$v
+    if ($d.Kind -eq [DateTimeKind]::Local) { $d = $d.ToUniversalTime() }
+    return $d.Date
+}
+
 function ConvertTo-Ver($date, $ver) {
-    $d = $null
-    if ($date) { $d = ([DateTime]$date).Date }
+    $d = Get-DriverDay $date
     $v = [version]'0.0.0.0'
     try { if ($ver) { $v = [version]$ver } } catch { }
     @{ Date = $d; Version = $v }
