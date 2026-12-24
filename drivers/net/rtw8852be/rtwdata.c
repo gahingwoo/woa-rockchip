@@ -256,8 +256,10 @@ rtw_ro_bar(rtw_ro *ro, u16 ssn, u32 now_ms, rtw_ro_fn fn, void *ctx)
 int
 rtw_ro_expire(rtw_ro *ro, u32 now_ms, u32 limit_ms, rtw_ro_fn fn, void *ctx)
 {
-    /* the DPC may have opened the gap after the caller read the clock */
-    if (ro->count != 0 && rtw_link_lost(ro->gap_ms, now_ms, limit_ms)) {
+    u32 open = now_ms - ro->gap_ms;
+
+    /* the DPC may have opened the gap after the caller read the clock: then Open is huge */
+    if (ro->count != 0 && open < 0x80000000u && open > limit_ms) {
         ro->timeouts++;
         while ((ro->have & (1ull << (ro->head & 63u))) == 0) {
             (void)ro_give(ro, fn, ctx);
