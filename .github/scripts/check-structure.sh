@@ -74,6 +74,14 @@ while IFS= read -r inf; do
     fi
 done < <(find drivers -name '*.inf' -o -name '*.inx' | sort)
 
+# The deploy script must tell Windows that the hardware clock holds UTC:
+# Linux keeps it so, and without this the clock is hours off beside Armbian.
+if ! grep -qE '^reg add HKLM\\WOASYS\\.*\\Control\\TimeZoneInformation /v RealTimeIsUniversal /t REG_DWORD /d 1 ' \
+        tools/woa-deploy/deploy-windows.cmd; then
+    echo "::error file=tools/woa-deploy/deploy-windows.cmd::RealTimeIsUniversal is not set in the offline SYSTEM hive"
+    fail=1
+fi
+
 if [ "$fail" -eq 0 ]; then
     echo "structure checks passed"
 fi

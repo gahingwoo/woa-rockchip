@@ -587,7 +587,7 @@ jobs:
           $kit = 'C:\Program Files (x86)\Windows Kits\10\bin'
           $i2c = (Get-ChildItem $kit -Recurse -Filter inf2cat.exe | Select-Object -Last 1).FullName
           $st = (Get-ChildItem $kit -Recurse -Filter signtool.exe | Where-Object FullName -like '*\x64\*' | Select-Object -Last 1).FullName
-          $c = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=rank test' -CertStoreLocation Cert:\LocalMachine\My -HashAlgorithm SHA256
+          $c = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=rank test' -CertStoreLocation Cert:\LocalMachine\My -HashAlgorithm SHA256 -NotBefore (Get-Date '2026-01-01')
           Export-Certificate -Cert $c -FilePath C:\rank.cer | Out-Null
           foreach ($s in 'Root', 'TrustedPublisher') { certutil -f -addstore $s C:\rank.cer | Out-Null; if ($LASTEXITCODE) { throw "certutil $s" } }
           # First as it ships, then without the ranking value: what the date alone does.

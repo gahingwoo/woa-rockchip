@@ -368,6 +368,10 @@ reg add HKLM\WOASYS\ControlSet00!CS!\Control\Power /v HibernateEnabled /t REG_DW
 reg add HKLM\WOASYS\ControlSet00!CS!\Control\Power /v HibernateEnabledDefault /t REG_DWORD /d 0 /f >> "%LOG%" 2>&1
 reg add "HKLM\WOASYS\ControlSet00!CS!\Control\Session Manager\Power" /v HiberbootEnabled /t REG_DWORD /d 0 /f >> "%LOG%" 2>&1
 reg add "HKLM\WOASYS\ControlSet00!CS!\Control\Session Manager" /v PowerSimulateHiberBugcheck /t REG_DWORD /d 0x40 /f >> "%LOG%" 2>&1
+rem The hardware clock holds UTC, as Linux keeps it. Without this Windows
+rem reads it as local time, and with Armbian beside it the clock is off
+rem by the time zone (8 hours in China) after every change of system.
+reg add HKLM\WOASYS\ControlSet00!CS!\Control\TimeZoneInformation /v RealTimeIsUniversal /t REG_DWORD /d 1 /f >> "%LOG%" 2>&1
 rem RK3566: 2 GB of RAM on a 16 GB eMMC. A fixed 2 GB page file, so Windows
 rem does not grow one to fill the disk.
 if "%SOC%"=="RK3566" reg add "HKLM\WOASYS\ControlSet00!CS!\Control\Session Manager\Memory Management" /v PagingFiles /t REG_MULTI_SZ /d "C:\pagefile.sys 2048 2048" /f >> "%LOG%" 2>&1
