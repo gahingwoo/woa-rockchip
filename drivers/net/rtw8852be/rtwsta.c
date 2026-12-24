@@ -928,6 +928,7 @@ rtw_ra_from_body(const u8 *body, u32 len, int band_5g, int rssi_dbm, rtw_ra *ra)
     ra->sgi = 0;
     ra->stbc = 0;
     ra->ldpc = 0;
+    ra->bw = RTW_BW_20;
     if (ht != 0 && ht[1] >= 26) {
         u16 cap = (u16)(ht[2] | ht[3] << 8);
 
@@ -950,6 +951,89 @@ rtw_ra_from_body(const u8 *body, u32 len, int band_5g, int rssi_dbm, rtw_ra *ra)
     ra->init_lv = (u8)(i > 40 ? 1 : i > 20 ? 2 : i > 1 ? 3 : 0);
 }
 
+u8
+rtw_width_from_body(const u8 *body, u32 len, u8 channel, u8 max)
+{
+    const u8 *ht = rtw_ie_find(body, len, 12, 45), *op = rtw_ie_find(body, len, 12, 61);
+    const u8 *vht = rtw_ie_find(body, len, 12, 191), *vop = rtw_ie_find(body, len, 12, 192);
+    rtw_chan c;
+
+    if (max == RTW_BW_20 || ht == 0 || ht[1] < 26 || op == 0 || op[1] < 22 || op[2] != channel ||
+        (op[3] & 0x04u) == 0 || rtw_chan_make_bw(channel, RTW_BW_40, &c) != RTW_OK ||
+        (op[3] & 3u) != (c.pri_idx == 2 ? 1u : 3u)) {
+        return RTW_BW_20;       /* 20 MHz, or a second channel on the side it cannot be on */
+    }
+    /* channel width 1: 80 MHz, or 160 with the 80 MHz our primary is in as the first segment */
+    if (max >= RTW_BW_80 && vht != 0 && vht[1] >= 12 && vop != 0 && vop[1] >= 3 && vop[2] == 1 &&
+        (rtw_get_le16(vht + 6) & 3u) != 3u && rtw_chan_make_bw(channel, RTW_BW_80, &c) == RTW_OK && vop[3] == c.center) {
+        return RTW_BW_80;
+    }
+    return (ht[2] & 0x02u) != 0 ? RTW_BW_40 : RTW_BW_20;
+}
+
+/* rtw89_phy_ra_sta_update's VHT branch, and HT at 40 MHz; Ra comes from rtw_ra_from_body */
+void
+rtw_ra_wide(rtw_ra *ra, const u8 *body, u32 len, u8 bw)
+{
+    const u8 *ht = rtw_ie_find(body, len, 12, 45), *vht = rtw_ie_find(body, len, 12, 191);
+    u32 cap, map, i;
+    u64 mask = 0;
+
+    if (bw == RTW_BW_40 && ht != 0 && ht[1] >= 26) {
+        ra->bw = bw;
+        ra->sgi = (ht[2] & 0x40u) != 0;
+    } else if (bw == RTW_BW_80 && vht != 0 && vht[1] >= 12) {
+        cap = rtw_get_le32(vht + 2);
+        map = rtw_get_le16(vht + 6);        /* what the AP receives, 2 bits a stream */
+        ra->bw = bw;
+        ra->mode = (u8)((ra->mode & ~RTW_RA_MODE_HT) | RTW_RA_MODE_VHT);
+        ra->ss_num = 0;
+        for (i = 0; i < 2; i++, map >>= 2) {
+            if ((map & 3u) != 3u) {         /* 0: MCS 0..7, 1: 0..8, 2: 0..9 */
+                mask |= (u64)((0x100u << (map & 3u)) - 1u) << (12 + 12 * i);
+                ra->ss_num = (u8)i;
+            }
+        }
+        ra->mask = (ra->mask & 0x10ull) | mask;     /* RA_MASK_SUBOFDM_RATES, 5 GHz only */
+        ra->ldpc = (cap & BIT(4)) != 0;
+        ra->sgi = (cap & BIT(5)) != 0;
+        ra->stbc = (cap & GENMASK(10, 8)) != 0;
+    }
+}
+
+int
+rtw_assoc_ies_add(u8 *ies, u32 cap, u32 *len, u8 bw, int ldpc)
+{
+    /* RX LDPC, short GI at 80 MHz, RX STBC 1, A-MPDU up to 1 MB, MPDUs up to
+     * 3895 bytes; two streams, MCS 0..9 both ways */
+    static const u8 vht[14] = { 191, 12, 0x30, 0x01, 0x80, 0x03, 0xFA, 0xFF, 0x00, 0x00, 0xFA, 0xFF, 0x00, 0x00 };
+    u32 at = 0, i;
+    int ht = 0;
+
+    /* before the vendor elements, after everything else */
+    while (at + 2 <= *len && at + 2u + ies[at + 1] <= *len && ies[at] != 221) {
+        if (ies[at] == 45 && ies[at + 1] >= 26) {
+            ht = 1;
+            ies[at + 2] = (u8)(ies[at + 2] | (ldpc ? 0x01u : 0u) | (bw != RTW_BW_20 ? 0x42u : 0u));
+        }
+        at += 2u + ies[at + 1];
+    }
+    if (bw != RTW_BW_80 || !ht) {
+        return RTW_OK;
+    }
+    if (*len + sizeof(vht) > cap) {
+        return RTW_EINVAL;
+    }
+    for (i = *len; i > at; i--) {
+        ies[i - 1 + sizeof(vht)] = ies[i - 1];
+    }
+    for (i = 0; i < sizeof(vht); i++) {
+        ies[at + i] = vht[i];
+    }
+    *len += (u32)sizeof(vht);
+    return RTW_OK;
+}
+
 u32
 rtw_h2c_ra(u8 *p, const rtw_ra *ra)
 {
@@ -958,7 +1042,7 @@ rtw_h2c_ra(u8 *p, const rtw_ra *ra)
     for (i = 0; i < 16; i++) {
         p[i] = 0;
     }
-    rtw_put_le32(p, FIELD_PREP32(RA_W0_MODE, ra->mode) | FIELD_PREP32(RA_W0_BW_CAP, 0) |
+    rtw_put_le32(p, FIELD_PREP32(RA_W0_MODE, ra->mode) | FIELD_PREP32(RA_W0_BW_CAP, ra->bw) |
                     FIELD_PREP32(RA_W0_MACID, 0) | FIELD_PREP32(RA_W0_INIT_RATE_LV, ra->init_lv) |
                     FIELD_PREP32(RA_W0_UPD_ALL, 1) | FIELD_PREP32(RA_W0_SGI, ra->sgi ? 1u : 0u) |
                     FIELD_PREP32(RA_W0_LDPC, ra->ldpc ? 1u : 0u) | FIELD_PREP32(RA_W0_STBC, ra->stbc ? 1u : 0u) |

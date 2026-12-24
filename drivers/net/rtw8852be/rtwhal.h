@@ -206,8 +206,16 @@ typedef struct rtw_phy_tbl {
 #define RTW89_CH_5G_BAND_4  4
 
 /* a 20 MHz channel (rtw89_chan for RTW89_CHANNEL_WIDTH_20) */
+/* enum rtw89_bandwidth */
+#define RTW_BW_20           0
+#define RTW_BW_40           1
+#define RTW_BW_80           2
+
 typedef struct rtw_chan {
-    u8 channel;             /* primary = central for 20 MHz */
+    u8 channel;             /* the primary 20 MHz channel */
+    u8 center;              /* the middle of the whole width (the same at 20 MHz) */
+    u8 bw;                  /* RTW_BW_* */
+    u8 pri_idx;             /* enum rtw89_sc_offset: 0 at 20 MHz; 1 upper, 2 lower, 3 upmost, 4 lowest */
     u8 band;                /* RTW89_BAND_* */
     u8 subband;             /* RTW89_CH_* */
     u8 gain_band;           /* RTW89_BB_GAIN_BAND_* */
@@ -237,6 +245,8 @@ typedef struct rtw_phy_state {
     u32 rx_dck_runs;
     u32 lck_retries, lck_timeouts;
     u32 swsi_timeouts;
+    u32 iqk_runs, iqk_timeouts;
+    u32 iqk_fail;           /* the last run: LOK, TX, RX of path A in bits 0..2, of path B in 4..6 */
 
     rtw_chan chan;          /* the channel the radio is on (channel 0: none yet) */
     u8 rf_h2c_buf[RTW_RF_H2C_MAX * 4];  /* little-endian (addr << 20) | data words */
@@ -654,6 +664,9 @@ void rtw_write_rf(rtw_dev *d, u32 path, u32 addr, u32 mask, u32 data);
 
 int rtw_phy_init(rtw_dev *d, const rtw_w3_cfg *cfg);
 int rtw_set_channel(rtw_dev *d, u8 channel, const rtw_w3_cfg *cfg);
+/* a 5 GHz channel at 40 or 80 MHz with Channel as its primary; RTW_EINVAL where there is none */
+int rtw_chan_make_bw(u8 channel, u8 bw, rtw_chan *c);
+int rtw_set_channel_bw(rtw_dev *d, u8 channel, u8 bw, const rtw_w3_cfg *cfg);
 void rtw_mac_cfg_ppdu_status(rtw_dev *d, int enable);
 /* Scan: accept beacons and probe responses from every BSS (On), or restore */
 void rtw_scan_rx_filter(rtw_dev *d, int on, u32 override_fltr);
@@ -662,6 +675,7 @@ void rtw_scan_rx_filter(rtw_dev *d, int on, u32 override_fltr);
 void rtw_rfk_rck(rtw_dev *d);
 void rtw_rfk_dack(rtw_dev *d);
 void rtw_rfk_rx_dck(rtw_dev *d);
+u32 rtw_rfk_iqk(rtw_dev *d);    /* rtwiqk.c: TX and RX IQ calibration; 0, or what failed (iqk_fail) */
 
 /*
  * W4b (rtwtx.c): TX descriptors, WD pages, submitting and releasing
@@ -842,9 +856,11 @@ void rtw_perf_rx(rtw_perf *q, const rtw_rx_pkt *p);
 #define RTW_RA_MODE_CCK     BIT(0)
 #define RTW_RA_MODE_OFDM    BIT(1)
 #define RTW_RA_MODE_HT      BIT(2)
+#define RTW_RA_MODE_VHT     BIT(3)
 
 typedef struct rtw_ra {
     u8 mode, ss_num, init_lv;
+    u8 bw;                  /* RTW_BW_* */
     int sgi, stbc, ldpc;
     u64 mask;               /* rtw89 RA mask: CCK 0..3, OFDM 4..11, HT 1SS 12..19, 2SS 24..31 */
 } rtw_ra;
@@ -862,6 +878,12 @@ typedef struct rtw_rxdup {
 
 void rtw_ra_from_body(const u8 *body, u32 len, int band_5g, int rssi_dbm, rtw_ra *ra);
 u32 rtw_h2c_ra(u8 *p, const rtw_ra *ra);
+/* the width (RTW_BW_*, at most Max) the AP runs Channel at, by its HT and VHT operation elements */
+u8 rtw_width_from_body(const u8 *body, u32 len, u8 channel, u8 max);
+/* the RA table for a link of that width: HT40, or VHT for 80 MHz */
+void rtw_ra_wide(rtw_ra *ra, const u8 *body, u32 len, u8 bw);
+/* rtw_build_assoc_ies' elements with LDPC, 40 MHz and VHT for 80 MHz added; RTW_EINVAL: no room */
+int rtw_assoc_ies_add(u8 *ies, u32 cap, u32 *len, u8 bw, int ldpc);
 int rtw_sta_set_ra(rtw_dev *d, rtw_sta *s, const rtw_ra *ra);
 u32 rtw_h2c_ba_cam(u8 *p, int valid, u8 entry, u8 tid, u16 ssn, u16 buf_size);
 int rtw_sta_ba_cam(rtw_dev *d, rtw_sta *s, int valid, u8 entry, u8 tid, u16 ssn, u16 buf_size);

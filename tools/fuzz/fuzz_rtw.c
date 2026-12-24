@@ -75,11 +75,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *in, size_t size)
             FUZZ_CHECK(!rtw_rx_pn_ok(&pn, f, n, 0));
         break;
     case 2:
-        if (rtw_build_assoc_ies(f, n, in[0] / 7 % 3, (const u8 *)"test", 4, out, 200, &len) == RTW_OK)
+        if (rtw_build_assoc_ies(f, n, in[0] / 7 % 3, (const u8 *)"test", 4, out, 200, &len) == RTW_OK) {
             FUZZ_CHECK(len <= 200);
+            if (rtw_assoc_ies_add(out, 200, &len, RTW_BW_80, 1) == RTW_OK)
+                FUZZ_CHECK(len <= 200);
+        }
         (void)rtw_body_has_wmm(f, n);
         (void)rtw_body_ampdu_density(f, n);
         rtw_edca_from_body(f, n, in[0] >> 7, edca);
+        rtw_ra_wide(&ra, f, n, rtw_width_from_body(f, n, 48, RTW_BW_80));
         rtw_ra_from_body(f, n, in[0] >> 7, -50, &ra);
         break;
     case 3:

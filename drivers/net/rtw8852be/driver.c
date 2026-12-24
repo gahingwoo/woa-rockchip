@@ -395,7 +395,7 @@ RtwEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit)
     {
         ULONG speed = 0;
 
-        ctx->SpeedUp = NT_SUCCESS(RtwRegQueryULong(ctx, L"SpeedUp", &speed)) && speed == 1;
+        ctx->SpeedUp = NT_SUCCESS(RtwRegQueryULong(ctx, L"SpeedUp", &speed)) && speed == 1 ? TRUE : FALSE;
     }
     KeInitializeEvent(&ctx->WakeEvent, SynchronizationEvent, FALSE);
 #ifdef RTW_WIFICX

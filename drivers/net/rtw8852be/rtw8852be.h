@@ -232,6 +232,8 @@ VOID RtwStopWorker(_In_ PRTW_DEVICE_CONTEXT Ctx);
 BOOLEAN RtwWaitRadio(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ ULONG Ms);
 VOID RtwScanBegin(_In_ PRTW_DEVICE_CONTEXT Ctx);
 int RtwScanChannel(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ UCHAR Channel);
+/* the channel of a join: at its width (RTW_BW_*), with the IQ calibration when Iqk is set */
+int RtwJoinChannel(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ UCHAR Channel, _In_ UCHAR Bw, _In_ BOOLEAN Iqk);
 VOID RtwScanEnd(_In_ PRTW_DEVICE_CONTEXT Ctx);
 /* a wildcard probe request on the current channel (ScanProbe); RTW_OK or an error */
 int RtwScanProbe(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ UCHAR Channel);

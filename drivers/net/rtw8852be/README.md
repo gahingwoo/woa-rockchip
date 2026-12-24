@@ -235,3 +235,26 @@ is the AP's refusal; `EAPOL` counts at 0 in one direction say which way
 the handshake broke; key errors point at the security CAM.
 `BeaconLossMs` (default 8000) is the link timeout.
 
+## Speed
+
+By default the link is 20 MHz HT, two streams: 144 Mbit/s on the air, about
+100 at best for a file. Settings under `Device Parameters` (REG_DWORD),
+read when the device starts (disable and enable it):
+
+| Value | Default | With `SpeedUp` = 1 | What it does |
+|---|---|---|---|
+| `SpeedUp` | 0 | | the defaults of the next five, and a higher priority for the sending thread |
+| `RxBdNum` | 64 | 256 | receive buffers |
+| `RxReorderMs` | 0 | 100 | received frames in order again; a gap waits this long. 0: off |
+| `TxLdpc` | 0 | 1 | LDPC and STBC in both directions |
+| `AssocTable` | 0 | 1 | the firmware alone picks the rate of a repeated frame |
+| `Edca` | 0 | 1 | the access point's WMM channel access parameters |
+| `Iqk` | 0 | 0 | IQ calibration of both paths when joining (`W4Iqk` shows the result) |
+| `ChannelWidth` | 20 | 20 | 40 or 80: the access point's width on 5 GHz, up to this |
+| `TxPowerDbm` | 14 | 14 | transmit power for every rate |
+
+Read the result while a copy runs, or up to its last 5 seconds after it:
+`W4SpeedRx` (rate, MCS, streams, width, frames per PPDU, retries, gaps),
+`W4SpeedTx` (the firmware's rate and retry ratio, the queue, release
+statuses) and `W4Speed` (the settings in use, time spent in the DPC).
+

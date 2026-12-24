@@ -664,7 +664,7 @@ jobs:
     name: rtw8852be firmware parser and core (Linux, gcc)
     # The firmware parser (drivers/net/rtw8852be/rtwfw.c) and the portable
     # core (rtwmac.c, rtwpci.c, rtwh2c.c, rtwcore.c, rtwrx.c, rtwphy.c,
-    # rtwrfk.c, rtwdata.c) are plain C. Build them
+    # rtwrfk.c, rtwdata.c, rtwiqk.c) are plain C. Build them
     # freestanding (as in the driver) and with tools/rtwfwtest, then run the
     # parser over the two files install-firmware.ps1 fetches, at the same
     # pinned commit and hashes: fw-2 must select 0.29.29.19 for cut B and C
@@ -706,7 +706,7 @@ jobs:
           head -c 100 rtw8852b_fw-2.bin > short.bin
           if ./rtwfwtest short.bin 1; then echo "short file should fail"; exit 1; fi
           # the core: freestanding with -Wconversion, then the simulator tests
-          CORE="$D/rtwmac.c $D/rtwpci.c $D/rtwh2c.c $D/rtwcore.c $D/rtwrx.c $D/rtwfw.c $D/rtwphy.c $D/rtwrfk.c $D/rtwtx.c $D/rtwsta.c $D/rtwdata.c"
+          CORE="$D/rtwmac.c $D/rtwpci.c $D/rtwh2c.c $D/rtwcore.c $D/rtwrx.c $D/rtwfw.c $D/rtwphy.c $D/rtwrfk.c $D/rtwtx.c $D/rtwsta.c $D/rtwdata.c $D/rtwiqk.c"
           for f in $CORE; do
             gcc -std=c99 -ffreestanding -Wall -Wextra -Wconversion -Wno-sign-conversion -Werror -c $f -o /dev/null
           done

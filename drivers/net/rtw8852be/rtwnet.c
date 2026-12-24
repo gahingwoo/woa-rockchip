@@ -21,8 +21,10 @@
 
 #include "rtw8852be.h"
 
-/* 2x2 HT20 with short GI; the link state carries the real rate */
-#define RTW_LINK_SPEED (144ull * 1000 * 1000)
+/* the most the chip does here: two streams, VHT MCS 9, 80 MHz, short GI (ChannelWidth 80); the
+ * link state carries the real rate */
+#define RTW_LINK_SPEED      (144ull * 1000 * 1000)
+#define RTW_LINK_SPEED_WIDE (867ull * 1000 * 1000)
 
 typedef struct _RTW_ADAPTER_CONTEXT {
     PRTW_DEVICE_CONTEXT Device;
@@ -496,12 +498,16 @@ RtwNetStart(_In_ PRTW_DEVICE_CONTEXT Ctx)
     NET_ADAPTER_TX_CAPABILITIES tx;
     NET_ADAPTER_RX_CAPABILITIES rx;
     NET_ADAPTER_RECEIVE_FILTER_CAPABILITIES filter;
+    ULONG64 speed;
+    ULONG width = 0;
 
     NET_ADAPTER_LINK_LAYER_ADDRESS_INIT(&addr, 6, Ctx->Core.mac_addr);
     NetAdapterSetPermanentLinkLayerAddress(Ctx->Adapter, &addr);
     NetAdapterSetCurrentLinkLayerAddress(Ctx->Adapter, &addr);
 
-    NET_ADAPTER_LINK_LAYER_CAPABILITIES_INIT(&link, RTW_LINK_SPEED, RTW_LINK_SPEED);
+    speed = NT_SUCCESS(RtwRegQueryULong(Ctx, L"ChannelWidth", &width)) && width >= 40 ? RTW_LINK_SPEED_WIDE
+                                                                                       : RTW_LINK_SPEED;
+    NET_ADAPTER_LINK_LAYER_CAPABILITIES_INIT(&link, speed, speed);
     NetAdapterSetLinkLayerCapabilities(Ctx->Adapter, &link);
     NetAdapterSetLinkLayerMtuSize(Ctx->Adapter, 1500);
 

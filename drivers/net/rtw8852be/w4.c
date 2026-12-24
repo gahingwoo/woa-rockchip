@@ -659,6 +659,36 @@ RtwScanChannel(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ UCHAR Channel)
     return ret;
 }
 
+int
+RtwJoinChannel(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ UCHAR Channel, _In_ UCHAR Bw, _In_ BOOLEAN Iqk)
+{
+    rtw_w3_cfg cfg;
+    ULONG t0;
+    int ret = RTW_OK;
+
+    if (!Ctx->RadioReady) {
+        return RTW_EPERM;
+    }
+    W4Config(Ctx, &cfg);
+    if (Ctx->Core.phy.chan.channel != Channel || Ctx->Core.phy.chan.bw != Bw) {
+        ret = rtw_set_channel_bw(&Ctx->Core, Channel, Bw, &cfg);
+    }
+    WdfInterruptAcquireLock(Ctx->Interrupt);
+    Ctx->W2.channel = Channel;
+    WdfInterruptReleaseLock(Ctx->Interrupt);
+    if (ret == RTW_OK && Iqk) {
+        /* rtw8852b_rfk_channel, as far as it is ported */
+        t0 = (ULONG)(KeQueryInterruptTime() / 10000);
+        rtw_rfk_rx_dck(&Ctx->Core);
+        (VOID)rtw_rfk_iqk(&Ctx->Core);
+        RtwRegString(Ctx, L"W4Iqk", L"runs %u, last: channel %u, width %u, failed 0x%02X (path A LOK 1, TX 2, RX 4; B 10, 20, "
+                                    L"40), %u ms, timeouts in all %u",
+                     Ctx->Core.phy.iqk_runs, Channel, 20u << Bw, Ctx->Core.phy.iqk_fail,
+                     (ULONG)(KeQueryInterruptTime() / 10000) - t0, Ctx->Core.phy.iqk_timeouts);
+    }
+    return ret;
+}
+
 /* The DPC stops filling the store; the worker may read it from here on. */
 VOID
 RtwScanEnd(_In_ PRTW_DEVICE_CONTEXT Ctx)

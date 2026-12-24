@@ -7,7 +7,7 @@ RUNS = 200000
 SAN = -std=gnu11 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror
 D = ../../drivers
 BWL = $(addprefix $(D)/net/bcmwlsdio/bwl_, sdio.c chip.c bringup.c fw.c proto.c ctl.c wlan.c data.c)
-RTW = $(addprefix $(D)/net/rtw8852be/rtw, mac.c pci.c h2c.c core.c rx.c fw.c phy.c rfk.c tx.c sta.c data.c)
+RTW = $(addprefix $(D)/net/rtw8852be/rtw, mac.c pci.c h2c.c core.c rx.c fw.c phy.c rfk.c tx.c sta.c data.c iqk.c)
 T = fuzz_bwl fuzz_rtw fuzz_usbpd fuzz_btfw fuzz_vdpu383 fuzz_vdec
 fuzz_bwl_SRC = $(BWL)
 fuzz_rtw_SRC = $(RTW)

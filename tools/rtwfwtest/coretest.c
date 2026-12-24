@@ -77,6 +77,8 @@ typedef struct sim {
     u32 rf[2][256];
     u32 swsi_writes, swsi_reads;
     int rf_no_lock;     /* the synthesizer never reports lock */
+    int iqk;            /* the calibration engine: 0 silent, 1 works, 2 reports failure */
+    u32 iqk_shots;
 } sim;
 
 static u32 mrd32(sim *s, u32 o) { return rtw_get_le32(s->mmio + o); }
@@ -128,6 +130,12 @@ sim_before_read(sim *s, u32 reg)
     case RTW_PHY_CR_BASE + R_DACK10S:
     case RTW_PHY_CR_BASE + R_DACK11S:
         v |= BIT(2);
+        break;
+    case RTW_PHY_CR_BASE + 0xBFF8:
+        v = (v & ~0xFFu) | (s->iqk ? 0x55u : 0u);
+        break;
+    case RTW_PHY_CR_BASE + R_NCTL_RPT:
+        v = (v & ~B_NCTL_RPT_FLG) | (s->iqk == 2 ? B_NCTL_RPT_FLG : 0u);
         break;
     case RTW_PHY_CR_BASE + R_DRCK_RS:
         v |= B_DRCK_RS_DONE;
@@ -258,6 +266,9 @@ sim_after_write(sim *s, u32 reg)
             mwr32(s, R_AX_CH12_TXBD_IDX & ~3u, 0);
         }
         v = 0;
+        break;
+    case RTW_PHY_CR_BASE + R_NCTL_CFG:
+        s->iqk_shots++;
         break;
     case RTW_PHY_CR_BASE + R_SWSI_DATA_V1: {
         /* rtw89_phy_write_rf_a: path, address, data, optional bit mask */
@@ -1205,6 +1216,59 @@ test_w3_sim(const u8 *file, u32 file_len, const u8 *img, u32 len)
     }
     CHECK(f.d.phy.rx_dck_runs == 3, "RX DCK %u runs (init, first channel, 5 GHz)", f.d.phy.rx_dck_runs);
     CHECK(rtw_set_channel(&f.d, 15, &cfg) == RTW_EINVAL, "channel 15 accepted");
+
+    /* 80 MHz with channel 48 as the primary, 40 MHz with 36: the middle in RF 0x18, the primary's index */
+    CHECK(rtw_set_channel_bw(&f.d, 48, RTW_BW_80, &cfg) == RTW_OK && f.d.phy.chan.center == 42 &&
+              FIELD_GET32(RR_CFGCH_CH, f.s->rf[0][RR_CFGCH]) == 42 && FIELD_GET32(RR_CFGCH_CH, f.s->rf[1][RR_CFGCH]) == 42 &&
+              FIELD_GET32(RR_CFGCH_BW, f.s->rf[1][RR_CFGCH]) == CFGCH_BW_80M &&
+              FIELD_GET32(B_FC0_BW_SET, mrd32(f.s, RTW_PHY_CR_BASE + R_FC0_BW_V1)) == 2 &&
+              FIELD_GET32(B_CHBW_MOD_PRICH, mrd32(f.s, RTW_PHY_CR_BASE + R_CHBW_MOD_V1)) == 3 &&
+              FIELD_GET32(B_CH_IDX_SEG0, mrd32(f.s, RTW_PHY_CR_BASE + R_MAC_PIN_SEL)) == rtw_encode_chan_idx(48, 1) &&
+              mrd32(f.s, R_AX_TX_SUB_CARRIER_VALUE) == 0x93u && (f.s->mmio[R_AX_WMAC_RFMOD] & 3) == 2 &&
+              (mrd32(f.s, RTW_PHY_CR_BASE + R_PATH0_5MDET_V1) & (B_PATH0_5MDET_EN | B_PATH0_5MDET_SB2 | B_PATH0_5MDET_SB0)) ==
+                  (B_PATH0_5MDET_EN | B_PATH0_5MDET_SB2),
+          "80 MHz: center %u, RF %05x, sub carrier %x", f.d.phy.chan.center, f.s->rf[0][RR_CFGCH],
+          mrd32(f.s, R_AX_TX_SUB_CARRIER_VALUE));
+    CHECK(rtw_set_channel_bw(&f.d, 36, RTW_BW_40, &cfg) == RTW_OK && f.d.phy.chan.center == 38 &&
+              FIELD_GET32(RR_CFGCH_BW, f.s->rf[0][RR_CFGCH]) == CFGCH_BW_40M &&
+              FIELD_GET32(B_CHBW_MOD_PRICH, mrd32(f.s, RTW_PHY_CR_BASE + R_CHBW_MOD_V1)) == 2 &&
+              mrd32(f.s, R_AX_TX_SUB_CARRIER_VALUE) == 2 && (f.s->mmio[R_AX_WMAC_RFMOD] & 3) == 1, "40 MHz");
+    CHECK(rtw_set_channel_bw(&f.d, 6, RTW_BW_40, &cfg) == RTW_EINVAL && rtw_set_channel_bw(&f.d, 165, RTW_BW_80, &cfg) == RTW_EINVAL &&
+              rtw_set_channel_bw(&f.d, 36, 3, &cfg) == RTW_EINVAL && f.d.phy.chan.channel == 36, "a width there is not");
+
+    /* the IQ calibration: works, reports failure, never answers; the RF comes back as it was */
+    for (i = 0; i < 3; i++) {
+        static const u8 keep[] = { 0xde, 0xdf, 0x8b, 0x90, 0x97, 0x85, 0x1e, 0x0, 0x2, 0x5, 0x18 };
+        u32 before[2][256], k, bad = 0, want = i == 0 ? 0u : 0x66u, t1, cca;
+
+        CHECK(rtw_set_channel_bw(&f.d, i == 1 ? 6 : 48, i == 1 ? RTW_BW_20 : RTW_BW_80, &cfg) == RTW_OK, "channel for IQK");
+        f.s->iqk = i == 0 ? 1 : i == 1 ? 2 : 0;
+        f.s->iqk_shots = 0;
+        for (k = 0; k < 2; k++) {
+            f.s->rf[k][0x58] = (0x10u << 15) | (0x10u << 10);   /* LOK results in the middle */
+            f.s->rf[k][0x0a] = (0x20u << 14) | (0x20u << 4);
+        }
+        memcpy(before, f.s->rf, sizeof(before));
+        cca = mrd32(f.s, RTW_PHY_CR_BASE + 0x2344);
+        t1 = (u32)(f.s->now / 1000);
+        n = rtw_rfk_iqk(&f.d);
+        for (k = 0; k < sizeof(keep) * 2; k++) {
+            bad += before[k & 1][keep[k / 2]] != f.s->rf[k & 1][keep[k / 2]];
+        }
+        CHECK(n == want && bad == 0 && f.d.phy.iqk_fail == want && f.d.phy.iqk_runs == i + 1 &&
+                  f.s->iqk_shots == 2u * (4 + 4 + 4 + 1) && f.d.phy.swsi_timeouts == 0,
+              "IQK %u: failed %02x, %u RF registers changed, %u shots", i, n, bad, f.s->iqk_shots);
+        CHECK(mrd32(f.s, RTW_PHY_CR_BASE + R_TXIQC) == (i ? 0x40000002u : 0x40000000u) &&
+                  mrd32(f.s, RTW_PHY_CR_BASE + R_RXIQC + 0x100) == (i ? 0x40000002u : 0x40000000u) &&
+                  FIELD_GET32(B_IQK_RES_TXCFIR, mrd32(f.s, RTW_PHY_CR_BASE + R_IQK_RES)) == (i ? 0u : 5u) &&
+                  FIELD_GET32(B_IQK_RES_RXCFIR, mrd32(f.s, RTW_PHY_CR_BASE + R_IQK_RES + 0x100)) == (i ? 0u : 5u) &&
+                  mrd32(f.s, RTW_PHY_CR_BASE + 0x2344) == cca, "IQK %u: results %08x %08x, %08x %08x, BB 2344 %08x", i,
+              mrd32(f.s, RTW_PHY_CR_BASE + R_TXIQC), mrd32(f.s, RTW_PHY_CR_BASE + R_RXIQC + 0x100),
+              mrd32(f.s, RTW_PHY_CR_BASE + R_IQK_RES), mrd32(f.s, RTW_PHY_CR_BASE + R_IQK_RES + 0x100),
+              mrd32(f.s, RTW_PHY_CR_BASE + 0x2344));
+        CHECK((u32)(f.s->now / 1000) - t1 < 500, "IQK %u took %u ms", i, (u32)(f.s->now / 1000) - t1);
+    }
+    CHECK(f.d.phy.iqk_timeouts == 26, "IQK timeouts %u", f.d.phy.iqk_timeouts);
     printf("  %u channels set, LCK retries %u, %u ms simulated in all\n", rtw_scan_channel_count,
            f.d.phy.lck_retries, (u32)(f.s->now / 1000) - t0);
 
@@ -1818,6 +1882,48 @@ test_w4c(void)
           "ba cam %08x", rtw_get_le32(p));
     (void)rtw_h2c_ba_cam(p, 0, 1, 6, 0x123, 64);
     CHECK(rtw_get_le32(p) == (1u << 2), "ba cam off %08x", rtw_get_le32(p));
+
+    /* the width, from the AP's operation elements; what we then ask for and send at */
+    {
+        static const u8 hop[22] = { 48, 0x07 }, vcap[12] = { 0xB2, 0x01, 0x80, 0x03, 0xFA, 0xFF, 0, 0, 0xFA, 0xFF, 0, 0 };
+        u8 vop[5] = { 1, 42, 0, 0, 0 }, b[256], ies[256];
+        u32 m, k;
+        const u8 *e;
+
+        memset(b, 0, 12);
+        ht[0] = 0x63;                   /* LDPC, 40 MHz, SGI at 20 and 40 */
+        ht[4] = 0xFF;
+        m = rtw_ie_put(b, 12, sizeof(b), 1, (const u8 *)"\x8c\x12\x98\x24", 4);
+        m = rtw_ie_put(b, m, sizeof(b), 45, ht, sizeof(ht));
+        m = rtw_ie_put(b, m, sizeof(b), 61, hop, 22);
+        CHECK(rtw_width_from_body(b, m, 48, RTW_BW_80) == RTW_BW_40 && rtw_width_from_body(b, m, 48, RTW_BW_20) == RTW_BW_20 &&
+                  rtw_width_from_body(b, m, 44, RTW_BW_80) == RTW_BW_20, "width of an HT40 AP");
+        m = rtw_ie_put(b, m, sizeof(b), 191, vcap, 12);
+        k = m;
+        m = rtw_ie_put(b, m, sizeof(b), 192, vop, 5);
+        CHECK(rtw_width_from_body(b, m, 48, RTW_BW_80) == RTW_BW_80 && rtw_width_from_body(b, m, 48, RTW_BW_40) == RTW_BW_40 &&
+                  rtw_width_from_body(b, m - 3, 48, RTW_BW_80) == RTW_BW_40, "width of a VHT80 AP");
+        rtw_ra_from_body(b, m, 1, -52, &ra);
+        rtw_ra_wide(&ra, b, m, RTW_BW_80);
+        CHECK(ra.mode == (RTW_RA_MODE_OFDM | RTW_RA_MODE_VHT) && ra.bw == 2 && ra.ss_num == 1 && ra.ldpc && ra.sgi && ra.stbc &&
+                  ra.mask == (0x3FF3FF000ull | 0x10ull), "ra VHT80: mode %u mask %llx", ra.mode, (unsigned long long)ra.mask);
+        CHECK(rtw_h2c_ra(p, &ra) == 16 && ((rtw_get_le32(p) >> 6) & 3) == 2 && rtw_get_le32(p + 8) == 3, "ra h2c VHT80");
+        b[k + 3] = 58;                  /* another middle than the primary allows */
+        CHECK(rtw_width_from_body(b, m, 48, RTW_BW_80) == RTW_BW_40, "a wrong middle taken");
+        rtw_ra_from_body(b, m, 1, -52, &ra);
+        rtw_ra_wide(&ra, b, m, RTW_BW_40);
+        CHECK(ra.bw == 1 && ra.sgi && (ra.mode & RTW_RA_MODE_HT) && ra.mask == (0xFF0FF000ull | 0x10ull), "ra HT40");
+
+        m = rtw_ie_put(b, m, sizeof(b), 221, (const u8 *)"\x00\x50\xf2\x02\x01\x01\x00", 7);
+        CHECK(rtw_build_assoc_ies(b, m, 0, (const u8 *)"x", 1, ies, sizeof(ies), &k) == RTW_OK, "assoc IEs");
+        m = k;
+        CHECK(rtw_assoc_ies_add(ies, m, &k, RTW_BW_80, 1) == RTW_EINVAL && k == m, "VHT without room");
+        CHECK(rtw_assoc_ies_add(ies, sizeof(ies), &k, RTW_BW_80, 1) == RTW_OK && k == m + 14 &&
+                  (e = rtw_ie_find(ies, k, 0, 191)) != 0 && e[14] == 221 && e[1] == 12 && rtw_get_le32(e + 2) == 0x03800130u &&
+                  rtw_ie_find(ies, k, 0, 45)[2] == 0x6F && rtw_ie_find(ies, k, 0, 221)[1] == 7, "VHT80 assoc IEs");
+        ht[0] = 0x21;
+        ht[4] = 0;
+    }
 
     /* an ADDBA request and our response */
     memset(f, 0, sizeof(f));
