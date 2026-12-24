@@ -6,7 +6,7 @@ Rockchip RK3576 开发板（ArmSoM CM5-IO、JLCLab (LCKFB) TaishanPi 3M、Radxa 
 
 | 板子 | SoC | Windows 11 | 固件 | 能用什么 |
 |---|---|---|---|---|
-| ArmSoM CM5-IO、TaishanPi 3M、Radxa ROCK 4D | RK3576 | 最高 23H2 | [edk2-rk3576 0.6.2](https://github.com/gahingwoo/edk2-rk3576/releases/tag/0.6.2) | [见下表](#rk3576-板子) |
+| ArmSoM CM5-IO、TaishanPi 3M、Radxa ROCK 4D | RK3576 | 最高 23H2 | [edk2-rk3576 0.7.0](https://github.com/gahingwoo/edk2-rk3576/releases/tag/0.7.0) | [见下表](#rk3576-板子) |
 | TaishanPi 4M | RK3588 | 23H2 或更新，在 26H2 上测试 | [edk2-rk3588 v1.1-tspi4m.1](https://github.com/gahingwoo/edk2-rk3588/releases/tag/v1.1-tspi4m.1)（预发布版） | [TaishanPi 4M](docs/boards/tspi4m-windows.zh-CN.md) |
 | TaishanPi 1M | RK3566 | 23H2 或更新 | [quartz64_uefi v2.3-tspi1m.4](https://github.com/gahingwoo/quartz64_uefi/releases/tag/v2.3-tspi1m.4) | [TaishanPi 1M](docs/boards/tspi1m-windows.zh-CN.md) |
 
@@ -31,7 +31,7 @@ Rockchip RK3576 开发板（ArmSoM CM5-IO、JLCLab (LCKFB) TaishanPi 3M、Radxa 
 
 ### RK3576 板子
 
-Windows 11 23H2（22631）。板测：在该板上实际跑通。仅 CI：CI 能编译，没在该板上跑过。没试过：没在该板上跑过。请用 [edk2-rk3576 0.6.2](https://github.com/gahingwoo/edk2-rk3576/releases/tag/0.6.2) 固件；下面所有功能都需要 0.5.0 或更新。ROCK 4D 从 NVMe 运行 Windows。
+Windows 11 23H2（22631）。板测：在该板上实际跑通。仅 CI：CI 能编译，没在该板上跑过。没试过：没在该板上跑过。请用 [edk2-rk3576 0.7.0](https://github.com/gahingwoo/edk2-rk3576/releases/tag/0.7.0) 固件；下面所有功能都需要 0.5.0 或更新。ROCK 4D 从 NVMe 运行 Windows。
 
 | 功能 | 驱动 | CM5-IO | TaishanPi 3M | ROCK 4D | 备注 |
 |---|---|---|---|---|---|
@@ -74,11 +74,11 @@ Windows 11 23H2（22631）。板测：在该板上实际跑通。仅 CI：CI 能
 - `rockchip-tools-arm64-<版本>.zip`：rk-monitor 和 NPU 工具；
 - `SHA256SUMS.txt`。
 
-名字里带 `rk3576` 的是同样的文件，沿用 0.8.0 及以前的名字，下载哪个都行。RK3576 板子配合 edk2-rk3576 0.6.2 固件，TaishanPi 1M 配合 quartz64_uefi v2.3-tspi1m.4 固件，TaishanPi 4M 配合 edk2-rk3588 v1.1-tspi4m.1 固件（预发布版）。
+名字里带 `rk3576` 的是同样的文件，沿用 0.8.0 及以前的名字，下载哪个都行。RK3576 板子配合 edk2-rk3576 0.7.0 固件，TaishanPi 1M 配合 quartz64_uefi v2.3-tspi1m.4 固件，TaishanPi 4M 配合 edk2-rk3588 v1.1-tspi4m.1 固件（预发布版）。
 
 [`ci`](https://github.com/gahingwoo/woa-rockchip/releases/tag/ci) 预发布版包含 `main` 最近一次成功构建的 WinPE 映像（`woa-rk3576-winpe-ci-<sha>.img.xz`）、驱动包和工具包。每次构建成功都会替换它，整体没有测试过。除非需要只在 `main` 上的改动，否则请用正式版。Maskrom Studio 的 CI 档用的就是它。
 
-正在用 0.7.0 或 0.8.0 的请更新：0.8.1 修复了其中 GPU 驱动的安全问题（[发布说明](https://github.com/gahingwoo/woa-rockchip/releases/tag/0.8.1)，英文）。
+比 0.8.3 旧的请更新：它修复了 0.7.0 和 0.8.0 里 GPU 驱动的安全问题，以及 0.8.0 和 0.8.1 首次设置停在白屏的问题。[怎么更新](docs/INSTALL.zh-CN.md#更新驱动)。
 
 ## 开发文档
 

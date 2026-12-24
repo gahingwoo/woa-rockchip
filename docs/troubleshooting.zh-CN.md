@@ -46,7 +46,7 @@ Windows 连续几次启动失败后，会显示蓝色的“恢复”或“自动
 
 ## 按 RECOVERY 键会关机
 
-在 TaishanPi 3M 上，按 RECOVERY 等于按电源键。想让它什么都不做，以管理员身份运行：
+在 TaishanPi 3M 上，RECOVERY 就是电源键。固件 0.7.0 或更新时，按住 4 秒才算，短按没有反应。固件更旧时，想让它什么都不做，以管理员身份运行：
 
     powercfg /setacvalueindex scheme_current sub_buttons pbuttonaction 0
     powercfg /setactive scheme_current

@@ -62,8 +62,9 @@ Do not choose "Reset this PC": it removes the drivers the board needs to start.
 
 ## The RECOVERY key switches Windows off
 
-On the TaishanPi 3M a press on RECOVERY is a press on the power button. To
-make it do nothing, run as administrator:
+On the TaishanPi 3M, RECOVERY is the power button. With firmware 0.7.0 or
+later only when held for 4 seconds; a short press does nothing. With an older
+firmware, to make it do nothing, run as administrator:
 
     powercfg /setacvalueindex scheme_current sub_buttons pbuttonaction 0
     powercfg /setactive scheme_current
