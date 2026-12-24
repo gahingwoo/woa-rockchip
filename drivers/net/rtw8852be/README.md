@@ -252,6 +252,7 @@ read when the device starts (disable and enable it):
 | `Iqk` | 0 | 0 | IQ calibration of both paths when joining (`W4Iqk` shows the result) |
 | `ChannelWidth` | 20 | 20 | 40 or 80: the access point's width on 5 GHz, up to this. 40 MHz is HT (300 Mbit/s), 80 MHz is VHT (867 Mbit/s) |
 | `PhyMode` | 0 | 0 | 1: VHT rates also with a 5 GHz access point that runs VHT at 20 or 40 MHz (173 and 400 Mbit/s). On an 80 MHz access point a narrower link stays HT |
+| `CapsWide` | 0 | 0 | 1: Windows is told the widths `ChannelWidth` allows, and of VHT; 0: of 20 MHz HT only, whatever the link runs at |
 | `TxPowerDbm` | 14 | 14 | transmit power for every rate |
 
 Read the result while a copy runs, or up to its last 5 seconds after it:

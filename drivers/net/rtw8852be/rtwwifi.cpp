@@ -1066,7 +1066,8 @@ IndicateAssociation(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ BOO
             e->Optional.BeaconProbeResponse_IsPresent = 1;
         }
     }
-    phy = WDI_PHY_TYPE_HT;
+    /* VHT only when the capabilities named it (ReportCapabilities: ChannelWidth 80 or PhyMode 1) */
+    phy = W->LinkVht && W->CapsVht ? WDI_PHY_TYPE_VHT : WDI_PHY_TYPE_HT;
     e->ActivePhyTypeList.SimpleAssign(&phy, 1);
     if (GenerateWdiIndicationAssociationResultFromIhv(&P, 0, &W->Tlv, &tlvLen, &tlv) != NDIS_STATUS_SUCCESS) {
         W->IndicationErrors++;
@@ -2034,8 +2035,9 @@ ReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx, _Inout_ RTW_WIFI_CAPS *Caps)
     static const UINT16 erp[] = { 2, 4, 11, 22, 12, 18, 24, 36, 48, 72, 96, 108 };
     static const UINT16 ofdm[] = { 12, 18, 24, 36, 48, 72, 96, 108 };
     static UINT32 width20 = 20;
+    static UINT32 widths5[] = { 20, 40, 80 };       /* with CapsWide: as many as ChannelWidth allows */
     static WDI_PHY_TYPE phys24[] = { WDI_PHY_TYPE_HRDSSS, WDI_PHY_TYPE_ERP, WDI_PHY_TYPE_HT };
-    static WDI_PHY_TYPE phys5[] = { WDI_PHY_TYPE_OFDM, WDI_PHY_TYPE_HT };
+    static WDI_PHY_TYPE phys5[] = { WDI_PHY_TYPE_OFDM, WDI_PHY_TYPE_HT, WDI_PHY_TYPE_VHT };  /* VHT with CapsVht only */
     PRTW_WIFI W = Ctx->Wifi;
     WIFI_DEVICE_CAPABILITIES &dev = Caps->Device.Value;
     WIFI_STATION_CAPABILITIES &sta = Caps->Station.Value;
@@ -2046,12 +2048,21 @@ ReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx, _Inout_ RTW_WIFI_CAPS *Caps)
     WDI_CHANNEL_MAPPING_ENTRY (&chans5)[RTW_WIFI_SCAN_CH_MAX] = Caps->Channels5;
     DOT11_AUTH_CIPHER_PAIR unicast[3], mgmt[1];
     WIFI_PHY_INFO *phys;
-    ULONG i, n24 = 0, n5 = 0;
+    ULONG i, n24 = 0, n5 = 0, capsWide, capsWidth;
     NTSTATUS status;
 
     if (W == NULL) {
         return STATUS_INVALID_DEVICE_STATE;
     }
+    /*
+     * CapsWide 0 (the default): Windows hears of 20 MHz and HT only, as
+     * before, whatever the link then runs at. 1: the widths ChannelWidth
+     * allows on 5 GHz, and VHT when a link can be VHT. Counts and lists
+     * only: no structure changes its Size (cx_padded.h).
+     */
+    capsWide = Knob(Ctx, L"CapsWide", 0, 0, 1);
+    capsWidth = Knob(Ctx, L"ChannelWidth", 20, 20, 80);
+    W->CapsVht = capsWide != 0 && (capsWidth >= 80 || Knob(Ctx, L"PhyMode", 0, 0, 1) != 0);
     SetAccepting(W, TRUE);
     W->HwReady = FALSE;
 
@@ -2130,12 +2141,12 @@ ReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx, _Inout_ RTW_WIFI_CAPS *Caps)
     bands[0].ChannelWidthList = &width20;
     bands[1].BandID = WDI_BAND_ID_5000;
     bands[1].BandState = TRUE;
-    bands[1].NumValidPhyTypes = (ULONG)RTL_NUMBER_OF(phys5);
+    bands[1].NumValidPhyTypes = W->CapsVht ? 3u : 2u;
     bands[1].ValidPhyTypeList = phys5;
     bands[1].NumValidChannelTypes = n5;
     bands[1].ValidChannelTypes = chans5;
-    bands[1].NumChannelWidths = 1;
-    bands[1].ChannelWidthList = &width20;
+    bands[1].NumChannelWidths = capsWide == 0 || capsWidth < 40 ? 1u : capsWidth < 80 ? 2u : 3u;
+    bands[1].ChannelWidthList = widths5;
     bandCaps.Size = sizeof(bandCaps);
     bandCaps.NumBands = 2;
     bandCaps.BandInfoList = bands;
@@ -2146,7 +2157,7 @@ ReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx, _Inout_ RTW_WIFI_CAPS *Caps)
     }
 
     /* WIFI_PHY_INFO holds 126 rates each: too big for the stack */
-    phys = (WIFI_PHY_INFO *)ExAllocatePool2(POOL_FLAG_NON_PAGED, 4 * sizeof(WIFI_PHY_INFO), RTW_WIFI_TAG);
+    phys = (WIFI_PHY_INFO *)ExAllocatePool2(POOL_FLAG_NON_PAGED, 5 * sizeof(WIFI_PHY_INFO), RTW_WIFI_TAG);
     if (phys == NULL) {
         return STATUS_INSUFFICIENT_RESOURCES;
     }
@@ -2154,8 +2165,9 @@ ReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx, _Inout_ RTW_WIFI_CAPS *Caps)
     FillPhy(&phys[1], WDI_PHY_TYPE_ERP, erp, (ULONG)RTL_NUMBER_OF(erp));
     FillPhy(&phys[2], WDI_PHY_TYPE_HT, erp, (ULONG)RTL_NUMBER_OF(erp));
     FillPhy(&phys[3], WDI_PHY_TYPE_OFDM, ofdm, (ULONG)RTL_NUMBER_OF(ofdm));
+    FillPhy(&phys[4], WDI_PHY_TYPE_VHT, ofdm, (ULONG)RTL_NUMBER_OF(ofdm));
     phyCaps.Size = sizeof(phyCaps);
-    phyCaps.NumPhyTypes = 4;
+    phyCaps.NumPhyTypes = W->CapsVht ? 5u : 4u;
     phyCaps.PhyInfoList = phys;
     status = WifiDeviceSetPhyCapabilities(Ctx->Device, &phyCaps);
     ExFreePoolWithTag(phys, RTW_WIFI_TAG);  /* WiFiCx keeps its own copy */
