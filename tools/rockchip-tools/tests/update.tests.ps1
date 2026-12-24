@@ -64,7 +64,7 @@ function Check-Installed([string]$when) {
     Check "${when}: the files" ((Test-Path "$dir\rk-monitor.exe") -and (Test-Path "$dir\npu\bin\charsiu.cmd"))
     $l = Get-Item -LiteralPath $oldDir -Force -ErrorAction SilentlyContinue
     Check "${when}: the old path is a junction to them" ($l -and $l.LinkType -eq 'Junction' -and (@($l.Target)[0] -eq $dir)) "$($l.LinkType) $($l.Target)"
-    $v = & $env:ComSpec /d /c "`"`"$oldDir\npu\bin\charsiu.cmd`" --version`""
+    $v = & "$oldDir\npu\bin\charsiu.cmd" --version
     Check "${when}: a script with the old path still runs" ($LASTEXITCODE -eq 0 -and "$v" -match '^charsiu ') "$v"
     $u = Get-ItemProperty $arp
     Check "${when}: Settings, Apps" ($u.DisplayName -ceq 'Rockchip Tools' -and $u.UninstallString -eq "`"$dir\setup\uninstall.cmd`"" -and $u.InstallLocation -eq $dir) "$($u.DisplayName) $($u.UninstallString)"
@@ -84,6 +84,12 @@ function Check-Removed([string]$when) {
     Check-NoOldNames $when
 }
 
+# Four minutes, then the processes that are there, and the end of this one.
+$watch = "Start-Sleep 240; 'FAIL four minutes are over; the processes:'; Get-CimInstance Win32_Process | Sort-Object CreationDate | " +
+         "Select-Object -Last 25 | ForEach-Object { ' {0} (parent {1}) {2} {3}' -f `$_.ProcessId, `$_.ParentProcessId, `$_.Name, `$_.CommandLine }; " +
+         "taskkill.exe /f /t /pid $PID"
+$dog = Start-Process powershell.exe -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($watch))) -NoNewWindow -PassThru
+
 try {
     # ---- the old version, as a board has it -----------------------------------
     Install $Old
@@ -97,12 +103,13 @@ try {
     New-Item 'HKCU:\Software\RK3576\Monitor' -Force | Out-Null
     New-ItemProperty 'HKCU:\Software\RK3576\Monitor' -Name WidgetX -Value 5 -PropertyType DWord -Force | Out-Null
     New-ItemProperty 'HKLM:\SOFTWARE\RK3576\Monitor' -Name Widget -Value 0 -PropertyType DWord -Force | Out-Null
-    New-ItemProperty "HKCU:\$run" -Name 'RK3576 Monitor' -Value "`"$oldDir\rk-monitor.exe`" --autostart" -Force | Out-Null
-    if (-not (Test-Path $appr)) { New-Item $appr -Force | Out-Null }
-    New-ItemProperty $appr -Name 'RK3576 Monitor' -PropertyType Binary -Value ([byte[]](3, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8)) -Force | Out-Null
     Start-Process "$oldDir\rk-monitor.exe" -ArgumentList '--autostart'
     Start-Sleep 5
     Check 'the old monitor runs' ((Monitors).Count -eq 1) (Monitors).Count
+    # only now: the bundle has today's rk-monitor, which renames the entry at its start
+    New-ItemProperty "HKCU:\$run" -Name 'RK3576 Monitor' -Value "`"$oldDir\rk-monitor.exe`" --autostart" -Force | Out-Null
+    if (-not (Test-Path $appr)) { New-Item $appr -Force | Out-Null }
+    New-ItemProperty $appr -Name 'RK3576 Monitor' -PropertyType Binary -Value ([byte[]](3, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8)) -Force | Out-Null
 
     # ---- the update, while a console stands in the old folder -------------------
     $hold = Start-Process $env:ComSpec -ArgumentList '/d /k' -WorkingDirectory "$oldDir\npu" -WindowStyle Hidden -PassThru
@@ -150,12 +157,15 @@ try {
     Check 'again: the user''s settings' ((Get-ItemProperty 'HKCU:\Software\RK3576\Monitor').WidgetX -eq 5)
 
     # ---- uninstalled through the old path, as an old bundle's uninstall.cmd does --
-    & $env:ComSpec /d /c "`"`"$oldDir\setup\uninstall.cmd`" /quiet`"" | Out-Host
+    & "$oldDir\setup\uninstall.cmd" /quiet | Out-Host
     Check-Removed 'uninstalled'
     Check 'uninstalled: the rest of the desktop folder stays' ((Test-Path "$desk\Rockchip Tools\Self-test.lnk") -and -not (Test-Path $l))
 
     # ---- the first boot of an offline install by Maskrom Studio 0.4 ---------------
     # its first-boot script takes the step for done when \RK3576\ has a task
+    # (on what is left of a failed uninstall the lines below would write through
+    # the junction, and firstboot.cmd would call itself for ever)
+    if ((Test-Path $dir) -or (Test-Path $oldDir)) { throw 'not uninstalled: no first boot to test' }
     $scripts = Join-Path $env:WINDIR 'Setup\Scripts'
     $mk = Join-Path $scripts 'woa-firstboot.ps1'
     New-Item -ItemType Directory -Force $scripts | Out-Null
@@ -174,9 +184,10 @@ try {
     for ($i = 0; $i -lt 60 -and (Task '\RK3576\' 'Move to Rockchip Tools'); $i++) { Start-Sleep 1 }
     Start-Sleep 2
     Check-NoOldNames 'the start after it'
-    & $env:ComSpec /d /c "`"`"$dir\setup\uninstall.cmd`" /quiet`"" | Out-Host
+    & "$dir\setup\uninstall.cmd" /quiet | Out-Host
     Check-Removed 'uninstalled after a first boot'
 } finally {
+    Stop-Process -Id $dog.Id -Force -ErrorAction SilentlyContinue
     if ($script:bad) { LogTail }
     Unregister-ScheduledTask -TaskName 'WoA time sync', 'WoA RK3576 time sync' -Confirm:$false -ErrorAction SilentlyContinue
     Remove-Item "$desk\Rockchip Tools", "$desk\Rockchip $zhTools", "$env:WINDIR\Setup\Scripts\woa-firstboot.ps1" -Recurse -Force -ErrorAction SilentlyContinue

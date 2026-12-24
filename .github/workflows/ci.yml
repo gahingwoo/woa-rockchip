@@ -1288,6 +1288,7 @@ jobs:
           if ($left) { throw "left after the x86 uninstall: $($left -join ', ')" }
           Write-Host 'x86 PowerShell: native Program Files and 64-bit registry view'
       - name: Update from 0.8.0 and 0.8.1, twice, and uninstall (update.tests.ps1)
+        timeout-minutes: 10
         shell: pwsh
         run: |
           # The old bundles, with the scripts of their tag around today's x64 programs.
