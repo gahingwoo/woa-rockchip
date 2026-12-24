@@ -391,7 +391,8 @@ BSD-3-Clause
 
 dwcmshc, wp-dwcmshc (drivers/include/TraceDbg.h)
     Copyright (c) 2015, DataCore Software Corporation. All rights reserved.
-rtw8852bewifi (register values and layouts from Linux rtw89, which is
+rtw8852bewifi (register values and layouts from Linux rtw89, and its RF
+calibration code and tables in drivers/net/rtw8852be/rtw89; rtw89 is
 GPL-2.0 OR BSD-3-Clause)
     Copyright(c) 2019-2022 Realtek Corporation
 
