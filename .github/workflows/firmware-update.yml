@@ -27,7 +27,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Tests (in memory, each of the 800 cuts writes and flushes a file of 64 MiB)
-        run: TMPDIR=/dev/shm python3 -u -B tools/firmware-update/tests/test_update.py
+        run: |
+          pids=()
+          for b in tspi1m tspi3m tspi4m cm5io; do
+            TMPDIR=/dev/shm python3 -u -B tools/firmware-update/tests/test_update.py $b >$b.log 2>&1 & pids+=($!)
+          done
+          rc=0
+          for p in "${pids[@]}"; do wait "$p" || rc=1; done
+          tail -n 200 ./*.log
+          exit $rc
       - name: Archive
         run: |
           d=rockchip-firmware-update
@@ -36,21 +44,13 @@ jobs:
           cp tools/armbian/rockchip-firmware-update.sh tools/firmware-update/README*.md LICENSE $d/
           shellcheck -S warning $d/rockchip-firmware-update.sh
           tar czf rockchip-firmware-update-linux-arm64.tar.gz $d
-          python3 -B tools/firmware-update/tests/make_files.py tspi4m made
-          tar czf made.tar.gz made
       - uses: actions/upload-artifact@v4
         with:
           name: rockchip-firmware-update-linux-arm64
           path: rockchip-firmware-update-linux-arm64.tar.gz
-      - uses: actions/upload-artifact@v4
-        with:
-          name: firmware-update-made-up-files
-          path: made.tar.gz
-          retention-days: 1
 
   windows:
     name: Windows program
-    needs: linux
     runs-on: windows-2022
     timeout-minutes: 15
     steps:
@@ -68,13 +68,10 @@ jobs:
             New-Item -ItemType Directory -Force $out | Out-Null
             Copy-Item "tools\firmware-update\$plat\Release\rockchip-firmware-update.exe", tools\firmware-update\*.ps1, tools\firmware-update\*.cmd, tools\firmware-update\README*.md $out
           }
-      - uses: actions/download-artifact@v4
-        with:
-          name: firmware-update-made-up-files
       - name: Update an eMMC file
         shell: powershell
         run: |
-          tar xzf made.tar.gz
+          python -B tools\firmware-update\tests\make_files.py tspi4m made; if ($LASTEXITCODE -ne 0) { throw 'make_files' }
           $exe = (Resolve-Path x64\firmware-update\rockchip-firmware-update.exe).Path
           $a = '--board', 'tspi4m', '--file', 'made\new.img', '--sums', 'made\SHA256SUMS.txt', '--disk', 'made\emmc', '--backup', 'made\old copy.img', '--lang', 'zh', '--other-firmware'
           & $exe @a --check; if ($LASTEXITCODE -ne 0) { throw "check: $LASTEXITCODE" }
