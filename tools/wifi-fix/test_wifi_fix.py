@@ -100,7 +100,9 @@ class Case(unittest.TestCase):
         self.good = Server(FILES.get)
         self.bad = Server(lambda n: b'<html>please sign in</html>')
         self.addCleanup(self.good.server_close)
+        self.addCleanup(self.good.shutdown)
         self.addCleanup(self.bad.server_close)
+        self.addCleanup(self.bad.shutdown)
 
     def fetch(self, github, mirror, *args, local='none'):
         return run(self.script, '-WindowsDir', self.win, '-GitHub', github, '-Mirror', mirror, '-LocalDir', local, *args)
