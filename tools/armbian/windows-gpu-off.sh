@@ -15,6 +15,12 @@ from=maliwddm.sys to=maliwddm.sys.off
 say() { printf '%s\n' "$*"; }
 [ "$(id -u)" = 0 ] || { say "Run it with sudo.  请在前面加 sudo。"; exit 2; }
 type=
+# ntfs-3g also writes to a Windows that was switched off hard, which is what a
+# setup that hangs ends in. The kernel's ntfs3 refuses that, so it comes second.
+if ! command -v ntfs-3g >/dev/null && command -v apt-get >/dev/null; then
+    say "Installing ntfs-3g ...  正在安装 ntfs-3g ..."
+    { apt-get update && apt-get install -y ntfs-3g; } >/dev/null 2>&1
+fi
 command -v ntfs-3g >/dev/null && type=ntfs-3g
 [ -n "$type" ] || { modprobe ntfs3 2>/dev/null; grep -qw ntfs3 /proc/filesystems && type=ntfs3; }
 [ -n "$type" ] || { say "Install ntfs-3g first: apt install ntfs-3g  请先安装：apt install ntfs-3g"; exit 1; }
@@ -31,8 +37,13 @@ for p in ${WINDOWS_PARTITION:-$(lsblk -rnpo NAME,FSTYPE | awk '$2=="ntfs"{print 
     windows=1
     umount "$m"
     if ! mount -t "$type" "$p" "$m" 2>/dev/null || ! ( : > "$m/.gpu-off-test" ) 2>/dev/null; then
-        say "$p: Windows did not shut down fully, so nothing was changed. Start Windows, hold the power button until it is off, come back."
-        say "$p：Windows 没有完全关机，什么都没改。请启动一次 Windows，再长按电源键关机，然后重试。"
+        if [ "$type" = ntfs3 ]; then
+            say "$p: Windows was not shut down cleanly, and only ntfs-3g can write to it then. Connect the board to the internet and run: apt install ntfs-3g. Nothing was changed."
+            say "$p：Windows 没有正常关机，这时只有 ntfs-3g 能写入。请给开发板联网，运行：apt install ntfs-3g。什么都没改。"
+        else
+            say "$p: Windows is hibernated or marked as in use, so nothing was changed. If this Windows is new and holds nothing of yours yet, run: ntfsfix -d $p, then this script again."
+            say "$p：Windows 处于休眠或被标记为正在使用，什么都没改。如果这个 Windows 是新装的、还没有你的文件，请运行：ntfsfix -d $p，再运行本脚本。"
+        fi
         umount "$m" 2>/dev/null; failed=1; continue
     fi
     rm -f "$m/.gpu-off-test"
