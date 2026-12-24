@@ -1,0 +1,19 @@
+{"board":"cm5io","soc":"RK3576","firmware":true,"complete":false,"sources":["woa-header-pins/docs/dev/pin40.md", "git:rock4d_package origin/main:Platform/ArmSoM/CM5IO/AcpiTables/Pin40RhProxy.asl", "git:rock4d_package origin/main:Platform/ArmSoM/CM5IO/AcpiTables/Pin40Uart.asl", "git:rock4d_package origin/main:Platform/ArmSoM/CM5IO/Library/RockchipPlatformLib/Cm5ioPin40.c (ArmSoM CM5-IO V1.1 schematic sheet 7, J4)"],"voltage":"3.3",
+ "pins":[
+  {"header": 3, "soc": "GPIO4_B4", "use": "uart", "bus": "UART2", "signal": "RX", "windows_pin_uart_off": 3},
+  {"header": 5, "soc": "GPIO4_B5", "use": "uart", "bus": "UART2", "signal": "TX", "windows_pin_uart_off": 4},
+  {"header": 7, "soc": "GPIO0_C4", "use": "gpio", "windows_pin": 0, "pwm": "PWM0_CH0_M0", "note": "also the IR receiver's line"},
+  {"header": 8, "soc": "GPIO0_D4", "use": "reserved", "note": "debug console UART0 TX"},
+  {"header": 10, "soc": "GPIO0_D5", "use": "reserved", "note": "debug console UART0 RX"},
+  {"header": 16, "soc": "GPIO2_D1", "use": "gpio", "windows_pin": 1, "note": "the red LED"},
+  {"header": 18, "soc": "GPIO2_D0", "use": "gpio", "windows_pin": 2, "note": "the green LED (the firmware's status LED)"},
+  {"header": 19, "soc": "GPIO3_A1", "use": "spi", "bus": "SPI3", "signal": "MOSI"},
+  {"header": 21, "soc": "GPIO3_A2", "use": "spi", "bus": "SPI3", "signal": "MISO"},
+  {"header": 22, "use": "adc", "note": "ADC_VIN4_3V3, SARADC input, not a GPIO"},
+  {"header": 23, "soc": "GPIO3_A0", "use": "spi", "bus": "SPI3", "signal": "SCLK"},
+  {"header": 24, "soc": "GPIO3_A3", "use": "spi", "bus": "SPI3", "signal": "CS0"},
+  {"header": 27, "soc": "GPIO3_B7", "use": "i2c", "bus": "I2C4", "signal": "SDA", "note": "shared with the carrier's camera 2 I2C"},
+  {"header": 28, "soc": "GPIO2_D6", "use": "reserved", "pwm": "PWM2_CH6_M2", "note": "fan PWM when the board's fan option resistor is fitted"},
+  {"header": 29, "soc": "GPIO3_C0", "use": "i2c", "bus": "I2C4", "signal": "SCL", "note": "shared with the carrier's camera 2 I2C"},
+  {"header": 31, "use": "reserved", "note": "MIPI_DPHY_CSI_CAM2_RST_3V3, camera 2 reset; SoC pin not established"}
+ ]}

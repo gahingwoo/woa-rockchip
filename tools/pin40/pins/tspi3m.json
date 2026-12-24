@@ -1,0 +1,198 @@
+{
+ "board": "tspi3m",
+ "soc": "RK3576",
+ "firmware": true,
+ "complete": false,
+ "sources": [
+  "docs/dev/pin40.md",
+  "edk2-rk3576 Platform/LCKFB/TaishanPi3M/AcpiTables/Pin40RhProxy.asl"
+ ],
+ "voltage": "3.3",
+ "pins": [
+  {
+   "header": 3,
+   "soc": "GPIO3_A1",
+   "use": "i2c",
+   "bus": "I2C7",
+   "signal": "SDA"
+  },
+  {
+   "header": 5,
+   "soc": "GPIO3_A0",
+   "use": "i2c",
+   "bus": "I2C7",
+   "signal": "SCL"
+  },
+  {
+   "header": 7,
+   "soc": "GPIO4_A6",
+   "use": "gpio",
+   "windows_pin": 0
+  },
+  {
+   "header": 8,
+   "soc": "GPIO2_D0",
+   "use": "uart",
+   "bus": "UART4",
+   "signal": "TX",
+   "windows_pin_uart_off": 15
+  },
+  {
+   "header": 10,
+   "soc": "GPIO2_D1",
+   "use": "uart",
+   "bus": "UART4",
+   "signal": "RX",
+   "windows_pin_uart_off": 16
+  },
+  {
+   "header": 11,
+   "soc": "GPIO4_A4",
+   "use": "gpio",
+   "windows_pin": 1
+  },
+  {
+   "header": 12,
+   "soc": "GPIO0_B5",
+   "use": "gpio",
+   "windows_pin": 2
+  },
+  {
+   "header": 13,
+   "soc": "GPIO2_C6",
+   "use": "gpio",
+   "windows_pin": 3
+  },
+  {
+   "header": 15,
+   "soc": "GPIO0_C7",
+   "use": "gpio",
+   "windows_pin": 4
+  },
+  {
+   "header": 16,
+   "soc": "GPIO0_C6",
+   "use": "gpio",
+   "windows_pin": 5
+  },
+  {
+   "header": 18,
+   "soc": "GPIO3_A3",
+   "use": "gpio",
+   "windows_pin": 6
+  },
+  {
+   "header": 19,
+   "soc": "GPIO2_C2",
+   "use": "spi",
+   "bus": "SPI1",
+   "signal": "MOSI"
+  },
+  {
+   "header": 21,
+   "soc": "GPIO2_C3",
+   "use": "spi",
+   "bus": "SPI1",
+   "signal": "MISO"
+  },
+  {
+   "header": 22,
+   "soc": "GPIO2_D6",
+   "use": "gpio",
+   "windows_pin": 7
+  },
+  {
+   "header": 23,
+   "soc": "GPIO2_C5",
+   "use": "spi",
+   "bus": "SPI1",
+   "signal": "SCLK"
+  },
+  {
+   "header": 24,
+   "soc": "GPIO2_C4",
+   "use": "spi",
+   "bus": "SPI1",
+   "signal": "CS0"
+  },
+  {
+   "header": 26,
+   "soc": "GPIO2_C1",
+   "use": "spi",
+   "bus": "SPI1",
+   "signal": "CS1"
+  },
+  {
+   "header": 27,
+   "soc": "GPIO2_B7",
+   "use": "i2c",
+   "bus": "I2C8",
+   "signal": "SDA"
+  },
+  {
+   "header": 28,
+   "soc": "GPIO2_B6",
+   "use": "i2c",
+   "bus": "I2C8",
+   "signal": "SCL"
+  },
+  {
+   "header": 29,
+   "soc": "GPIO2_C0",
+   "use": "gpio",
+   "windows_pin": 8
+  },
+  {
+   "header": 31,
+   "soc": "GPIO2_B0",
+   "use": "gpio",
+   "windows_pin": 9
+  },
+  {
+   "header": 32,
+   "soc": "GPIO2_C7",
+   "use": "gpio",
+   "windows_pin": 10
+  },
+  {
+   "header": 33,
+   "soc": "GPIO4_A7",
+   "use": "gpio",
+   "windows_pin": 11
+  },
+  {
+   "header": 35,
+   "soc": "GPIO0_D2",
+   "use": "gpio",
+   "windows_pin": 12
+  },
+  {
+   "header": 36,
+   "soc": "GPIO2_D7",
+   "use": "gpio",
+   "windows_pin": 13
+  },
+  {
+   "header": 37,
+   "soc": "GPIO2_A6",
+   "use": "uart",
+   "bus": "UART8",
+   "signal": "TX",
+   "windows_pin_uart_off": 17
+  },
+  {
+   "header": 38,
+   "soc": "GPIO3_A2",
+   "use": "gpio",
+   "windows_pin": 14
+  },
+  {
+   "header": 40,
+   "soc": "GPIO2_A7",
+   "use": "uart",
+   "bus": "UART8",
+   "signal": "RX",
+   "windows_pin_uart_off": 18
+  }
+ ]
+}
