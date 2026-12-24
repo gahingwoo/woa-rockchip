@@ -46,6 +46,9 @@ rk-monitor 来自本仓库，rknputest 和 charsiu（按它的 `win/mkpkg.sh` �
 
 `install.cmd /quiet /nostart` 安装时不暂停，也不立即启动 rk-monitor。日志：`%ProgramData%\Rockchip Tools\setup.log`。
 
+如果已经安装了程序 [Rockchip Tools](https://github.com/gahingwoo/rockchip-tools)，`install.cmd`
+不做任何改动，退出码为 4：它在同一个文件夹里，自带监视器和 NPU 工具。
+
 ## 从 0.8.1 或更早版本更新
 
 0.8.1 及以前，这些都叫 RK3576。`install.cmd` 会全部搬到新名字：文件、快捷方式、任务、Run 项、Path 项、日志，以及 Maskrom Studio 的桌面文件夹（“RK3576 工具”）和对时任务。

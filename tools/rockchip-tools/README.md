@@ -65,6 +65,10 @@ administrator rights). It:
 `install.cmd /quiet /nostart` installs without the pause and without
 starting rk-monitor now. Log: `%ProgramData%\Rockchip Tools\setup.log`.
 
+`install.cmd` changes nothing and exits 4 when the program
+[Rockchip Tools](https://github.com/gahingwoo/rockchip-tools) is installed: it
+lies in the same folder and brings the monitor and the NPU tools itself.
+
 ## Update from 0.8.1 or earlier
 
 Up to 0.8.1 all of this was called RK3576. `install.cmd` moves it: files,
