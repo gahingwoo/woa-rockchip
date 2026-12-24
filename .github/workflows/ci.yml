@@ -45,6 +45,8 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends ntfs-3g zip
+          # the kernel's ntfs3, for the case without ntfs-3g
+          sudo modprobe ntfs3 || { sudo apt-get install -y -q "linux-modules-extra-$(uname -r)" && sudo modprobe ntfs3; } || true
           shellcheck -S warning tools/armbian/windows-gpu-update.sh .github/scripts/test-windows-gpu-update.sh
           sudo .github/scripts/test-windows-gpu-update.sh
 

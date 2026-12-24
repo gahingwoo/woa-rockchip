@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# tools/armbian/windows-gpu-update.sh on NTFS images with a made-up Windows and
-# made-up driver packages. Needs root, loop devices, ntfs-3g and zip.
+# tools/armbian/windows-gpu-update.sh and windows-gpu-off.sh on NTFS images with
+# a made-up Windows and made-up driver packages. Needs root, loop devices, ntfs-3g and zip.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/../.." && pwd)
 script=$here/tools/armbian/windows-gpu-update.sh off=$here/tools/armbian/windows-gpu-off.sh
@@ -22,7 +22,7 @@ drv=$store/maliwddm.inf_arm64_0123456789abcdef
 export WOA_BACKUPS=$t/backups WOA_RELEASES=file://$t/rel WOA_API=file://$t/api.json
 
 cat > make.py <<'PY'
-import ctypes, os, struct, sys
+import ctypes, hashlib, os, struct, sys
 
 def hive(tree):
     """A registry hive with the given keys and values, as small as it gets."""
@@ -85,13 +85,59 @@ def config(where, build, folder):
     with open(where + '/SOFTWARE', 'wb') as f:
         f.write(hive({'Microsoft': {'Windows NT': {'CurrentVersion': {'CurrentBuild': build}}, 'Windows': {}}}))
 
-def rights(path):
-    def get(name): # os.getxattr's first try is too short for ntfs-3g
+def state(top):
+    """Every file with its sum, its access rights and its attributes."""
+    libc = ctypes.CDLL(None)
+    def get(path, name): # os.getxattr's first try is too short for ntfs-3g
         buf = ctypes.create_string_buffer(65536)
-        n = ctypes.CDLL(None).getxattr(os.fsencode(path), name, buf, ctypes.c_size_t(65536))
+        n = libc.getxattr(path.encode(), name, buf, ctypes.c_size_t(65536))
         assert n > 0, path
         return buf.raw[:n].hex()
-    print(get(b'system.ntfs_acl'), get(b'system.ntfs_attrib'))
+    for path in sorted(os.path.join(d, f) for d, _, files in os.walk(top) for f in files):
+        with open(path, 'rb') as f:
+            print(hashlib.sha256(f.read()).hexdigest(), path, get(path, b'system.ntfs_acl'), get(path, b'system.ntfs_attrib'))
+
+def poweroff(image):
+    """What a hard power off leaves: the volume marked dirty and an open
+    journal of version 2.0, which Windows 10 and 11 use while they run."""
+    with open(image, 'r+b') as f:
+        boot = f.read(512)
+        cluster = struct.unpack_from('<H', boot, 11)[0] * boot[13]
+        def record(mft, n):
+            at = struct.unpack_from('<Q', boot, mft)[0] * cluster + n * 1024
+            f.seek(at)
+            r = f.read(1024)
+            assert r[:4] == b'FILE', n
+            return at, r
+        def attribute(r, kind):
+            o = struct.unpack_from('<H', r, 20)[0]
+            while struct.unpack_from('<I', r, o)[0] != kind:
+                o += struct.unpack_from('<I', r, o + 4)[0]
+            return o
+        for mft in 0x30, 0x38: # record 3, $Volume, in the MFT and its mirror
+            at, r = record(mft, 3)
+            o = attribute(r, 0x70)
+            flags = o + struct.unpack_from('<H', r, o + 20)[0] + 10
+            f.seek(at + flags)
+            f.write(struct.pack('<H', struct.unpack_from('<H', r, flags)[0] | 1))
+        at, r = record(0x30, 2) # $LogFile: its size and its first run
+        o = attribute(r, 0x80)
+        size = struct.unpack_from('<Q', r, o + 48)[0]
+        run = o + struct.unpack_from('<H', r, o + 32)[0]
+        a, b = r[run] & 15, r[run] >> 4
+        lcn = int.from_bytes(r[run + 1 + a:run + 1 + a + b], 'little')
+        page = bytearray(b'\xff' * 4096)
+        page[:48] = struct.pack('<4sHHQIIHHH', b'RSTR', 30, 9, 0, 4096, 4096, 64, 0, 2) + bytes(18)
+        # one client, in use, and no flag that says the volume is clean
+        page[64:64 + 48] = struct.pack('<QHHHHIHHQIHHI', 0x100000, 1, 0xffff, 0, 0, 67 - size.bit_length(),
+                                       48 + 160, 48, size, 0, 48, 64, 1) + bytes(4)
+        page[112:112 + 160] = struct.pack('<QQHHH6xI', 0x100000, 0x100000, 0xffff, 0xffff, 0, 8) + 'NTFS'.encode('utf-16-le') + bytes(120)
+        struct.pack_into('<H', page, 30, 1)
+        for i in range(8):
+            page[32 + 2 * i:34 + 2 * i] = page[510 + 512 * i:512 + 512 * i]
+            page[510 + 512 * i:512 + 512 * i] = struct.pack('<H', 1)
+        f.seek(lcn * cluster)
+        f.write(page + page)
 
 globals()[sys.argv[1]](*sys.argv[2:])
 PY
@@ -127,10 +173,10 @@ windows() { # image name, build, DriverVer version, folder in the registry: sets
 }
 state() { # every file of the image $1 with its rights
     mount -t ntfs-3g -o ro "$1" mnt
-    (cd mnt && find Windows -type f | sort | while read -r f; do echo "$(sha256sum < "$f") $f $(python3 ../make.py rights "$f")"; done)
+    python3 make.py state mnt/Windows
     umount mnt
 }
-rights() { awk '{print $3, $4, $5}'; }
+rights() { cut -d' ' -f2-; }
 run() { WINDOWS_PARTITION=$1 bash "$script" "${@:2}" > out 2>&1; }
 fails() { if run "$@"; then echo "not refused: $*"; cat out; false; fi; }
 has() { grep -q -- "$1" out; }
@@ -211,8 +257,50 @@ exec 9<&-; umount mnt; state "$a" | cmp - a.before
 
 echo "hibernated"
 mount -t ntfs-3g "$a" mnt; { printf hibr; head -c 8188 /dev/zero; } > mnt/hiberfil.sys; umount mnt
-fails "$a" "$zip"; has 'did not shut down fully'; state "$a" | cmp - a.before
+fails "$a" "$zip"; has 'is hibernated'; state "$a" | cmp - a.before
 mount -t ntfs-3g -o remove_hiberfile "$a" mnt; rm -f mnt/hiberfil.sys; umount mnt
+
+echo "switched off hard, with ntfs-3g"
+hard() { # and ntfs-3g must indeed refuse to write to it
+    python3 make.py poweroff "$a"
+    mount -t ntfs-3g "$a" mnt 2>mount.err
+    grep -q 'Metadata kept in Windows cache' mount.err
+    umount mnt
+}
+hard; run "$a" "$zip" <<< y; has 'power was cut'; updated "$a"
+hard; before=$(sha256sum < "$a")
+fails "$a" "$zip" <<< n; has 'nothing was changed'
+fails "$a" "$zip" < /dev/null; has 'nothing was changed'
+[ "$before" = "$(sha256sum < "$a")" ]
+run "$a" --undo <<< y; state "$a" | cmp - a.before
+switch() { WINDOWS_PARTITION=$a bash "$off" "$@" > out 2>&1; }
+hard; if switch <<< n; then false; fi; has 'nothing was changed'
+switch <<< y; has 'driver of Windows is off'
+switch; has 'already off'
+switch --undo; has 'on again'; state "$a" | cmp - a.before
+switch --undo; has 'already on'
+
+echo "switched off hard, without ntfs-3g"
+mkdir cmds # everything but ntfs-3g, and an apt-get that finds no network
+for d in ${PATH//:/ }; do ln -s "$d"/* cmds/ 2>/dev/null || true; done # the first one found stays
+rm -f cmds/ntfs-3g cmds/ntfsfix cmds/apt-get
+printf '#!/bin/sh\nexit 100\n' > cmds/apt-get; chmod +x cmds/apt-get
+hard; before=$(sha256sum < "$a")
+PATH=$t/cmds fails "$a" "$zip"; has 'ntfs-3g is missing'
+if PATH=$t/cmds switch; then false; fi
+grep -qw ntfs3 /proc/filesystems || echo "  (this kernel has no ntfs3)"
+has 'apt install ntfs-3g'; cat out
+[ "$before" = "$(sha256sum < "$a")" ]
+# with a network apt-get brings it
+rm cmds/apt-get; cat > cmds/apt-get <<APT
+#!/bin/sh
+[ "\$1" != install ] || ln -s /usr/bin/ntfs-3g /usr/bin/ntfsfix $t/cmds/
+APT
+chmod +x cmds/apt-get
+PATH=$t/cmds run "$a" "$zip" <<< y; updated "$a"; rm cmds/ntfs-3g cmds/ntfsfix
+PATH=$t/cmds run "$a" --undo; state "$a" | cmp - a.before; rm cmds/ntfs-3g cmds/ntfsfix
+hard; PATH=$t/cmds switch <<< y; has 'driver of Windows is off'
+switch --undo; state "$a" | cmp - a.before
 
 echo "no space in Windows, no space for the copies"
 mount -t ntfs-3g "$a" mnt; head -c $(($(df --output=avail -B1 mnt | tail -1) - 20000000)) /dev/zero > mnt/filler; umount mnt
@@ -229,6 +317,14 @@ echo "a Windows that has not been started yet"
 windows d 22631 13.23.16.746 -; d=$dev; state "$d" > d.before
 fails "$d" "$zip"; has 'has not installed the graphics driver yet'; state "$d" | cmp - d.before
 
+echo "installed, but the registry on the disk does not know it yet"
+windows g 22631 13.23.16.746 "$folder"; g=$dev
+mount -t ntfs-3g "$g" mnt
+for f in arm64 x64; do cp "mnt/$drv/maliumd_$f.dll" "mnt/Windows/System32/maliumd_$f.dll"; done
+python3 make.py config mnt/Windows/System32/config 22631 -
+umount mnt
+run "$g" "$zip"; updated "$g"; run "$g" "$zip"; has 'Nothing to change'; run "$g" --undo
+
 echo "Windows 10: only the driver store"
 windows e 19045 7.36.32.224 "$folder"; e=$dev; state "$e" > e.before
 run "$e" "$zip"
@@ -237,6 +333,11 @@ cmp p/rk3576-drivers/drivers/maliwddm/maliumd_arm64.dll "mnt/$drv/maliumd_arm64.
 cmp p/rk3576-drivers/drivers/maliwddm/maliumd_x86.dll "mnt/$drv/maliumd_x86.dll"
 [ ! -e mnt/Windows/System32/maliumd_arm64.dll ]; umount mnt
 run "$e" --undo; state "$e" | cmp - e.before
+
+echo "a Windows without our driver"
+mount -t ntfs-3g "$d" mnt; mv "mnt/$drv" mnt/$store/malivop.inf_arm64_1; umount mnt
+if WINDOWS_PARTITION=$d bash "$off" > out; then false; fi
+has 'no graphics driver of ours'; has 'malivop.inf_arm64_1'
 
 echo "two Windows, and one of them refused"
 windows b 26100 0.15.52.631 "$folder"; b=$dev; state "$b" > b.before

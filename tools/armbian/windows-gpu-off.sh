@@ -66,7 +66,11 @@ for p in ${WINDOWS_PARTITION:-$(lsblk -rnpo NAME,FSTYPE | awk '$2=="ntfs"{print 
     if findmnt -rn -S "$p" >/dev/null; then
         umount "$p" 2>/dev/null || { say "$p is in use, close its window in the file manager.  $p 正在使用，请先关掉文件管理器里的窗口。"; failed=1; continue; }
     fi
-    mount -t "$type" -o ro "$p" "$m" 2>/dev/null || { say "$p: cannot be read  读不出来"; failed=1; continue; }
+    if ! mount -t "$type" -o ro "$p" "$m" 2>/dev/null; then
+        say "$p: cannot be read  读不出来"
+        [ "$type" = ntfs-3g ] || say "    Connect the board to the internet and run: apt install ntfs-3g  请给开发板联网，运行：apt install ntfs-3g"
+        failed=1; continue
+    fi
     store="$m/Windows/System32/DriverStore/FileRepository"
     if [ ! -d "$store" ]; then umount "$m"; continue; fi
     windows=1

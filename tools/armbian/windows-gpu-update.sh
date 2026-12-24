@@ -36,10 +36,20 @@ case ${1:-} in
     -*) say "windows-gpu-update.sh [rockchip-drivers-arm64-X.zip] | --undo"; exit 2;;
     *) zip=${1:-};;
 esac
-# Not the kernel's ntfs3: the access rights are copied through ntfs-3g.
-for c in ntfs-3g python3 curl; do
-    command -v $c >/dev/null || die "Install $c first: apt install $c  请先安装：apt install $c"
-done
+# Not the kernel's ntfs3: the access rights are copied through ntfs-3g, and
+# only that writes to a Windows that was switched off hard, which is what a
+# setup that hangs ends in.
+need=
+for c in ntfs-3g python3 curl; do command -v $c >/dev/null || need="$need $c"; done
+if [ -n "$need" ]; then
+    say "Installing$need ...  正在安装$need ..."
+    # shellcheck disable=SC2086
+    { apt-get update; apt-get install -y $need; } >/dev/null 2>&1
+    for c in $need; do
+        command -v "$c" >/dev/null || die "$c is missing and could not be installed, nothing was changed. Connect the board to the internet and run: apt install$need" \
+            "缺少 $c，也没能自动安装，什么都没改。请给开发板联网，运行：apt install$need"
+    done
+fi
 
 work=$(mktemp -d /var/tmp/windows-gpu-update.XXXXXX) || exit 1
 m=$work/windows new=$work/new
@@ -275,6 +285,17 @@ windows() { # $m is mounted for writing
     local s32=Windows/System32 store=Windows/System32/DriverStore/FileRepository
     local build folder ver ready change keep i t off
     read -r build folder < <(helper inuse "$m/$s32/config")
+    if [ "${folder:--}" = - ] && [ -f "$m/$s32/maliumd_arm64.dll" ]; then
+        # After a hard power off the last changes are only in the registry's
+        # log, which is not read here. The driver is installed all the same
+        # when System32 has the files of one folder of the store.
+        t=0
+        for i in "$m/$store"/maliwddm.inf_*; do
+            same "$m/$s32/maliumd_arm64.dll" "$i/maliumd_arm64.dll" && same "$m/$s32/maliumd_x64.dll" "$i/maliumd_x64.dll" || continue
+            t=$((t + 1)) folder=${i##*/} build=22000
+        done
+        [ $t = 1 ] || folder=-
+    fi
     [ -n "${folder:-}" ] || { say "$p: the registry of Windows cannot be read, nothing was changed.  读不出 Windows 的注册表，什么都没改。"; return 1; }
     [ "$folder" = - ] || folder=$(find "$m/$store" -maxdepth 1 -iname "$folder" -printf '%f\n' | head -1)
     # Where maliwddm.inf puts the four files. They go together: a program of
@@ -364,6 +385,43 @@ windows() { # $m is mounted for writing
     done <<< "$off"
 }
 
+type=ntfs-3g
+writable() { # mounts $p on $m for writing
+    mount -t "$type" "$p" "$m" 2>/dev/null && ( : > "$m/.gpu-test" ) 2>/dev/null && rm -f "${m:?}/.gpu-test"
+}
+# Windows 10 and 11 keep changes in the journal of the file system while they
+# run. After a hard power off ntfs-3g refuses to write until ntfsfix has
+# emptied that journal. A hibernated Windows is never touched.
+repair() {
+    local answer=
+    mountpoint -q "$m" || mount -t "$type" -o ro "$p" "$m" 2>/dev/null
+    case $(head -c 4 "$m/hiberfil.sys" 2>/dev/null | tr -d '\0') in
+        hibr|HIBR)
+            say "$p: Windows is hibernated (Fast Startup does that too), nothing was changed. Start Windows, choose Restart, then start Armbian and come back."
+            say "$p：Windows 处于休眠状态（快速启动也算），什么都没改。请启动 Windows，选「重启」，再进 Armbian 重试。"
+            return 1;;
+    esac
+    umount "$m" 2>/dev/null
+    if ! command -v ntfsfix >/dev/null; then
+        say "$p: Windows was not shut down cleanly, and only ntfs-3g can write to it then. Connect the board to the internet and run: apt install ntfs-3g. Nothing was changed."
+        say "$p：Windows 没有正常关机，这时只有 ntfs-3g 能写入。请给开发板联网，运行：apt install ntfs-3g。什么都没改。"
+        return 1
+    fi
+    say "$p: Windows was not shut down cleanly (the power was cut). To write to it, its journal has to be emptied with ntfsfix -d."
+    say "    What Windows wrote in the last moments before the power was cut can be lost. That does no harm in a new Windows without files of yours."
+    say "$p：Windows 没有正常关机（直接断了电）。要写入，得先用 ntfsfix -d 清空它的日志。"
+    say "    断电前最后写的内容可能会丢。如果是新装的、还没有你的文件的 Windows，就没有关系。"
+    printf 'Go on?  继续吗？ [y/N] '
+    read -r answer
+    say
+    case $answer in y|Y|yes|YES) ;; *) say "$p: nothing was changed.  什么都没改。"; return 1;; esac
+    if ! ntfsfix -d "$p" >/dev/null 2>&1 || ! writable; then
+        say "$p: still cannot be written to. Start Windows, choose Restart, then start Armbian and come back."
+        say "$p：还是不能写入。请启动 Windows，选「重启」，再进 Armbian 重试。"
+        return 1
+    fi
+}
+
 # --- every Windows on the board --------------------------------------------
 found=0 changed=0 failed=0
 for p in ${WINDOWS_PARTITION:-$(lsblk -rnpo NAME,FSTYPE | awk '$2=="ntfs"{print $1}')}; do
@@ -374,12 +432,7 @@ for p in ${WINDOWS_PARTITION:-$(lsblk -rnpo NAME,FSTYPE | awk '$2=="ntfs"{print 
     if [ ! -d "$m/Windows/System32/DriverStore/FileRepository" ]; then umount "$m"; continue; fi
     found=1
     umount "$m"
-    if ! mount -t ntfs-3g "$p" "$m" 2>/dev/null || ! ( : > "$m/.gpu-update-test" ) 2>/dev/null; then
-        say "$p: Windows did not shut down fully, so nothing was changed. Start Windows, hold the power button until it is off, come back."
-        say "$p：Windows 没有完全关机，什么都没改。请启动一次 Windows，再长按电源键关机，然后重试。"
-        umount "$m" 2>/dev/null; failed=1; continue
-    fi
-    rm -f "${m:?}/.gpu-update-test"
+    if ! writable && ! repair; then umount "$m" 2>/dev/null; failed=1; continue; fi
     windows || failed=1
     sync
     if mountpoint -q "$m"; then umount "$m" || { failed=1; break; }; fi
