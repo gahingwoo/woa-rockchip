@@ -96,16 +96,12 @@ Fdo_Create(
         goto Exit;
     }
 
-    {
-        WDF_DEVICE_POWER_POLICY_IDLE_SETTINGS IdleSettings;
-
-        WDF_DEVICE_POWER_POLICY_IDLE_SETTINGS_INIT(&IdleSettings, IdleCannotWakeFromS0);
-        IdleSettings.IdleTimeoutType = SystemManagedIdleTimeoutWithHint;
-        IdleSettings.IdleTimeout = 1000;
-        IdleSettings.UserControlOfIdleSettings = IdleDoNotAllowUserControl;
-
-        WdfDeviceAssignS0IdleSettings(wdfDevice, &IdleSettings);
-    }
+    //
+    // No idle power management in S0. D3 did nothing here: Windows has no
+    // clock or power domain driver for this chip, and the block stays as it
+    // is. All it did was to disconnect the interrupt and to have the device
+    // in Dx, or on its way, whenever it was removed with no sound playing.
+    //
 
     {
         WDF_DEVICE_STATE deviceState;
