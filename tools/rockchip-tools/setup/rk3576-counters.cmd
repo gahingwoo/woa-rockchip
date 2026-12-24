@@ -1,5 +1,5 @@
 @echo off
-rem rk3576-counters.cmd - what the task "RK3576\Performance counters" runs at
+rem rk3576-counters.cmd - what the task "Rockchip Tools\Performance counters" runs at
 rem every start, as SYSTEM: does rk3576-counters.ps1 have anything to do?
 rem
 rem Most starts it has not. Windows PowerShell costs seconds of processor time

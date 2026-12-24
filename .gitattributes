@@ -5,7 +5,7 @@
 *.bat text eol=crlf
 
 # Stored with CR LF from before this file: left as they are.
-tools/rk3576-tools/**/*.cmd -text
+tools/rockchip-tools/**/*.cmd -text
 tools/woa-debug/*.cmd -text
 tools/woa-deploy/*.cmd -text
 tools/woa-deploy/soc-drivers.cmd text eol=crlf

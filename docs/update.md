@@ -47,6 +47,7 @@ the `ci` pre-release there has the newest build; as a whole it is untested.
 `rockchip-tools-arm64-<version>.zip` from the same release adds rk-monitor
 (temperatures and load in the tray and on the desktop) and
 [`charsiu`](npu.md) for the NPU. Unpack it, run `install.cmd`, restart.
-Remove it in Settings, Apps.
+Remove it in Settings, Apps. Over 0.8.1 or earlier it moves the "RK3576"
+folder and shortcuts to "Rockchip Tools".
 
 One driver only, or without starting Windows: [drivers](dev/drivers.md).

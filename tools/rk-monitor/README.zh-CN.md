@@ -54,7 +54,7 @@ Windows 停放（park）的核心算作空闲：占用 = 100 减 `% Idle Time`�
 Explorer 重启后，小部件会和托盘图标一起回来。如果桌面窗口不能接受子窗口，小部件就退回为一个置底的普通窗口，
 这时 Win+D 会把它隐藏。
 
-和工具包（[../rk3576-tools](../rk3576-tools/README.zh-CN.md)）一起安装时，紧凑视图默认放在桌面上
+和工具包（[../rockchip-tools](../rockchip-tools/README.zh-CN.md)）一起安装时，紧凑视图默认放在桌面上
 （`HKLM\Software\RK3576\Monitor`，`Widget` = 1）；每个用户自己的选择保存在 `HKCU\Software\RK3576\Monitor`
 （`WidgetPlace`：0 桌面、1 总在最前、2 打开时才显示；`CompactView`、`WidgetClickThrough`、`WidgetX`、`WidgetY`、`PopupX`、`PopupY`）。
 
@@ -63,8 +63,8 @@ Explorer 重启后，小部件会和托盘图标一起回来。如果桌面窗�
 
 ## 使用
 
-它就是一个便携 exe：`rk-monitor.exe`。复制到任意位置运行即可；或者用 RK3576 工具包
-（[../rk3576-tools](../rk3576-tools/README.zh-CN.md)）为所有用户安装，这样还会注册 GPU 和 NPU 计数器。
+它就是一个便携 exe：`rk-monitor.exe`。复制到任意位置运行即可；或者用 Rockchip Tools 工具包
+（[../rockchip-tools](../rockchip-tools/README.zh-CN.md)）为所有用户安装，这样还会注册 GPU 和 NPU 计数器。
 右键图标可以选 **Start with Windows**（随 Windows 启动：在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下加一项，
 指向 exe 当前所在的位置；如果安装程序已经通过登录任务为所有用户启动它，这一项会显示为已勾选并变灰）和 **Exit**（退出）。
 再启动一次会打开已在运行的那个实例的弹出窗口。它跟随应用的浅色或深色模式，图标则跟随任务栏的模式。

@@ -113,7 +113,9 @@ function Find-Tool {
     if ($ToolsDir) { $dirs += $ToolsDir }
     $dirs += (Join-Path $script:Here 'bin')
     if ($env:ProgramFiles) {
-        $dirs += (Join-Path $env:ProgramFiles 'RK3576')
+        $dirs += (Join-Path $env:ProgramFiles 'Rockchip Tools')
+        $dirs += (Join-Path $env:ProgramFiles 'Rockchip Tools\npu')
+        $dirs += (Join-Path $env:ProgramFiles 'RK3576')      # 0.8.1 and earlier
         $dirs += (Join-Path $env:ProgramFiles 'RK3576\npu')
     }
     foreach ($d in $dirs) {
@@ -715,7 +717,7 @@ $wv = GC-Value 'WDDM version'
 $gcErr = ''
 if ($gc -and ($gc.PSObject.Properties.Name -contains 'error')) { $gcErr = $gc.error }
 if ($null -eq $wv) {
-    Add-Result 'gpu.wddm' 'GPU: WDDM version (counter)' 'FAIL' '' $M.gpu.wddmVersion "RK3576 GPU counters not readable: $gcErr (are the RK3576 tools installed?)"
+    Add-Result 'gpu.wddm' 'GPU: WDDM version (counter)' 'FAIL' '' $M.gpu.wddmVersion "RK3576 GPU counters not readable: $gcErr (are the Rockchip Tools installed?)"
 } else {
     $st = 'PASS'; $why = ''
     if ([int]$wv -ne [int]$M.gpu.wddmVersion) { $st = 'FAIL'; $why = "fallback reason $(GC-Value 'WDDM fallback reason')" }
@@ -1077,7 +1079,7 @@ if ($cn -eq 'no') {
         if ($nd.service -ne 'rknpu' -or $nd.status -ne 'OK') {
             Add-Result 'npu.info' 'NPU: rknputest info' 'FAIL' "$($nd.service), $($nd.status), code $($nd.problem)" 'rknpu, OK' 'driver not bound'
         } elseif (-not $exe) {
-            Add-Result 'npu.info' 'NPU: rknputest info' 'SKIP' 'rknpu OK' 'exit 0' 'rknputest.exe not found (RK3576 tools, -ToolsDir)'
+            Add-Result 'npu.info' 'NPU: rknputest info' 'SKIP' 'rknpu OK' 'exit 0' 'rknputest.exe not found (Rockchip Tools, -ToolsDir)'
         } else {
             $r = Run-Tool 'rknputest info' $exe @('info') 60
             # "registers 0x<base> + 0x<len>, 2 cores" and "RKNPU INFO: OK"

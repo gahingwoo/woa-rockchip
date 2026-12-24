@@ -53,12 +53,12 @@ powershell -ExecutionPolicy Bypass -File rk3576-browser-gpu.ps1 -Action Install
 | `Install`, `Uninstall` | take everything out, also for users who are not signed in, and remove the task, the copy and the settings |
 | `Apply`, `Revert`, `Enable`, `Disable` | take the switch, the policies and the WebView2 arguments out; kept for old callers (version 1's task runs `Apply`) |
 
-`-DryRun` changes nothing. The log is `%ProgramData%\RK3576\browser-gpu.log`.
+`-DryRun` changes nothing. The log is `%ProgramData%\Rockchip Tools\browser-gpu.log`.
 Close and reopen the browser afterwards.
 
 ## Who runs it
 
-- The RK3576 tools bundle: `install.cmd` and an offline install's first boot
+- The Rockchip Tools bundle: `install.cmd` and an offline install's first boot
   run `-Action Install`; its uninstall runs `-Action Uninstall`.
 - Maskrom Studio's Windows install runs `-Action Install` from
   `SetupComplete.cmd`, after the tools bundle.

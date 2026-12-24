@@ -9,8 +9,9 @@
 #   rockchip-drivers-arm64-V.zip      and its copy  rk3576-drivers-arm64-V.zip
 #   rockchip-tools-arm64-V.zip        and its copy  rk3576-tools-arm64-V.zip
 #   SHA256SUMS.txt                    one line for each of the six
-# The copies have the names of the releases up to 0.8.0: Maskrom Studio and
-# old links look for them. The folders inside the zips keep their old names.
+# The copies have the names of the releases up to 0.8.0: Maskrom Studio 0.3
+# and old links look for them. The folder inside the driver package keeps its
+# old name.
 #
 # SOURCE_SHA, when set, is the commit the tools must have been built from.
 # CHECK_TOOLS_VERSION=1 (a release tag) also wants the version in the tools.
@@ -32,8 +33,8 @@ if [ -d "$out" ] && [ -n "$(ls -A "$out")" ]; then die "$out is not empty"; fi
 # The version the package and the tools say they are.
 v=$(unzip -p "$drivers" rk3576-drivers/VERSION.txt | head -n 1 | tr -d '\r')
 [ "$v" = "$ver" ] || die "the driver package is version '$v', not $ver"
-tv=$(sed -n 1p "$tools/RK3576/VERSION.txt" | tr -d '\r')
-ts=$(sed -n 2p "$tools/RK3576/VERSION.txt" | tr -d '\r')
+tv=$(sed -n 1p "$tools/files/VERSION.txt" | tr -d '\r')
+ts=$(sed -n 2p "$tools/files/VERSION.txt" | tr -d '\r')
 if [ "${CHECK_TOOLS_VERSION:-0}" = 1 ] && [ "$tv" != "$ver" ]; then
     die "the tools bundle is version '$tv', not $ver"
 fi
@@ -48,8 +49,8 @@ trap 'rm -rf "$work"' EXIT
 
 xz -T0 "-${XZ_LEVEL:-6}" -c "$img" > "$out/woa-rockchip-winpe-$ver.img.xz"
 cp "$drivers" "$out/rockchip-drivers-arm64-$ver.zip"
-cp -r "$tools" "$work/rk3576-tools"
-(cd "$work" && zip -q -r -X "$out/rockchip-tools-arm64-$ver.zip" rk3576-tools)
+cp -r "$tools" "$work/rockchip-tools"
+(cd "$work" && zip -q -r -X "$out/rockchip-tools-arm64-$ver.zip" rockchip-tools)
 
 # The copies: hard links where the file system has them, the same bytes anyway.
 copy() { ln "$out/$1" "$out/$2" 2>/dev/null || cp "$out/$1" "$out/$2"; }
@@ -71,7 +72,7 @@ want=$(printf '%s\n' SHA256SUMS.txt \
 sha256sum -c --strict SHA256SUMS.txt
 xz -t ./*rockchip-winpe-"$ver".img.xz
 for z in rockchip-*.zip; do unzip -tq "$z"; done
-unzip -l "rockchip-tools-arm64-$ver.zip" rk3576-tools/offline-install.cmd >/dev/null
+unzip -l "rockchip-tools-arm64-$ver.zip" rockchip-tools/offline-install.cmd >/dev/null
 unzip -l "rockchip-drivers-arm64-$ver.zip" rk3576-drivers/install.cmd >/dev/null
 ls -l
 cat SHA256SUMS.txt

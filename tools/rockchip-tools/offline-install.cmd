@@ -1,5 +1,5 @@
 @echo off
-rem offline-install.cmd - install the Rockchip tools into a Windows that is not
+rem offline-install.cmd - install the Rockchip Tools into a Windows that is not
 rem running: an image applied to a disk (from WinPE, as Maskrom Studio and
 rem woa-deploy do), or a mounted install.wim. cmd and reg.exe only: WinPE
 rem has no PowerShell.
@@ -10,15 +10,18 @@ rem                                     call the first-boot step (appended, or
 rem                                     a new file)
 rem
 rem What it does (README.md, "Offline install", is the interface):
-rem   1. copies the RK3576 folder next to this file to W:\Program Files\RK3576
+rem   1. copies the "files" folder next to this file to
+rem      W:\Program Files\Rockchip Tools, and puts a W:\Program Files\RK3576
+rem      with only a setup\firstboot.cmd that goes on to the new one (for the
+rem      installers that call the old path; the first boot makes it a junction)
 rem   2. loads W:\Windows\System32\config\SOFTWARE and writes
-rem        Microsoft\Windows\CurrentVersion\Run  "RK3576 Monitor"
-rem          REG_EXPAND_SZ "%%ProgramFiles%%\RK3576\rk-monitor.exe" --autostart
+rem        Microsoft\Windows\CurrentVersion\Run  "Rockchip Monitor"
+rem          REG_EXPAND_SZ "%%ProgramFiles%%\Rockchip Tools\rk-monitor.exe" --autostart
 rem        RK3576\Monitor  Widget = 1
 rem        RK3576  InstallDir, Version, FirstBootPending = 1
 rem        Microsoft\Windows\CurrentVersion\Uninstall\RK3576Tools
 rem   3. with /hook: SetupComplete.cmd gets
-rem        call "%%ProgramFiles%%\RK3576\setup\firstboot.cmd"
+rem        call "%%ProgramFiles%%\Rockchip Tools\setup\firstboot.cmd"
 rem Without /hook, the image's own first-boot script must run that line
 rem as SYSTEM; that step adds the Start menu, the two tasks and the
 rem counter registrations, which need the running system. Its logon task
@@ -35,33 +38,41 @@ if not exist "%T%\Windows\System32\config\SOFTWARE" (
   echo No Windows at %T%\ ^(no %T%\Windows\System32\config\SOFTWARE^).
   exit /b 2
 )
-if not exist "%~dp0RK3576\rk-monitor.exe" (
-  echo No RK3576\rk-monitor.exe next to %~nx0.
+if not exist "%~dp0files\rk-monitor.exe" (
+  echo No files\rk-monitor.exe next to %~nx0.
   exit /b 2
 )
 set VER=unknown
-if exist "%~dp0RK3576\VERSION.txt" set /p VER=<"%~dp0RK3576\VERSION.txt"
+if exist "%~dp0files\VERSION.txt" set /p VER=<"%~dp0files\VERSION.txt"
 
-echo Copying the Rockchip tools to %T%\Program Files\RK3576.
+echo Copying the Rockchip Tools to %T%\Program Files\Rockchip Tools.
+if exist "%T%\Program Files\Rockchip Tools" rmdir /s /q "%T%\Program Files\Rockchip Tools"
+xcopy "%~dp0files" "%T%\Program Files\Rockchip Tools\" /e /i /q /y >nul || goto :fail
+
+rem Up to 0.8.1 the folder was RK3576, and Maskrom Studio 0.4 calls its
+rem setup\firstboot.cmd. No junction from here: WinPE does not know the letter
+rem this Windows will have. (rmdir takes out only the link of a junction.)
 if exist "%T%\Program Files\RK3576" rmdir /s /q "%T%\Program Files\RK3576"
-xcopy "%~dp0RK3576" "%T%\Program Files\RK3576\" /e /i /q /y >nul || goto :fail
+mkdir "%T%\Program Files\RK3576\setup" || goto :fail
+> "%T%\Program Files\RK3576\setup\firstboot.cmd" echo @"%%ProgramFiles%%\Rockchip Tools\setup\firstboot.cmd" || goto :fail
 
 echo Writing the registry of %T%\Windows.
 reg load HKLM\RK3576OFF "%T%\Windows\System32\config\SOFTWARE" >nul || goto :fail
 set K=HKLM\RK3576OFF
 set U=%K%\Microsoft\Windows\CurrentVersion\Uninstall\RK3576Tools
 set E=0
-reg add "%K%\Microsoft\Windows\CurrentVersion\Run" /v "RK3576 Monitor" /t REG_EXPAND_SZ /d "\"%%ProgramFiles%%\RK3576\rk-monitor.exe\" --autostart" /f >nul || set E=1
+reg add "%K%\Microsoft\Windows\CurrentVersion\Run" /v "Rockchip Monitor" /t REG_EXPAND_SZ /d "\"%%ProgramFiles%%\Rockchip Tools\rk-monitor.exe\" --autostart" /f >nul || set E=1
+reg delete "%K%\Microsoft\Windows\CurrentVersion\Run" /v "RK3576 Monitor" /f >nul 2>&1
 reg add "%K%\RK3576\Monitor" /v Widget /t REG_DWORD /d 1 /f >nul || set E=1
-reg add "%K%\RK3576" /v InstallDir /t REG_EXPAND_SZ /d "%%ProgramFiles%%\RK3576" /f >nul || set E=1
+reg add "%K%\RK3576" /v InstallDir /t REG_EXPAND_SZ /d "%%ProgramFiles%%\Rockchip Tools" /f >nul || set E=1
 reg add "%K%\RK3576" /v Version /t REG_SZ /d "%VER%" /f >nul || set E=1
 reg add "%K%\RK3576" /v FirstBootPending /t REG_DWORD /d 1 /f >nul || set E=1
-reg add "%U%" /v DisplayName /t REG_SZ /d "Rockchip tools" /f >nul || set E=1
+reg add "%U%" /v DisplayName /t REG_SZ /d "Rockchip Tools" /f >nul || set E=1
 reg add "%U%" /v DisplayVersion /t REG_SZ /d "%VER%" /f >nul || set E=1
-reg add "%U%" /v Publisher /t REG_SZ /d "woa-rk3576" /f >nul || set E=1
-reg add "%U%" /v InstallLocation /t REG_EXPAND_SZ /d "%%ProgramFiles%%\RK3576" /f >nul || set E=1
-reg add "%U%" /v DisplayIcon /t REG_EXPAND_SZ /d "%%ProgramFiles%%\RK3576\rk-monitor.exe" /f >nul || set E=1
-reg add "%U%" /v UninstallString /t REG_EXPAND_SZ /d "\"%%ProgramFiles%%\RK3576\setup\uninstall.cmd\"" /f >nul || set E=1
+reg add "%U%" /v Publisher /t REG_SZ /d "woa-rockchip" /f >nul || set E=1
+reg add "%U%" /v InstallLocation /t REG_EXPAND_SZ /d "%%ProgramFiles%%\Rockchip Tools" /f >nul || set E=1
+reg add "%U%" /v DisplayIcon /t REG_EXPAND_SZ /d "%%ProgramFiles%%\Rockchip Tools\rk-monitor.exe" /f >nul || set E=1
+reg add "%U%" /v UninstallString /t REG_EXPAND_SZ /d "\"%%ProgramFiles%%\Rockchip Tools\setup\uninstall.cmd\"" /f >nul || set E=1
 reg add "%U%" /v URLInfoAbout /t REG_SZ /d "https://github.com/gahingwoo/woa-rockchip" /f >nul || set E=1
 reg add "%U%" /v NoModify /t REG_DWORD /d 1 /f >nul || set E=1
 reg add "%U%" /v NoRepair /t REG_DWORD /d 1 /f >nul || set E=1
@@ -71,12 +82,12 @@ if not "%E%"=="0" goto :fail
 if /i "%~2"=="/hook" (
   if not exist "%T%\Windows\Setup\Scripts" mkdir "%T%\Windows\Setup\Scripts"
   if not exist "%T%\Windows\Setup\Scripts\SetupComplete.cmd" echo @echo off> "%T%\Windows\Setup\Scripts\SetupComplete.cmd"
-  echo call "%%ProgramFiles%%\RK3576\setup\firstboot.cmd">> "%T%\Windows\Setup\Scripts\SetupComplete.cmd"
+  echo call "%%ProgramFiles%%\Rockchip Tools\setup\firstboot.cmd">> "%T%\Windows\Setup\Scripts\SetupComplete.cmd"
   echo SetupComplete.cmd calls the first-boot step.
 ) else (
-  echo First boot: run as SYSTEM  call "%%ProgramFiles%%\RK3576\setup\firstboot.cmd"
+  echo First boot: run as SYSTEM  call "%%ProgramFiles%%\Rockchip Tools\setup\firstboot.cmd"
 )
-echo Rockchip tools %VER% put into %T%\.
+echo Rockchip Tools %VER% put into %T%\.
 exit /b 0
 
 :usage

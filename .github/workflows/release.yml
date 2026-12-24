@@ -62,7 +62,7 @@ jobs:
           get() { gh run download "$1" -R "$GITHUB_REPOSITORY" -n "$2" -D "in/$2"; }
           get "${{ steps.runs.outputs.winpe }}" winpe-arm64-22621-img
           get "${{ steps.runs.outputs.drivers }}" rk3576-drivers-arm64
-          get "${{ steps.runs.outputs.ci }}" rk3576-tools-arm64
+          get "${{ steps.runs.outputs.ci }}" rockchip-tools-arm64
           (cd in/winpe-arm64-22621-img && sha256sum -c winpe.img.sha256)
       - name: Release files
         env:
@@ -73,7 +73,7 @@ jobs:
           .github/scripts/make-release.sh "${{ steps.runs.outputs.version }}" \
             in/winpe-arm64-22621-img/winpe.img \
             in/rk3576-drivers-arm64/rk3576-drivers-arm64.zip \
-            in/rk3576-tools-arm64 rel
+            in/rockchip-tools-arm64 rel
           { echo '```'; cat rel/SHA256SUMS.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:

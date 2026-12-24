@@ -46,11 +46,11 @@ powershell -ExecutionPolicy Bypass -File rk3576-browser-gpu.ps1 -Action Install
 | `Install`、`Uninstall` | 去掉所有东西，包括没有登录的用户，并删除计划任务、副本和设置 |
 | `Apply`、`Revert`、`Enable`、`Disable` | 去掉开关、策略和 WebView2 参数；为旧的调用方保留（第 1 版的计划任务运行 `Apply`） |
 
-`-DryRun` 什么也不改。日志在 `%ProgramData%\RK3576\browser-gpu.log`。之后请关闭并重新打开浏览器。
+`-DryRun` 什么也不改。日志在 `%ProgramData%\Rockchip Tools\browser-gpu.log`。之后请关闭并重新打开浏览器。
 
 ## 由谁运行
 
-- RK3576 工具包：`install.cmd` 和离线安装的首次启动运行 `-Action Install`；卸载时运行
+- Rockchip Tools 工具包：`install.cmd` 和离线安装的首次启动运行 `-Action Install`；卸载时运行
   `-Action Uninstall`。
 - Maskrom Studio 的 Windows 安装在 `SetupComplete.cmd` 中、工具包之后运行 `-Action Install`。
 

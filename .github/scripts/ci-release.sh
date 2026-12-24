@@ -6,7 +6,7 @@
 #   ci-release.sh <owned-names-regex> <file>...
 #
 # Three workflows write to this release: winpe.yml (the WinPE image),
-# ci.yml (the RK3576 tools bundle) and drivers.yml (the driver package
+# ci.yml (the Rockchip Tools bundle) and drivers.yml (the driver package
 # rk3576-drivers-arm64.zip). Each passes a regular expression for
 # the asset names it owns. Assets the caller does not own, and their lines
 # in SHA256SUMS.txt, are kept.
@@ -63,8 +63,9 @@ cat "$work/SHA256SUMS.txt"
 
 cat > "$work/notes.md" <<EOF
 The latest successful builds of main: the WinPE image (its file name
-carries the commit it was built from), the RK3576 tools bundle
-rk3576-tools-arm64.zip (its RK3576\\VERSION.txt names its commit) and the
+carries the commit it was built from), the Rockchip Tools bundle
+rockchip-tools-arm64.zip (its files\\VERSION.txt names its commit; rk3576-tools-arm64.zip
+is the same file under its old name) and the
 RK3576 Windows driver package rk3576-drivers-arm64.zip (its
 rk3576-drivers\\manifest.json names the builds its drivers come from).
 Last updated from ${sha} on ${date} by the ${GITHUB_WORKFLOW:-CI} workflow.

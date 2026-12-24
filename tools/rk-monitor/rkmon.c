@@ -95,7 +95,8 @@
 #define APP_CLASS       L"Rk3576MonitorPopup"
 #define APP_MUTEX       L"Local\\Rk3576MonitorSingleInstance"
 #define RUN_KEY         L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
-#define RUN_VALUE       L"RK3576 Monitor"
+#define RUN_VALUE       L"Rockchip Monitor"
+#define RUN_VALUE_OLD   L"RK3576 Monitor"       /* up to 0.8.1 */
 
 #define WM_TRAY         (WM_APP + 1)
 #define WM_SHOWPOPUP    (WM_APP + 2)
@@ -342,6 +343,8 @@ static BOOL g_hottestOk;
 /* "RK3588" from the processor name the firmware puts in SMBIOS ("Rockchip
  * RK3588"), else "Rockchip". */
 static wchar_t g_soc[16] = L"Rockchip";
+/* the windows' title, "Rockchip Monitor (RK3588)" once the chip is known */
+static wchar_t g_title[48] = APP_NAME;
 
 static BOOL RegCpuString(int cpu, const wchar_t *value, wchar_t *out, DWORD cch)
 {
@@ -373,6 +376,7 @@ static void SocInit(void)
     for (p += 2; iswalnum(*p) && n < 15; p++)
         g_soc[n++] = towupper(*p);
     g_soc[n] = 0;
+    swprintf(g_title, 48, L"%ls (%ls)", APP_NAME, g_soc);
 }
 
 /* The thermal zones the firmware publishes, one per TSADC channel, in
@@ -1569,6 +1573,35 @@ static void AutostartSet(BOOL on)
     RegCloseKey(k);
 }
 
+/* The user's own Run entry under its old name (up to 0.8.1) goes to the new
+ * one, with what Windows' startup settings say about it (switched off or
+ * not); one that started the installed program starts this one. */
+static void AutostartRename(void)
+{
+    static const wchar_t *const appr = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
+    wchar_t cmd[2 * MAX_PATH];
+    BYTE state[64];
+    DWORD type, sz = sizeof(cmd);
+
+    if (RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_VALUE_OLD, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND,
+                     &type, cmd, &sz) != ERROR_SUCCESS)
+        return;
+    if (!AutostartGet()) {
+        DWORD ssz = sizeof(state);
+
+        if (RegGetValueW(HKEY_CURRENT_USER, appr, RUN_VALUE_OLD, RRF_RT_REG_BINARY, NULL, state, &ssz) == ERROR_SUCCESS)
+            RegSetKeyValueW(HKEY_CURRENT_USER, appr, RUN_VALUE, REG_BINARY, state, ssz);
+        if (wcsstr(cmd, L"\\RK3576\\rk-monitor.exe"))
+            AutostartSet(TRUE);
+        else
+            RegSetKeyValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_VALUE, type, cmd, sz);
+        if (!AutostartGet())
+            return;
+    }
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_VALUE_OLD);
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, appr, RUN_VALUE_OLD);
+}
+
 /* ------------------------------------------------------------ popup */
 
 static UINT g_dpi = 96;
@@ -2247,14 +2280,14 @@ static void WidgetCreate(void)
     kind = WidgetOnTop() ? L"topmost window" : L"child of the desktop";
     if (WidgetOnTop())  /* always on top, or opened: a topmost top-level window */
         g_widget = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
-                                   WIDGET_CLASS, APP_NAME, WS_POPUP, pos.x, pos.y, 1, 1, NULL, NULL,
+                                   WIDGET_CLASS, g_title, WS_POPUP, pos.x, pos.y, 1, 1, NULL, NULL,
                                    GetModuleHandleW(NULL), NULL);
     else if (host && host != g_childFailed) {
         /* a child of the desktop's icon window (see DesktopHost); a layered
          * child needs the Windows 8+ entry in the manifest, which it has */
         POINT c = pos;
         ScreenToClient(host, &c);
-        g_widget = CreateWindowExW(WS_EX_LAYERED | WS_EX_NOACTIVATE, WIDGET_CLASS, APP_NAME,
+        g_widget = CreateWindowExW(WS_EX_LAYERED | WS_EX_NOACTIVATE, WIDGET_CLASS, g_title,
                                    WS_CHILD | WS_CLIPSIBLINGS, c.x, c.y, 1, 1, host, NULL,
                                    GetModuleHandleW(NULL), NULL);
         if (g_widget) {
@@ -2267,7 +2300,7 @@ static void WidgetCreate(void)
     if (!g_widget && !WidgetOnTop())
         kind = L"bottom-most window (no desktop window)";
     if (!g_widget)      /* no desktop window: a bottom-most top-level window (Win+D hides it) */
-        g_widget = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, WIDGET_CLASS, APP_NAME,
+        g_widget = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, WIDGET_CLASS, g_title,
                                    WS_POPUP, pos.x, pos.y, 1, 1, NULL, NULL, GetModuleHandleW(NULL), NULL);
     creating = FALSE;
     if (!g_widget) {
@@ -2962,6 +2995,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     if (cmd && wcsstr(cmd, L"--once"))
         return RunOnce();
 
+    AutostartRename();
     mutex = CreateMutexW(NULL, TRUE, APP_MUTEX);
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         HWND other = FindWindowW(APP_CLASS, NULL);
@@ -2992,7 +3026,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     wc.style = 0;
     if (!RegisterClassExW(&wc))
         return 1;
-    g_hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, APP_CLASS, APP_NAME, WS_POPUP,
+    g_hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, APP_CLASS, g_title, WS_POPUP,
                              0, 0, 1, 1, NULL, NULL, inst, NULL);
     if (!g_hwnd)
         return 1;

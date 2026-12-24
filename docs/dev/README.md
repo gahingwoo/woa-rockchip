@@ -15,7 +15,7 @@ Tests without a board: [tools/checks](../../tools/checks/README.md).
 | [Building](building.md) | building, signing, the toolchain |
 | [Drivers](drivers.md) | adding or replacing one driver, offline or in a running Windows; RK3588 and worproject's drivers |
 | [Driver package](../../tools/rk3576-drivers/README.md) | what `install.cmd` does, per board |
-| [Tools package](../../tools/rk3576-tools/README.md), [rk-monitor](../../tools/rk-monitor/README.md) | installing, offline install, counters |
+| [Tools package](../../tools/rockchip-tools/README.md), [rk-monitor](../../tools/rk-monitor/README.md) | installing, offline install, counters |
 | [Install details](INSTALL.md) | the deploy script, disk layout, notes per board |
 | [Troubleshooting](troubleshooting.md) | causes of the known failures |
 | [Debugging](debugging.md), [crash dumps](crashdump.md) | getting data out of Windows |

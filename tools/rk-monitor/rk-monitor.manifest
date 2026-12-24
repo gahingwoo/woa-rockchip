@@ -2,7 +2,7 @@
 <!-- rk-monitor: per-monitor DPI (v2), Windows 10 and 11 -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity type="win32" name="WoaRk3576.RkMonitor" version="1.0.0.0"/>
-  <description>RK3576 Monitor</description>
+  <description>Rockchip Monitor</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>

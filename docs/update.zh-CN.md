@@ -32,6 +32,6 @@
 
 ## 工具
 
-同一个版本里的 `rockchip-tools-arm64-<版本>.zip` 带有 rk-monitor（在托盘和桌面上显示温度和负载）和用 NPU 的 [`charsiu`](npu.zh-CN.md)。解压，运行 `install.cmd`，重启。在“设置 > 应用”里可以卸载。
+同一个版本里的 `rockchip-tools-arm64-<版本>.zip` 带有 rk-monitor（在托盘和桌面上显示温度和负载）和用 NPU 的 [`charsiu`](npu.zh-CN.md)。解压，运行 `install.cmd`，重启。在“设置 > 应用”里可以卸载。装在 0.8.1 或更早的版本上时，它会把“RK3576”文件夹和快捷方式搬到“Rockchip Tools”。
 
 只装一个驱动，或在不启动 Windows 的情况下安装：[驱动](dev/drivers.zh-CN.md)。

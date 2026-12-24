@@ -110,10 +110,10 @@ zones. Without maliwddm the GPU rows say "Mali driver not installed".
 Install the tools zip of the
 [latest release](https://github.com/gahingwoo/woa-rockchip/releases/latest): unpack it and
 run `install.cmd`. It puts rk-monitor, `rknputest` and the `charsiu`
-command (on the machine Path) into `%ProgramFiles%\RK3576`, starts rk-monitor at every logon with the widget
+command (on the machine Path) into `%ProgramFiles%\Rockchip Tools`, starts rk-monitor at every logon with the widget
 on, and registers the GPU and NPU performance counters again after every
 driver update. `uninstall.cmd` removes all of it. Details:
-[tools/rk3576-tools](../../tools/rk3576-tools/README.md),
+[tools/rockchip-tools](../../tools/rockchip-tools/README.md),
 [tools/rk-monitor](../../tools/rk-monitor/README.md).
 
 ## Not available

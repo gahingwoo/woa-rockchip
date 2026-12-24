@@ -20,11 +20,11 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "FileDescription", "RK3576 Monitor (CPU, GPU and NPU in the tray)"
+            VALUE "FileDescription", "Rockchip Monitor (CPU, GPU and NPU in the tray)"
             VALUE "FileVersion", "0.1.0"
             VALUE "InternalName", "rk-monitor"
             VALUE "OriginalFilename", "rk-monitor.exe"
-            VALUE "ProductName", "woa-rk3576"
+            VALUE "ProductName", "woa-rockchip"
             VALUE "ProductVersion", "0.1.0"
             VALUE "LegalCopyright", "Copyright (c) 2026 Ga Hing Woo, GPL-2.0-only"
         END
