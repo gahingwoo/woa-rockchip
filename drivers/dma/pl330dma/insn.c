@@ -160,15 +160,18 @@ static int _period(BOOLEAN dryRun, UINT8 buf[],
 		cyc = 1;
 	}
 
-	/* loop1 */
-	off += _emit_LP(dryRun, &buf[off], 1, (UINT8)lcnt1);
-	ljmp1 = off;
-	off += _bursts(dryRun, &buf[off], pxs, cyc);
-	lpend.cond = ALWAYS;
-	lpend.forever = FALSE;
-	lpend.loop = 1;
-	lpend.bjump = (UINT8)(off - ljmp1);
-	off += _emit_LPEND(dryRun, &buf[off], &lpend);
+	/* loop1; a chunk shorter than one burst (_resume) has only dregs, and
+	 * a loop count of 0 would mean 256 */
+	if (lcnt1) {
+		off += _emit_LP(dryRun, &buf[off], 1, (UINT8)lcnt1);
+		ljmp1 = off;
+		off += _bursts(dryRun, &buf[off], pxs, cyc);
+		lpend.cond = ALWAYS;
+		lpend.forever = FALSE;
+		lpend.loop = 1;
+		lpend.bjump = (UINT8)(off - ljmp1);
+		off += _emit_LPEND(dryRun, &buf[off], &lpend);
+	}
 
 	/* remainder */
 	lcnt1 = bursts - (lcnt1 * cyc);
@@ -192,6 +195,46 @@ static int _period(BOOLEAN dryRun, UINT8 buf[],
 	}
 
 	off += _emit_SEV(dryRun, &buf[off], (UINT8)ev);
+
+	return off;
+}
+
+/*
+ * A paused stream goes on in the middle of its buffer: once, from
+ * startOffset to the end of the buffer, in front of the endless loop, which
+ * starts at the top again. The rest of the period startOffset is in, then
+ * the periods after it.
+ */
+static int _resume(BOOLEAN dryRun, UINT8 buf[], PXFER_SPEC pxs,
+	UINT32 startOffset, int ev)
+{
+	/* what a period moves: whole words */
+	const UINT32 period = pxs->periodBytes / BRST_SIZE(pxs->ccr) * BRST_SIZE(pxs->ccr);
+	const UINT32 left = (UINT32)pxs->numPeriods - startOffset / period - 1;
+	XFER_SPEC first = *pxs;
+	struct _arg_LPEND lpend;
+	int off = 0, ljmp0;
+
+	first.periodBytes = period - startOffset % period;
+
+	off += _emit_MOV(dryRun, &buf[off], SAR,
+		pxs->srcAddr + (pxs->toDevice ? startOffset : 0));
+	off += _emit_MOV(dryRun, &buf[off], DAR,
+		pxs->dstAddr + (pxs->toDevice ? 0 : startOffset));
+	off += _period(dryRun, &buf[off], &first,
+		BYTE_TO_BURST(first.periodBytes, pxs->ccr), ev);
+
+	if (left) {
+		off += _emit_LP(dryRun, &buf[off], 0, (UINT8)left);
+		ljmp0 = off;
+		off += _period(dryRun, &buf[off], pxs,
+			BYTE_TO_BURST(pxs->periodBytes, pxs->ccr), ev);
+		lpend.cond = ALWAYS;
+		lpend.forever = FALSE;
+		lpend.loop = 0;
+		lpend.bjump = (UINT8)(off - ljmp0);
+		off += _emit_LPEND(dryRun, &buf[off], &lpend);
+	}
 
 	return off;
 }
@@ -245,14 +288,21 @@ static int _loop_cyclic(BOOLEAN dryRun,
 	return off;
 }
 
-NTSTATUS SubmitAudioDMA(
+/*
+ * startOffset: where in the buffer the first round starts, a multiple of 4
+ * below what one round moves. 0 is the plain endless loop.
+ */
+NTSTATUS SubmitAudioDMAFrom(
 	PPL330DMA_CONTEXT pDevice,
 	PPL330DMA_THREAD Thread,
 	BOOLEAN fromDevice,
 	UINT32 srcAddr, UINT32 dstAddr,
-	UINT32 len, UINT32 periodLen
+	UINT32 len, UINT32 periodLen,
+	UINT32 startOffset
 ) {
-    UNREFERENCED_PARAMETER(pDevice);
+	if (!pDevice || !Thread || !Thread->Req[0].MCcpu)
+		return STATUS_INVALID_PARAMETER;
+
 	UINT32 ccr = fromDevice ? CC_DSTINC : CC_SRCINC;
 
 	ccr |= CC_SRCNS | CC_DSTNS;
@@ -272,13 +322,25 @@ NTSTATUS SubmitAudioDMA(
 	ccr |= (CCTRL0 << CC_DSTCCTRL_SHFT);
 	ccr |= (SWAP_NO << CC_SWAP_SHFT);
 
+	/*
+	 * The lengths come from the size of an audio buffer, which a user mode
+	 * program chooses. At least one whole burst per period and one period
+	 * per buffer (a loop count of 0 means 256 to the PL330), and no wrap
+	 * at 4 GB.
+	 */
+	UINT32 memAddr = fromDevice ? dstAddr : srcAddr;
+	if (periodLen < (UINT32)BURST_TO_BYTE(1, ccr) || len < periodLen ||
+		len - 1 > 0xFFFFFFFFu - memAddr)
+		return STATUS_INVALID_PARAMETER;
+	if (startOffset % addrWidth ||
+		startOffset >= len / periodLen * (periodLen / addrWidth * addrWidth) ||
+		(startOffset && len / periodLen > 256))
+		return STATUS_INVALID_PARAMETER;
+
 	PL330_DBGMC_START(Thread->Req[0].MCbus.LowPart);
 
 	UINT8* buf = Thread->Req[0].MCcpu;
-
-	//DMAMOV CCR, ccr
 	int off = 0;
-	off += _emit_MOV(FALSE, &buf[off], CCR, ccr);
 
 	XFER_SPEC pxs = { 0 };
 	pxs.ccr = ccr;
@@ -291,13 +353,41 @@ NTSTATUS SubmitAudioDMA(
 	pxs.dstAddr = dstAddr;
 	pxs.periodBytes = periodLen;
 
+	UINT32 bursts = BYTE_TO_BURST(periodLen, ccr);
+
+	/*
+	 * Long periods unroll the loop body. The jump back over the whole
+	 * program is 8 bits, and the program has to stay inside this channel's
+	 * part of the microcode buffer: measure before writing anything.
+	 */
+	int size = _loop_cyclic(TRUE, buf, bursts, &pxs, Thread->Id);
+	if (size - SZ_DMALPEND > 0xFF)
+		return STATUS_INVALID_PARAMETER;
+	if (startOffset)
+		size += _resume(TRUE, buf, &pxs, startOffset, Thread->Id);
+	if ((unsigned)(SZ_DMAMOV + size) > pDevice->MCBufSz)
+		return STATUS_INVALID_PARAMETER;
+
 	Thread->Req[0].Xfer = pxs;
 
-	UINT32 bursts = BYTE_TO_BURST(periodLen, ccr);
+	//DMAMOV CCR, ccr
+	off += _emit_MOV(FALSE, &buf[off], CCR, ccr);
+	if (startOffset)
+		off += _resume(FALSE, &buf[off], &pxs, startOffset, Thread->Id);
 	off += _loop_cyclic(FALSE, &buf[off], bursts, &pxs, Thread->Id);
 
 	BOOLEAN started = _start(Thread);
 	if (started)
 		return STATUS_SUCCESS;
 	return STATUS_UNSUCCESSFUL;
+}
+
+NTSTATUS SubmitAudioDMA(
+	PPL330DMA_CONTEXT pDevice,
+	PPL330DMA_THREAD Thread,
+	BOOLEAN fromDevice,
+	UINT32 srcAddr, UINT32 dstAddr,
+	UINT32 len, UINT32 periodLen
+) {
+	return SubmitAudioDMAFrom(pDevice, Thread, fromDevice, srcAddr, dstAddr, len, periodLen, 0);
 }

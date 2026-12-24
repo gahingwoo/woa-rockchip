@@ -15,15 +15,19 @@ on:
         description: 'TaishanPi 1M board test: also build the unmerged branch drivers listed in winpe.yml into woa-drivers-branch (deploy-windows.cmd /branch-drivers)'
         type: boolean
         default: false
+      nvme_rk3588:
+        description: 'For the TaishanPi 4M (RK3588): NVMe with rk3xnvme11 instead of stornvme, which hangs Windows there'
+        type: boolean
+        default: false
   push:
     paths:
       - 'tools/woa-debug/**'
       - 'tools/woa-deploy/**'
       - 'tools/rk3576-drivers/drivers.tsv'
       - '.github/workflows/winpe.yml'
-      - 'drivers/bluetooth/**'
-      - 'drivers/usb/**'
-      - 'drivers/net/bcmwlsdio/**'
+      # every driver on the media and in the image is built from these
+      - 'drivers/**'
+      - 'build/**'
 
 permissions:
   contents: read
@@ -109,6 +113,7 @@ jobs:
             'drivers/leds/rkled/rkled.vcxproj',
             'drivers/misc/rkeeprom/rkeeprom.vcxproj'
           )
+          if ('${{ inputs.nvme_rk3588 }}' -eq 'true') { $projects += 'drivers/storage/rk3xnvme11/rk3xnvme11.vcxproj' }
           # Record the sdport miniport API surface into the log.
           #
           # These drivers are written against a header that only exists on the
@@ -591,6 +596,11 @@ jobs:
             & '${{ steps.dism.outputs.exe }}' /Image:"$env:PE_ROOT\mount" `
               /Add-Driver /Driver:"$env:DRIVER_STAGE" /Recurse /ForceUnsigned
             if ($LASTEXITCODE) { throw "Add-Driver failed: $LASTEXITCODE" }
+            # TaishanPi 4M media: stornvme off the NVMe controller in the PE.
+            if ('${{ inputs.nvme_rk3588 }}' -eq 'true') {
+              cmd /c "tools\rk3576-drivers\win10-nvme.cmd $env:PE_ROOT\mount tspi4m"
+              if ($LASTEXITCODE) { throw "win10-nvme.cmd failed: $LASTEXITCODE" }
+            }
           } else {
             Write-Host 'no drivers staged; building a stock image'
           }
@@ -603,6 +613,10 @@ jobs:
           Copy-Item tools\woa-debug\*-debug.cmd, tools\woa-debug\*-debug.ps1, `
                     tools\woa-debug\net-update.cmd, tools\woa-debug\net-update.ps1 `
                     "$env:PE_ROOT\media\woa-debug\" -Force
+
+          # The licences of what this repository puts on the media.
+          New-Item -ItemType Directory -Force -Path "$env:PE_ROOT\media\woa-licenses" | Out-Null
+          Copy-Item LICENSE, LICENSES.txt, THIRD_PARTY.md "$env:PE_ROOT\media\woa-licenses\" -Force
 
           # Bring-up tools (vdpu383test.exe) on the media, not in the image.
           if (Test-Path C:\rk-tools) {

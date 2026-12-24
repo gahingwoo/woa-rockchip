@@ -2,13 +2,13 @@
 
 [English](README.md) | 简体中文
 
-JLCLab (LCKFB) TaishanPi 4M 的 HDMI 采集。这是一个 AVStream 视频采集驱动：相机应用、Teams 和浏览器通过 Media Foundation 使用它，OBS 通过 DirectShow 使用它。
+JLCLab (LCKFB) TaishanPi 4M 的 HDMI 采集。这是一个 AVStream 视频采集驱动：程序通过 Media Foundation（浏览器）或 DirectShow（OBS）使用它。在 OBS、ffmpeg 和 Edge 里试过。相机应用暂时不行，见[下文](#相机应用)。
 
 **第 4 阶段。** 驱动提供 EDID（"TaishanPi 4M"：首选 1080p60，含常见 60 Hz 模式，最高 4K30），控制 HPD，锁定信号源；pin 格式的尺寸与信号源一致时（1920x1080 或 1280x720 为 60 fps，3840x2160 为 30 fps）输出 NV12 或 YUY2 的实时画面，否则输出彩条。已用 ffmpeg `-f dshow` 和 Media Foundation 测试：1080p60 和 2160p30 各 60 秒，无丢帧。暂不支持 4K60（需要 HDMI 2.0 扰码）。
 
 ## 需要
 
-带 `\_SB.HDRX`（`ACPI\RKCPDEE0`）的固件：edk2-rk3588 的 `tspi4m-hdmirx` 分支。固件负责设置引脚、时钟和复位。
+带 `\_SB.HDRX`（`ACPI\RKCPDEE0`）的固件：edk2-rk3588 v1.1-tspi4m.1 或更新。固件负责设置引脚、时钟和复位。
 
 ## 安装
 
@@ -66,6 +66,14 @@ reg add "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCPDEE0\0\Device Parameters" /
 ```
 python3 tools/hdmirx/raw2png.py hdmirx-frame.raw frame.png W H PIXFMT STRIDEY STRIDEUV UVOFFSET
 ```
+
+## 已知限制：信号源切换到更大的画面
+
+驱动在一帧开始的中断里检查画面大小。在这个中断执行之前，切换到更大画面的信号源仍会写进按旧大小分配的缓冲区：
+按计算最多越过末尾约 1 MB，例如从 640x480 4:2:0 切到 1080p RGB。那段内存不属于驱动。
+按最大画面分配缓冲区可以堵住它，但需要约 44 MB 连续内存，现在约 12 MB。
+
+板子上没有见过，也还没有专门测过。测试方法：泰山派 4M 采集时，让信号源切换分辨率。测试之前，不要接不信任的信号源。
 
 ## 相机应用
 

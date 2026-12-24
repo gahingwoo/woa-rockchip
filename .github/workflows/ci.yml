@@ -1,12 +1,22 @@
 name: CI
 
+# Every push that changes more than documents.  Pull requests get the short
+# check (contributor.yml) and the driver builds (drivers.yml); all of this one
+# runs there when a maintainer sets the label "full-test" (full-test.yml).
 on:
   push:
-  pull_request:
+    paths-ignore: ['**.md', 'docs/**']
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
+
+# A newer push ends the older run of a branch.  Runs of main, of release
+# branches and of tags are never ended: releases are made from them.
+concurrency:
+  group: ci-${{ (github.ref_type == 'tag' || github.ref_name == 'main' || startsWith(github.ref_name, 'rel-')) && github.run_id || github.ref }}
+  cancel-in-progress: true
 
 env:
   # Pinned so a runner-image refresh cannot silently change the headers the
@@ -17,11 +27,10 @@ env:
   # The Rockchip tools bundle takes rknputest and charsiu (charsiu_run,
   # charsiu_serve, charsiu_check and the charsiu.ps1 front door, as
   # win/mkpkg.sh packages them) from woa-rockchip-npu at this commit (its
-  # main: charsiu 0.3 with the RK3588, its MCDM transport and the Windows
-  # serve fix), built with
+  # main: the tools tested with the drivers of the same commit), built with
   # the same llvm-mingw pin as that repository's CI.
   NPU_REPO: 'gahingwoo/woa-rockchip-npu'
-  NPU_REF: 'd097ea6a5a7a8dc54482f1b825014f7dfb043b03'
+  NPU_REF: '2d14358fa983bd25753c525e872ef38e9a2153bc'
   LLVM_MINGW_TAG: '20261020'
   LLVM_MINGW_SHA256: '55064b60b991a1e1e8090b8c2f84e82b22cfe5903d12c159d65064cf5e8ae335'
 
@@ -37,6 +46,10 @@ jobs:
         run: bash .github/scripts/check-links.sh
       - name: dwcmshc sdport miniport (IRQL, request ownership)
         run: python3 .github/scripts/check-sdport-miniport.py
+      - name: Release scripts (shellcheck, made-up files)
+        run: |
+          shellcheck -S warning tools/boot-measure/boot-measure.sh .github/scripts/make-release.sh .github/scripts/find-run.sh .github/scripts/test-make-release.sh
+          .github/scripts/test-make-release.sh
 
   hcd:
     name: bcm4345bt patchram walker (Linux, gcc)
@@ -84,6 +97,212 @@ jobs:
           # a truncated file must be refused
           head -c 1000 ampak.hcd > trunc.hcd
           if ./hcdcheck trunc.hcd; then exit 1; fi
+  video-encode-host:
+    name: H.264 and HEVC encoder register builders and test streams (Linux, gcc)
+    # tools/rkvenctest: the RK3588 encoder's register images against eight
+    # captured from Rockchip's library, against the RFC driver for Linux and
+    # against the builder that ran on the board, and streams that ffmpeg
+    # decodes. tools/mftenctest: the grey pictures of the test MFT.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: command -v ffmpeg || { sudo apt-get update; sudo apt-get install -y --no-install-recommends ffmpeg; }
+      - run: tools/rkvenctest/run.sh
+      - run: tools/mftenctest/run.sh
+
+  mftenctest:
+    name: Test encoder for Media Foundation (Windows on ARM)
+    # Not in any package. Registers the encoder on the runner, uses it the
+    # way Chromium does and removes it. What the searches, the MP4 writer
+    # and Edge make of it is printed, not required: that is what the tool
+    # is there to find out, and the runner has no GPU.
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build
+        shell: pwsh
+        run: |
+          foreach ($p in 'rkenctestmft', 'mftenctest') {
+            msbuild "tools\mftenctest\$p.vcxproj" /p:Configuration=Release /p:Platform=ARM64 /m /nologo /v:minimal
+            if ($LASTEXITCODE -ne 0) { throw "msbuild failed for $p" }
+          }
+          New-Item -ItemType Directory -Force C:\mftenctest | Out-Null
+          Copy-Item tools\mftenctest\ARM64\Release\*.exe, tools\mftenctest\ARM64\Release\*.dll, `
+            tools\mftenctest\README.md, tools\mftenctest\edge-encode.*, tools\mftenctest\trace.ps1 C:\mftenctest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mftenctest-arm64
+          path: C:\mftenctest\
+          if-no-files-found: error
+      - name: Register, use, unregister
+        shell: powershell
+        working-directory: C:\mftenctest
+        run: |
+          function Run { & .\mftenctest.exe @args | Out-Host; if ($LASTEXITCODE -ne 0) { throw "mftenctest $args`: exit $LASTEXITCODE" } }
+          $clsid = 'HKLM:\SOFTWARE\Classes\CLSID\{6A0B3F52-9E0D-4D0B-9C52-3588E0C0DE01}'
+          Run register
+          if (-not (Test-Path $clsid)) { throw 'not registered' }
+          Run list
+          Run encode out.h264
+          & .\mftenctest.exe record out.mp4 | Out-Host
+          & reg query HKLM\SOFTWARE\Classes\MediaFoundation\Transforms\6a0b3f52-9e0d-4d0b-9c52-3588e0c0de01 /s | Out-Host
+          Run match
+          & .\mftenctest.exe list | Out-Host
+          & powershell -NoProfile -ExecutionPolicy Bypass -File .\trace.ps1 | Out-Host
+          & powershell -NoProfile -ExecutionPolicy Bypass -File .\edge-encode.ps1 -Headless | Out-Host
+          Run log
+          Run unregister
+          if (Test-Path $clsid) { throw 'still registered' }
+          foreach ($d in 'C:\Program Files\rkenctest', 'C:\ProgramData\rkenctest') { if (Test-Path $d) { throw "$d is still there" } }
+          $global:LASTEXITCODE = 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mftenctest-runner-streams
+          path: |
+            C:\mftenctest\*.h264
+            C:\mftenctest\*.mp4
+            C:\mftenctest\registry.txt
+            C:\mftenctest\edge-out\
+          retention-days: 7
+          if-no-files-found: warn
+
+  rkvencmft:
+    name: H.264 and HEVC encoder MFT (Windows on ARM)
+    # The runner has no such encoder, so the MFT is also built over a
+    # stand-in that returns the pictures uncompressed (simdevice.cpp). It is
+    # registered, driven by our tool, by ffmpeg and by the MP4 writer, and
+    # removed. rkvencmft-streams decodes what came out.
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build
+        shell: pwsh
+        run: |
+          foreach ($a in @('rkvencmft'), @('rkvencmft', '/p:Simulate=true'), @('rkvencmft-tool')) {
+            msbuild "tools\rkvencmft\$($a[0]).vcxproj" /p:Configuration=Release /p:Platform=ARM64 /m /nologo /v:minimal @($a | Select-Object -Skip 1)
+            if ($LASTEXITCODE -ne 0) { throw "msbuild failed for $a" }
+          }
+          New-Item -ItemType Directory -Force C:\mft | Out-Null
+          Copy-Item tools\rkvencmft\ARM64\ReleaseSim\rkvencmft.dll, tools\rkvencmft\ARM64\Release\rkvencmft-tool.exe C:\mft
+      - name: Without the driver the real one steps aside
+        shell: pwsh
+        run: |
+          $d = 'tools\rkvencmft\ARM64\Release'
+          & "$d\rkvencmft-tool.exe" register; if ($LASTEXITCODE) { throw 'register' }
+          & "$d\rkvencmft-tool.exe" list
+          & "$d\rkvencmft-tool.exe" record C:\mft\none.mp4; if ($LASTEXITCODE) { throw 'the MP4 writer stumbles over the encoder' }
+          & "$d\rkvencmft-tool.exe" unregister; if ($LASTEXITCODE) { throw 'unregister' }
+      - name: Register, use, unregister
+        shell: pwsh
+        working-directory: C:\mft
+        run: |
+          function Run { & .\rkvencmft-tool.exe @args | Out-Host; if ($LASTEXITCODE -ne 0) { throw "rkvencmft-tool $args`: exit $LASTEXITCODE" } }
+          $clsid = 'HKLM:\SOFTWARE\Classes\CLSID\{FF41F06F-51EC-49A6-AEA7-8B8142A3A809}'
+          Run register
+          if (-not (Test-Path $clsid)) { throw 'not registered' }
+          Run log on
+          Run list
+          Run test
+          Run encode a.h264 --size 320x180 --count 45 --gop 20 --save-source a.nv12
+          Run encode b.h264 --size 322x182 --count 30 --profile 66 --cbr --low-latency --save-source b.nv12
+          # the encoder hangs once: the picture is encoded again as an IDR picture
+          $env:RKVENC_SIM_FAIL = 5
+          Run encode c.h264 --size 320x180 --count 30 --profile 77 --save-source c.nv12
+          $env:RKVENC_SIM_FAIL = ''
+          # planar pictures: the source is saved as NV12, so the streams job
+          # sees whether U and V end up where they belong
+          Run encode e.h264 --size 322x182 --count 20 --input iyuv --2d --save-source e.nv12
+          Run encode f.h264 --size 336x182 --count 20 --input yv12 --2d --save-source f.nv12
+          Run encode g.h264 --size 320x180 --count 20 --input i420 --2d --save-source g.nv12
+          # HEVC
+          Run encode i.h265 --hevc --size 320x180 --count 45 --gop 20 --save-source i.nv12
+          Run encode j.h265 --hevc --size 322x182 --count 30 --cbr --low-latency --input yv12 --2d --save-source j.nv12
+          $env:RKVENC_SIM_FAIL = 5
+          Run encode k.h265 --hevc --size 336x182 --count 30 --save-source k.nv12
+          $env:RKVENC_SIM_FAIL = ''
+          # printed only: Windows may refuse to pick an encoder without a certificate
+          & .\rkvencmft-tool.exe record hevc.mp4 hevc | Out-Host
+          Run record out.mp4
+      - name: ffmpeg
+        shell: pwsh
+        working-directory: C:\mft
+        run: |
+          $u = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-winarm64-gpl.zip'
+          try { Invoke-WebRequest $u -OutFile ff.zip -MaximumRetryCount 3 } catch { Write-Host "::warning::no ffmpeg: $_"; exit 0 }
+          tar -xf ff.zip; $ff = (Get-ChildItem -Recurse ffmpeg.exe | Select-Object -First 1).FullName
+          & $ff -hide_banner -v error -y -f lavfi -i testsrc2=s=320x180:r=30 -frames:v 60 -pix_fmt nv12 -f rawvideo d.nv12
+          & $ff -hide_banner -v verbose -y -f rawvideo -pix_fmt nv12 -s 320x180 -r 30 -i d.nv12 -c:v h264_mf -hw_encoding 1 -b:v 2M d.h264 2>&1 | Tee-Object ff.txt | Out-Host
+          if ($LASTEXITCODE) { throw 'ffmpeg h264_mf' }
+          if (-not (Select-String ff.txt -Pattern 'Rockchip' -Quiet)) { throw 'ffmpeg took another encoder' }
+          # the option our guide names for high profile
+          & $ff -hide_banner -v verbose -y -f rawvideo -pix_fmt nv12 -s 320x180 -r 30 -i d.nv12 -c:v h264_mf -hw_encoding 1 -profile:v 100 -b:v 2M high.h264 2>&1 | Out-File ff2.txt
+          if ($LASTEXITCODE -or -not (Select-String ff2.txt -Pattern 'MF_MT_MPEG2_PROFILE=100' -Quiet)) { Get-Content ff2.txt; throw 'ffmpeg: no high profile' }
+          # yuv420p, what most files decode to: ffmpeg does not convert it
+          & $ff -hide_banner -v error -y -f rawvideo -pix_fmt nv12 -s 320x180 -r 30 -i d.nv12 -pix_fmt yuv420p -f rawvideo h.yuv
+          Copy-Item d.nv12 h.nv12
+          & $ff -hide_banner -v verbose -y -f rawvideo -pix_fmt yuv420p -s 320x180 -r 30 -i h.yuv -c:v h264_mf -hw_encoding 1 -b:v 2M h.h264 2>&1 | Out-File ff3.txt
+          if ($LASTEXITCODE -or -not (Select-String ff3.txt -Pattern 'Rockchip' -Quiet) -or -not (Select-String ff3.txt -Pattern 'Video: h264.* yuv420p' -Quiet)) { Get-Content ff3.txt; throw 'ffmpeg: yuv420p' }
+          # the command of docs/dev/video-encoder.md
+          & $ff -hide_banner -v error -y -f lavfi -i testsrc2=s=320x180:r=30 -frames:v 60 -c:v libx264 -pix_fmt yuv420p in.mp4
+          & $ff -hide_banner -v verbose -y -i in.mp4 -c:v h264_mf -hw_encoding 1 -profile:v 100 -b:v 6M guide.mp4 2>&1 | Out-File ff4.txt
+          if ($LASTEXITCODE -or -not (Select-String ff4.txt -Pattern 'Rockchip' -Quiet)) { Get-Content ff4.txt; throw 'ffmpeg: the command of the guide' }
+          # HEVC, the same two ways
+          Copy-Item d.nv12 l.nv12
+          & $ff -hide_banner -v verbose -y -f rawvideo -pix_fmt yuv420p -s 320x180 -r 30 -i h.yuv -c:v hevc_mf -hw_encoding 1 -b:v 2M l.h265 2>&1 | Out-File ff5.txt
+          if ($LASTEXITCODE -or -not (Select-String ff5.txt -Pattern 'Rockchip HEVC' -Quiet)) { Get-Content ff5.txt; throw 'ffmpeg: hevc_mf' }
+          & $ff -hide_banner -v verbose -y -i in.mp4 -c:v hevc_mf -hw_encoding 1 -b:v 4M hevc-guide.mp4 2>&1 | Out-File ff6.txt
+          if ($LASTEXITCODE -or -not (Select-String ff6.txt -Pattern 'Rockchip HEVC' -Quiet)) { Get-Content ff6.txt; throw 'ffmpeg: the HEVC command of the guide' }
+          & $ff -hide_banner -v error -xerror -i hevc-guide.mp4 -f null -
+          if ($LASTEXITCODE) { throw 'ffmpeg: the HEVC file does not decode' }
+      - name: Unregister
+        shell: pwsh
+        working-directory: C:\mft
+        run: |
+          & .\rkvencmft-tool.exe log show
+          $hevc = 'HKLM:\SOFTWARE\Classes\CLSID\{5B0E6B0C-6D0F-4C53-9A0B-6A7F3C1E2D58}'
+          if (-not (Test-Path $hevc)) { throw 'HEVC is not registered' }
+          & .\rkvencmft-tool.exe unregister hevc; if ($LASTEXITCODE) { throw 'unregister hevc' }
+          if (Test-Path $hevc) { throw 'HEVC is still registered' }
+          & .\rkvencmft-tool.exe encode m.h264 --size 320x180 --count 5; if ($LASTEXITCODE) { throw 'H.264 without HEVC' }
+          & .\rkvencmft-tool.exe unregister; if ($LASTEXITCODE) { throw 'unregister' }
+          foreach ($d in 'HKLM:\SOFTWARE\Classes\CLSID\{FF41F06F-51EC-49A6-AEA7-8B8142A3A809}', 'C:\Program Files\rkvencmft', 'C:\ProgramData\rkvencmft') { if (Test-Path $d) { throw "$d is still there" } }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rkvencmft-runner-streams
+          path: |
+            C:\mft\*.h264
+            C:\mft\*.h265
+            C:\mft\*.nv12
+            C:\mft\*.mp4
+          retention-days: 7
+          if-no-files-found: warn
+
+  rkvencmft-streams:
+    name: What the encoder MFT returned, decoded
+    needs: rkvencmft
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rkvencmft-runner-streams
+      - run: command -v ffmpeg || { sudo apt-get update; sudo apt-get install -y --no-install-recommends ffmpeg; }
+      - run: |
+          ls -l
+          for f in a b c d e f g h i j k l; do
+            x=h264; case $f in i|j|k|l) x=h265;; esac
+            # d, h and l are ffmpeg's: missing when it could not be downloaded
+            [ -f $f.$x ] || case $f in d|h|l) continue;; *) exit 1;; esac
+            ffmpeg -nostdin -v error -xerror -err_detect explode -y -i $f.$x -fps_mode passthrough -pix_fmt nv12 -f rawvideo $f.dec
+            cmp $f.nv12 $f.dec
+            echo "$f: every picture came back as it went in"
+          done
+
   harness:
     name: vdpu383 builder and parser (Linux, gcc)
     # The register builder (drivers/video/vdpu383/lib) and the test tool's
@@ -177,10 +396,10 @@ jobs:
           LTRPSPS_A_Qualcomm_1 500
           SLIST_D_Sony_9 65
           LIST
-          # Main 10: the VDPU381 builder only (the VDPU383's is Main)
+          # Main 10
           while read -r name frames; do
             curl -sfL --retry 3 -o "$name.bit" "https://fate-suite.ffmpeg.org/hevc-conformance/$name.bit"
-            for mode in "--ip 381" "--ip 381 --dxva-only"; do
+            for mode in "" --dxva-only "--ip 381" "--ip 381 --dxva-only"; do
               out=$(../vdpu383test --null --session decode "$name.bit" $mode)
               echo "$out" | grep -E '^(rps check|pictures)' | sed "s/^/$name $mode: /"
               echo "$out" | grep -q "frames out $frames," || { echo "$name: expected $frames frames"; fail=1; }
@@ -309,6 +528,26 @@ jobs:
           g++ -std=c++14 -Wall -Wextra -Werror -I. -x c++ -c inc.c -o /dev/null
           ./idmactest
           ./idmactest-asan
+      # the driver's own functions, taken out of dwcmshc.cpp
+      - name: A card that stays busy after a write
+        run: tools/mshcbusytest/run.sh
+
+  nvmetest:
+    name: rk3xnvme against a model of an NVMe drive (Linux, gcc)
+    # tools/nvmetest compiles the NVMe miniport itself with a small stand-in
+    # for storport and a controller model: data through PRP lists, lost
+    # interrupts, resets, sleep, the dump stack.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and check
+        run: |
+          set -eux
+          W="-std=gnu11 -Wall -Wextra -Werror -Wno-multichar -Wno-unknown-pragmas -Itools/nvmetest/stub"
+          gcc $W -O2 -o nvmetest tools/nvmetest/main.c
+          gcc $W -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -o nvmetest-asan tools/nvmetest/main.c
+          ./nvmetest
+          ./nvmetest-asan
 
   socidtest:
     name: SoC identity tables (Linux, gcc)
@@ -333,7 +572,8 @@ jobs:
           # each header with no libc, and as C++ as the sdport miniports build it
           for h in drivers/include/rk_soc.h drivers/sd/dwcsdhc/rk_emmc_soc.h \
                    drivers/sd/dwcmshc/rk_mshc_soc.h drivers/adc/rk3xsaradc/saradc_soc.h \
-                   drivers/net/dwc_eqos/rk_eqos_soc.h drivers/spi/rk3xspi/spi_soc.h; do
+                   drivers/net/dwc_eqos/rk_eqos_soc.h drivers/net/dwc_eqos/eqos_dma_state.h \
+                   drivers/spi/rk3xspi/spi_soc.h; do
             printf '#include "%s"\n' "$h" > inc.c
             gcc -std=c99 -ffreestanding -nostdinc -Wall -Wextra -Werror -pedantic -I. -c inc.c -o /dev/null
             g++ -std=c++14 -Wall -Wextra -Werror -I. -x c++ -c inc.c -o /dev/null
@@ -807,6 +1047,42 @@ jobs:
           Get-Content $log
           Write-Host "version 1's switch, policies, WebView2 arguments, task, copy and settings: all gone, everything as it was"
 
+  boot-measure:
+    name: boot-measure (start time and memory, on the runner)
+    # The runner stands in for a board: the script goes to Windows
+    # PowerShell 5.1 over stdin as boot-measure.sh sends it over SSH.
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Measure, take, compare
+        shell: bash
+        run: |
+          set -eu
+          cd tools/boot-measure
+          bash -n boot-measure.sh
+          loader=$(sed -n "s/^loader=//p" boot-measure.sh)
+          eval "enc=$loader"
+          mkdir -p before after
+          for d in before after; do
+            powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand "$enc" < boot-measure.ps1 > $d.raw
+            cat $d.raw
+            python compare.py --take $d.raw $d/1.json 60
+          done
+          python compare.py before after || true   # the runner has long been up: left out as late
+          python - <<'PY'
+          import json, subprocess, sys
+          for d in ("before", "after"):
+              r = json.load(open(d + "/1.json", encoding="utf-8"))
+              m = r["memoryMB"]
+              assert m["available"] > 100 and m["inUse"] > 100 and m["visible"] > 1000, m
+              assert r["processes"] > 20 and r["catalogs"] > 100, r
+              assert r["phases"]["lsass"] is not None and 0 < r["phases"]["lsass"] < 600, r["phases"]
+              assert len(r["topPrivateMB"]) > 5, r
+              r["late"] = False
+              json.dump(r, open(d + "/1.json", "w", encoding="utf-8"))
+          sys.exit(subprocess.run([sys.executable, "compare.py", "before", "after"]).returncode)
+          PY
+
   rk3576-tools:
     name: RK3576 tools bundle (install, uninstall, offline install)
     # rk-monitor, rknputest and charsiu_run in the layout of
@@ -858,6 +1134,7 @@ jobs:
             Copy-Item tools\rk3576-tools\README.md, tools\rk3576-tools\BROWSER-GPU.md $p
             Copy-Item tools\rk3576-tools\README.md, tools\rk3576-tools\*.cmd $out
             Copy-Item LICENSE "$p\LICENSE.txt"
+            Copy-Item LICENSES.txt, THIRD_PARTY.md $p
             # A release tag's name (0.6.1) on a tag run, else 0.1.0+<commit>.
             $ver = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "0.1.0+$($env:GITHUB_SHA.Substring(0,7))" }
             @($ver, "woa-rk3576 $env:GITHUB_SHA") + (Get-Content npu-built\commits.txt) |
@@ -875,6 +1152,11 @@ jobs:
             [void][System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$e)
             if ($e) { $e; throw "parse errors in $($f.Name)" }
           }
+      - name: The counter task's check (rk3576-counters.cmd)
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\rk3576-tools\tests\counters.tests.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'counters.tests.ps1' }
       - name: The charsiu command, from the bundle (Windows PowerShell 5.1, then pwsh)
         shell: pwsh
         run: |
@@ -897,7 +1179,7 @@ jobs:
           foreach ($f in 'rk-monitor.exe', 'npu\rknputest.exe', 'npu\charsiu_run.exe', 'npu\rknpu-perfcounters.ps1',
                          'npu\charsiu.ps1', 'npu\bin\charsiu.cmd', 'npu\charsiu_serve.exe', 'npu\charsiu_check.exe',
                          'npu\config.ini', 'npu\zoo.txt', 'npu\VERSION',
-                         'setup\rk3576-setup.ps1', 'setup\rk3576-counters.ps1', 'setup\uninstall.cmd',
+                         'setup\rk3576-setup.ps1', 'setup\rk3576-counters.ps1', 'setup\rk3576-counters.cmd', 'setup\uninstall.cmd',
                          'setup\firstboot.cmd', 'setup\rk3576-browser-gpu.ps1',
                          'VERSION.txt', 'LICENSE.txt') {
             if (-not (Test-Path (Join-Path $dir $f))) { throw "missing $f" }
@@ -922,6 +1204,12 @@ jobs:
           New-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'RK3576 Monitor' -Value 'x' -Force | Out-Null
           $t = Get-ScheduledTask -TaskPath '\RK3576\' -TaskName 'Performance counters'
           if ($t.Principal.UserId -ne 'SYSTEM') { throw 'task principal' }
+          # the task runs the check, and a run of it ends well
+          if ($t.Actions[0].Arguments -notmatch 'rk3576-counters\.cmd') { throw "counter task: $($t.Actions[0].Arguments)" }
+          Start-ScheduledTask -TaskPath '\RK3576\' -TaskName 'Performance counters'
+          $r = 0x41303
+          for ($i = 0; $i -lt 60 -and $r -in 0x41301, 0x41303; $i++) { Start-Sleep 1; $r = (Get-ScheduledTaskInfo -TaskPath '\RK3576\' -TaskName 'Performance counters').LastTaskResult }
+          if ($r -ne 0) { throw "counter task: result $r" }
           # the browser switch cleanup ran and left no task or copy of its own
           if (Get-ScheduledTask -TaskPath '\RK3576\' -TaskName 'Browser GPU' -ErrorAction SilentlyContinue) { throw 'a Browser GPU task' }
           if (Test-Path (Join-Path $dir 'browser-gpu')) { throw 'a browser-gpu folder' }
@@ -1335,6 +1623,23 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build and test
         run: make -C drivers/usb/rkusbcpd/test run
+      - name: rkohci's own code against a model of the controller and its clocks
+        run: make -C drivers/usb/rkohci/test run
+
+  driver-bounds:
+    name: driver bounds and parser fuzzing (Linux, gcc)
+    # tools/drvtest: the PL330 audio programs for every buffer size, run on
+    # a PL330 interpreter, and the small checks in front of the decoder, the
+    # HDMI input and Ethernet receive. tools/fuzz: the parsers of what
+    # comes from the air, the USB-C partner and firmware files, with a
+    # fixed seed under ASan and UBSan.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bounds
+        run: make -C tools/drvtest run
+      - name: Fuzz
+        run: make -C tools/fuzz run RUNS=100000
 
   pin40-scripts:
     name: 40-pin PowerShell samples (Windows PowerShell 5.1)
@@ -1640,6 +1945,73 @@ jobs:
         with:
           name: rk3xhdmirx-signed-arm64
           path: C:\rk3xhdmirx-pkg
+
+  rkvenc-package:
+    name: rkvenc package, test-signed (RK3588 video encoder)
+    # For a board session on the TaishanPi 4M: rkvenc test-signed with a
+    # certificate made for this run, signer.cer, the test tool and the
+    # encoder for Media Foundation. The driver package has
+    # the same as an optional driver (drivers.yml).
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: x64
+      - name: Build, catalog and sign
+        shell: pwsh
+        run: |
+          msbuild drivers\video\rkvenc\rkvenc.vcxproj /p:Configuration=Release /p:Platform=ARM64 `
+                  /p:WindowsTargetPlatformVersion=$env:WDK_VERSION /p:SignMode=Off /m /nologo /v:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'msbuild failed for rkvenc' }
+          msbuild tools\rkvencrun\rkvencrun.vcxproj /p:Configuration=Release /p:Platform=ARM64 `
+                  /p:WindowsTargetPlatformVersion=$env:WDK_VERSION /m /nologo /v:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'msbuild failed for rkvencrun' }
+          foreach ($p in 'rkvencmft', 'rkvencmft-tool') {
+            msbuild "tools\rkvencmft\$p.vcxproj" /p:Configuration=Release /p:Platform=ARM64 `
+                    /p:WindowsTargetPlatformVersion=$env:WDK_VERSION /m /nologo /v:minimal
+            if ($LASTEXITCODE -ne 0) { throw "msbuild failed for $p" }
+          }
+
+          $pkg = 'C:\rkvenc-pkg'
+          New-Item -ItemType Directory -Force -Path $pkg | Out-Null
+          Get-ChildItem drivers\video\rkvenc\ARM64\Release\rkvenc -Include *.sys,*.inf -Recurse |
+            Copy-Item -Destination $pkg -Force
+          $inf = Get-Content "$pkg\rkvenc.inf" -Raw
+          if ($inf -notmatch 'ACPI\\RKCP0580') { throw 'rkvenc.inf does not bind ACPI\RKCP0580' }
+
+          $kits = 'C:\Program Files (x86)\Windows Kits\10'
+          $st   = Join-Path $kits "bin\$env:WDK_VERSION\x86\signtool.exe"
+          $i2c  = Join-Path $kits "bin\$env:WDK_VERSION\x86\inf2cat.exe"
+          $pw = [guid]::NewGuid().ToString()
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=woa-rockchip rkvenc test signing' `
+                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)
+          $pfx = Join-Path $env:RUNNER_TEMP 'rkvenc.pfx'
+          Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString $pw -Force -AsPlainText) | Out-Null
+          Export-Certificate -Cert $cert -FilePath "$pkg\signer.cer" | Out-Null
+          & $i2c /driver:"$pkg" /os:10_VB_ARM64,10_CO_ARM64,10_NI_ARM64,10_GE_ARM64 /verbose
+          if ($LASTEXITCODE) { throw "inf2cat failed: $LASTEXITCODE" }
+          $files = Get-ChildItem $pkg -Include *.cat,*.sys -Recurse | Select-Object -ExpandProperty FullName
+          & $st sign /fd sha256 /f $pfx /p $pw $files
+          if ($LASTEXITCODE) { throw "signtool failed: $LASTEXITCODE" }
+          Remove-Item $pfx
+          foreach ($sig in Get-AuthenticodeSignature $files) {
+            Write-Host ("   {0,-14} {1}" -f $sig.Status, (Split-Path $sig.Path -Leaf))
+            if ($sig.Status -eq 'NotSigned') { throw "$($sig.Path) came out unsigned" }
+          }
+          # after signing: the catalog covers the driver only
+          Copy-Item tools\rkvencrun\ARM64\Release\rkvencrun.exe, drivers\video\rkvenc\README.md, `
+            drivers\video\rkvenc\encoder.ps1, tools\rkvencmft\ARM64\Release\rkvencmft.dll, `
+            tools\rkvencmft\ARM64\Release\rkvencmft-tool.exe $pkg
+          foreach ($f in 'rkvenc.inf', 'rkvenc.sys', 'rkvenc.cat', 'signer.cer', 'rkvencrun.exe', 'rkvencmft.dll', 'rkvencmft-tool.exe', 'encoder.ps1') {
+            if (-not (Test-Path (Join-Path $pkg $f))) { throw "rkvenc package: $f missing" }
+          }
+          $global:LASTEXITCODE = 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rkvenc-signed-arm64
+          path: C:\rkvenc-pkg
 
   rkusbcpd-package:
     name: rkusbcpd package, test-signed (TaishanPi 4M USB-C PD and DP hot-plug)
@@ -2043,6 +2415,8 @@ jobs:
           - { name: serialtest, proj: tools/serialtest/serialtest.vcxproj }
           - { name: vdpu383, proj: drivers/video/vdpu383/vdpu383.vcxproj }
           - { name: vdpu383test, proj: tools/vdpu383test/vdpu383test.vcxproj }
+          - { name: rkvenc, proj: drivers/video/rkvenc/rkvenc.vcxproj }
+          - { name: rkvencrun, proj: tools/rkvencrun/rkvencrun.vcxproj }
           - { name: saradc, proj: drivers/adc/rk3xsaradc/rk3xsaradc.vcxproj }
           - { name: adctest, proj: tools/adctest/adctest.vcxproj }
           - { name: pwrkey, proj: drivers/input/rk806pwrkey/rk806pwrkey.vcxproj }
@@ -2057,6 +2431,7 @@ jobs:
           - { name: wifi-rtw8852bewifi, proj: drivers/net/rtw8852be/rtw8852bewifi.vcxproj }
           - { name: pageverify, proj: tools/pageverify/pageverify.vcxproj }
           - { name: nvme, proj: drivers/storage/rk3xnvme/rk3xnvme.vcxproj }
+          - { name: nvme-rk3588, proj: drivers/storage/rk3xnvme11/rk3xnvme11.vcxproj }
           - { name: ohci, proj: drivers/usb/rkohci/rkohci.vcxproj }
           - { name: usbc-pd, proj: drivers/usb/rkusbcpd/rkusbcpd.vcxproj }
           - { name: hdmirx, proj: drivers/video/rk3xhdmirx/rk3xhdmirx.vcxproj }

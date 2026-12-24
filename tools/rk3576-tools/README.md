@@ -41,7 +41,7 @@ administrator rights). It:
   works in every new console, cmd or PowerShell, elevated or not. It sets
   the NPU variables itself (`charsiu --show` prints them); models and the
   config are per user, in `%LOCALAPPDATA%\charsiu`
-  ([charsiu on Windows](https://github.com/gahingwoo/woa-rockchip-npu/blob/main/docs/charsiu.md));
+  ([charsiu on Windows](https://github.com/gahingwoo/woa-rockchip-npu/blob/main/docs/use.md));
 - lets ordinary users open the NPU: `Device Parameters\UserAccess` = 1 on
   `ACPI\RKCP3576` and `ACPI\RKCP3588`, only where no value is set (a `0` someone chose stays).
   rknpu.sys reads it when the device starts, so **it works from the next
@@ -55,6 +55,9 @@ administrator rights). It:
   and adds the task `\RK3576\Performance counters` (SYSTEM, 30 s after every
   start) that registers them again when a driver update has moved them. A
   driver that is not installed is skipped and picked up at a later start.
+  The task first looks with a few registry reads
+  (`setup\rk3576-counters.cmd`) and starts PowerShell only when something
+  changed; `rk3576-counters.cmd /check` says whether it would.
 - takes `--disable-direct-composition` back out of Edge, Chrome and
   WebView2 where an earlier bundle put it, with its task
   `\RK3576\Browser GPU` (`setup\rk3576-browser-gpu.ps1 -Action Install`).

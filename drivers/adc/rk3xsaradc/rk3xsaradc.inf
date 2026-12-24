@@ -54,6 +54,8 @@ AddReg = RKADC_Inst.NT.HW.AddReg
 [RKADC_Inst.NT.HW.AddReg]
 ; vhf.sys under this driver, as the VHF documentation requires.
 HKR,,"LowerFilters",0x00010000,"vhf"
+; SYSTEM and Administrators only (adctest is run as administrator).
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)"
 
 [RKADC_Inst.NT.Services]
 AddService = rk3xsaradc,0x00000002,RKADC_Service

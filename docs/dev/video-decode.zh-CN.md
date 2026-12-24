@@ -18,7 +18,7 @@ RK3576 VDPU383 在 Windows 下的计划。板子顺序：JLCLab (LCKFB) TaishanP
 3. 解码出的 NV12 留在 Mali 能采样、VOP2 能扫描输出的内存里；单独驱动上的 MFT 每一帧都要经过 CPU。
 4. 解码器的 MMIO、中断和 IOMMU 只有一个所有者：已经管着 VOP2 及其 IOMMU 的那个驱动。
 
-KMDF 驱动 [vdpu383](../../drivers/video/vdpu383) 是调试用的试验台，不是最终产品。它的寄存器构建器（`drivers/video/vdpu383/lib`，纯 C，不分配内存，不用浮点，输入是 DXVA 结构体）会原样搬进 UMD。这和 wddm-mali 的 `docs/D3D11-UMD.md`（U4 视频 DDI，U5 解码节点）一致。
+KMDF 驱动 [vdpu383](../../drivers/video/vdpu383) 是调试用的试验台，不是最终产品。它的寄存器构建器（`drivers/video/vdpu383/lib`，纯 C，不分配内存，不用浮点，输入是 DXVA 结构体）会原样搬进 UMD。这和 wddm-mali 的 `docs/dev/D3D11-UMD.md`（U4 视频 DDI，U5 解码节点）一致。
 
 编解码器顺序：H.264（DXVA 结构体最简单，有 mainline 的 `rkvdec-vdpu383-h264.c`，ITU 一致性测试集带参考 YUV），然后 HEVC（mainline 的 `rkvdec-vdpu383-hevc.c`），然后 VP9 和 AV1（只有 MPP）。
 
@@ -28,11 +28,11 @@ KMDF 驱动 [vdpu383](../../drivers/video/vdpu383) 是调试用的试验台，�
 |---|---|---|---|
 | V1 | 固件给 PD_VDEC 上电并声明 `ACPI\RKCP0383`；Windows 绑定 `vdpu383.sys`；寄存器可读 | edk2-rk3576、`drivers/video/vdpu383` | 板测（TaishanPi 3M） |
 | V2 | `vdpu383test` 解码存好的 H.264，与参考 MD5 一致 | `tools/vdpu383test`、`drivers/video/vdpu383/lib` | 板测：六条一致性码流与 FFmpeg 一致，0 个硬件错误 |
-| V3a | 给 `UmdVideo` 列出的进程提供带 H.264 的 `ID3D11VideoDevice`，在播放器进程里通过 vdpu383 的 `UserAccess` 接口解码 | wddm-mali `video-decode`、woa-rockchip `vdpu383-d3d11va` | 分支 |
-| V3b | 打开解码器 IOMMU，通过 maliwddm 解码；取代 V3a | wddm-mali `c2-decode-via-kmd`、woa-rockchip `c2-decode-via-kmd` | 仅 CI：每次调用都是发给 maliwddm 的 escape，在 vdpu383.sys 的会话里执行（驱动 README）；零拷贝（导入）2026-11-26 板测通过 |
-| V4 | Edge 上的 YouTube（avc1）和 Movies & TV 硬件播放 1080p | wddm-mali | 未开始 |
+| V3a | 给 `UmdVideo` 列出的进程提供带 H.264 的 `ID3D11VideoDevice`，在播放器进程里通过 vdpu383 的 `UserAccess` 接口解码（该接口已删除） | wddm-mali | 已被 V3b 取代 |
+| V3b | 打开解码器 IOMMU，通过 maliwddm 解码；取代 V3a | wddm-mali、`drivers/video/vdpu383` | 已在 `main`：每次调用都是发给 maliwddm 的 escape，在 vdpu383.sys 的会话里执行（驱动 README）；零拷贝（导入）2026-11-26 板测通过 |
+| V4 | Edge 上的 YouTube（avc1）和 Movies & TV 硬件播放 1080p | wddm-mali | Edge、Chrome 和 mpv 板测通过；Movies & TV 没有记录 |
 
-调试驱动里的其他编解码器（细节和数字见它的 README）：HEVC Main 和 VP9 已用 `vdpu383test` 板测，AV1 仅 CI。解码器从一张表里读 HEVC SPS 的短期参考图像集，而 DXVA 不带这些信息，所以 HEVC 构建器（`lib/vdpu383_hevc.c`，来自 MPP 的 VDPU383 HEVC HAL）从 DXVA 重建这张表并加以检查。
+调试驱动里的其他编解码器（细节和数字见它的 README）：HEVC Main 和 VP9 已用 `vdpu383test` 板测，AV1 通过 wddm-mali 板测。解码器从一张表里读 HEVC SPS 的短期参考图像集，而 DXVA 不带这些信息，所以 HEVC 构建器（`lib/vdpu383_hevc.c`，来自 MPP 的 VDPU383 HEVC HAL）从 DXVA 重建这张表并加以检查。
 
 mainline、MPP 和厂商内核说法不一致的值，两种写法都保留了；见驱动 README 的"硬件事实和来源"。
 
@@ -47,14 +47,16 @@ mainline、MPP 和厂商内核说法不一致的值，两种写法都保留了�
 
 ## 编码：只定范围
 
+当前的设计（先做 RK3588）见 [VIDEO-ENCODE.md](VIDEO-ENCODE.md)（英文）。
+
 - 模块：两个 `rkv-encoder-rk3576-core`（VEPU510；厂商 dtsi 里在 0x27A00000 和 0x27A10000，各有 IOMMU，共用一个 CCU），负责 H.264 和 HEVC；一个 JPEG 编码器（`rkv-jpeg-encoder-v1`，0x27910800，与 JPEG 解码器共用 IOMMU）。没有 Hantro VEPU。
-- 资料：mainline 没有驱动也没有设备树节点。厂商内核的 `drivers/video/rockchip/mpp/mpp_rkvenc2.c`，以及 MPP 的 `hal_h264e_vepu510.c` / `hal_h265e_vepu510.c`（Apache-2.0 OR MIT）。码率控制在 MPP 用户态。
+- 资料：mainline 没有驱动也没有设备树节点。厂商内核的 `drivers/video/rockchip/mpp/mpp_rkvenc2.c`，以及 MPP 的 `hal_h264e_vepu510.c` / `hal_h265e_vepu510.c`（仅 Apache-2.0，不能复制进 GPL-2.0 代码）。码率控制在 MPP 用户态。
 - Windows 路径：D3D11 没有视频编码 DDI，编码器以硬件 MFT（`MFT_ENUM_FLAG_HARDWARE`）的形式提供给应用（相机、Teams、Game Bar），也就是方案 (b)。
 - 工作量：固件 1 周；试验台（移植 MPP 的 VEPU510 H.264 HAL，NV12 进，Annex B 出，和 Linux 上的 MPP 对比）4 到 6 周；带码率控制的硬件 MFT 再 4 到 6 周。V4 之前不做。
 
 ## 板测
 
-V1 和 V2 的步骤（安装、`vdpu383test info`、`BA1_Sony_D.jsv` 及其预期 MD5 114d1cf94a2fcaffda0cf1b49964bf3d、完整码流列表）见[驱动 README](../../drivers/video/vdpu383/README.zh-CN.md)。V3 和 V4 的通过条件：`UmdVideo` 为 2 时 `d3dprobe` 列出 H.264 profile；`edge://gpu` 显示 "Video Decode: Hardware accelerated"；强制 avc1 的 YouTube 播放 1080p 不丢帧；Movies & TV 播放本地 1080p H.264 文件时 CPU 空闲（wddm-mali `docs/D3D11-UMD.md` 的 U4 和 U5）。
+V1 和 V2 的步骤（安装、`vdpu383test info`、`BA1_Sony_D.jsv` 及其预期 MD5 114d1cf94a2fcaffda0cf1b49964bf3d、完整码流列表）见[驱动 README](../../drivers/video/vdpu383/README.zh-CN.md)。V3 和 V4 的通过条件：`UmdVideo` 为 2 时 `d3dprobe` 列出 H.264 profile；`edge://gpu` 显示 "Video Decode: Hardware accelerated"；强制 avc1 的 YouTube 播放 1080p 不丢帧；Movies & TV 播放本地 1080p H.264 文件时 CPU 空闲（wddm-mali `docs/dev/D3D11-UMD.md` 的 U4 和 U5）。
 
 ## 回退
 

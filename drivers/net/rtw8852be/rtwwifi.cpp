@@ -32,6 +32,7 @@
  */
 
 #include "rtwwifi.h"
+#include "../../include/cx_padded.h"
 
 static EVT_WIFI_DEVICE_SEND_COMMAND RtwEvtWifiSendCommand;
 static EVT_WIFI_DEVICE_CREATE_ADAPTER RtwEvtWifiCreateAdapter;
@@ -219,6 +220,8 @@ PutRecords(_In_ PRTW_WIFI W)
                  W->ScanTasks, W->ScanDone, W->ScanAborted, W->LastScanBss, W->LastScanMs, W->LastScanDropped,
                  W->ScanChErrors, W->ScanDwellMs, W->BssIndicated);
     RtwRegULong(ctx, L"NetTxDrops", ctx->TxDrops);
+    RtwRegULong(ctx, L"KeyEapolWaitMs", W->KeyEapolWaitMs);
+    RtwRegULong(ctx, L"LinkRssi", ctx->Linked ? (ULONG)W->ConnRssi : 0);
     RtwRegString(ctx, L"W4Link", L"linked %u, connected %u, ch %u, AKM %u, step '%S'; joins %u (failed %u), auth tries %u "
                                  L"(last status %u), assoc tries %u (last status %u), H2C %u (errors %u)",
                  ctx->Linked, W->Connected, W->ConnChannel, W->ConnAkm, W->ConnStep, W->Joins, W->JoinFailures,
@@ -242,13 +245,16 @@ PutRecords(_In_ PRTW_WIFI W)
     }
     {
         rtw_ra_rpt r;
-        u8 raw[16];
-        ULONG nrpt;
+        u8 raw[16] = { 0 };
+        ULONG nrpt = 0;
 
-        WdfInterruptAcquireLock(ctx->Interrupt);
-        nrpt = ctx->W2.ra_rpts;
-        RtlCopyMemory(raw, ctx->W2.ra_rpt, sizeof(raw));
-        WdfInterruptReleaseLock(ctx->Interrupt);
+        /* the worker's first record is before D0 entry: no interrupt, no report yet */
+        if (RtwInterruptConnected(ctx)) {
+            WdfInterruptAcquireLock(ctx->Interrupt);
+            nrpt = ctx->W2.ra_rpts;
+            RtlCopyMemory(raw, ctx->W2.ra_rpt, sizeof(raw));
+            WdfInterruptReleaseLock(ctx->Interrupt);
+        }
         RtlZeroMemory(&r, sizeof(r));
         if (nrpt != 0) {
             (VOID)rtw_parse_ra_rpt(raw, sizeof(raw), &r);
@@ -261,9 +267,9 @@ PutRecords(_In_ PRTW_WIFI W)
                      ctx->BaTxDensity, W->BaTxTries, W->BaTxStatus, W->BaTxStarts, W->BaTxDelbas, ctx->TxAggFrames,
                      ctx->TxQos);
     }
-    RtwRegString(ctx, L"W4Rx", L"retried frames %u, duplicates dropped %u; TX drops not linked %u, too big %u; "
+    RtwRegString(ctx, L"W4Rx", L"retried frames %u, duplicates dropped %u, replays dropped %u; TX drops not linked %u, too big %u; "
                                L"last deauth/disassoc from the AP: subtype %u reason %u",
-                 ctx->RxDup.retries, ctx->RxDup.dups, ctx->TxDropsNotLinked, ctx->TxDropsTooBig,
+                 ctx->RxDup.retries, ctx->RxDup.dups, ctx->RxPn.replays, ctx->TxDropsNotLinked, ctx->TxDropsTooBig,
                  W->LastDeauthSubtype, W->LastDeauthReason);
     RtwRegString(ctx, L"W4Data", L"rx data %u (to Windows %u, dropped %u, EAPOL %u), tx data %u (errors %u, EAPOL %u), "
                                  L"tx mgmt %u; keys %u (errors %u, last 0x%08X), pairwise %u; disassociations %u, "
@@ -869,6 +875,7 @@ Join(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ UCHAR Channel, _In
     }
 
     Step(W, "linked");
+    ctx->Sta.secured = W->ConnAkm != 0;
     ret = rtw_sta_assoc(d, &ctx->Sta, aid, rtw_get_le16(Body + 8));
     if (ret != RTW_OK) {
         return ret;
@@ -891,7 +898,11 @@ Join(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ UCHAR Channel, _In
     }
     WdfInterruptAcquireLock(ctx->Interrupt);
     RtlZeroMemory(&ctx->RxDup, sizeof(ctx->RxDup));
+    RtlZeroMemory(&ctx->RxPn, sizeof(ctx->RxPn));
+    rtw_rx_link(&ctx->W2, Bssid);
+    W->EapolRx0 = ctx->RxEapolKeys;
     WdfInterruptReleaseLock(ctx->Interrupt);
+    W->EapolTx0 = ctx->TxEapolKeys;
     ctx->LastBeaconMs = NowMs();
     RtwNetFlush(ctx);
     /* linked: rtw89's filter again, or (LinkRxFilter 1, default) still
@@ -1051,6 +1062,13 @@ Leave(_In_ PRTW_WIFI W, _In_ BOOLEAN SendDeauth, _In_ WDI_ASSOC_STATUS Reason)
         RtwDelayMs(10);
     }
     InterlockedExchange(&ctx->Linked, 0);
+    if (RtwInterruptConnected(ctx)) {
+        WdfInterruptAcquireLock(ctx->Interrupt);
+        rtw_rx_link(&ctx->W2, NULL);
+        WdfInterruptReleaseLock(ctx->Interrupt);
+    } else {
+        rtw_rx_link(&ctx->W2, NULL);
+    }
     ctx->RaOn = FALSE;
     RtlZeroMemory(W->BaTid, sizeof(W->BaTid));
     InterlockedExchange(&ctx->BaTxState, 0);
@@ -1188,6 +1206,12 @@ TaskConnect(_In_ PRTW_WIFI W, _In_ WIFIREQUEST Request, _In_ const WDI_MESSAGE_H
     Complete(Request, STATUS_SUCCESS);              /* M3; the result follows */
 
     for (k = 0; k < nc && ret != RTW_OK && !ctx->WorkerStop; k++) {
+        /* one try takes up to 5 s, and nothing else runs on the worker
+         * meanwhile: WDI gives a connect 10 s, then aborts it and resets
+         * the adapter. Windows comes back with the others. */
+        if (NowMs() - W->Conn.StartMs > RTW_WIFI_JOIN_MS) {
+            break;
+        }
         W->ConnChannel = cand[k].Channel;
         W->ConnAkm = cand[k].Akm;
         W->ConnRssi = cand[k].Rssi;
@@ -1363,20 +1387,32 @@ LinkEvents(_In_ PRTW_WIFI W)
             W->BaTxNextMs = NowMs() + 10000;
         }
     }
-    /* the rate the firmware's RA settled on, up to Windows when it changes */
+    /* the rate the firmware's RA settled on and the signal, up to Windows when they change */
     if (!gone && W->Connected && NowMs() - W->LastLinkMs > 5000) {
         rtw_ra_rpt r;
         u8 raw[16];
-        ULONG nrpt;
+        ULONG nrpt, nrssi;
+        LONG rssi;
+        BOOLEAN changed = FALSE;
 
         W->LastLinkMs = NowMs();
         WdfInterruptAcquireLock(ctx->Interrupt);
         nrpt = ctx->W2.ra_rpts;
         RtlCopyMemory(raw, ctx->W2.ra_rpt, sizeof(raw));
+        nrssi = ctx->W2.link_rssis;
+        rssi = ctx->W2.link_rssi16 / 16;
         WdfInterruptReleaseLock(ctx->Interrupt);
+        /* the signal: the scan's value would stay for the whole connection */
+        if (nrssi != 0 && (rssi - W->ConnRssi > 3 || W->ConnRssi - rssi > 3)) {
+            W->ConnRssi = rssi;
+            changed = TRUE;
+        }
         if (nrpt != W->LastRaRpts && rtw_parse_ra_rpt(raw, sizeof(raw), &r) == RTW_OK && r.kbps != 0 &&
             r.kbps != W->LastRaKbps) {
             W->LastRaKbps = r.kbps;
+            changed = TRUE;
+        }
+        if (changed) {
             IndicateLinkState(W);
         }
         W->LastRaRpts = nrpt;
@@ -1384,7 +1420,7 @@ LinkEvents(_In_ PRTW_WIFI W)
     if (gone) {
         W->PeerDeauths++;
         Leave(W, FALSE, WDI_ASSOC_STATUS_PEER_DEAUTHENTICATED);
-    } else if (NowMs() - ctx->LastBeaconMs > W->BeaconLossMs) {
+    } else if (rtw_link_lost(ctx->LastBeaconMs, NowMs(), W->BeaconLossMs)) {
         W->BeaconLosses++;
         Leave(W, FALSE, WDI_ASSOC_STATUS_DISASSOCIATE_UNABLE_TO_MAINTAIN);
     }
@@ -1425,16 +1461,27 @@ SetAddCipherKeys(_In_ PRTW_WIFI W, _In_ WIFIREQUEST Request, _In_ const WDI_MESS
         }
         if (pairwise) {
             /* message 4 leaves unencrypted before the key goes in: what
-             * Windows queued is sent and its pages come back first */
+             * Windows queued is sent and its pages come back first. It may
+             * not be in our FIFO yet but still in NetAdapterCx's TX ring:
+             * the AP's key frames get one answer each, so wait until as many
+             * went out as came in (as bcmwlsdio does) */
             ULONG waited = 0;
 
-            while ((rtw_fq_count(&ctx->TxData) != 0 || RtwTxBusy(ctx, RTW89_TXCH_ACH0) != 0) && waited < 200 &&
-                   !ctx->WorkerStop) {
+            while ((ctx->TxEapolKeys - W->EapolTx0 < ctx->RxEapolKeys - W->EapolRx0 ||
+                    rtw_fq_count(&ctx->TxData) != 0 || RtwTxBusy(ctx, RTW89_TXCH_ACH0) != 0) &&
+                   waited < 200 && !ctx->WorkerStop) {
                 (VOID)RtwNetTxPump(ctx);
                 RtwDelayMs(1);
                 waited++;
             }
+            W->KeyEapolWaitMs = waited;
+            /* a later rekey counts from here */
+            W->EapolRx0 = ctx->RxEapolKeys;
+            W->EapolTx0 = ctx->TxEapolKeys;
         }
+        WdfInterruptAcquireLock(ctx->Interrupt);
+        rtw_rx_pn_key(&ctx->RxPn, pairwise, id, k->CCMPKey.pElements, (u32)NowMs());
+        WdfInterruptReleaseLock(ctx->Interrupt);
         rc = rtw_sta_set_key(&ctx->Core, &ctx->Sta, pairwise, id, k->CCMPKey.pElements);
         W->Keys++;
         if (rc != RTW_OK) {
@@ -1792,7 +1839,8 @@ RtwWifiPreDeviceCreate(_Inout_ PWDFDEVICE_INIT DeviceInit)
 extern "C" NTSTATUS
 RtwWifiPostDeviceCreate(_In_ PRTW_DEVICE_CONTEXT Ctx)
 {
-    WIFI_DEVICE_CONFIG cfg;
+    CX_PADDED<WIFI_DEVICE_CONFIG> cfgPad;
+    WIFI_DEVICE_CONFIG &cfg = cfgPad.Value;
     PRTW_WIFI W;
     ULONG wdi = 0;
     NTSTATUS status;
@@ -1835,9 +1883,18 @@ FillPhy(_Out_ WIFI_PHY_INFO *Info, _In_ WDI_PHY_TYPE Type, _In_reads_(Count) con
     }
 }
 
+/* What WiFiCx is given, together 1.5 KB and more: from the pool, not the stack. */
+typedef struct _RTW_WIFI_CAPS {
+    CX_PADDED<WIFI_DEVICE_CAPABILITIES> Device;
+    CX_PADDED<WIFI_STATION_CAPABILITIES> Station;
+    CX_PADDED<WIFI_BAND_CAPABILITIES> Band;
+    CX_PADDED<WIFI_PHY_CAPABILITIES> Phy;
+    WDI_CHANNEL_MAPPING_ENTRY Channels5[RTW_WIFI_SCAN_CH_MAX];
+} RTW_WIFI_CAPS;
+
 /* PrepareHardware, after W1: the MAC address is known, the radio comes at D0 entry. */
-extern "C" NTSTATUS
-RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
+static NTSTATUS
+ReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx, _Inout_ RTW_WIFI_CAPS *Caps)
 {
     static const UINT16 cck[] = { 2, 4, 11, 22 };
     static const UINT16 erp[] = { 2, 4, 11, 22, 12, 18, 24, 36, 48, 72, 96, 108 };
@@ -1846,12 +1903,13 @@ RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
     static WDI_PHY_TYPE phys24[] = { WDI_PHY_TYPE_HRDSSS, WDI_PHY_TYPE_ERP, WDI_PHY_TYPE_HT };
     static WDI_PHY_TYPE phys5[] = { WDI_PHY_TYPE_OFDM, WDI_PHY_TYPE_HT };
     PRTW_WIFI W = Ctx->Wifi;
-    WIFI_DEVICE_CAPABILITIES dev;
-    WIFI_STATION_CAPABILITIES sta;
-    WIFI_BAND_CAPABILITIES bandCaps;
-    WIFI_PHY_CAPABILITIES phyCaps;
+    WIFI_DEVICE_CAPABILITIES &dev = Caps->Device.Value;
+    WIFI_STATION_CAPABILITIES &sta = Caps->Station.Value;
+    WIFI_BAND_CAPABILITIES &bandCaps = Caps->Band.Value;
+    WIFI_PHY_CAPABILITIES &phyCaps = Caps->Phy.Value;
     WIFI_BAND_INFO bands[2];
-    WDI_CHANNEL_MAPPING_ENTRY chans24[14], chans5[RTW_WIFI_SCAN_CH_MAX];
+    WDI_CHANNEL_MAPPING_ENTRY chans24[14];
+    WDI_CHANNEL_MAPPING_ENTRY (&chans5)[RTW_WIFI_SCAN_CH_MAX] = Caps->Channels5;
     DOT11_AUTH_CIPHER_PAIR unicast[3], mgmt[1];
     WIFI_PHY_INFO *phys;
     ULONG i, n24 = 0, n5 = 0;
@@ -1863,7 +1921,6 @@ RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
     SetAccepting(W, TRUE);
     W->HwReady = FALSE;
 
-    RtlZeroMemory(&dev, sizeof(dev));
     dev.Size = sizeof(dev);
     dev.HardwareRadioState = TRUE;
     dev.SoftwareRadioState = W->RadioOn;
@@ -1887,7 +1944,7 @@ RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
     unicast[2].AuthAlgoId = DOT11_AUTH_ALGO_RSNA;
     unicast[2].CipherAlgoId = DOT11_CIPHER_ALGO_CCMP;
     mgmt[0] = unicast[0];
-    RtlZeroMemory(&sta, sizeof(sta));
+    /* WiFiCx of 26100 reads behind this one: CX_PADDED has zeros there (cx_padded.h) */
     sta.Size = sizeof(sta);
     sta.ScanSSIDListSize = RTW_WIFI_SCAN_SSIDS;
     sta.DesiredSSIDListSize = 1;
@@ -1945,7 +2002,6 @@ RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
     bands[1].ValidChannelTypes = chans5;
     bands[1].NumChannelWidths = 1;
     bands[1].ChannelWidthList = &width20;
-    RtlZeroMemory(&bandCaps, sizeof(bandCaps));
     bandCaps.Size = sizeof(bandCaps);
     bandCaps.NumBands = 2;
     bandCaps.BandInfoList = bands;
@@ -1964,7 +2020,6 @@ RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
     FillPhy(&phys[1], WDI_PHY_TYPE_ERP, erp, (ULONG)RTL_NUMBER_OF(erp));
     FillPhy(&phys[2], WDI_PHY_TYPE_HT, erp, (ULONG)RTL_NUMBER_OF(erp));
     FillPhy(&phys[3], WDI_PHY_TYPE_OFDM, ofdm, (ULONG)RTL_NUMBER_OF(ofdm));
-    RtlZeroMemory(&phyCaps, sizeof(phyCaps));
     phyCaps.Size = sizeof(phyCaps);
     phyCaps.NumPhyTypes = 4;
     phyCaps.PhyInfoList = phys;
@@ -1976,6 +2031,22 @@ RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
     }
     W->HwReady = TRUE;
     return STATUS_SUCCESS;
+}
+
+extern "C" NTSTATUS
+RtwWifiReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx)
+{
+    RTW_WIFI_CAPS *caps;
+    NTSTATUS status;
+
+    /* all zero, as the constructors of CX_PADDED would leave it */
+    caps = (RTW_WIFI_CAPS *)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*caps), RTW_WIFI_TAG);
+    if (caps == NULL) {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    status = ReportCapabilities(Ctx, caps);     /* WiFiCx keeps its own copy */
+    ExFreePoolWithTag(caps, RTW_WIFI_TAG);
+    return status;
 }
 
 /* WiFiCx asks for the station port after PrepareHardware. PASSIVE_LEVEL. */

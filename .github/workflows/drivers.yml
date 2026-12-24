@@ -30,23 +30,27 @@ name: Driver package
 #
 # The package version (VERSION.txt, manifest.json): a release tag's name
 # (0.6.1) on a run for that tag, the "version" input of a manual run when
-# given, ci-<commit> otherwise. A release takes the zip of its tag's run.
+# given, <version>-dryrun on a rel-<version> branch, ci-<commit> otherwise.
+# A release takes the zip of its tag's run (release.yml).
 
 on:
   push:
-    branches: [main]
+    # rel-0.9.0 and the like: release.yml's dry run takes the package.
+    branches: [main, 'rel-[0-9]*']
     # Release tags (0.6.1). Path filters do not apply to tag pushes.
     tags: ['[0-9]+.[0-9]+.[0-9]+*']
     paths:
       - 'drivers/**'
       - 'build/**'
       - 'tools/rk3576-drivers/**'
+      - 'tools/rkvencmft/**'
       - '.github/workflows/drivers.yml'
   pull_request:
     paths:
       - 'drivers/**'
       - 'build/**'
       - 'tools/rk3576-drivers/**'
+      - 'tools/rkvencmft/**'
       - '.github/workflows/drivers.yml'
   # The GPU and NPU drivers live in other repositories: pick up their new
   # builds once a day.
@@ -58,6 +62,14 @@ on:
         description: 'Package version (e.g. 0.6.1); empty for ci-<commit>'
         type: string
         default: ''
+      gpu_branch:
+        description: 'wddm-mali branch to take the GPU driver from, for a board test (a release tag takes main only)'
+        type: string
+        default: main
+      real_images:
+        description: 'Also run install.cmd on real Windows 11 images (22631, 26100; 5 GB each)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -115,16 +127,29 @@ jobs:
         id: runs
         env:
           GH_TOKEN: ${{ secrets.DRIVER_SOURCES_TOKEN || github.token }}
+          GPU_BRANCH: ${{ github.event.inputs.gpu_branch || 'main' }}
         run: |
           set -euo pipefail
-          latest() {  # repo workflow-file
-            gh run list -R "$1" -w "$2" -b main -s success -L 1 --json databaseId,headSha \
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GPU_BRANCH" != main ]; then
+            echo "::error::a release takes the GPU driver from main, not $GPU_BRANCH"; exit 1
+          fi
+          latest() {  # repo workflow-file branch
+            gh run list -R "$1" -w "$2" -b "$3" -s success -L 1 --json databaseId,headSha \
               -q '.[0] | "\(.databaseId) \(.headSha)"'
           }
-          read -r gpu_run gpu_sha < <(latest gahingwoo/wddm-mali ci.yml)
-          read -r npu_run npu_sha < <(latest gahingwoo/woa-rockchip-npu ci.yml)
+          read -r gpu_run gpu_sha < <(latest gahingwoo/wddm-mali ci.yml "$GPU_BRANCH")
+          read -r npu_run npu_sha < <(latest gahingwoo/woa-rockchip-npu ci.yml main)
           for v in gpu_run npu_run; do
             [ -n "${!v}" ] || { echo "::error::no successful run for $v"; exit 1; }
+          done
+          # The kernel memory fixes of 0.8.1 (wddm-mali 17a2502 and e58347a)
+          # are in the GPU driver of every later package.
+          for fix in 17a250224fa697709979957d16c34565fb6f82ef e58347a3bebe17b94ac3b545e1e257d016e0ee46; do
+            s=$(gh api "repos/gahingwoo/wddm-mali/compare/$fix...$gpu_sha" -q .status)
+            case $s in
+              ahead|identical) echo "wddm-mali $gpu_sha has the fix $fix" ;;
+              *) echo "::error::wddm-mali $gpu_sha does not have the security fix $fix ($s)"; exit 1 ;;
+            esac
           done
           {
             echo "gpu_run=$gpu_run"; echo "gpu_sha=$gpu_sha"
@@ -173,11 +198,14 @@ jobs:
         run: |
           set -euo pipefail
           # A release tag's name, the manual run's version input, or
-          # ci-<this commit>. 0.6.0 went out as ci-6c25afc.
+          # ci-<this commit>. 0.6.0 went out as ci-6c25afc. A push to
+          # rel-0.9.0 is 0.9.0-dryrun (release.yml).
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             version="$GITHUB_REF_NAME"
           elif [ -n "${IN_VERSION:-}" ]; then
             version="$IN_VERSION"
+          elif [[ "$GITHUB_REF_NAME" == rel-[0-9]* ]]; then
+            version="${GITHUB_REF_NAME#rel-}-dryrun"
           else
             version="ci-${GITHUB_SHA::7}"
           fi
@@ -196,13 +224,19 @@ jobs:
             --script tools/rk3576-drivers/win10-nvme.cmd \
             --script drivers/net/bcmwlsdio/install-firmware.ps1 \
             --script tools/rk3576-drivers/install-gpu-firmware.ps1 \
+            --script tools/rk3576-drivers/rk3588.ps1 \
+            --script tools/rk3576-drivers/uninstall-online.ps1 \
             --driver-file bcmwlwdi=drivers/net/bcmwlsdio/install-firmware.ps1 \
             --driver-file bcmwlwifi=drivers/net/bcmwlsdio/install-firmware.ps1 \
             --driver-file gp7101=tools/gp7101/brightness.ps1 \
             --driver-file rtw8852bewifi=drivers/net/rtw8852be/install-firmware.ps1 \
+            --driver-file rkvenc=drivers/video/rkvenc/encoder.ps1 \
+            --driver-file rkvenc=in/woa/woa-extra/rkvenc/rkvencmft.dll \
+            --driver-file rkvenc=in/woa/woa-extra/rkvenc/rkvencmft-tool.exe \
             --driver-file rtkbtusb=drivers/bluetooth/rtkbtusb/install-firmware.ps1 \
             --readme tools/rk3576-drivers/README.md \
             --readme tools/rk3576-drivers/README.zh-CN.md \
+            --readme LICENSE --readme THIRD_PARTY.md --readme LICENSES.txt \
             --woa in/woa --gpu "$gpuin" --npu in/npu/rknpu-windows-arm64.zip \
             --npumcdm in/npumcdm --wp in/wp \
             --version "$version" \
@@ -237,9 +271,9 @@ jobs:
                   assert want == got, (b, osk, want, got)
                   for d in want:
                       assert os.listdir(f'drivers/{d}'), d
-                  # the TaishanPi 1M (RK3566) and 4M (RK3588): their own
-                  # lists, below
-                  if b in ('tspi1m', 'tspi4m'):
+                  # the TaishanPi 1M (RK3566) and 4M (RK3588) and any other
+                  # RK3588 board: their own lists, below
+                  if b in ('tspi1m', 'tspi4m', 'rk3588'):
                       continue
                   # every board boots from its storage with these, and has
                   # audio, Ethernet and the no-driver devices, on both
@@ -268,15 +302,31 @@ jobs:
           # TaishanPi 4M (RK3588), Windows 11 24H2 and later: eMMC, GPIO,
           # I2C, DMA, Ethernet, the GT9271 touch, rkohci, HDMI IN, the RTL8852BE
           # Wi-Fi, the G610 (maliwddm), the video decoders (vdpu383), the USB-C
-          # port (rkusbcpd), the NPU (rknpu or rknpumcdm by build) and worproject's SD
+          # port (rkusbcpd), the USB 2.0 hosts (rkcp0d20-ehci), the NPU (rknpu or rknpumcdm by build) and worproject's SD
           # and audio drivers; none of ours that clash with those (dwcmshc,
           # rk3xspi, rk3xi2sbus, csaudiork3x, es8323) and no RK3576-only one.
           t4 = sorted(d['dir'] for d in m['drivers'] if 'tspi4m' in d['default'])
           assert t4 == sorted(['dwcsdhc', 'wp-dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', 'gt9271',
                                'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323', 'rkohci', 'rtw8852bewifi', 'rtkbtusb',
                                'maliwddm', 'rknpumcdm', 'rknpu-kmdf', 'rk3xsaradc', 'rkled', 'rk3xhdmirx',
-                               'vdpu383', 'rkusbcpd']), t4
-          assert not [d['dir'] for d in m['drivers'] if 'tspi4m' in d['optional']]
+                               'vdpu383', 'rkusbcpd', 'rkcp0d20-ehci', 'rk3xnvme11']), t4
+          # the experimental video encoder comes only with /optional
+          assert [d['dir'] for d in m['drivers'] if 'tspi4m' in d['optional']] == ['rkvenc']
+          # The NVMe driver cleans crash dump data out of the CPU caches: the
+          # instruction must be DC CIVAC, Xt (D50B7E20 + t), nothing else.
+          for d in ('rk3xnvme', 'rk3xnvme11'):
+              b = open(f'drivers/{d}/{d}.sys', 'rb').read()
+              w = [int.from_bytes(b[i:i + 4], 'little') for i in range(0, len(b) - 3, 4)]
+              n = sum(x & 0xFFFFFFE0 == 0xD50B7E20 for x in w)
+              print(d, n, 'dc civac')
+              assert n, f'{d}: no dc civac in the driver'
+          assert sorted(os.listdir('drivers/rkvenc')) == ['encoder.ps1', 'rkvenc.cat', 'rkvenc.inf', 'rkvenc.sys', 'rkvencmft-tool.exe', 'rkvencmft.dll']
+          # Any other RK3588 board: GPU, video decoders, NPU, USB 2.0 hosts,
+          # nothing that depends on the board's wiring (check_ids.py below).
+          t88 = sorted(d['dir'] for d in m['drivers'] if 'rk3588' in d['default'])
+          assert t88 == sorted(['maliwddm', 'vdpu383', 'rknpumcdm', 'rknpu-kmdf', 'rkcp0d20-ehci', 'rkohci']), t88
+          assert not [d['dir'] for d in m['drivers'] if 'rk3588' in d['optional']]
+          assert os.path.isfile('rk3588.ps1') and os.path.isfile('uninstall-online.ps1')
           for d in ('wp-dwcmshc', 'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323'):
               n = d[3:]
               assert sorted(os.listdir(f'drivers/{d}')) == [n + '.cat', n + '.inf', n + '.sys'], d
@@ -297,7 +347,7 @@ jobs:
           got = sorted(os.listdir('drivers/rkcp0d20-ehci'))
           assert got == ['rkcp0d20-ehci.cat', 'rkcp0d20-ehci.inf'], got
           m_ehci = [d for d in m['drivers'] if d['dir'] == 'rkcp0d20-ehci'][0]
-          assert m_ehci['builds'] == [26100, 99999] and m_ehci['default'] == ['tspi1m'], m_ehci
+          assert m_ehci['builds'] == [26100, 99999] and m_ehci['default'] == ['tspi1m', 'tspi4m', 'rk3588'], m_ehci
           # bcmwlwdi.inf installs bwlsdflt.sys below NDIS: both signed in the
           # folder, nothing of the WiFiCx build (bcmwlsdio) next to them. The
           # firmware script is in the folder too (Maskrom Studio stages only
@@ -324,6 +374,11 @@ jobs:
           assert '  drivers/bcmwlwifi/install-firmware.ps1\n' in sums
           print('manifest and board lists agree')
           PY
+          # every device each board's firmware publishes has one driver on its
+          # list, and the rk3588 list takes no device it should not
+          t="$GITHUB_WORKSPACE/tools/rk3576-drivers"
+          python3 -I "$t/check_ids.py" . "$t/board-ids.tsv" "$t/rk3588-ids.tsv"
+          test -s LICENSE && test -s THIRD_PARTY.md && test -s LICENSES.txt
 
       - uses: actions/upload-artifact@v4
         with:
@@ -341,7 +396,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: tools/rk3576-drivers
+          sparse-checkout: |
+            tools/rk3576-drivers
+            tools/nvme-test
       - uses: actions/download-artifact@v4
         with:
           name: rk3576-drivers-arm64
@@ -350,7 +407,7 @@ jobs:
         shell: powershell
         run: |
           Expand-Archive pkg\rk3576-drivers-arm64.zip -DestinationPath pkg
-          foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'install-firmware.ps1', 'install-gpu-firmware.ps1', 'drivers\rtw8852bewifi\install-firmware.ps1', 'drivers\rtkbtusb\install-firmware.ps1') {
+          foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'install-firmware.ps1', 'install-gpu-firmware.ps1', 'rk3588.ps1', 'uninstall-online.ps1', 'drivers\rtw8852bewifi\install-firmware.ps1', 'drivers\rtkbtusb\install-firmware.ps1', 'drivers\rkvenc\encoder.ps1') {
             $tok = $null; $err = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "pkg\rk3576-drivers\$f"), [ref]$tok, [ref]$err)
             if ($err) { $err | Out-Host; throw "$f does not parse" }
@@ -461,12 +518,21 @@ jobs:
                              @('rtw8852bewifi', 'PCI\VEN_10EC&DEV_B852'), @('dwcsdhc', 'ACPI\RKCP0D40'), @('dwc_eqos', 'ACPI\RKCP6543'),
                              @('rk3xsaradc', 'ACPI\RKCP0ADC'), @('rkled', 'ACPI\RKCP1ED0'), @('rk3xhdmirx', 'ACPI\RKCPDEE0'),
                              @('rtkbtusb', 'USB\VID_0BDA&PID_B85B'), @('vdpu383', 'ACPI\RKCP0381'), @('vdpu383', 'ACPI\RKCP0981'),
-                             @('rkusbcpd', 'ACPI\RKCP0302'))) {
+                             @('rkusbcpd', 'ACPI\RKCP0302'), @('rk3xnvme11', 'PCI\CC_010802'))) {
               if (-not ($o | Where-Object { $_ -like "$($d[0]): would stage *$($d[1])*" })) { $o | Out-Host; throw "tspi4m $($case[0]): $($d[0]) not planned for $($d[1])" }
             }
             foreach ($d in 'dwcmshc', 'rk3xspi', 'rk3xi2sbus', 'csaudiork3x', 'es8323', 'rknpu', 'malivop', 'rk3576-null') {
               if ($o | Where-Object { $_ -like "${d}: would stage *" }) { $o | Out-Host; throw "tspi4m $($case[0]): $d planned" }
             }
+            # NVMe: rk3xnvme11 only, stornvme off the ID and disabled
+            if (-not ($o | Where-Object { $_ -like 'Would remove stornvme.inf from the DriverDatabase entry for PCI\CC_010802*' }) -or
+                # or the runner itself runs from NVMe, and it stays on
+                -not ($o | Where-Object { $_ -like 'rk3xnvme11: would disable the service stornvme*' -or $_ -like 'rk3xnvme11: a drive runs on stornvme now*' }) -or
+                ($o | Where-Object { $_ -like 'rk3xnvme: would stage *' })) { $o | Out-Host; throw "tspi4m $($case[0]): NVMe plan" }
+            # USB 2.0 hosts: rkcp0d20-ehci from 26100, named as skipped before it
+            $stage = [bool]($o | Where-Object { $_ -like 'rkcp0d20-ehci: would stage *ACPI\RKCP0D20*' })
+            $skip = [bool]($o | Where-Object { $_ -like 'Skipped rkcp0d20-ehci*' })
+            if ($stage -ne $case[1] -or $skip -eq $case[1]) { $o | Out-Host; throw "tspi4m $($case[0]): rkcp0d20-ehci staged $stage, skipped $skip" }
             # NPU: rknpumcdm (MCDM) from 26100, rknpu (KMDF, rknpu-kmdf)
             # below it; both bind RKCP3588, so exactly one, and nothing skipped
             $mcdm = [bool]($o | Where-Object { $_ -like 'rknpumcdm: would stage *ACPI\RKCP3588*' })
@@ -478,8 +544,109 @@ jobs:
               if (-not ($o | Where-Object { $_ -like "$($d[0]): would run $($d[1]) *" })) { $o | Out-Host; throw "tspi4m $($case[0]): no firmware step for $($d[0])" }
             }
           }
+          # The experimental video encoder: with -Optional only.
+          foreach ($opt in $false, $true) {
+            [string[]]$extra = if ($opt) { '-Optional' }      # typed: a lone string would be splatted by character
+            $o = & powershell -NoProfile -ExecutionPolicy Bypass -File pkg\rk3576-drivers\install-online.ps1 -Board tspi4m -Plan -Build 26300 @extra
+            if ($LASTEXITCODE -ne 0) { $o | Out-Host; throw "tspi4m plan, optional ${opt}: exit $LASTEXITCODE" }
+            $stage = [bool]($o | Where-Object { $_ -like 'rkvenc: would stage *ACPI\RKCP0580*' })
+            $hint = [bool]($o | Where-Object { $_ -like 'rkvenc: experimental.*encoder.ps1*' })
+            if ($stage -ne $opt -or $hint -ne $opt) { $o | Out-Host; throw "tspi4m, optional ${opt}: rkvenc staged $stage, explained $hint" }
+          }
+          # Any other RK3588 board: the GPU, the video decoders, the USB 1.1
+          # hosts, the NPU driver of the build and from 26100 the USB 2.0
+          # hosts, for the RK3588's IDs, and nothing else.
+          foreach ($case in @(@(26300, 'rknpumcdm', 'rkcp0d20-ehci'), @(22631, 'rknpu-kmdf'))) {
+            $o = & powershell -NoProfile -ExecutionPolicy Bypass -File pkg\rk3576-drivers\install-online.ps1 -Board rk3588 -Plan -Build $case[0]
+            if ($LASTEXITCODE -ne 0) { $o | Out-Host; throw "rk3588 plan for $($case[0]): exit $LASTEXITCODE" }
+            $staged = @($o | Where-Object { $_ -match '^([\w-]+): would stage ' } | ForEach-Object { ($_ -split ':')[0] })
+            if ((@($staged | Sort-Object) -join ' ') -ne ((@('maliwddm', 'vdpu383', 'rkohci') + @($case | Select-Object -Skip 1) | Sort-Object) -join ' ')) { $o | Out-Host; throw "rk3588 $($case[0]): staged $staged" }
+            foreach ($d in @(@('maliwddm', 'RKCP7410'), @('vdpu383', 'RKCP0381'), @('vdpu383', 'RKCP0981'), @('rkohci', 'RKCP0D21'), @($case[1], 'RKCP3588'))) {
+              if (-not ($o | Where-Object { $_ -like "$($d[0]): would stage *ACPI\$($d[1])*" })) { $o | Out-Host; throw "rk3588 $($case[0]): $($d[0]) not planned for ACPI\$($d[1])" }
+            }
+            # the runner is no ARM64 board: the check says so
+            if (-not ($o | Where-Object { $_ -like 'Would stop: This Windows is *, not ARM64*' })) { $o | Out-Host; throw "rk3588 $($case[0]): the ARM64 check did not stop" }
+          }
           $o = & powershell -NoProfile -ExecutionPolicy Bypass -File pkg\rk3576-drivers\install-online.ps1 -Board nosuch -Plan
           if ($LASTEXITCODE -ne 2) { throw "an unknown board should exit 2, got $LASTEXITCODE" }
+          $global:LASTEXITCODE = 0
+      - name: Windows ranks rk3xnvme before stornvme
+        shell: powershell
+        run: |
+          # There is no Windows 10 on Arm to run this on. This is build 20348,
+          # the nearest there is above 19041 and below 22000, on x64: the INF
+          # of the package with its models for amd64, signed and trusted here.
+          $ErrorActionPreference = 'Continue'
+          Write-Host "build $([Environment]::OSVersion.Version)"
+          $kit = 'C:\Program Files (x86)\Windows Kits\10\bin'
+          $i2c = (Get-ChildItem $kit -Recurse -Filter inf2cat.exe | Select-Object -Last 1).FullName
+          $st = (Get-ChildItem $kit -Recurse -Filter signtool.exe | Where-Object FullName -like '*\x64\*' | Select-Object -Last 1).FullName
+          $c = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=rank test' -CertStoreLocation Cert:\LocalMachine\My -HashAlgorithm SHA256
+          Export-Certificate -Cert $c -FilePath C:\rank.cer | Out-Null
+          foreach ($s in 'Root', 'TrustedPublisher') { certutil -f -addstore $s C:\rank.cer | Out-Null; if ($LASTEXITCODE) { throw "certutil $s" } }
+          # First as it ships, then without the ranking value: what the date alone does.
+          foreach ($score in $true, $false) {
+            $d = "C:\rank-$score"; Copy-Item pkg\rk3576-drivers\drivers\rk3xnvme $d -Recurse; Remove-Item $d\*.cat
+            $t = (Get-Content $d\rk3xnvme.inf -Raw) -replace '(?i)ntarm64', 'NTamd64'
+            if ($t -notmatch '(?m)^FeatureScore') { throw 'no FeatureScore in rk3xnvme.inf' }
+            if (-not $score) { $t = $t -replace '(?m)^FeatureScore.*$', '' }
+            Set-Content -Encoding ascii $d\rk3xnvme.inf $t
+            & $i2c /driver:$d /os:10_VB_X64,ServerFE_X64; if ($LASTEXITCODE) { throw 'inf2cat' }
+            & $st sign /sm /fd sha256 /sha1 $c.Thumbprint (Get-ChildItem $d\*.cat).FullName; if ($LASTEXITCODE) { throw 'signtool' }
+            pnputil /add-driver $d\rk3xnvme.inf; if ($LASTEXITCODE) { throw 'pnputil' }
+            $r = @(powershell -NoProfile -ExecutionPolicy Bypass -File tools\nvme-test\rank.ps1)
+            Write-Host "FeatureScore ${score}:"; $r
+            if (-not ($r -match 'stornvme\.inf') -or $r[0] -notmatch '^00.* oem\d+\.inf\\RKNVME_Inst') { if ($score) { throw 'stornvme is not behind rk3xnvme' } }
+            pnputil /delete-driver ([regex]::Match(($r -match 'RKNVME_Inst')[0], 'oem\d+\.inf').Value) /force | Out-Null
+          }
+          Remove-Item "Cert:\LocalMachine\My\$($c.Thumbprint)", "Cert:\LocalMachine\Root\$($c.Thumbprint)", "Cert:\LocalMachine\TrustedPublisher\$($c.Thumbprint)" -ErrorAction SilentlyContinue
+          $global:LASTEXITCODE = 0
+      - name: win10-nvme.cmd on a stand-in Windows
+        shell: pwsh
+        run: |
+          # Made-up hives: build, board, is our driver in the image; then
+          # what the script must have done to stornvme.
+          $n = 0
+          foreach ($c in @(@(26300, 'tspi4m', $true, 0, $false, 4), @(22621, 'tspi4m', $true, 0, $false, 4), @(26300, 'tspi4m', $false, 1, $false, 0),
+                           @(22631, 'cm5io', $true, 0, $true, 0), @(22631, '', $true, 0, $true, 0), @(19045, 'rock4d', $true, 0, $false, 0),
+                           @(22621, 'tspi4m', $true, 0, $false, 4, 'SY'), @(26300, 'tspi4m', $true, 0, $false, 4, @('DB', 'SY')),
+                           @(19045, 'rock4d', $true, 0, $false, 0, @('DB', 'SY')))) {     # which hives list NVMe; DB (DRIVERS) when not said
+            $n++
+            $t = Join-Path $env:RUNNER_TEMP "nv$n"
+            New-Item -ItemType Directory -Force "$t\Windows\System32\config" | Out-Null
+            reg add 'HKLM\SOFTWARE\NVT\SW\Microsoft\Windows NT\CurrentVersion' /v CurrentBuildNumber /t REG_SZ /d $c[0] /f | Out-Null
+            $in = @(if ($c.Count -gt 6) { $c[6] } else { 'DB' })
+            reg add 'HKLM\SOFTWARE\NVT\DB\DriverDatabase' /f | Out-Null
+            foreach ($i in $in) {
+              $id = "HKLM\SOFTWARE\NVT\$i\DriverDatabase\DeviceIds\PCI\CC_010802"
+              reg add $id /v stornvme.inf /t REG_BINARY /d 01ff0000 /f | Out-Null
+              if ($c[2]) { reg add $id /v oem7.inf /t REG_BINARY /d 01ff0000 /f | Out-Null }
+            }
+            reg add 'HKLM\SOFTWARE\NVT\SY\ControlSet001\Services\stornvme' /v Start /t REG_DWORD /d 0 /f | Out-Null
+            reg add 'HKLM\SOFTWARE\NVT\SY\ControlSet001\Services\stornvme\StartOverride' /v 0 /t REG_DWORD /d 0 /f | Out-Null
+            foreach ($h in @(@('SW', 'SOFTWARE'), @('DB', 'DRIVERS'), @('SY', 'SYSTEM'))) {
+              reg save "HKLM\SOFTWARE\NVT\$($h[0])" "$t\Windows\System32\config\$($h[1])" /y | Out-Null
+              if ($LASTEXITCODE) { throw "reg save $($h[1])" }
+            }
+            reg delete 'HKLM\SOFTWARE\NVT' /f | Out-Null
+            cmd /c "pkg\rk3576-drivers\win10-nvme.cmd $t\ $($c[1])"
+            $rc = $LASTEXITCODE
+            $inbox = $false
+            foreach ($h in 'DRIVERS', 'SYSTEM') {
+              reg load HKLM\NVTD "$t\Windows\System32\config\$h" | Out-Null
+              if ($LASTEXITCODE) { throw "reg load $h" }
+              reg query 'HKLM\NVTD\DriverDatabase\DeviceIds\PCI\CC_010802' /v stornvme.inf 2>$null | Out-Null
+              if ($LASTEXITCODE -eq 0) { $inbox = $true }
+              reg unload HKLM\NVTD | Out-Null
+            }
+            reg load HKLM\NVTS "$t\Windows\System32\config\SYSTEM" | Out-Null
+            $start = [int]((reg query 'HKLM\NVTS\ControlSet001\Services\stornvme' /v Start | Select-String '0x(\d+)').Matches[0].Groups[1].Value)
+            reg query 'HKLM\NVTS\ControlSet001\Services\stornvme\StartOverride' 2>$null | Out-Null
+            $over = $LASTEXITCODE -eq 0
+            reg unload HKLM\NVTS | Out-Null
+            Write-Host "case ${n}: exit $rc, stornvme.inf listed $inbox, Start $start, StartOverride $over"
+            if ($rc -ne $c[3] -or $inbox -ne $c[4] -or $start -ne $c[5] -or $over -ne ($c[5] -ne 4)) { throw "case ${n}: want exit $($c[3]), listed $($c[4]), Start $($c[5])" }
+          }
           $global:LASTEXITCODE = 0
       - name: Wi-Fi firmware script, twice into a stand-in Windows (Windows PowerShell 5.1)
         shell: powershell
@@ -508,6 +675,21 @@ jobs:
             $hcd = @{ '43456' = 'BCM4345C5.hcd'; '43752' = 'BCM4362A2.hcd'; '43430' = 'BCM43430A1.hcd' }[$chip]
             if (-not (Test-Path "$win\System32\drivers\brcm\$hcd")) { throw "no $hcd" }
           }
+          # Asked for the 43456 on a board with the 43430 (Maskrom Studio up to
+          # 0.4.1 on the TaishanPi 1M): both sets, and on a 43456 board one.
+          foreach ($case in @(@('RKCP4343', 8), @('RKCP4345', 4))) {
+            $enum = "HKCU:\Software\fwtest-$($case[0])"
+            New-Item -Force -Path "$enum\ACPI\$($case[0])" | Out-Null
+            $win2 = Join-Path $env:RUNNER_TEMP "fakewin-$($case[0])\Windows"
+            New-Item -ItemType Directory -Force -Path "$win2\System32\config" | Out-Null
+            Set-Content "$win2\System32\config\SYSTEM" 'x'
+            $o = & powershell -NoProfile -ExecutionPolicy Bypass -File pkg\rk3576-drivers\install-firmware.ps1 -Chip 43456 -WindowsDir $win2 -EnumRoot $enum
+            $rc = $LASTEXITCODE
+            $o | Out-Host
+            $n = @(Get-ChildItem "$win2\System32\drivers\brcm").Count
+            if ($rc -ne 0 -or $n -ne $case[1]) { throw "$($case[0]): exit $rc, $n files, want $($case[1])" }
+          }
+          if (-not (Test-Path "$env:RUNNER_TEMP\fakewin-RKCP4343\Windows\System32\drivers\brcm\BCM43430A1.hcd")) { throw 'no BCM43430A1.hcd on a TaishanPi 1M' }
           $global:LASTEXITCODE = 0
       - name: Follow-up check against the real INFs (Windows PowerShell 5.1)
         shell: powershell
@@ -517,6 +699,353 @@ jobs:
           # package. test_online.ps1 from this commit, the scripts from the package.
           & powershell -NoProfile -ExecutionPolicy Bypass -File tools\rk3576-drivers\test_online.ps1 -Package pkg\rk3576-drivers
           if ($LASTEXITCODE -ne 0) { throw "test_online.ps1: exit $LASTEXITCODE" }
+
+
+  real-images:
+    name: install.cmd on Windows ${{ matrix.build }} (a real image)
+    # Microsoft's own ARM64 image, applied to a folder: the board's drivers go
+    # in, and stornvme must be gone from both driver databases. Windows 11 for
+    # the TaishanPi 4M (rk3xnvme11), Windows 10 for the ROCK 4D (rk3xnvme).
+    needs: package
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.real_images }}
+    runs-on: windows-2025
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - build: 19045
+            board: rock4d
+            driver: rk3xnvme
+            edition: Windows 10 Pro
+            kb: KB5066791
+            sha1: 21d0723b6c8e8be77e332aa44c77c9463ab66d6a
+            url: http://dl.delivery.mp.microsoft.com/filestreamingservice/files/0796d7b4-b59c-4aac-9b29-64666728c3e3/19045.3803.231204-0204.22h2_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_en-us.esd
+          - build: 22631
+            board: tspi4m
+            driver: rk3xnvme11
+            edition: Windows 11 Pro
+            sha1: f2bdb0b494f7a52697a3b155da7794d28b91914a
+            url: http://dl.delivery.mp.microsoft.com/filestreamingservice/files/48c0db41-e529-47bb-8049-b8d2f2708271/22631.2861.231204-0538.23H2_NI_RELEASE_SVC_REFRESH_CLIENTCONSUMER_RET_A64FRE_en-us.esd
+          - build: 26100
+            board: tspi4m
+            driver: rk3xnvme11
+            edition: Windows 11 Pro
+            kb: KB5063878
+            sha1: c78fd344e845d3b17cb91c40bf4a856459da1b6c
+            url: http://dl.delivery.mp.microsoft.com/filestreamingservice/files/37acc189-7f4f-4e07-976c-1cf0a099ec79/26100.4349.250607-1500.ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_en-us.esd
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rk3576-drivers-arm64
+          path: pkg
+      - name: The image
+        shell: pwsh
+        run: |
+          $env:BIG = "$((Get-PSDrive -PSProvider FileSystem | Sort-Object Free -Descending | Select-Object -First 1).Name):"
+          "BIG=$env:BIG" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          curl.exe -sSfL --retry 5 -o C:\w.esd '${{ matrix.url }}'
+          if ($LASTEXITCODE) { throw 'download' }
+          if ((Get-FileHash C:\w.esd -Algorithm SHA1).Hash -ne '${{ matrix.sha1 }}') { throw 'not the image Microsoft lists' }
+          $i = (Get-WindowsImage -ImagePath C:\w.esd | Where-Object ImageName -eq '${{ matrix.edition }}').ImageIndex
+          New-Item -ItemType Directory $env:BIG\img | Out-Null
+          dism /English /Apply-Image /ImageFile:C:\w.esd /Index:$i /ApplyDir:$env:BIG\img | Select-Object -Last 2
+          if ($LASTEXITCODE) { throw 'apply' }
+      - name: install.cmd, then both hives
+        shell: pwsh
+        run: |
+          Expand-Archive pkg\rk3576-drivers-arm64.zip -DestinationPath C:\p
+          function Hives($when) {
+            foreach ($h in 'DRIVERS', 'SYSTEM') {
+              reg load HKLM\RI "$env:BIG\img\Windows\System32\config\$h" | Out-Null
+              if ($LASTEXITCODE) { throw "reg load $h" }
+              $k = 'HKLM\RI\DriverDatabase\DeviceIds\PCI\CC_010802'
+              $v = @(reg query $k 2>$null | Select-String '^\s+(\S+\.inf)' | ForEach-Object { $_.Matches[0].Groups[1].Value })
+              $n = @(reg query 'HKLM\RI\DriverDatabase\DriverPackages' 2>$null | Where-Object { $_ }).Count
+              reg unload HKLM\RI | Out-Null
+              Write-Host "${when}: $h hive, $n packages, NVMe: $($v -join ', ')"
+              [pscustomobject]@{ Hive = $h; Infs = $v }
+            }
+          }
+          $a = @(Hives before)
+          if (-not ($a | Where-Object { $_.Infs -contains 'stornvme.inf' })) { throw 'stornvme.inf in neither hive before: the test shows nothing' }
+          # PowerShell 7's module path would hide Get-FileHash from the scripts' Windows PowerShell.
+          $env:PSModulePath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules"
+          cmd /c "C:\p\rk3576-drivers\install.cmd $env:BIG\img\ ${{ matrix.board }}"
+          if ($LASTEXITCODE) { throw "install.cmd: $LASTEXITCODE" }
+          $b = @(Hives after)
+          if ($b | Where-Object { $_.Infs -contains 'stornvme.inf' }) { throw 'stornvme.inf is still registered' }
+          reg load HKLM\RI $env:BIG\img\Windows\System32\config\SYSTEM | Out-Null
+          foreach ($s in 'stornvme', '${{ matrix.driver }}') { Write-Host "$s Start: $((Get-ItemProperty "HKLM:\RI\ControlSet001\Services\$s" -ErrorAction SilentlyContinue).Start)" }
+          $off = (Get-ItemProperty 'HKLM:\RI\ControlSet001\Services\stornvme').Start
+          $on = (Get-ItemProperty 'HKLM:\RI\ControlSet001\Services\${{ matrix.driver }}' -ErrorAction SilentlyContinue).Start
+          [gc]::Collect(); reg unload HKLM\RI | Out-Null
+          if ('${{ matrix.board }}' -eq 'tspi4m' -and $off -ne 4) { throw 'stornvme is not disabled' }
+          reg load HKLM\RI "$env:BIG\img\Windows\System32\config\SOFTWARE" | Out-Null
+          foreach ($s in 'ROOT', 'TrustedPublisher') {
+            foreach ($c in Get-ChildItem C:\p\rk3576-drivers\certs\*.cer) {
+              $tp = (New-Object Security.Cryptography.X509Certificates.X509Certificate2 $c.FullName).Thumbprint
+              if (-not (Test-Path "HKLM:\RI\Microsoft\SystemCertificates\$s\Certificates\$tp")) { throw "$($c.Name) is not trusted in $s" }
+            }
+          }
+          [gc]::Collect(); reg unload HKLM\RI | Out-Null
+          # Windows starts from an NVMe drive only with these two in the SYSTEM hive.
+          if ($on -ne 0) { throw '${{ matrix.driver }} is no boot driver' }
+          if (-not ($b | Where-Object { $_.Hive -eq 'SYSTEM' -and ($_.Infs -like 'oem*.inf') })) { throw '${{ matrix.driver }} is not in the boot driver database' }
+      # What a cumulative update does to it, one that brings another stornvme:
+      # KB5066791 (2025-10) 19041.4355 over 3636, KB5063878 (2025-08)
+      # 26100.4946 over 4202.
+      - name: The same after a cumulative update
+        if: matrix.kb
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          trap { Write-Host "::warning::the cumulative update test: $_"; break }
+          $u = 'https://www.catalog.update.microsoft.com'
+          $h = (Invoke-WebRequest "$u/Search.aspx?q=${{ matrix.kb }}" -UserAgent 'Mozilla/5.0' -MaximumRetryCount 5 -RetryIntervalSec 20).Content
+          $m = @([regex]::Matches($h, '(?s)id=["'']([0-9a-f-]{36})_link["''][^>]*>\s*([^<]+?)\s*<') | Where-Object { $_.Groups[2].Value -match 'Cumulative Update for Windows (11.*24H2|10.*22H2).*arm64' -and $_.Groups[2].Value -notmatch 'Dynamic' })
+          if (-not $m.Count) { throw 'NOT TESTED: the update is not in the catalog page' }
+          $id = $m[0].Groups[1].Value; Write-Host $m[0].Groups[2].Value
+          $d = (Invoke-WebRequest "$u/DownloadDialog.aspx" -Method Post -UserAgent 'Mozilla/5.0' -Body @{ updateIDs = "[{`"size`":0,`"languages`":`"`",`"uidInfo`":`"$id`",`"updateID`":`"$id`"}]" }).Content
+          $f = @([regex]::Matches($d, "https?://[^'`"]+\.msu") | ForEach-Object Value | Select-Object -Unique)
+          if (-not $f.Count) { throw 'NOT TESTED: no download address' }
+          New-Item -ItemType Directory -Force $env:BIG\msu, $env:BIG\scr | Out-Null
+          foreach ($x in $f) { $o = "$env:BIG\msu\$(($x -split '/')[-1])"; curl.exe -sSfL --retry 5 -o $o $x; if ($LASTEXITCODE) { throw 'NOT TESTED: download' }; Write-Host "$o $([int]((Get-Item $o).Length / 1e6)) MB" }
+          $k = (Get-ChildItem $env:BIG\msu -Filter *${{ matrix.kb }}*).FullName
+          dism /English /Image:$env:BIG\img\ /Add-Package /PackagePath:$k /ScratchDir:$env:BIG\scr | Select-Object -Last 6
+          if ($LASTEXITCODE) { throw "NOT TESTED: the update did not go in ($LASTEXITCODE)" }
+          Write-Host "stornvme.sys now $((Get-Item $env:BIG\img\Windows\System32\drivers\stornvme.sys).VersionInfo.FileVersionRaw)"
+          foreach ($h in 'DRIVERS', 'SYSTEM') {
+            reg load HKLM\RI "$env:BIG\img\Windows\System32\config\$h" | Out-Null
+            $v = @(reg query 'HKLM\RI\DriverDatabase\DeviceIds\PCI\CC_010802' 2>$null | Select-String '^\s+(\S+\.inf)' | ForEach-Object { $_.Matches[0].Groups[1].Value })
+            Write-Host "after the update: $h hive, NVMe: $($v -join ', ')"
+            if ($h -eq 'SYSTEM') {
+              foreach ($s in 'stornvme', '${{ matrix.driver }}') { Write-Host "after the update: $s Start $((Get-ItemProperty "HKLM:\RI\ControlSet001\Services\$s").Start)" }
+              if (-not ($v -like 'oem*.inf') -or (Get-ItemProperty 'HKLM:\RI\ControlSet001\Services\${{ matrix.driver }}').Start -ne 0) { $bad = $true }
+            }
+            [gc]::Collect(); reg unload HKLM\RI | Out-Null
+          }
+          reg load HKLM\RI "$env:BIG\img\Windows\System32\config\SOFTWARE" | Out-Null
+          $n = @(Get-ChildItem HKLM:\RI\Microsoft\SystemCertificates\TrustedPublisher\Certificates).Count; Write-Host "after the update: $n trusted publishers"
+          [gc]::Collect(); reg unload HKLM\RI | Out-Null
+          if ($bad -or -not $n) { throw 'the update took our driver or its certificate out' }
+          # Not the exit code of the last reg.exe.
+          $global:LASTEXITCODE = 0
+      - uses: actions/checkout@v4
+        with:
+          path: src
+          sparse-checkout: tools/nvme-test
+      - name: The board test's scripts, on a virtual disk
+        if: matrix.board == 'tspi4m'
+        shell: powershell
+        run: |
+          cmd /c "rd /s /q $env:BIG\img 2>nul"
+          Copy-Item src\tools\nvme-test\nvme-next.ps1 C:\p\
+          $big = Get-PSDrive -PSProvider FileSystem | Sort-Object Free -Descending | Select-Object -First 1
+          Get-PSDrive -PSProvider FileSystem | ForEach-Object { Write-Host "$($_.Name): $([int]($_.Free / 1e9)) GB free" }
+          "create vdisk file=$($big.Name):\t.vhdx maximum=60000 type=expandable", 'attach vdisk' | Set-Content -Encoding ascii C:\dp.txt
+          diskpart /s C:\dp.txt | Out-Null
+          $n = @(Get-Disk | Where-Object BusType -eq 'File Backed Virtual')
+          if ($n.Count -ne 1) { throw "$($n.Count) virtual disks" }
+          $x = 'C:\p\nvme-next.ps1'
+          powershell -NoProfile -ExecutionPolicy Bypass -File $x -Step Show
+          # A wrong text, or a disk in keep.txt, must write nothing.
+          $sys = Get-Disk | Where-Object IsBoot
+          cmd /c "powershell -NoProfile -ExecutionPolicy Bypass -File $x -Step Write -VirtualDisk $($n[0].Number) -Erase ERASE 2>&1"
+          if (-not $LASTEXITCODE -or (Get-Disk -Number $n[0].Number).PartitionStyle -ne 'RAW') { throw 'a wrong text went through' }
+          cmd /c "powershell -NoProfile -ExecutionPolicy Bypass -File $x -Step Write -VirtualDisk $($sys.Number) 2>&1"
+          if (-not $LASTEXITCODE) { throw 'the runner''s own disk was accepted' }
+          $t = "ERASE $("$($n[0].FriendlyName)".Trim()) $("$($n[0].SerialNumber)".Trim())"
+          'kept-1' | Set-Content C:\p\keep.txt
+          cmd /c "powershell -NoProfile -ExecutionPolicy Bypass -File $x -Step Write -Serial kept-1 2>&1"
+          if (-not $LASTEXITCODE) { throw 'a disk in keep.txt was accepted' }
+          $o = @(powershell -NoProfile -ExecutionPolicy Bypass -File C:\p\nvme-next.ps1 -Step Write -VirtualDisk $n[0].Number -Minutes 1 -Erase $t)
+          $rc = $LASTEXITCODE; $o
+          if ($rc -or @($o -match ': PASS$').Count -ne 2 -or @($o -match ' files, 0 bad$').Count -ne 4 -or -not ($o -match 'process start \d+ ms') -or (Get-Content C:\p\trail.txt -Tail 1) -notmatch 'write test finished$') { throw "Write: exit $rc" }
+          # The runner's bcdboot (26100) cannot take the boot files of a 22631 image.
+          if (${{ matrix.build }} -lt 26100) { $global:LASTEXITCODE = 0; exit 0 }
+          powershell -NoProfile -ExecutionPolicy Bypass -File C:\p\nvme-next.ps1 -Step Install -VirtualDisk $n[0].Number -Image C:\w.esd | Tee-Object -Variable o
+          if ($LASTEXITCODE -or -not ($o -match '^READY')) { throw "Install: exit $LASTEXITCODE" }
+          powershell -NoProfile -ExecutionPolicy Bypass -File C:\p\nvme-next.ps1 -Step Reset -VirtualDisk $n[0].Number | Tee-Object -Variable o
+          if ($LASTEXITCODE -or -not ($o -match '^READY')) { throw "Reset: exit $LASTEXITCODE" }
+          $global:LASTEXITCODE = 0
+
+  online-rk3588:
+    name: install.cmd /online rk3588 and /uninstall, for real on Windows on ARM
+    # The runner has none of the devices, so the plain
+    # command must refuse and change nothing. With -SkipChecks the real
+    # package goes in (certificates, GPU firmware, five drivers staged),
+    # and /uninstall must leave the DriverStore, the certificate stores and
+    # System32 as they were.
+    needs: package
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rk3576-drivers-arm64
+          path: pkg
+      - uses: actions/checkout@v4
+        with:
+          path: src
+          sparse-checkout: tools
+      - name: Windows ranks rk3xnvme11 before stornvme, rtkbtusb before bth
+        shell: powershell
+        run: |
+          # With stornvme.inf still registered, as after a Windows update.
+          $ErrorActionPreference = 'Continue'
+          Expand-Archive pkg\rk3576-drivers-arm64.zip -DestinationPath C:\rank
+          $p = 'C:\rank\rk3576-drivers'
+          Write-Host 'without our package:'; $a = @(powershell -NoProfile -ExecutionPolicy Bypass -File src\tools\nvme-test\rank.ps1); $a
+          if (-not ($a -match 'stornvme\.inf')) { throw 'no stornvme.inf in the list: the test shows nothing' }
+          # The certificates as install.cmd puts them into an image: the registry, not certutil.
+          cmd /c "$p\certs\trust-offline.cmd HKLM\SOFTWARE"; if ($LASTEXITCODE) { throw 'trust-offline.cmd' }
+          pnputil /add-driver "$p\drivers\rk3xnvme11\rk3xnvme11.inf"; if ($LASTEXITCODE) { throw 'pnputil' }
+          Write-Host 'with our package, vendor 1E95, then 144D:'
+          foreach ($v in '1E95', '144D') {
+            $b = @(powershell -NoProfile -ExecutionPolicy Bypass -File src\tools\nvme-test\rank.ps1 -Vendor $v); $b
+            if (-not ($b -match 'stornvme\.inf') -or $b[0] -notmatch '^00.* oem\d+\.inf\\RKNVME_Inst') { throw 'stornvme is not behind rk3xnvme11' }
+          }
+          $oem = [regex]::Match($b[0], 'oem\d+\.inf').Value
+          pnputil /delete-driver $oem /force | Out-Null
+          # TaishanPi 4M, 2026-12-23: without the trust Windows took bth.inf
+          # (00FF2003 against 80FF0001), and Bluetooth ran without its patch.
+          pnputil /add-driver "$p\drivers\rtkbtusb\rtkbtusb.inf"; if ($LASTEXITCODE) { throw 'pnputil rtkbtusb' }
+          $b = @(powershell -NoProfile -ExecutionPolicy Bypass -File src\tools\nvme-test\rank.ps1 -Class e0cbf06c-cd8b-4647-bb8a-263b43f0f974 -Hw 'USB\VID_0BDA&PID_B85B&REV_0000;USB\VID_0BDA&PID_B85B' -Compat 'USB\Class_E0&SubClass_01&Prot_01;USB\Class_E0&SubClass_01;USB\Class_E0'); $b
+          if (-not ($b -match ' bth\.inf')) { throw 'no bth.inf in the list: the test shows nothing' }
+          if ($b[0] -notmatch '^00.* oem\d+\.inf\\RTKBT_Inst') { throw 'bth.inf is not behind rtkbtusb' }
+          pnputil /delete-driver ([regex]::Match($b[0], 'oem\d+\.inf').Value) /force | Out-Null
+          foreach ($c in Get-ChildItem "$p\certs" -Filter *.cer) {
+            $tp = (New-Object Security.Cryptography.X509Certificates.X509Certificate2 $c.FullName).Thumbprint
+            foreach ($st in 'ROOT', 'TrustedPublisher') { Remove-Item "HKLM:\SOFTWARE\Microsoft\SystemCertificates\$st\Certificates\$tp" -Recurse -Force }
+          }
+          $global:LASTEXITCODE = 0
+      - name: mark-reinstall.ps1 takes stornvme.inf out of this Windows
+        shell: powershell
+        run: |
+          # As install-online.ps1 runs it: as SYSTEM, in the running Windows.
+          Expand-Archive pkg\rk3576-drivers-arm64.zip -DestinationPath C:\nvpkg
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory C:\nvmark | Out-Null
+          Copy-Item C:\nvpkg\rk3576-drivers\mark-reinstall.ps1 C:\nvmark
+          'PCI\CC_010802 stornvme.inf' | Out-File -Encoding ascii C:\nvmark\unmap.txt
+          $keys = 'SYSTEM', 'DRIVERS' | ForEach-Object { "HKLM:\$_\DriverDatabase\DeviceIds\PCI\CC_010802" }
+          function Listed { @($keys | Where-Object { Get-ItemProperty -LiteralPath $_ -Name stornvme.inf -ErrorAction SilentlyContinue }) }
+          Write-Host "build $([Environment]::OSVersion.Version), DRIVERS loaded: $(Test-Path HKLM:\DRIVERS), config\DRIVERS: $(Test-Path C:\Windows\System32\config\DRIVERS)"
+          $before = @(Listed); Write-Host "listed before: $($before -join ', ')"
+          if (-not $before.Count) { throw 'stornvme.inf is in neither hive: the test shows nothing' }
+          schtasks /create /tn nvmark /ru SYSTEM /sc once /st 00:00 /f /tr "powershell -NoProfile -ExecutionPolicy Bypass -File C:\nvmark\mark-reinstall.ps1" | Out-Null
+          schtasks /run /tn nvmark | Out-Null
+          for ($i = 0; $i -lt 60 -and -not (Test-Path C:\nvmark\mark-reinstall.log); $i++) { Start-Sleep 1 }
+          schtasks /delete /tn nvmark /f | Out-Null
+          Get-Content C:\nvmark\mark-reinstall.log
+          $after = @(Listed)
+          if ($after.Count) { throw "still listed: $($after -join ', ')" }
+      - name: Install and uninstall (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          Expand-Archive pkg\rk3576-drivers-arm64.zip -DestinationPath C:\rkpkg
+          $p = 'C:\rkpkg\rk3576-drivers'
+          function Snap {
+            $s = @(Get-ChildItem C:\Windows\INF -Filter oem*.inf | ForEach-Object { "$($_.Name) $((Get-FileHash $_.FullName).Hash)" })
+            # the package's certificates only: Windows adds roots by itself
+            foreach ($c in Get-ChildItem "$p\certs" -Filter *.cer) {
+              $tp = (New-Object Security.Cryptography.X509Certificates.X509Certificate2 $c.FullName).Thumbprint
+              foreach ($st in 'Root', 'TrustedPublisher') { if (Test-Path "Cert:\LocalMachine\$st\$tp") { $s += "$st $($c.Name)" } }
+            }
+            foreach ($f in 'drivers\mali_csffw.bin', 'OpenCL.dll') { if (Test-Path "C:\Windows\System32\$f") { $s += "$f $((Get-FileHash "C:\Windows\System32\$f").Hash)" } }
+            foreach ($k in 'maliwddm', 'vdpu383', 'rknpumcdm', 'rkohci') { if (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$k") { $s += "service $k" } }
+            $s += "EnablePreemption $((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers\Scheduler' -ErrorAction SilentlyContinue).EnablePreemption)"
+            $s += "ProgramData $(Test-Path C:\ProgramData\RK3576)"
+            $s += @(Get-ChildItem C:\Windows\Temp -Filter rk3576-drivers-* | ForEach-Object { $_.Name })
+            $s | Sort-Object
+          }
+          function Same($a, $b, $what) {
+            $d = Compare-Object @($a) @($b)
+            if ($d) { $d | Out-Host; throw "$what changed this Windows" }
+          }
+          $before = Snap
+          $o = & cmd /c "$p\install.cmd /online rk3588"
+          $rc = $LASTEXITCODE; $o | Out-Host
+          if ($rc -ne 3) { throw "install.cmd /online rk3588 on the runner: exit $rc, want 3" }
+          if (-not ($o | Where-Object { $_ -like '*no device ACPI\RKCP7410*' })) { throw 'no word about the missing GPU' }
+          # The runner image has test signing on (run 50925310646), so whether
+          # the command is offered has to match what the loader was told.
+          $opts = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control').SystemStartOptions
+          $on = $opts -match '(^|\s)TESTSIGNING(\s|$)'
+          Write-Host "SystemStartOptions: $opts"
+          $offered = [bool]($o | Where-Object { $_ -like '*bcdedit /set testsigning on*' })
+          if ($offered -eq $on) { throw "test signing is $on in SystemStartOptions, but the command was offered: $offered" }
+          Same $before (Snap) 'the refused install'
+          & cmd /c "$p\install.cmd /online rk3588x"; if ($LASTEXITCODE -ne 2) { throw 'an unknown board' }
+          & cmd /c "$p\install.cmd C:\ rk3588"; if ($LASTEXITCODE -ne 2) { throw 'rk3588 offline should be refused' }
+          & cmd /c "$p\install.cmd /uninstall tspi4m"; if ($LASTEXITCODE -ne 2) { throw '/uninstall tspi4m should be refused' }
+          & cmd /c "$p\install.cmd /uninstall rk3588"; if ($LASTEXITCODE -ne 2) { throw '/uninstall without a record should exit 2' }
+          # twice: the second run finds everything there and keeps the record
+          foreach ($pass in 1, 2) {
+            & powershell -NoProfile -ExecutionPolicy Bypass -File "$p\install-online.ps1" -Board rk3588 -SkipChecks | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "install pass ${pass}: exit $LASTEXITCODE" }
+          }
+          $rec = Get-Content C:\ProgramData\RK3576\rk3588\installed.json -Raw; $rec | Out-Host
+          $rec = $rec | ConvertFrom-Json
+          if (@($rec.packages).Count -ne 5) { throw "the record has $(@($rec.packages).Count) packages, want 5" }
+          # rkcp0d20-ehci is an INF for Windows' own usbehci: no image
+          if (@($rec.packages | Where-Object { -not $_.image -and $_.dir -ne 'rkcp0d20-ehci' }).Count) { throw 'a package without its DriverStore image' }
+          if (-not (Test-Path C:\Windows\System32\drivers\mali_csffw.bin)) { throw 'no GPU firmware' }
+          if (@($rec.certs | Where-Object { $_.name -eq 'worproject.cer' }).Count) { throw 'worproject.cer was trusted' }
+          $mid = Snap
+          & powershell -NoProfile -ExecutionPolicy Bypass -File "$p\uninstall-online.ps1" -Plan | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "uninstall plan: exit $LASTEXITCODE" }
+          Same $mid (Snap) 'the uninstall plan'
+          & cmd /c "$p\install.cmd /uninstall rk3588" | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "uninstall: exit $LASTEXITCODE" }
+          Same $before (Snap) 'install and uninstall together'
+          $global:LASTEXITCODE = 0
+      - name: The optional video encoder, on, off and removed (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $p = 'C:\rkpkg\rk3576-drivers'; $d = "$p\drivers\rkvenc"
+          $dll = 'C:\Program Files\rkvencmft\rkvencmft.dll'
+          $clsid = 'HKLM:\SOFTWARE\Classes\CLSID\{FF41F06F-51EC-49A6-AEA7-8B8142A3A809}'
+          $hevc = 'HKLM:\SOFTWARE\Classes\CLSID\{5B0E6B0C-6D0F-4C53-9A0B-6A7F3C1E2D58}'
+          function Snap {
+            Get-ChildItem C:\Windows\INF -Filter oem*.inf | ForEach-Object { "$($_.Name) $((Get-FileHash $_.FullName).Hash)" } | Sort-Object
+            "dll $(Test-Path $dll)"; "clsid $(Test-Path $clsid) $(Test-Path $hevc)"; "folder $(Test-Path 'C:\Program Files\rkvencmft')"
+          }
+          function Enc([int]$want, [string[]]$a) {
+            & powershell -NoProfile -ExecutionPolicy Bypass -File "$d\encoder.ps1" @a | Out-Host
+            if ($LASTEXITCODE -ne $want) { throw "encoder.ps1 ${a}: exit $LASTEXITCODE, want $want" }
+          }
+          function Same($a, $b, $what) { $x = Compare-Object @($a) @($b); if ($x) { $x | Out-Host; throw "$what changed this Windows" } }
+          $before = Snap
+          Enc 0 @()
+          Enc 3 @('-On')          # no device here
+          Enc 1 @('-On', '-Off')
+          Enc 0 @('-Off')
+          Same $before (Snap) 'encoder.ps1 without the device'
+          foreach ($s in 'Root', 'TrustedPublisher') { certutil -f -addstore $s "$p\certs\woa-rk3576.cer" | Out-Null; if ($LASTEXITCODE) { throw "certutil $s" } }
+          pnputil /add-driver "$d\rkvenc.inf" | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "pnputil: $LASTEXITCODE" }
+          $staged = Snap
+          Enc 0 @('-On', '-NoDevice')
+          if (-not (Test-Path $dll) -or -not (Test-Path $clsid) -or -not (Test-Path $hevc)) { throw 'not registered' }
+          # an update while a program has the encoder loaded
+          Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern IntPtr LoadLibraryW(string n); [DllImport("kernel32.dll")] public static extern bool FreeLibrary(IntPtr m);'
+          $m = [W.K]::LoadLibraryW($dll)
+          if ($m -eq [IntPtr]::Zero) { throw 'cannot load the encoder' }
+          Enc 0 @('-On', '-NoDevice')
+          if ((Get-FileHash $dll).Hash -ne (Get-FileHash "$d\rkvencmft.dll").Hash) { throw 'the installed DLL is another one' }
+          [void][W.K]::FreeLibrary($m)
+          Enc 0 @()
+          Enc 0 @('-Off')
+          Same $staged (Snap) 'on and off'
+          Enc 0 @('-On', '-NoDevice')
+          Enc 0 @('-Remove')
+          Same $before (Snap) 'on and removed'
+          foreach ($s in 'Root', 'TrustedPublisher') {
+            $tp = (New-Object Security.Cryptography.X509Certificates.X509Certificate2 "$p\certs\woa-rk3576.cer").Thumbprint
+            Remove-Item "Cert:\LocalMachine\$s\$tp" -Force -ErrorAction SilentlyContinue
+          }
+          $global:LASTEXITCODE = 0
 
   online-verify:
     name: install.cmd /online follow-up check, simulated on a Windows runner
@@ -528,7 +1057,7 @@ jobs:
       - name: Parse under Windows PowerShell 5.1
         shell: powershell
         run: |
-          foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'test_online.ps1') {
+          foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'rk3588.ps1', 'uninstall-online.ps1', 'test_online.ps1') {
             $tok = $null; $err = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "tools\rk3576-drivers\$f"), [ref]$tok, [ref]$err)
             if ($err) { $err | Out-Host; throw "$f does not parse" }
@@ -543,8 +1072,9 @@ jobs:
 
   release:
     name: Rolling "ci" release (driver package)
-    needs: [package, online-plan, online-verify]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [package, online-plan, online-rk3588, online-verify]
+    # not a test package with a GPU driver from another branch
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (github.event.inputs.gpu_branch || 'main') == 'main'
     runs-on: ubuntu-latest
     permissions:
       contents: write

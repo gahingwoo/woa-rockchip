@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<!-- Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+     SPDX-License-Identifier: MIT -->
+<html lang="en">
+<meta charset="utf-8">
+<title>Hardware H.264 encoder test</title>
+<canvas id="c" width="1280" height="720" style="width:640px"></canvas>
+<pre id="log"></pre>
+<script>
+const lines = [];
+function say(text) {
+  lines.push(text);
+  document.getElementById('log').textContent = lines.join('\n');
+}
+
+// Does WebCodecs work at all? The software encoder answers that.
+async function software() {
+  const answer = await VideoEncoder.isConfigSupported({
+    codec: 'avc1.42001f', width: 1280, height: 720, bitrate: 4000000, framerate: 30,
+    hardwareAcceleration: 'prefer-software',
+  });
+  say(`baseline, prefer-software: ${answer.supported ? 'supported' : 'not supported'}`);
+}
+
+async function run(codec, name, latencyMode) {
+  const config = {
+    codec, width: 1280, height: 720, bitrate: 4000000, framerate: 30, latencyMode,
+    hardwareAcceleration: 'prefer-hardware', avc: { format: 'annexb' },
+  };
+  const answer = await VideoEncoder.isConfigSupported(config);
+  say(`${name}, ${latencyMode}, prefer-hardware: ${answer.supported ? 'SUPPORTED' : 'not supported'}`);
+  if (!answer.supported)
+    return null;
+
+  const parts = [];
+  let failure = null;
+  const encoder = new VideoEncoder({
+    output: chunk => {
+      const data = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(data);
+      parts.push(data);
+    },
+    error: e => { failure = e; },
+  });
+  encoder.configure(config);
+  const canvas = document.getElementById('c');
+  const g = canvas.getContext('2d');
+  for (let n = 0; n < 60 && !failure; n++) {
+    g.fillStyle = '#203080';
+    g.fillRect(0, 0, 1280, 720);
+    g.fillStyle = '#ffe000';
+    g.fillRect(n * 16, 200, 300, 300);
+    const frame = new VideoFrame(canvas, { timestamp: n * 1e6 / 30 });
+    encoder.encode(frame, { keyFrame: n === 0 });
+    frame.close();
+    while (encoder.encodeQueueSize > 4 && !failure)
+      await new Promise(r => setTimeout(r, 5));
+  }
+  try {
+    await encoder.flush();
+  } catch (e) {
+    failure = failure || e;
+  }
+  say(`  ${parts.length} of 60 pictures` + (failure ? `, error: ${failure}` : ''));
+  return failure ? null : new Blob(parts);
+}
+
+(async () => {
+  let stream = null;
+  try {
+    say(navigator.userAgent);
+    if (!('VideoEncoder' in window))
+      throw new Error('no WebCodecs in this browser');
+    await software();
+    for (const [codec, name] of [['avc1.42001f', 'baseline'], ['avc1.4d001f', 'main'], ['avc1.64001f', 'high']])
+      for (const mode of ['quality', 'realtime'])
+        stream = await run(codec, name, mode) || stream;
+  } catch (e) {
+    say(`error: ${e}`);
+  }
+  if (location.protocol === 'http:') {
+    if (stream)
+      await fetch('/stream', { method: 'POST', body: stream });
+    await fetch('/result', { method: 'POST', body: lines.join('\n') });
+  }
+  say('done');
+})();
+</script>
+</html>

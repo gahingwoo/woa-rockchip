@@ -8,7 +8,7 @@
 |---|---|---|---|---|
 | 耳机孔和耳机孔麦克风（ES8388） | JLCLab (LCKFB) TaishanPi 3M | `PcdAnalogAudioPreset`（这块板子上为 TRUE） | rk3xi2sbus、csaudiork3x 1.0.0.135 或更新、es8323、pl330dma | 板测 |
 | HDMI 输出，48 kHz 立体声 | TaishanPi 3M | `PcdHdmiAudioPreset`（TRUE） | 同上，另加负责 HDMI 的 wddm-mali | 板测 |
-| HDMI 输出 | CM5-IO | `PcdHdmiAudioPreset`（TRUE） | 同上 | 仅 CI |
+| HDMI 输出 | CM5-IO | `PcdHdmiAudioPreset`（TRUE） | 同上 | 板测 |
 | ES8388：CN3 排针（OUT2 在测试点上），LIN2/RIN2 差分麦克风焊盘 | CM5-IO | edk2-rk3576 0.5.0 | 同上，es8323 中断可选 | 仅 CI |
 | ES8388：耳机孔，LIN1 麦克风 | ROCK 4D | edk2-rk3576 0.5.0 | 同上 | 板测（插拔检测没试过） |
 | HDMI 输出 | ROCK 4D | edk2-rk3576 0.5.0 | 同上，另加负责 HDMI 的 wddm-mali | 板测 |
@@ -48,6 +48,8 @@ Windows 没有这颗 SoC 的时钟、复位、电源域和引脚驱动，所以�
 I²S 的方式运行这个模块：作为位时钟和帧的 master，每帧两个 32 位 slot，都在 lane 0 上，sclk = 64 fs，每个采样占一个
 32 位 FIFO 字。因此每个 SAI 端点都是 48 kHz 立体声，32 位容器里有 24 个有效位。sclk 和 LRCK 从启动一直运行到 D3，
 两个音频流之间也不停；开始和停止只是开关 TX 或 RX 以及对应的 DMA。
+
+暂停的流保留位置，继续时从原处接着放。每个流在开始时取一个 PL330 通道，暂停或停止时归还。有流占着通道时，`pl330dma` 不能被移除（在设备管理器里禁用或更新）；没有时可以，下一个流会找到新的实例。音频设备被移除时，`hw_quiesce` 会在总线设备消失之前结束对寄存器、中断和 DMA 的一切使用，流还开着也一样。[`tools/drvtest`](../../tools/drvtest) 在主机上运行这部分代码。
 
 `rockchip,sai-tx-route` 和 `rockchip,sai-rx-route` 就是 mainline 的
 `rockchip,sai-tx-route`/`-rx-route`，每个 lane 打包成一个 nibble，lane 0 在 bit 15:12。TaishanPi 3M 的
@@ -160,7 +162,7 @@ ROCK 4D 的 J18 没有检测开关。它的麦克风触点从 VCCA3V3_CODEC 经 
 
 （固件：与 `BOARD_CODEC_NO_HPDET` 并列的 `BOARD_CODEC_HPDET_SARADC`。）es8323 在 `\Callback\Rk3xSaradcJack` 上注册，先询问当前状态，之后像处理 GPIO 边沿一样处理每次变化：控制功放，并把 `CSAudioEndpointJackState` 发给 csaudiork3x。SARADC 驱动还没应答或没安装时，端点保持插入状态。它在其他 `Jack*` 值旁边写入 `JackSaradc`（跟随 rk3xsaradc 时为 1）和 `JackSaradcStates`。`JackDetect` 设为 0 同样会关掉它。仅 CI。
 
-## TaishanPi 1M（RK3566）：I2S/TDM 和 RK809（仅 CI）
+## TaishanPi 1M（RK3566）：I2S/TDM 和 RK809
 
 RK3566 没有 SAI。它的 I2S1（`rockchip,rk3568-i2s-tdm`，0xFE410000）就是这些驱动原本面向的 RK3588 I2S/TDM，所以 csaudiork3x 在上面跑原来的 16 位 I2S 路径。codec 是 RK809 PMIC 自带的。
 
@@ -190,7 +192,7 @@ PL330 的程序是 32 位的：音频缓冲区必须在 4 GB 以下。
 
 1. 固件：0.5.0 或更新的 edk2-rk3576。
 2. 已签名的驱动包在 WinPE 介质的 `woa-audio\` 里，旁边是这次构建的测试证书。部署脚本不会注入它们。
-   按[驱动](../drivers.zh-CN.md)一页的方法安装：先信任证书，然后对 rk3xi2sbus、csaudiork3x 和 es8323 运行
+   按[驱动](drivers.zh-CN.md)一页的方法安装：先信任证书，然后对 rk3xi2sbus、csaudiork3x 和 es8323 运行
    `pnputil /add-driver ...`（只暂存，不加 `/install`），再重启。`pl330dma` 已经从 `woa-drivers\` 装好了。CI 工作流的 artifact
    里是未签名的 catalog，装不上。
 3. 设备管理器里，DSDT 发布的每个 SAI 会出现一个 "Rockchip SAI Bus"，每个下面有一个 "Rockchip I2S Audio (WDM)"；

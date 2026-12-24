@@ -76,6 +76,7 @@ Environment:
 
 #define DWCMSHC_HOST_CTRL3              0x508
 #define DWCMSHC_EMMC_CONTROL            0x52c
+#define DWCMSHC_EMMC_ATCTRL             0x540
 
 
 //
@@ -131,6 +132,29 @@ Environment:
 #define DWCMSHC_EMMC_DLL_STRBIN_DELAY_NUM_SEL        (1 << 26)
 #define DWCMSHC_EMMC_DLL_STRBIN_DELAY_NUM_SHIFT      16
 #define DWCMSHC_EMMC_DLL_STRBIN_DELAY_NUM_DEFAULT    0x10
+
+//
+// HS200 values, from mainline sdhci-of-dwcmshc.c dwcmshc_rk3568_set_clock()
+// as it runs for the RK3588 (revision 1)
+//
+#define DWCMSHC_HOST_CTRL3_CMD_CONFLICT              (1 << 0)
+#define DWCMSHC_HOST_CTRL3_NO_CLK_GATE               (1 << 4)
+#define DWCMSHC_DLL_CTRL_RESET                       (1 << 1)
+#define DWCMSHC_DLL_CTRL_START                       ((0x5 << 16) | (0x2 << 8) | (1 << 0))
+#define DWCMSHC_DLL_STATUS0_LOCKED                   (1 << 8)
+#define DWCMSHC_DLL_STATUS0_TIMEOUT                  (1 << 9)
+#define DWCMSHC_ATCTRL_TUNING                        ((0x1 << 16) | (0x3 << 17) | (0x3 << 19))
+#define DWCMSHC_DLL_DLYENA                           (1 << 27)
+#define DWCMSHC_DLL_TAPNUM_FROM_SW                   (1 << 24)
+#define DWCMSHC_DLL_TXCLK_NO_INVERTER                (1 << 29)
+#define DWCMSHC_DLL_TXCLK_TAPNUM                     0x10
+#define DWCMSHC_DLL_STRBIN_TAPNUM                    0x4
+
+// Below this the delay lines are off and the mode is not HS200.
+#define SDHC_HS200_MIN_KHZ                           100000
+
+// The controller's ACPI integer that turns HS200 on, EHS2
+#define ACPI_METHOD_ULONG_EHS2                       ULONG('2SHE')
 
 //
 // Bits defined in SDHC_TRANSFER_MODE
@@ -1444,6 +1468,22 @@ typedef struct _SDHC_EXTENSION {
 
     const struct _RK_EMMC_SOC *RkEmmc;
 
+    //
+    // HS200. Allowed: the firmware's setup option is on and the capability
+    // was reported. Requested: the card has been switched to HS200 timing.
+    // Active: the controller runs in HS200. Error: a request failed while it
+    // did, so the next command or data reset goes back to 52 MHz.
+    // Rca is the selected card's address, from CMD7.
+    //
+
+    BOOLEAN Hs200Allowed;
+    BOOLEAN Hs200Requested;
+    volatile BOOLEAN Hs200Active;
+    volatile BOOLEAN Hs200Error;
+    USHORT Rca;
+    ULONG Hs200SavedHostCtrl3;
+    ULONG Hs200SavedAtCtrl;
+
 } SDHC_EXTENSION, *PSDHC_EXTENSION;
 
 //
@@ -1702,6 +1742,31 @@ _IRQL_requires_max_(PASSIVE_LEVEL)
 NTSTATUS
 SdhcExecuteTuning(
     _In_ PSDHC_EXTENSION SdhcExtension
+    );
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+NTSTATUS
+SdhcHs200Start(
+    _In_ PSDHC_EXTENSION SdhcExtension,
+    _In_ ULONG FrequencyKhz
+    );
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+NTSTATUS
+SdhcHs200Tune(
+    _In_ PSDHC_EXTENSION SdhcExtension
+    );
+
+VOID
+SdhcHs200Leave(
+    _In_ PSDHC_EXTENSION SdhcExtension
+    );
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+NTSTATUS
+SdhcHs200Fallback(
+    _In_ PSDHC_EXTENSION SdhcExtension,
+    _In_opt_z_ PCWSTR Reason
     );
 
 VOID

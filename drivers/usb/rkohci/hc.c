@@ -321,7 +321,11 @@ OhciDefer(POHCI_CONTROLLER Hc, WDFREQUEST Request, PURB Urb, NTSTATUS Status, US
 {
     OHCI_DEFERRED *d;
 
-    /* One entry per pipe at most, and there are fewer pipes than entries. */
+    /*
+     * A transfer in flight has one entry, and there are fewer of them than
+     * entries. Requests cancelled in a queue can be any number, and leave
+     * room for these (OhciEvtIoCanceledOnQueue).
+     */
     NT_ASSERT(Hc->DeferredCount < OHCI_DEFERRED_COUNT);
     if (Hc->DeferredCount >= OHCI_DEFERRED_COUNT)
         return;

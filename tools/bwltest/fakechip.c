@@ -487,6 +487,19 @@ clkcsr_read(const fake_chip *F)
     return v;
 }
 
+/* The host gives up the frame it is reading: that one is gone, those behind it are not. */
+static void
+drop_rx_frame(fake_chip *F)
+{
+    unsigned p = 0;
+
+    while (p <= F->RxPos && p < F->RxLen) {
+        p += (get_le16(F->Rx + p) + 3) & ~3u;
+    }
+    F->RxPos = p;
+    if (F->RxPos == F->RxLen) F->RxPos = F->RxLen = 0;
+}
+
 static int
 fake_cmd52(void *Ctx, unsigned Fn, unsigned Addr, int Write, unsigned char *Val)
 {
@@ -510,7 +523,6 @@ fake_cmd52(void *Ctx, unsigned Fn, unsigned Addr, int Write, unsigned char *Val)
             if (Addr == CCCR_IORX || Addr == CCCR_REV) { violation(F, "write to a read-only CCCR byte", Addr, *Val); return 0; }
             F->Cccr[Addr] = *Val;
             if (Addr == CCCR_IOEX) update_iorx(F);
-            if (Addr == CCCR_ABORT) F->RxPos = F->RxLen;  /* drop what is pending */
         } else {
             if (Addr == CCCR_IORX) update_iorx(F);
             *Val = F->Cccr[Addr];
@@ -535,7 +547,7 @@ fake_cmd52(void *Ctx, unsigned Fn, unsigned Addr, int Write, unsigned char *Val)
     case F1_DEVICE_CTL: if (Write) F->DeviceCtl = *Val; else *Val = F->DeviceCtl; return 0;
     case F1_MESBUSYCTRL: if (Write) F->MesBusyCtrl = *Val; else *Val = F->MesBusyCtrl; return 0;
     case F1_WAKEUPCTRL: if (Write) F->WakeupCtrl = *Val; else *Val = F->WakeupCtrl; return 0;
-    case F1_FRAMECTRL:  if (Write) { F->FrameCtrl = *Val; if (*Val & FRAMECTRL_RF_TERM) F->RxPos = F->RxLen; } else *Val = 0; return 0;
+    case F1_FRAMECTRL:  if (Write) { F->FrameCtrl = *Val; if (*Val & FRAMECTRL_RF_TERM) drop_rx_frame(F); if (*Val & FRAMECTRL_WF_TERM) F->TxLen = 0; } else *Val = 0; return 0;
     case F1_RFRAMEBCLO: case F1_RFRAMEBCHI: if (!Write) *Val = 0; return 0;
     default:
         if (!Write) *Val = 0;
@@ -675,6 +687,12 @@ FakeApDeauth(fake_chip *F, unsigned Reason)
     if (F->Assoc >= 0) {
         leave(F, E_DEAUTH_IND, Reason);
     }
+}
+
+void
+FakeApFrame(fake_chip *F, unsigned Type, const unsigned char *Body, unsigned Len)
+{
+    queue_data(F, FakeGatewayMac, Type, Body, Len);
 }
 
 static void

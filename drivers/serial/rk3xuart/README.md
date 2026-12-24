@@ -6,9 +6,9 @@ A SerCx2 controller driver for the RK3576's DesignWare APB UARTs, for the
 UARTs on a board's 40-pin header. It binds **`ACPI\RKCP3006`**, which
 edk2-rk3576 declares only when its "40-pin UART (experimental)" setup option
 is on (`Uart40.asl`, SSDT `RKUART40`). Which UARTs that is, per board, and
-how to use them: [docs/pin40.md](../../../docs/pin40.md).
+how to use them: [docs/dev/pin40.md](../../../docs/dev/pin40.md).
 
-**Compiled in CI only. Not run on hardware.**
+Board-tested on the CM5-IO, TaishanPi 3M and ROCK 4D.
 
 ## Why not serial.sys
 
@@ -65,4 +65,4 @@ registers four bytes apart and raise the DesignWare busy-detect interrupt
 
 [tools/serialtest](../../../tools/serialtest): wire TX to RX and run
 `serialtest UART4 --sweep`. The rest of the plan is in
-[docs/pin40.md](../../../docs/pin40.md#test-plan).
+[docs/dev/pin40.md](../../../docs/dev/pin40.md#test-plan).

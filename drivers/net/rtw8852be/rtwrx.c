@@ -70,9 +70,11 @@ rtw_rx_parse(const u8 *buf, u32 buf_size, rtw_rx_pkt *p)
     p->data_rate = FIELD_GET32(AX_RXD_RX_DATARATE_MASK, d1);
     p->bw = FIELD_GET32(AX_RXD_BW_MASK, d1);
     p->crc32_err = (d3 & AX_RXD_CRC32_ERR) != 0;
-    p->hw_dec = (d3 & BIT(2)) != 0;         /* AX_RXD_HW_DEC */
     p->a1_match = (d3 & BIT(0)) != 0;       /* AX_RXD_A1_MATCH */
     p->icv_err = (d3 & AX_RXD_ICV_ERR) != 0;
+    /* AX_RXD_HW_DEC. The MAC passes frames whose MIC is wrong up as well
+     * (B_AX_A_ICV_ERR): those do not count as decrypted, as in rtw89 */
+    p->hw_dec = (d3 & BIT(2)) != 0 && !p->icv_err;
 
     /* rtw89: offset = rxbd_info + drv_info (8-byte units); AX does not apply SHIFT */
     rxd_len = p->long_rxdesc ? 32u : 16u;
@@ -409,6 +411,33 @@ rtw_scan_store_set_rssi(rtw_scan_store *s, int idx, int rssi)
 /* ---------------------------------------------------- the RXQ handler */
 
 void
+rtw_rx_link(rtw_rx_stats *s, const u8 *bssid)
+{
+    u32 i;
+
+    s->link_on = (u8)(bssid != 0);
+    s->link_rssis = 0;
+    s->link_rssi16 = 0;
+    for (i = 0; i < 8; i++) {
+        s->ppdu_link[i] = 0;
+    }
+    for (i = 0; i < 6 && bssid != 0; i++) {
+        s->link_bssid[i] = bssid[i];
+    }
+}
+
+/* one report, averaged over about eight: beacons alone make that a second */
+static void
+link_rssi_add(rtw_rx_stats *s, int rssi)
+{
+    if (s->link_rssis++ == 0) {
+        s->link_rssi16 = rssi * 16;
+    } else {
+        s->link_rssi16 += (rssi * 16 - s->link_rssi16) / 8;
+    }
+}
+
+void
 rtw_rx_handle(rtw_rx_stats *s, const u8 *buf, u32 size)
 {
     rtw_rx_pkt p;
@@ -445,6 +474,9 @@ rtw_rx_handle(rtw_rx_stats *s, const u8 *buf, u32 size)
             s->crc++;
             break;
         }
+        /* data or management with the AP as transmitter (address 2) */
+        s->ppdu_link[p.ppdu_cnt & 7u] = (u8)(s->link_on && p.len >= RTW_80211_HDR && (p.data[0] & 0x04u) == 0 &&
+                                             mac_eq(p.data + 10, s->link_bssid));
         if (rtw_beacon_parse(p.data, p.len, s->channel, &b) == RTW_OK) {
             s->beacons++;
             if (s->chan_idx < RTW_RX_CHANNELS_MAX) {
@@ -467,6 +499,11 @@ rtw_rx_handle(rtw_rx_stats *s, const u8 *buf, u32 size)
             rtw_scan_store_set_rssi(s->scan, s->ppdu_scan[p.ppdu_cnt & 7u] - 1, rssi);
         }
         s->ppdu_scan[p.ppdu_cnt & 7u] = 0;
+        if (s->ppdu_link[p.ppdu_cnt & 7u] &&
+            rtw_ppdu_rssi(p.data, p.len, p.mac_info_valid, &rssi) == RTW_OK) {
+            link_rssi_add(s, rssi);
+        }
+        s->ppdu_link[p.ppdu_cnt & 7u] = 0;
         idx = s->ppdu_bss[p.ppdu_cnt & 7u] - 1;
         if (idx < 0) {
             s->ppdu_unmatched++;

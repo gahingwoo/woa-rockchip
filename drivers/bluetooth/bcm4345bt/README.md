@@ -118,11 +118,11 @@ It goes to `%SystemRoot%\System32\drivers\brcm\BCM4345C5.hcd`; the
 
 1. Firmware with `\_SB.BTH0` (edk2-rk3576 0.5.0 or later), rk3xgpio
    installed. Replacing drivers that are already running:
-   [docs/drivers.md](https://github.com/gahingwoo/woa-rockchip/blob/main/docs/drivers.md).
+   [docs/dev/drivers.md](https://github.com/gahingwoo/woa-rockchip/blob/main/docs/dev/drivers.md).
 2. `powershell -ExecutionPolicy Bypass -File install-firmware.ps1` as
    administrator.
 3. Trust the package's `signer.cer` (Root and TrustedPublisher, as for the
-   other drivers: see [INSTALL](../../../docs/INSTALL.md)). The signed package
+   other drivers: see [INSTALL](../../../docs/dev/INSTALL.md)). The signed package
    is the `bcm4345bt-signed-arm64` artifact of the WinPE workflow.
 4. Stage it with `pnputil /add-driver bcm4345bt.inf` (no `/install`) and
    restart, for a first install as well as to replace an installed copy:
@@ -141,6 +141,7 @@ Under the device's hardware key
 | `ChipName` | the controller's Read Local Name |
 | `FirmwareLoaded` | 1 if the patchram was sent and the controller came back |
 | `Baud` | the speed it ended at |
+| `PatchramBaud`, `PatchramMs` | the speed the patchram went at, and how long that took with the reset after it |
 | `AddressFromChip` | 0 if the placeholder address was replaced |
 | `BringUpStatus` | NTSTATUS of the whole bring-up; the child (and so Bluetooth) exists only when it is 0 |
 | `ChildCreated` | 1 once `BCM4345BT\UART_H4` was enumerated |
@@ -148,6 +149,11 @@ Under the device's hardware key
 | `BthXOtherIoctl` | last IOCTL code nobody handles (bit 31 set: an internal IOCTL on the child) |
 | `BthXSetVersion`, `BthXLastCommand`, `BthXLastEvent` | the version BthMini chose; the last HCI opcode it wrote; (event code << 16) \| opcode of the last event it read |
 | `BthXCapsSco`, `BthXCapsScoChannels`, `BthXCapsMaxAcl`, `BthXCapsIdle` | what QUERY_CAPABILITIES answers |
+
+`DownloadBaud`, REG_DWORD in the same key: the speed for the patchram, for
+example 1500000. Not set: 115200, which takes about 4 s for the 45667 bytes
+of the AP6256. When the download fails at the set speed, the driver power
+cycles the module and sends the file at 115200. Not tested on a board.
 
 Overrides, REG_DWORD in the same key, stored as value plus one (0 is
 "not set"): `BthXScoSupport`, `BthXMaxScoChannels`, `BthXIdleCapable`.

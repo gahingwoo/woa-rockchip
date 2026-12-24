@@ -5,7 +5,7 @@
 .DESCRIPTION
   Needs the firmware option "40-pin GPIO/I2C/SPI for apps" on, the
   woa-rk3576 GPIO driver (rk3xgpio) and Windows' rhproxy. Pin numbers are
-  the Windows pin numbers in docs/pin40.md (0 upwards, in the order the
+  the Windows pin numbers in docs/dev/pin40.md (0 upwards, in the order the
   firmware lists the header's GPIO pins), not header pin numbers and not
   SoC pin names.
 
@@ -38,7 +38,7 @@ $null = [Windows.Devices.Gpio.GpioController, Windows.Devices, ContentType = Win
 $ctl = [Windows.Devices.Gpio.GpioController]::GetDefault()
 if ($null -eq $ctl) {
     throw ('No GPIO controller for applications. Is "40-pin GPIO/I2C/SPI for apps" on in the firmware, ' +
-           'and does Device Manager show "Resource Hub proxy device" started? See docs/pin40.md.')
+           'and does Device Manager show "Resource Hub proxy device" started? See docs/dev/pin40.md.')
 }
 
 if ($List) {

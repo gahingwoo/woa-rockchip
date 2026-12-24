@@ -1,5 +1,6 @@
 #include "precomp.h"
 #include "rxqueue.h"
+#include "rxlength.h"
 #include "queue_common.h"
 #include "device.h"
 #include "registers.h"
@@ -271,7 +272,8 @@ RxQueueAdvance(_In_ NETPACKETQUEUE queue)
         if (descWrite.ErrorSummary ||
             descWrite.ContextType ||
             !descWrite.FirstDescriptor ||
-            !descWrite.LastDescriptor)
+            !descWrite.LastDescriptor ||
+            !RxPacketLengthOk(descWrite.PacketLength, context->rxBufferSize))
         {
             if (descWrite.ErrorSummary)
             {
@@ -294,8 +296,7 @@ RxQueueAdvance(_In_ NETPACKETQUEUE queue)
         }
         else
         {
-            NT_ASSERT(descWrite.PacketLength >= 4); // PacketLength includes CRC
-            frag->ValidLength = descWrite.PacketLength - 4;
+            frag->ValidLength = descWrite.PacketLength - 4; // PacketLength includes CRC
 #if DWC_EQOS_NETCX20
             context->fragBuffer[fragIndex] = nullptr; // The stack has it until EvtAdapterReturnRxBuffer.
 #endif
@@ -494,6 +495,11 @@ RxQueueStop(_In_ NETPACKETQUEUE queue)
     auto const context = RxQueueGetContext(queue);
 
     DeviceSetNotificationRxQueue(context->deviceContext, nullptr);
+
+    // The descriptor ring and NetAdapterCx's receive buffers are freed next.
+    // RxQueueCancel only asked the engine to stop: a frame that was arriving
+    // is still being written.
+    DeviceWaitRxDmaStopped(context->deviceContext);
 
     TraceEntryExit(RxQueueStop, LEVEL_INFO);
 }

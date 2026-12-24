@@ -6,7 +6,7 @@
 .DESCRIPTION
   Needs the firmware option "40-pin GPIO/I2C/SPI for apps" on, the
   woa-rk3576 I2C driver (rk3xi2c) and Windows' rhproxy. Bus names are the
-  ones in docs/pin40.md (I2C7, I2C8, ...). The scan reads one byte from
+  ones in docs/dev/pin40.md (I2C7, I2C8, ...). The scan reads one byte from
   each 7-bit address from 0x08 to 0x77 and lists the ones that answer.
   A read is harmless for most devices; do not scan a bus with a device that
   acts on reads alone.
@@ -103,7 +103,7 @@ $spi = @(Buses ([Windows.Devices.Spi.SpiDevice]::GetDeviceSelector()))
 "I2C buses: $(@($i2c | ForEach-Object { BusName $_ }) -join ', ')"
 "SPI buses: $(@($spi | ForEach-Object { BusName $_ }) -join ', ')"
 if ($i2c.Count -eq 0) {
-    throw 'No I2C bus for applications. See docs/pin40.md.'
+    throw 'No I2C bus for applications. See docs/dev/pin40.md.'
 }
 
 # -Bus is looked up the way Microsoft's samples do it, by

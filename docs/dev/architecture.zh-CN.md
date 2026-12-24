@@ -8,7 +8,7 @@
 
 Windows 通过 ACPI 找到硬件。固件和它的 ACPI 表在
 [edk2-rk3576](https://github.com/gahingwoo/edk2-rk3576) 里（哪块板子上有哪些设备，见它的
-[ACPI 页面](https://edk2.gahingwoo.com/dev/acpi.zh-CN.html)）。本仓库放的是 Windows 没有自带驱动的那些控制器的驱动。
+[ACPI 页面](https://edk2-rk3576.gahingwoo.com/dev/acpi.zh-CN.html)）。本仓库放的是 Windows 没有自带驱动的那些控制器的驱动。
 Windows 没有这颗 SoC 的时钟、复位、电源域和引脚驱动，所以由固件把每个模块初始化一次，驱动只负责编程模块本身。
 
 | 外设 | `_HID` | 驱动 | 框架 |
@@ -23,7 +23,7 @@ Windows 没有这颗 SoC 的时钟、复位、电源域和引脚驱动，所以�
 | 触摸（JLCLab (LCKFB) TaishanPi 3M） | `RKCP9271` | [gt9271](../../drivers/input/gt9271) | VHF |
 | 蓝牙（TaishanPi 3M） | `RKCP4345` | [bcm4345bt](../../drivers/bluetooth/bcm4345bt) | BthX 总线驱动，系统自带的 BthMini |
 | 音频 | `RKCP3004`, `RKCP8388` | [rk3xi2sbus, csaudiork3x, es8323](../../drivers/audio) | （[音频](audio.zh-CN.md)） |
-| NVMe | PCIe | 系统自带 stornvme | |
+| NVMe | PCIe | 系统自带 stornvme | Windows 10 和 TaishanPi 4M 上是 rk3xnvme |
 | USB | `PNP0D10` | 系统自带 usbxhci | |
 | GPU 和显示 | `RKCP7402`, `RKCP7403` | [wddm-mali](https://github.com/gahingwoo/wddm-mali) | WDDM |
 | NPU | `RKCP3576` | [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu) | KMDF |

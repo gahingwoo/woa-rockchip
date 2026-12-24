@@ -177,6 +177,7 @@ Return Value:
 } // PropertyHandler_HdmiTopology
 
 //=============================================================================
+#pragma code_seg()
 NTSTATUS
 EventHandler_HdmiJack
 (
@@ -187,12 +188,11 @@ EventHandler_HdmiJack
 Routine Description:
 
   KSEVENT_PINCAPS_JACKINFOCHANGE on the HDMI topology: the port keeps the
-  list, CCsAudioRk3xHW::jack_report generates the event.
+  list, CCsAudioRk3xHW::jack_report generates the event.  Not paged, see
+  EventHandler_HeadphoneSaiJack.
 
 --*/
 {
-    PAGED_CODE();
-
     ASSERT(EventRequest);
 
     PCMiniportTopology pMiniport = (PCMiniportTopology)EventRequest->MajorTarget;

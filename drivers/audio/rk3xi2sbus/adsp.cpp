@@ -52,9 +52,10 @@ NTSTATUS ADSPRegisterInterrupt(_In_ PVOID _context, _In_ PADSP_INTERRUPT_CALLBAC
 		return STATUS_NO_SUCH_DEVICE;
 	}
 
-	devData->FdoContext->dspInterruptCallback = callback;
-	devData->FdoContext->dspDPCCallback = dpcCallback;
+	// The interrupt is connected already: the context before the callbacks.
 	devData->FdoContext->dspInterruptContext = callbackContext;
+	InterlockedExchangePointer((PVOID volatile *)&devData->FdoContext->dspDPCCallback, (PVOID)dpcCallback);
+	InterlockedExchangePointer((PVOID volatile *)&devData->FdoContext->dspInterruptCallback, (PVOID)callback);
 
 	return STATUS_SUCCESS;
 }
@@ -68,7 +69,12 @@ NTSTATUS ADSPUnregisterInterrupt(_In_ PVOID _context) {
 		return STATUS_NO_SUCH_DEVICE;
 	}
 
-	devData->FdoContext->dspInterruptCallback = NULL;
+	// The caller frees the context next: wait for an interrupt or a DPC that
+	// may still be using it. (Not the interrupt lock: the interrupt can be
+	// disconnected already.)
+	InterlockedExchangePointer((PVOID volatile *)&devData->FdoContext->dspInterruptCallback, NULL);
+	InterlockedExchangePointer((PVOID volatile *)&devData->FdoContext->dspDPCCallback, NULL);
+	KeFlushQueuedDpcs();
 	devData->FdoContext->dspInterruptContext = NULL;
 	return STATUS_SUCCESS;
 }

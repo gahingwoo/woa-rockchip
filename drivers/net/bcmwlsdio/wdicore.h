@@ -33,7 +33,7 @@ typedef PVOID BWL_REQ;
 #define BWL_WIFI_BSS_MAX    64          /* networks per scan */
 #define BWL_WIFI_BODY_BUF   0xC000      /* their frame bodies */
 #define BWL_WIFI_BSS_PER_IND 16         /* entries per BSS_ENTRY_LIST */
-#define BWL_WIFI_CONN_BODY  1024        /* the candidate's body, for ASSOCIATION_RESULT */
+#define BWL_WIFI_CONN_BODY  2304        /* the candidate's body, for ASSOCIATION_RESULT; whatever a scan reports (BwlWifiScanBss) */
 #define BWL_WIFI_TRACE      64          /* message IDs kept for WdiTrace */
 #define BWL_WIFI_SCAN_MS    10000       /* a scan task ends (aborted) after this */
 #define BWL_WIFI_FW_SCAN_MS 8000        /* a firmware scan still running is given up after this */

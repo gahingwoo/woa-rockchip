@@ -56,7 +56,7 @@
  *                   the RK3588's VDPU381 decodes H.264, HEVC Main and VP9
  *                   profile 0
  *
- * HEVC Main 10 (VDPU381) as VP9 10 bit below. VP9: output is I420 (yuv420p), or with 16-bit samples (yuv420p10le) for
+ * HEVC Main 10 as VP9 10 bit below. VP9: output is I420 (yuv420p), or with 16-bit samples (yuv420p10le) for
  * 10 bit, each frame at its own size, as FFmpeg writes them with
  * -autoscale 0. --dxva-only hands frame_context_idx on as FFmpeg and
  * Chromium do (0 on intra frames). Every frame's address registers are
@@ -258,8 +258,8 @@ static int cmd_info(void)
                "%u IOMMU faults, enabled %u times, %u failed allocations\n",
                in.iommu ? "IO addresses, IOMMU on" : "physical, contiguous", in.iommu_setting, in.iommu_dt_dma,
                in.iova_pages, in.mmu_faults, in.mmu_enables, in.alloc_failures);
-        printf("sessions            %u open, %u made, %u decodes through them, %u refused; UserAccess %u\n",
-               in.sessions, in.sessions_made, in.session_runs, in.session_refused, in.user_access);
+        printf("sessions            %u open, %u made, %u decodes through them, %u refused\n",
+               in.sessions, in.sessions_made, in.session_runs, in.session_refused);
         return 0;
     }
     printf("version register    0x%08x  (0x27B00100)\n", in.reg_version);
@@ -288,9 +288,8 @@ static int cmd_info(void)
         print_last_import();
     if (in.interface_version >= 4)
         printf("sessions            %u open, %u made, %u decodes through them, %u refused; "
-               "IOMMU directory switched %u times; UserAccess %u\n",
-               in.sessions, in.sessions_made, in.session_runs, in.session_refused, in.domain_switches,
-               in.user_access);
+               "IOMMU directory switched %u times\n",
+               in.sessions, in.sessions_made, in.session_runs, in.session_refused, in.domain_switches);
     printf("warm-up at D0 entry: ran %u timed_out %u irq 0x%08x status 0x%08x (", in.warmup.ran,
            in.warmup.timed_out, in.warmup.irq, in.warmup.status);
     print_status_bits(in.warmup.status & 0xFFFF);
@@ -1270,6 +1269,10 @@ static int decode_cb_vp9(void *ctx, const Vp9Picture *pic)
     printf(") %u us\n", out.elapsed_us);
     if (out.result != VDPU383_RUN_OK) {
         d->hw_errors++;
+        if (d->ip == 381)
+            v381_vp9_failed(d->vp9_381);
+        else
+            v383_vp9_failed(&d->vp9);
         if (out.result == VDPU383_RUN_BAD_ADDRESS)
             printf("    rejected: register %u = 0x%08x is not in a buffer of this process\n",
                    out.bad_reg, out.bad_reg < V383_NUM_REGS ? in->regs[out.bad_reg] : 0);
@@ -1593,6 +1596,7 @@ static int decode_cb_av1(void *ctx, const Av1Picture *pic)
     printf(") %u us\n", out.elapsed_us);
     if (out.result != VDPU383_RUN_OK) {
         d->hw_errors++;
+        v383_av1_failed(&d->av1);
         if (out.result == VDPU383_RUN_BAD_ADDRESS)
             printf("    rejected: register %u = 0x%08x is not in a buffer of this process\n",
                    out.bad_reg, out.bad_reg < V383_NUM_REGS ? in->regs[out.bad_reg] : 0);
@@ -1829,6 +1833,7 @@ static int decode_cb_981(void *ctx, const Av1Picture *pic)
            out.elapsed_us);
     if (out.result != VDPU383_RUN_OK) {
         d->hw_errors++;
+        v981_av1_failed(d->av1_981);
         if (out.result == VDPU383_RUN_BAD_ADDRESS)
             printf("    rejected: register %u = 0x%08x is not in a buffer of this process\n",
                    out.bad_reg, out.bad_reg < V383_NUM_REGS ? in->regs[out.bad_reg] : 0);
@@ -2760,6 +2765,10 @@ static int cmd_selftest(void)
         char hex[33];
 
         av1_kat_pp(&ap, &as);
+        CHECK(v383_av1_check_params(&ap) == V383_E_INVALID);    /* 20 superblocks of 128 across 1280 */
+        for (k = 0; k < 4; k++)
+            ap.tiles.widths[k] = k < 2 ? 3 : 2;
+        ap.tiles.heights[0] = ap.tiles.heights[1] = 3;
         v981_av1_reset(st);
         memcpy(&st->v383, &as, sizeof(as));
         for (k = 0; k < 10; k++) {
@@ -2828,9 +2837,28 @@ static int cmd_selftest(void)
         bi.pic_width = 352;
         bi.pic_height = 288;
         bi.out_stride = 704;
+        ap.tiles.cols = 2;                              /* 3 x 3 superblocks */
+        ap.tiles.rows = 1;
+        ap.tiles.widths[0] = 2;
+        ap.tiles.widths[1] = 1;
+        ap.tiles.context_update_id = 1;
         CHECK(v981_av1_build(&bi, &rf) == V383_OK);
         CHECK(rf.regs[65] == sf[8].ref_dma && rf.regs[99] == sf[8].ref_dma + 448 * 288);
         printf("av1 981: 10-bit reference rows 400 bytes at 320 wide, 448 at 352\n");
+        /* what a session may hold: 13 surfaces (8 references, the picture,
+         * 4 shown or queued) and the rest of the decoder, laid out as the
+         * display driver's user-mode part does (wddm-mali video/vdec.c) */
+        {
+            unsigned long long one8 = v981_av1_out_size(3840, 2160) + v981_av1_ref_size(3840, 2160, 8);
+            unsigned long long one10 = v981_av1_out_size(3840 * 2, 2160) + v981_av1_ref_size(3840, 2160, 10);
+            unsigned long long rest8 = v981_av1_aux_size(3840, 2160, 8) + (16ull << 20);
+            unsigned long long rest10 = v981_av1_aux_size(3840, 2160, 10) + (16ull << 20);
+
+            CHECK(2 * (13 * one8 + rest8) <= V383_MAX_PER_FILE);
+            CHECK(13 * one10 + rest10 <= V383_MAX_PER_FILE);
+            printf("av1 981: 13 surfaces of 3840x2160 take %llu MiB, at 10 bit %llu MiB\n", 13 * one8 >> 20,
+                   13 * one10 >> 20);
+        }
         free(st);
     }
     /* VDPU381: a picture builds; its address registers are the expected

@@ -28,6 +28,7 @@ ACPI\RKCP9271   gt9271.sys  (this driver; class HIDClass)
   配置区（0x8047 起）只读，用于写日志。
 - **中断**：下降沿，这是控制器的出厂配置。ISR 运行在 passive 级别（`PassiveHandling`），自己完成 I2C 读取。
   手指按下期间，驱动还会每 100 ms 查看一次控制器，免得漏掉一个边沿导致触点卡住；但它从不因为超时而抬起一个触点。
+  中断来了却没有数据、I2C 出错或者 Windows 没有收下报告时，每 5 ms 再看一次，共四次。
   `_CRS` 里没有中断时，每 10 ms 轮询一次。
 - **不做复位**。GT9xx 的复位时序还会根据中断线的电平选择 I2C 地址；固件让控制器以 0x5d 地址运行，本驱动就用这个状态。
 - **HID**：一个 Digitizer / Touch Screen 集合。输入报告 1 有十个手指集合（Tip Switch、Contact Identifier、X 0..799、Y 0..1279，
@@ -35,11 +36,13 @@ ACPI\RKCP9271   gt9271.sys  (this driver; class HIDClass)
   从 Windows 10 起它是可选的，没有它时 Windows 显示 "Windows Touch Support" 而不是 "Full Windows Touch Support"。
 - **抬起**：某个触点从一帧中消失时，会在它最后的位置再发送一次，tip switch 清零。一帧最多带十个触点；
   如果抬起的加上新出现的会超过十个，就先把抬起的单独放在一帧里发出去。
+  被拒绝的报告会在读取下一帧之前重发，所以抬起不会丢在这里。
+- **不用开发板的测试**：`make -C drivers/input/test run` 让本驱动和 [ft5x06](../ft5x06) 对着控制器模型运行。
 
 坐标是面板原生的竖屏坐标，这块屏上 Windows 桌面也是这个方向。桌面转成横屏后触摸是否跟着旋转，还没有检查过。
 
 ## 状态
 
-已在 TaishanPi 3M 上板测试：支持十点触摸（[硬件功能](../../../docs/features.zh-CN.md)）。如果它启动不了，日志行（`DbgPrintEx`，IHV driver 组件）以 `gt9271:` 开头。
+已在 TaishanPi 3M 上板测试：支持十点触摸（[硬件功能](../../../docs/dev/features.zh-CN.md)）。如果它启动不了，日志行（`DbgPrintEx`，IHV driver 组件）以 `gt9271:` 开头。
 
 依据 Goodix GT9xx 寄存器说明和微软的 VHF、SPB 及触摸屏 HID 文档编写。没有使用 Linux goodix 驱动的代码。

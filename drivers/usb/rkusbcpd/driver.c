@@ -1,5 +1,6 @@
 /*
- * driver.c - rkusbcpd: the TaishanPi 4M USB-C port under Windows.
+ * driver.c - rkusbcpd: the TaishanPi 4M USB-C port under Windows, and the
+ * 5 V switch of the RK3576 boards' USB-C port.
  *
  * A KMDF function driver for ACPI\RKCP0302 (\_SB.I2C1.PDC0: the FUSB302 at
  * 0x22, its INT_N, the VBUS switch and the two SBU bias pins). One worker
@@ -12,6 +13,11 @@
  * A PD session the firmware left running at ExitBootServices (the alt mode
  * entered at boot) is adopted with Soft_Reset, so the picture maliwddm
  * already shows stays. docs/dev/usbc-pd.md has the design.
+ *
+ * ACPI\RKCP7302 is the same chip on an RK3576 board (HostOnly below): the
+ * worker gives a sink its 5 V and takes them away when it leaves. No PD, no
+ * alt mode, no PHY register mapped, no callback object. _CRS then needs the
+ * I2cSerialBus and one GpioIo, the VBUS switch.
  *
  * Trace: REG_DWORD values Pd_* under the device's Device Parameters.
  * Settings there: Usb3 (1), VbusMilliAmps (1500), Vconn (1), UseIrq (1),
@@ -63,6 +69,7 @@
 #include "fusb302.h"
 #include "udphy.h"
 #include "../../include/rk_usbc_port.h"
+#include "../../include/rk_soc_km.h"
 
 #define PD_I2C_TIMEOUT_MS   100
 #define PD_GPIO_TIMEOUT_MS  200
@@ -80,11 +87,16 @@ static const ULONG64 PhyPa[UDPHY_BLOCKS] = {
 };
 static const ULONG PhyLen[UDPHY_BLOCKS] = { 0x3000, 0x1000, 0x1000, 0x1000, 0x1000 };
 
+/* The FUSB302's hardware ID says which SoC it is on. */
+static const char *const PdHids[] = { "RKCP0302" /* RK3588 */, "RKCP7302" /* RK3576 */ };
+#define PD_HID_RK3576   1
+
 enum { PIN_VBUS = 0, PIN_SBU1, PIN_SBU2, PIN_COUNT };
 
 typedef struct _PD_CONTEXT {
     WDFDEVICE       Device;
     BOOLEAN         Disabled;       /* kill switch: nothing touched */
+    BOOLEAN         HostOnly;       /* RK3576: VBUS only, PHY blocks not mapped */
     BOOLEAN         PhyWithoutAck;  /* PhyWithoutAck setting */
     BOOLEAN         NoPhy;          /* NoPhy setting: PHY blocks read only */
     ULONG           PhySkips;       /* PHY steps left out for NoPhy */
@@ -560,18 +572,22 @@ VOID PdWorker(PVOID Context)
 {
     PPD_CONTEXT ctx = (PPD_CONTEXT)Context;
     UDP_TYPEC_MAP m;
-    int dpOn = 0, valid;
+    int dpOn = 0, valid = 0;
     LARGE_INTEGER t;
     upd_u32 ev;
 
     Stage(50, STATUS_SUCCESS);
-    valid = UdphyReadMap(&ctx->PhyOps, &m, &dpOn);
-    RkPortSetPhyMap(&ctx->Port, &m, valid);
-    ctx->PhyDpOn = (BOOLEAN)(valid && dpOn);
-    if (!UdphyUsb3Enabled(&ctx->PhyOps) && valid && m.Usb) {
-        /* The firmware left USB3 off on a mapping that has it: the setup
-         * option says so. */
-        ctx->Usb3Allowed = FALSE;
+    RtlZeroMemory(&m, sizeof(m));
+    if (!ctx->HostOnly) {
+        valid = UdphyReadMap(&ctx->PhyOps, &m, &dpOn);
+        RkPortSetPhyMap(&ctx->Port, &m, valid);
+        ctx->PhyDpOn = (BOOLEAN)(valid && dpOn);
+        ctx->Port.PhyDpOn = ctx->PhyDpOn;
+        if (!UdphyUsb3Enabled(&ctx->PhyOps) && valid && m.Usb) {
+            /* The firmware left USB3 off on a mapping that has it: the setup
+             * option says so. */
+            ctx->Usb3Allowed = FALSE;
+        }
     }
     Trace(ctx, L"Pd_PhyAtStart", valid ? (m.DpLanes | (m.AuxInvert ? 0x100u : 0) | (dpOn ? 0x1000u : 0)) : 0xFFFFFFFFu);
     Stage(51, STATUS_SUCCESS);
@@ -645,7 +661,9 @@ NTSTATUS PdEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST ResourcesRaw, WDFCM
     PPD_CONTEXT ctx = PdGetContext(Device);
     PCM_PARTIAL_RESOURCE_DESCRIPTOR trans, raw;
     WDF_INTERRUPT_CONFIG icfg;
-    ULONG count, i;
+    WCHAR ids[RK_SOC_HWID_CHARS];
+    ULONG count, i, chars = 0, pins, blocks;
+    int hid;
     NTSTATUS status;
 
     DrvSet(L"Prepares", DrvValue(L"Prepares", 0) + 1);
@@ -663,6 +681,22 @@ NTSTATUS PdEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST ResourcesRaw, WDFCM
         Stage(21, STATUS_SUCCESS);
         return STATUS_SUCCESS;
     }
+
+    /* Which SoC, before anything outside _CRS is mapped. */
+    status = RkSocQueryHardwareIds(WdfDeviceWdmGetPhysicalDevice(Device), ids, &chars);
+    hid = NT_SUCCESS(status) ?
+          RkSocMatchHid((const RK_SOC_WCHAR *)ids, chars, PdHids, ARRAYSIZE(PdHids)) : -1;
+    if (hid < 0) {
+        PD_LOG("hardware ID not known (0x%08X), not started", status);
+        Stage(22, STATUS_NOT_SUPPORTED);
+        return STATUS_NOT_SUPPORTED;
+    }
+    ctx->HostOnly = (BOOLEAN)(hid == PD_HID_RK3576);
+    if (ctx->HostOnly)
+        ctx->NoPhy = TRUE;
+    pins = ctx->HostOnly ? 1 : PIN_COUNT;
+    blocks = ctx->HostOnly ? 0 : UDPHY_BLOCKS;
+    Trace(ctx, L"Pd_HostOnly", ctx->HostOnly);
 
     ctx->HaveSpb = FALSE;
     ctx->Pins = 0;
@@ -682,8 +716,8 @@ NTSTATUS PdEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST ResourcesRaw, WDFCM
         } else if (trans->Type == CmResourceTypeConnection &&
                    trans->u.Connection.Class == CM_RESOURCE_CONNECTION_CLASS_GPIO &&
                    trans->u.Connection.Type == CM_RESOURCE_CONNECTION_TYPE_GPIO_IO &&
-                   ctx->Pins < PIN_COUNT) {
-            /* _CRS order: VBUS, SBU1, SBU2 */
+                   ctx->Pins < pins) {
+            /* _CRS order: VBUS, SBU1, SBU2 (HostOnly: VBUS) */
             ctx->PinId[ctx->Pins].LowPart = trans->u.Connection.IdLowPart;
             ctx->PinId[ctx->Pins].HighPart = (LONG)trans->u.Connection.IdHighPart;
             ctx->Pins++;
@@ -701,8 +735,8 @@ NTSTATUS PdEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST ResourcesRaw, WDFCM
         }
     }
     Stage(22, STATUS_SUCCESS);
-    if (!ctx->HaveSpb || ctx->Pins < PIN_COUNT) {
-        PD_LOG("_CRS needs an I2cSerialBus and three GpioIo (VBUS, SBU1, SBU2): %u GpioIo", ctx->Pins);
+    if (!ctx->HaveSpb || ctx->Pins < pins) {
+        PD_LOG("_CRS needs an I2cSerialBus and %u GpioIo (VBUS, SBU1, SBU2): %u GpioIo", pins, ctx->Pins);
         Stage(22, STATUS_DEVICE_CONFIGURATION_ERROR);
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     }
@@ -713,7 +747,7 @@ NTSTATUS PdEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST ResourcesRaw, WDFCM
         return status;
     }
     Stage(23, STATUS_SUCCESS);
-    for (i = 0; i < PIN_COUNT; i++) {
+    for (i = 0; i < pins; i++) {
         status = OpenTarget(ctx, ctx->PinId[i], &ctx->Pin[i]);
         if (!NT_SUCCESS(status)) {
             PD_LOG("opening GPIO %u failed 0x%08X (is rk3xgpio installed?)", i, status);
@@ -722,7 +756,7 @@ NTSTATUS PdEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST ResourcesRaw, WDFCM
         }
     }
     Stage(24, STATUS_SUCCESS);
-    for (i = 0; i < UDPHY_BLOCKS; i++) {
+    for (i = 0; i < blocks; i++) {
         PHYSICAL_ADDRESS pa;
         pa.QuadPart = (LONGLONG)PhyPa[i];
         ctx->Va[i] = (PUCHAR)MmMapIoSpaceEx(pa, PhyLen[i], PAGE_READWRITE | PAGE_NOCACHE);
@@ -769,6 +803,22 @@ NTSTATUS PdEvtReleaseHardware(WDFDEVICE Device, WDFCMRESLIST ResourcesTranslated
     return STATUS_SUCCESS;
 }
 
+/* exported by the kernel, declared only in ntifs.h */
+NTSYSAPI NTSTATUS NTAPI ZwWaitForSingleObject(_In_ HANDLE Handle, _In_ BOOLEAN Alertable,
+                                              _In_opt_ PLARGE_INTEGER Timeout);
+
+static void PdCallbackGone(PPD_CONTEXT ctx)
+{
+    if (ctx->CallbackReg != NULL) {
+        ExUnregisterCallback(ctx->CallbackReg);
+        ctx->CallbackReg = NULL;
+    }
+    if (ctx->Callback != NULL) {
+        ObDereferenceObject(ctx->Callback);
+        ctx->Callback = NULL;
+    }
+}
+
 /*
  * D0 entry: the worker starts. D0 exit: it stops and the port is left as
  * it is (a PD session keeps running, as the firmware leaves it at
@@ -809,6 +859,8 @@ NTSTATUS PdEvtD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE PreviousState)
     ctx->Hpd = -1;
     RkPortInit(&ctx->Port, &ctx->Ops, Setting(ctx, L"VbusMilliAmps", 1500),
                Setting(ctx, L"Vconn", 1) != 0, ctx->Interrupt != NULL);
+    if (ctx->HostOnly)
+        RkPortSetUsbOnly(&ctx->Port);
 
     /* A QUERY before the first Publish gets the state, not zeros (Version 0
      * reads as "rkusbcpd not running"). The worker is not running yet. */
@@ -820,14 +872,18 @@ NTSTATUS PdEvtD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE PreviousState)
         ctx->State = s;
         KeReleaseSpinLock(&ctx->StateLock, irql);
     }
-    RtlInitUnicodeString(&name, RK_USBC_PORT_CALLBACK_NAME);
-    InitializeObjectAttributes(&oa, &name, RK_USBC_PORT_OBJ_ATTRIBUTES, NULL, NULL);
-    status = ExCreateCallback(&ctx->Callback, &oa, TRUE, TRUE);
-    if (NT_SUCCESS(status)) {
-        ctx->CallbackReg = ExRegisterCallback(ctx->Callback, PdCallback, ctx);
-    } else {
-        PD_LOG("no callback object (0x%08X): the display driver will not hear of the port", status);
-        ctx->Callback = NULL;
+    status = STATUS_SUCCESS;
+    ctx->Callback = NULL;
+    if (!ctx->HostOnly) {       /* else there is no DisplayPort to tell of */
+        RtlInitUnicodeString(&name, RK_USBC_PORT_CALLBACK_NAME);
+        InitializeObjectAttributes(&oa, &name, RK_USBC_PORT_OBJ_ATTRIBUTES, NULL, NULL);
+        status = ExCreateCallback(&ctx->Callback, &oa, TRUE, TRUE);
+        if (NT_SUCCESS(status)) {
+            ctx->CallbackReg = ExRegisterCallback(ctx->Callback, PdCallback, ctx);
+        } else {
+            PD_LOG("no callback object (0x%08X): the display driver will not hear of the port", status);
+            ctx->Callback = NULL;
+        }
     }
     Stage(42, status);
 
@@ -835,13 +891,21 @@ NTSTATUS PdEvtD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE PreviousState)
     ctx->Stop = 0;
     status = PsCreateSystemThread(&h, THREAD_ALL_ACCESS, NULL, NULL, NULL, PdWorker, ctx);
     if (!NT_SUCCESS(status)) {
+        /* nothing may call into this context once the device is gone */
+        PdCallbackGone(ctx);
         Stage(43, status);
         return status;
     }
     status = ObReferenceObjectByHandle(h, THREAD_ALL_ACCESS, *PsThreadType, KernelMode,
                                        (PVOID *)&ctx->Thread, NULL);
-    if (!NT_SUCCESS(status))
+    if (!NT_SUCCESS(status)) {
+        /* the worker runs on this context: wait until it has stopped */
         ctx->Thread = NULL;
+        InterlockedExchange(&ctx->Stop, 1);
+        KeSetEvent(&ctx->Wake, IO_NO_INCREMENT, FALSE);
+        (void)ZwWaitForSingleObject(h, FALSE, NULL);
+        PdCallbackGone(ctx);
+    }
     ZwClose(h);
     Stage(43, status);
     return status;
@@ -859,14 +923,7 @@ NTSTATUS PdEvtD0Exit(WDFDEVICE Device, WDF_POWER_DEVICE_STATE TargetState)
         ObDereferenceObject(ctx->Thread);
         ctx->Thread = NULL;
     }
-    if (ctx->CallbackReg != NULL) {
-        ExUnregisterCallback(ctx->CallbackReg);
-        ctx->CallbackReg = NULL;
-    }
-    if (ctx->Callback != NULL) {
-        ObDereferenceObject(ctx->Callback);
-        ctx->Callback = NULL;
-    }
+    PdCallbackGone(ctx);
     TraceAll(ctx);
     return STATUS_SUCCESS;
 }

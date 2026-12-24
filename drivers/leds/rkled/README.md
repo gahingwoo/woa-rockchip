@@ -2,7 +2,7 @@
 
 KMDF driver for `ACPI\RKCP1ED0` (`\_SB.LEDS`), which edk2-rk3576 publishes
 only with the setup option **Board LEDs for the OS** on, from the board's
-`AcpiTables/Leds.asl`. Not run on hardware yet.
+`AcpiTables/Leds.asl`.
 
 Each `GpioIo` in `_CRS` is one LED, driven through rk3xgpio. What it shows:
 
@@ -23,8 +23,8 @@ The firmware's `_DSD` gives the default per LED, from the board's device tree:
 | ROCK 4D | green (power) | GPIO0_B4 | on |
 | ROCK 4D | blue (user, heartbeat) | GPIO0_C4, active low | heartbeat |
 
-(The CM5-IO and ROCK 4D tables are in edk2-rk3576 0.5.0, not tried on
-those boards.)
+Board-tested on the TaishanPi 3M, ROCK 4D and TaishanPi 4M. The CM5-IO table
+is in edk2-rk3576 0.5.0, not tried on that board.
 
 To change one, as administrator, then restart the device or the board:
 

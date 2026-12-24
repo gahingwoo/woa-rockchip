@@ -32,7 +32,7 @@ We take (a):
 The KMDF driver [vdpu383](../../drivers/video/vdpu383) is the bring-up rig,
 not the product. Its register builder (`drivers/video/vdpu383/lib`, plain C,
 no allocation, no floats, DXVA structures in) moves to the UMD unchanged.
-This matches wddm-mali `docs/D3D11-UMD.md` (U4 video DDI, U5 decode
+This matches wddm-mali `docs/dev/D3D11-UMD.md` (U4 video DDI, U5 decode
 node).
 
 Codec order: H.264 (simplest DXVA structures, mainline
@@ -45,12 +45,12 @@ HEVC (mainline `rkvdec-vdpu383-hevc.c`), then VP9 and AV1 (MPP only).
 |---|---|---|---|
 | V1 | firmware powers PD_VDEC and declares `ACPI\RKCP0383`; Windows binds `vdpu383.sys`; registers readable | edk2-rk3576, `drivers/video/vdpu383` | board-tested (TaishanPi 3M) |
 | V2 | `vdpu383test` decodes stored H.264 and matches the reference MD5 | `tools/vdpu383test`, `drivers/video/vdpu383/lib` | board-tested: six conformance streams match FFmpeg, 0 hardware errors |
-| V3a | `ID3D11VideoDevice` with H.264 for the processes named in `UmdVideo`, decoding in the player's process through vdpu383's `UserAccess` interface | wddm-mali `video-decode`, woa-rockchip `vdpu383-d3d11va` | branch |
-| V3b | decode through maliwddm with the decoder's IOMMU on; replaces V3a | wddm-mali `c2-decode-via-kmd`, woa-rockchip `c2-decode-via-kmd` | CI only: every call an escape to maliwddm, made in a vdpu383.sys session (driver README, "Sessions"); zero copy (imports) board-tested 2026-11-26 |
-| V4 | Edge YouTube (avc1) and Movies & TV play 1080p in hardware | wddm-mali | not started |
+| V3a | `ID3D11VideoDevice` with H.264 for the processes named in `UmdVideo`, decoding in the player's process through vdpu383's `UserAccess` interface (since removed) | wddm-mali | replaced by V3b |
+| V3b | decode through maliwddm with the decoder's IOMMU on; replaces V3a | wddm-mali, `drivers/video/vdpu383` | on `main`: every call an escape to maliwddm, made in a vdpu383.sys session (driver README, "Sessions"); zero copy (imports) board-tested 2026-11-26 |
+| V4 | Edge YouTube (avc1) and Movies & TV play 1080p in hardware | wddm-mali | Edge, Chrome and mpv board-tested; Movies & TV not recorded |
 
 Other codecs in the bring-up driver (details and counts in its README):
-HEVC Main and VP9 board-tested with `vdpu383test`, AV1 CI only. DXVA does
+HEVC Main and VP9 board-tested with `vdpu383test`, AV1 through wddm-mali. DXVA does
 not carry the HEVC SPS short-term reference picture sets the decoder reads
 from a table, so the HEVC builder (`lib/vdpu383_hevc.c`, from MPP's VDPU383
 HEVC HAL) rebuilds that table from DXVA and checks it.
@@ -84,14 +84,16 @@ plan below stays the way to a scheduled decode node.
 
 ## Encode: scope only
 
+The current design, RK3588 first, is in [VIDEO-ENCODE.md](VIDEO-ENCODE.md).
+
 - Blocks: two `rkv-encoder-rk3576-core` (VEPU510; vendor dtsi 0x27A00000
   and 0x27A10000, own IOMMUs, shared CCU) for H.264 and HEVC, and a JPEG
   encoder (`rkv-jpeg-encoder-v1`, 0x27910800, IOMMU shared with the JPEG
   decoder). No Hantro VEPU.
 - Sources: no mainline driver or DT node. Vendor kernel
   `drivers/video/rockchip/mpp/mpp_rkvenc2.c` and MPP's
-  `hal_h264e_vepu510.c` / `hal_h265e_vepu510.c` (Apache-2.0 OR MIT). Rate
-  control is in MPP user space.
+  `hal_h264e_vepu510.c` / `hal_h265e_vepu510.c` (Apache-2.0 only, so not to
+  be copied into GPL-2.0 code). Rate control is in MPP user space.
 - Windows path: D3D11 has no video-encode DDI, so encoders reach apps
   (Camera, Teams, Game Bar) as hardware MFTs (`MFT_ENUM_FLAG_HARDWARE`):
   option (b) after all.
@@ -107,7 +109,7 @@ the [driver README](../../drivers/video/vdpu383/README.md). V3 and V4 pass
 when `d3dprobe` lists the H.264 profile with `UmdVideo` 2, `edge://gpu` says
 "Video Decode: Hardware accelerated", YouTube forced to avc1 plays 1080p
 with no dropped frames, and Movies & TV plays a local 1080p H.264 file with
-the CPU idle (wddm-mali `docs/D3D11-UMD.md` U4 and U5).
+the CPU idle (wddm-mali `docs/dev/D3D11-UMD.md` U4 and U5).
 
 ## Back-out
 

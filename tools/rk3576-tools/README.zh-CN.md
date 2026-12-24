@@ -31,14 +31,15 @@ rk-monitor 来自本仓库，rknputest 和 charsiu（按它的 `win/mkpkg.sh` �
   Settings、Apps（设置、应用）里添加一项；
 - 把 `%ProgramFiles%\RK3576\npu\bin` 加到系统 Path，之后打开的任何控制台（cmd 或 PowerShell，提权与否）都能用
   `charsiu`。NPU 环境变量由它自己设置（`charsiu --show` 会列出来）；模型和配置按用户存放在 `%LOCALAPPDATA%\charsiu`
-  （[charsiu on Windows](https://github.com/gahingwoo/woa-rockchip-npu/blob/main/docs/zh-CN/charsiu.md)）；
+  （[charsiu on Windows](https://github.com/gahingwoo/woa-rockchip-npu/blob/main/docs/zh-CN/use.md)）；
 - 让普通用户也能打开 NPU：在 `ACPI\RKCP3576` 和 `ACPI\RKCP3588` 上设置 `Device Parameters\UserAccess` = 1，只在还没有这个值时设置
   （别人特意设的 `0` 保持不变）。rknpu.sys 在设备启动时读取它，所以**下次重启后生效**；在那之前只有管理员控制台或
   程序能用 NPU，charsiu 会提示并改用 CPU。固件里没开 NPU 时还没有这个设备：开启 NPU 之后的第一次开机，计数器任务会补上。
   多用户的机器请先看上面页面里的 "Who may use the NPU"；
 - 用 lodctr 根据驱动存储中的清单注册 GPU（`RK3576 GPU`，maliwddm）和 NPU（`RK3576 NPU`，rknpu）性能计数器，并添加任务
   `\RK3576\Performance counters`（SYSTEM，每次开机 30 秒后），在驱动更新移动了它们之后重新注册。没装的驱动会被跳过，
-  等以后某次开机再补上。
+  等以后某次开机再补上。任务先读几个注册表值（`setup\rk3576-counters.cmd`），有变化才启动 PowerShell；
+  `rk3576-counters.cmd /check` 只检查，不注册。
 - 把旧版工具包加到 Edge、Chrome 和 WebView2 上的 `--disable-direct-composition` 去掉，连同它的任务
   `\RK3576\Browser GPU`（`setup\rk3576-browser-gpu.ps1 -Action Install`）。修好的 maliwddm 不需要任何浏览器开关
   （[BROWSER-GPU.zh-CN.md](BROWSER-GPU.zh-CN.md)）。

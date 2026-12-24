@@ -1,0 +1,63 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* See ntddk.h. */
+#pragma once
+typedef WDFOBJECT UCXCONTROLLER, UCXROOTHUB, UCXENDPOINT, UCXUSBDEVICE;
+typedef LONG USBD_STATUS;
+typedef enum { UsbLowSpeed, UsbFullSpeed, UsbHighSpeed } USB_DEVICE_SPEED;
+typedef struct { UCHAR Address; } USBDEVICE_ADDRESS, *PUSBDEVICE_ADDRESS;
+struct _URB_HEADER { USHORT Function; USBD_STATUS Status; };
+struct _URB_CONTROL_TRANSFER { struct _URB_HEADER Hdr; ULONG TransferBufferLength; PVOID TransferBuffer;
+    PMDL TransferBufferMDL; ULONG Timeout; UCHAR SetupPacket[8]; };
+typedef union _URB { struct _URB_HEADER UrbHeader; struct _URB_CONTROL_TRANSFER UrbControlTransfer,
+    UrbControlTransferEx, UrbBulkOrInterruptTransfer; } *PURB;
+enum { URB_FUNCTION_CONTROL_TRANSFER = 8, URB_FUNCTION_BULK_OR_INTERRUPT_TRANSFER, URB_FUNCTION_ISOCH_TRANSFER,
+    URB_FUNCTION_CONTROL_TRANSFER_EX = 0x32 };
+#define USB_ENDPOINT_TYPE_CONTROL 0
+#define USB_ENDPOINT_TYPE_ISOCHRONOUS 1
+#define USB_ENDPOINT_TYPE_BULK 2
+#define USB_ENDPOINT_TYPE_INTERRUPT 3
+#define USB_REQUEST_SET_ADDRESS 5
+#define USBD_SUCCESS(s) ((USBD_STATUS)(s) >= 0)
+#define UE(x) ((USBD_STATUS)(0xC0000000u + (x)))
+enum { USBD_STATUS_SUCCESS = 0 };
+#define USBD_STATUS_CRC UE(1)
+#define USBD_STATUS_BTSTUFF UE(2)
+#define USBD_STATUS_DATA_TOGGLE_MISMATCH UE(3)
+#define USBD_STATUS_STALL_PID UE(4)
+#define USBD_STATUS_DEV_NOT_RESPONDING UE(5)
+#define USBD_STATUS_PID_CHECK_FAILURE UE(6)
+#define USBD_STATUS_UNEXPECTED_PID UE(7)
+#define USBD_STATUS_DATA_OVERRUN UE(8)
+#define USBD_STATUS_DATA_UNDERRUN UE(9)
+#define USBD_STATUS_BUFFER_OVERRUN UE(12)
+#define USBD_STATUS_BUFFER_UNDERRUN UE(13)
+#define USBD_STATUS_NOT_ACCESSED UE(15)
+#define USBD_STATUS_INVALID_URB_FUNCTION UE(0x200)
+#define USBD_STATUS_INVALID_PARAMETER UE(0x300)
+#define USBD_STATUS_NOT_SUPPORTED UE(0xE00)
+#define USBD_STATUS_INVALID_PIPE_HANDLE UE(0x600)
+#define USBD_STATUS_INSUFFICIENT_RESOURCES UE(0x1000)
+#define USBD_STATUS_TIMEOUT UE(0x6000)
+#define USBD_STATUS_DEVICE_GONE UE(0x7000)
+#define USBD_STATUS_CANCELED UE(0x10000)
+
+typedef PVOID PUCXUSBDEVICE_INFO, PUCXUSBDEVICE_INIT;
+typedef NTSTATUS EVT_UCX_CONTROLLER_QUERY_USB_CAPABILITY(UCXCONTROLLER, PGUID, ULONG, PVOID, PULONG);
+typedef NTSTATUS EVT_UCX_CONTROLLER_GET_CURRENT_FRAMENUMBER(UCXCONTROLLER, PULONG);
+typedef VOID EVT_UCX_CONTROLLER_RESET(UCXCONTROLLER);
+typedef NTSTATUS EVT_UCX_CONTROLLER_USBDEVICE_ADD(UCXCONTROLLER, PUCXUSBDEVICE_INFO, PUCXUSBDEVICE_INIT);
+typedef struct { void *EvtControllerQueryUsbCapability, *EvtControllerGetCurrentFrameNumber,
+    *EvtControllerUsbDeviceAdd, *EvtControllerReset; } UCX_CONTROLLER_CONFIG;
+typedef enum { UcxControllerStateLost, UcxControllerStatePreserved } UCX_CONTROLLER_STATE;
+typedef struct { UCX_CONTROLLER_STATE State; } UCX_CONTROLLER_RESET_COMPLETE_INFO;
+#define UCX_CONTROLLER_RESET_COMPLETE_INFO_INIT(i, s, b) ((i)->State = (s))
+#define UCX_CONTROLLER_CONFIG_INIT(c, n) memset((c), 0, sizeof(*(c)))
+#define UCX_CONTROLLER_CONFIG_SET_ACPI_INFO(c, v, d, r) ((void)(c))
+#define UcxInitializeDeviceInit(i) STATUS_UNSUCCESSFUL
+#define UcxControllerCreate(d, c, a, u) (*(u) = NULL, STATUS_UNSUCCESSFUL)
+#define UcxIoDeviceControl(...) FALSE
+#define UcxEndpointSetWdfIoQueue(e, q) ((void)(e))
+#define UcxRootHubPortChanged(r) ((void)(r))
+#define UcxControllerNeedsReset(u) ((void)(u))
+void UcxControllerSetFailed(UCXCONTROLLER u);
+void UcxControllerResetComplete(UCXCONTROLLER u, UCX_CONTROLLER_RESET_COMPLETE_INFO *i);

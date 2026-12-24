@@ -14,6 +14,7 @@
  */
 
 #include "wdicore.h"
+#include "../../include/cx_padded.h"
 
 static EVT_WIFI_DEVICE_SEND_COMMAND BwlEvtWifiSendCommand;
 static EVT_WIFI_DEVICE_CREATE_ADAPTER BwlEvtWifiCreateAdapter;
@@ -112,7 +113,8 @@ BwlWifiPreDeviceCreate(_Inout_ PWDFDEVICE_INIT DeviceInit)
 extern "C" NTSTATUS
 BwlWifiPostDeviceCreate(_In_ PBWL_DEVICE_CONTEXT Ctx)
 {
-    WIFI_DEVICE_CONFIG cfg;
+    CX_PADDED<WIFI_DEVICE_CONFIG> cfgPad;
+    WIFI_DEVICE_CONFIG &cfg = cfgPad.Value;
     PBWL_WIFI W;
     ULONG wdi;
     NTSTATUS status;
@@ -153,9 +155,17 @@ FillPhy(_Out_ WIFI_PHY_INFO *Info, _In_ WDI_PHY_TYPE Type, _In_reads_(Count) con
     }
 }
 
+/* What WiFiCx is given, together 1.5 KB and more: from the pool, not the stack. */
+typedef struct _BWL_WIFI_CAPS {
+    CX_PADDED<WIFI_DEVICE_CAPABILITIES> Device;
+    CX_PADDED<WIFI_STATION_CAPABILITIES> Station;
+    CX_PADDED<WIFI_BAND_CAPABILITIES> Band;
+    CX_PADDED<WIFI_PHY_CAPABILITIES> Phy;
+} BWL_WIFI_CAPS;
+
 /* PrepareHardware, after the firmware and the station are up. */
-extern "C" NTSTATUS
-BwlWifiReportCapabilities(_In_ PBWL_DEVICE_CONTEXT Ctx)
+static NTSTATUS
+ReportCapabilities(_In_ PBWL_DEVICE_CONTEXT Ctx, _Inout_ BWL_WIFI_CAPS *Caps)
 {
     static const UINT16 cck[] = { 2, 4, 11, 22 };
     static const UINT16 erp[] = { 2, 4, 11, 22, 12, 18, 24, 36, 48, 72, 96, 108 };
@@ -167,10 +177,10 @@ BwlWifiReportCapabilities(_In_ PBWL_DEVICE_CONTEXT Ctx)
     static WDI_PHY_TYPE phys5[] = { WDI_PHY_TYPE_OFDM, WDI_PHY_TYPE_HT };
     PBWL_WIFI W = Ctx->Wifi;
     const bwl_wlan *w = &Ctx->Bwl.Wlan;
-    WIFI_DEVICE_CAPABILITIES dev;
-    WIFI_STATION_CAPABILITIES sta;
-    WIFI_BAND_CAPABILITIES bandCaps;
-    WIFI_PHY_CAPABILITIES phyCaps;
+    WIFI_DEVICE_CAPABILITIES &dev = Caps->Device.Value;
+    WIFI_STATION_CAPABILITIES &sta = Caps->Station.Value;
+    WIFI_BAND_CAPABILITIES &bandCaps = Caps->Band.Value;
+    WIFI_PHY_CAPABILITIES &phyCaps = Caps->Phy.Value;
     WIFI_BAND_INFO bands[2];
     WDI_CHANNEL_MAPPING_ENTRY chans24[13], chans5[sizeof(ch5)];
     DOT11_AUTH_CIPHER_PAIR unicast[2], mgmt[1];
@@ -192,7 +202,6 @@ BwlWifiReportCapabilities(_In_ PBWL_DEVICE_CONTEXT Ctx)
 
     /* the structures as the WDK's WiFiCx 1.0 header has them; the same
      * size as the 22621 WDK's (its 1.0 header has no _INIT functions) */
-    RtlZeroMemory(&dev, sizeof(dev));
     dev.Size = sizeof(dev);
     dev.HardwareRadioState = TRUE;
     dev.SoftwareRadioState = W->RadioOn;
@@ -215,7 +224,7 @@ BwlWifiReportCapabilities(_In_ PBWL_DEVICE_CONTEXT Ctx)
     unicast[1].CipherAlgoId = DOT11_CIPHER_ALGO_CCMP;
     mgmt[0].AuthAlgoId = DOT11_AUTH_ALGO_80211_OPEN;
     mgmt[0].CipherAlgoId = DOT11_CIPHER_ALGO_NONE;
-    RtlZeroMemory(&sta, sizeof(sta));
+    /* WiFiCx of 26100 reads behind this one: CX_PADDED has zeros there (cx_padded.h) */
     sta.Size = sizeof(sta);
     sta.ScanSSIDListSize = 1;
     sta.DesiredSSIDListSize = 1;
@@ -272,7 +281,6 @@ BwlWifiReportCapabilities(_In_ PBWL_DEVICE_CONTEXT Ctx)
         bands[1].ChannelWidthList = &width20;
         n = 2;
     }
-    RtlZeroMemory(&bandCaps, sizeof(bandCaps));
     bandCaps.Size = sizeof(bandCaps);
     bandCaps.NumBands = n;
     bandCaps.BandInfoList = bands;
@@ -295,7 +303,6 @@ BwlWifiReportCapabilities(_In_ PBWL_DEVICE_CONTEXT Ctx)
         FillPhy(&phys[3], WDI_PHY_TYPE_OFDM, ofdm, (ULONG)ARRAYSIZE(ofdm));
         n = 4;
     }
-    RtlZeroMemory(&phyCaps, sizeof(phyCaps));
     phyCaps.Size = sizeof(phyCaps);
     phyCaps.NumPhyTypes = n;
     phyCaps.PhyInfoList = phys;
@@ -308,6 +315,22 @@ BwlWifiReportCapabilities(_In_ PBWL_DEVICE_CONTEXT Ctx)
     W->HwReady = TRUE;
     BwlCrumb(Ctx, "wificx: capabilities reported");
     return STATUS_SUCCESS;
+}
+
+extern "C" NTSTATUS
+BwlWifiReportCapabilities(_In_ PBWL_DEVICE_CONTEXT Ctx)
+{
+    BWL_WIFI_CAPS *caps;
+    NTSTATUS status;
+
+    /* all zero, as the constructors of CX_PADDED would leave it */
+    caps = (BWL_WIFI_CAPS *)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*caps), BWL_WIFI_TAG);
+    if (caps == NULL) {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    status = ReportCapabilities(Ctx, caps);     /* WiFiCx keeps its own copy */
+    ExFreePoolWithTag(caps, BWL_WIFI_TAG);
+    return status;
 }
 
 /* WiFiCx asks for the station port after PrepareHardware. PASSIVE_LEVEL. */

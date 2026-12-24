@@ -252,7 +252,7 @@ Written by the driver:
 | `SharedAddr`, `ConsoleAddr`, `FwConsole` | the firmware's shared block and console log (last 2 KB) |
 | `BcdcIoType`, `MacAddress`, `ClmChunks`, `ClmStatus`, `ClmResult`, `FwVersion`, `FwVersionNumber`, `FwCmdStatus` | control channel results |
 | `Cmd52Count`, `Cmd53Count`, `Cmd52Errors`, `Cmd53Errors`, `LastSdStatus`, `LastSdArg`, `LastR5Flags` | bus counters |
-| `FramesTx`, `FramesRx`, `EventsRx`, `LastEvent`, `RxErrors`, `RxAborts`, `GlomRx`, `MailboxData`, `IntStatus`, `Polls` | frame counters |
+| `FramesTx`, `FramesRx`, `EventsRx`, `LastEvent`, `RxErrors`, `RxAborts`, `TxAborts`, `GlomRx`, `MailboxData`, `IntStatus`, `Polls` | frame counters |
 | `Cmd53OutsideBounce` | CMD53s refused because their buffer was not inside the bounce buffer (should be 0) |
 | `BounceGuardOk` | 1: nothing was written past the bounce buffer during the bring-up |
 | `PoolGuardErrors`, `PoolGuardBuffer`, `PoolGuardWhere`, `PoolGuardSize`, `PoolGuardOffset` | a driver buffer written past its end (pool.c); absent if none |

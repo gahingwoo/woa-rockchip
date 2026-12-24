@@ -587,6 +587,25 @@ HrxPinCreate(_In_ PKSPIN Pin, _In_ PIRP Irp)
     return STATUS_SUCCESS;
 }
 
+/*
+ * There is one receiver and one set of frame buffers, and KS allows a pin
+ * for each time the filter is opened. The first pin that leaves the stop
+ * state has the receiver until it is stopped or closed.
+ */
+static BOOLEAN
+HrxPinTake(_In_ PHRX_PIN P)
+{
+    PVOID was = InterlockedCompareExchangePointer(&P->Dev->Stream.Owner, P, NULL);
+
+    return was == NULL || was == P;
+}
+
+static VOID
+HrxPinGive(_In_ PHRX_PIN P)
+{
+    (VOID)InterlockedCompareExchangePointer(&P->Dev->Stream.Owner, NULL, P);
+}
+
 static NTSTATUS
 HrxPinClose(_In_ PKSPIN Pin, _In_ PIRP Irp)
 {
@@ -594,7 +613,10 @@ HrxPinClose(_In_ PKSPIN Pin, _In_ PIRP Irp)
 
     UNREFERENCED_PARAMETER(Irp);
     if (p != NULL) {
-        HrxHwStreamWant(p->Dev, NULL);
+        if (p->Dev->Stream.Owner == p) {
+            HrxHwStreamWant(p->Dev, NULL);
+            HrxPinGive(p);
+        }
         if (p->RgbTmp != NULL) {
             ExFreePoolWithTag(p->RgbTmp, HRX_POOL_TAG);
             p->RgbTmp = NULL;
@@ -645,6 +667,12 @@ HrxPinSetDeviceState(_In_ PKSPIN Pin, _In_ KSSTATE ToState, _In_ KSSTATE FromSta
     if (p == NULL || p->Timer == NULL) {
         return STATUS_SUCCESS;
     }
+    if (ToState != KSSTATE_STOP && !HrxPinTake(p)) {
+        return STATUS_DEVICE_BUSY;
+    }
+    if (ToState == KSSTATE_STOP && p->Dev->Stream.Owner != p) {
+        return STATUS_SUCCESS;          /* never ran */
+    }
     HrxPinReport(p, (ULONG)ToState);
     switch (ToState) {
     case KSSTATE_RUN:
@@ -673,6 +701,7 @@ HrxPinSetDeviceState(_In_ PKSPIN Pin, _In_ KSSTATE ToState, _In_ KSSTATE FromSta
         InterlockedExchange(&p->Ticks, 0);
         p->FrameNumber = 0;
         p->Dropped = 0;
+        HrxPinGive(p);
         break;
     default:
         break;

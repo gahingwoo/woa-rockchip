@@ -51,6 +51,11 @@
 /* While a finger is down, look at the controller this often even without an
  * interrupt, so that a missed edge cannot leave a contact stuck. */
 #define GT_GUARD_POLL_MS        100
+/* After an interrupt that found no frame yet (the data can come up to 20 ms
+ * after the edge), a failed read or a refused report: look again soon, this
+ * many times. */
+#define GT_RECHECK_MS           5
+#define GT_RECHECKS             4
 /* With no interrupt in _CRS at all. */
 #define GT_POLL_MS              10
 
@@ -108,11 +113,23 @@ typedef struct _GT_DEVICE_CONTEXT {
     BOOLEAN         Polled;
     BOOLEAN         Running;
 
-    /* Contacts down after the last frame sent. */
+    /* The last controller frame; Pending: Windows does not have it yet. */
+    GT_POINT        Now[GT_MAX_POINTS];
+    ULONG           NowCount;
+    BOOLEAN         Pending;
+
+    /* The contacts Windows was told are down. */
     GT_POINT        Down[GT_MAX_POINTS];
     ULONG           DownCount;
 
     ULONG           ReadErrors;
+    ULONG           SubmitErrors;
+
+    /* Quick looks left after an interrupt without a frame or an error. */
+    ULONG           Rechecks;
+    /* The last I2C transfer failed: a frame may still wait in the buffer. */
+    BOOLEAN         Unread;
+    ULONGLONG       LastScanTime;
 
     GT_MAPPING      Map;
 } GT_DEVICE_CONTEXT, *PGT_DEVICE_CONTEXT;

@@ -170,7 +170,7 @@ typedef struct _ROCKCHIP_GPIO_BANK {
     ROCKCHIP_SAVED_CONTEXT SavedContext;
 } ROCKCHIP_GPIO_BANK, *PROCKCHIP_GPIO_BANK;
 
-#define MASK(PIN) (1 << PIN)
+#define MASK(PIN) (1u << (PIN))
 
 //
 // The SimGPIO client driver device extension.
@@ -219,6 +219,26 @@ UINT32 gpio_read32(PROCKCHIP_GPIO_BANK pBank, UINT32 reg)
     else
         value = read32(pBank, reg);
     return value;
+}
+
+/*
+ * Changes only the pins in mask. In the v2 layout bits 31:16 of a write say
+ * which of bits 15:0 it changes, so there is nothing to read back and no
+ * other pin can be disturbed. That matters: GpioClx was told that I/O and
+ * interrupts may run at the same time (IndependentIoHwSupported), and
+ * RockchipGpioReconfigureInterrupt, at DIRQL, changes the same direction
+ * register as RockchipGpioConnectIoPins.
+ */
+void gpio_update32(PROCKCHIP_GPIO_BANK pBank, UINT32 reg, UINT32 mask, UINT32 val)
+{
+    if (pBank->GpioType == GPIO_TYPE_V2) {
+        if (mask & 0xffff)
+            write32(pBank, reg, (mask << 16) | (val & mask & 0xffff));
+        if (mask >> 16)
+            write32(pBank, reg + 0x4, (mask & 0xffff0000) | ((val & mask) >> 16));
+    } else {
+        write32(pBank, reg, (read32(pBank, reg) & ~mask) | (val & mask));
+    }
 }
 
 //
@@ -1268,9 +1288,7 @@ Environment:
     GPIO_CLX_AcquireInterruptLock(Context, BankId);
 
     //Set GPIO Type to Input
-    PinValue = gpio_read32(GpioBank, GpioRegisters.PortDDR);
-    PinValue &= ~MASK(PinNumber);
-    gpio_write32(GpioBank, GpioRegisters.PortDDR, PinValue);
+    gpio_update32(GpioBank, GpioRegisters.PortDDR, MASK(PinNumber), 0);
 
     //
     // Set the mode register. If the interrupt is Level then set the bit;
@@ -1915,9 +1933,7 @@ Environment:
     gpio_write32(GpioBank, GpioRegisters.PortEOI, PinValue);
 
     //Set GPIO Type to Input
-    PinValue = gpio_read32(GpioBank, GpioRegisters.PortDDR);
-    PinValue &= ~MASK(PinNumber);
-    gpio_write32(GpioBank, GpioRegisters.PortDDR, PinValue);
+    gpio_update32(GpioBank, GpioRegisters.PortDDR, MASK(PinNumber), 0);
 
     //
     // Set the mode register. If the interrupt is Level then set the bit;
@@ -2037,7 +2053,8 @@ Environment:
     ULONG Index;
     PIN_NUMBER PinNumber;
     PPIN_NUMBER PinNumberTable;
-    ULONG PinValue;
+    UINT32 PinMask;
+    UINT32 PinValue;
     ROCKCHIP_GPIO_REGISTERS GpioRegisters;
     NTSTATUS Status;
 
@@ -2047,15 +2064,12 @@ Environment:
     Status = STATUS_SUCCESS;
 
     //
-    // Read the current direction register value.
-    //
-    PinValue = gpio_read32(GpioBank, GpioRegisters.PortDDR);
-
-    //
     // Walk through all the supplied pins and connect them in the specified
     // mode (input or output).
     //
 
+    PinMask = 0;
+    PinValue = 0;
     PinNumberTable = ConnectParameters->PinNumberTable;
     for (Index = 0; Index < ConnectParameters->PinCount; Index += 1) {
         PinNumber = PinNumberTable[Index];
@@ -2066,14 +2080,15 @@ Environment:
         //
 
         if (ConnectParameters->ConnectMode == ConnectModeInput) {
-            PinValue &= ~MASK(PinNumber);
+            PinMask |= MASK(PinNumber);
 
         } else if (ConnectParameters->ConnectMode == ConnectModeOutput) {
+            PinMask |= MASK(PinNumber);
             PinValue |= MASK(PinNumber);
         }
     }
 
-    gpio_write32(GpioBank, GpioRegisters.PortDDR, PinValue);
+    gpio_update32(GpioBank, GpioRegisters.PortDDR, PinMask, PinValue);
     return Status;
 }
 
@@ -2136,8 +2151,7 @@ Environment:
     ULONG Index;
     PIN_NUMBER PinNumber;
     PPIN_NUMBER PinNumberTable;
-    ULONG PinValue;
-    ULONG OutValue;
+    UINT32 PinMask;
     ROCKCHIP_GPIO_REGISTERS GpioRegisters;
 
     //
@@ -2154,23 +2168,29 @@ Environment:
     GpioRegisters = GpioBank->Registers;
 
     //
-    // Read the current direction register value.
+    // An input stays an input, the state the pin has after a reset. Driving
+    // it, as this did, would work against whatever drives it from outside.
     //
-    PinValue = gpio_read32(GpioBank, GpioRegisters.PortDDR);
-    OutValue = gpio_read32(GpioBank, GpioRegisters.PortDR);
+
+    if (DisconnectParameters->DisconnectMode == ConnectModeInput) {
+        return STATUS_SUCCESS;
+    }
 
     //
-    // Walk through all the supplied pins and disconnect them. On SimGPIO
-    // controller, all pins are reset to the default mode (output).
+    // Walk through all the supplied pins and disconnect them. An output goes
+    // to low and stays driven (an amplifier or a reset stays off).
     //
+    PinMask = 0;
     PinNumberTable = DisconnectParameters->PinNumberTable;
     for (Index = 0; Index < DisconnectParameters->PinCount; Index += 1) {
         PinNumber = PinNumberTable[Index];
-        PinValue |= MASK(PinNumber);
-        OutValue &= ~MASK(PinNumber);
+        PinMask |= MASK(PinNumber);
     }
-    gpio_write32(GpioBank, GpioRegisters.PortDR, OutValue);
-    gpio_write32(GpioBank, GpioRegisters.PortDDR, PinValue);
+    // Opened for both and never written (RockchipGpioWriteGpioPins): still an
+    // input.
+    PinMask &= gpio_read32(GpioBank, GpioRegisters.PortDDR);
+    gpio_update32(GpioBank, GpioRegisters.PortDR, PinMask, 0);
+    gpio_update32(GpioBank, GpioRegisters.PortDDR, PinMask, PinMask);
     return STATUS_SUCCESS;
 }
 
@@ -2312,7 +2332,6 @@ Environment:
 {
     PROCKCHIP_GPIO_BANK GpioBank;
     PSIM_GPIO_CONTEXT GpioContext;
-    ULONG PinValue;
     ROCKCHIP_GPIO_REGISTERS GpioRegisters;
 
     GpioContext = (PSIM_GPIO_CONTEXT)Context;
@@ -2320,24 +2339,23 @@ Environment:
     GpioRegisters = GpioBank->Registers;
 
     //
-    // Read the current level register value.
-    //
-
-    PinValue = gpio_read32(GpioBank, GpioRegisters.PortDR);
-
-    //
     // Set the bits specified in the set mask and clear the ones specified
     // in the clear mask.
     //
 
-    PinValue |= WriteParameters->SetMask;
-    PinValue &= ~WriteParameters->ClearMask;
+    gpio_update32(GpioBank, GpioRegisters.PortDR,
+                  (UINT32)(WriteParameters->SetMask | WriteParameters->ClearMask),
+                  (UINT32)(WriteParameters->SetMask & ~WriteParameters->ClearMask));
 
     //
-    // Write the updated value to the register.
+    // A connection for reading and writing (ConnectModeInput |
+    // ConnectModeOutput) says no direction when it is made, so the first
+    // write is what makes the pin an output, with its level already set.
     //
 
-    gpio_write32(GpioBank, GpioRegisters.PortDR, PinValue);
+    gpio_update32(GpioBank, GpioRegisters.PortDDR,
+                  (UINT32)(WriteParameters->SetMask | WriteParameters->ClearMask),
+                  0xffffffff);
     return STATUS_SUCCESS;
 }
 

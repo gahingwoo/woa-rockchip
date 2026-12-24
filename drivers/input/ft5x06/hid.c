@@ -183,7 +183,7 @@ FtEvtVhfGetFeature(
 }
 
 static
-VOID
+NTSTATUS
 FtSubmit(
     _In_ PFT_DEVICE_CONTEXT Ctx,
     _In_reads_(Count) const FT_HID_CONTACT *Contacts,
@@ -209,9 +209,10 @@ FtSubmit(
     packet.reportId = FT_REPORT_ID_TOUCH;
 
     status = VhfReadReportSubmit(Ctx->Vhf, &packet);
-    if (!NT_SUCCESS(status)) {
+    if (!NT_SUCCESS(status) && Ctx->SubmitErrors++ < 10) {
         FT_LOG("VhfReadReportSubmit failed 0x%08X", status);
     }
+    return status;
 }
 
 static
@@ -250,12 +251,102 @@ FtFind(
 }
 
 /*
- * The contacts now down become reports. A contact that was down and is not
- * any more is sent once more with the tip switch clear at its last
- * position. A frame never carries more than FT_MAX_POINTS contacts; when
- * lifts and new contacts together would, the lifts go first on their own.
+ * The scan time of the next frame, 100 us units, rolling over at 16 bits.
+ * KeQueryInterruptTime only moves with the clock tick, up to 15.6 ms, so
+ * two frames 10 ms apart could carry the same time: hence the precise one,
+ * and never the same or an earlier value twice.
+ */
+static
+USHORT
+FtScanTime(
+    _Inout_ PFT_DEVICE_CONTEXT Ctx
+    )
+{
+    ULONG64 qpc;
+    ULONGLONG t = KeQueryInterruptTimePrecise(&qpc) / 1000;
+
+    if (t <= Ctx->LastScanTime) {
+        t = Ctx->LastScanTime + 1;
+    }
+    Ctx->LastScanTime = t;
+    return (USHORT)t;
+}
+
+/*
+ * Tell Windows what changed between the contacts it knows (Down) and those
+ * down now (Now). A contact that was down and is not any more is reported
+ * once more with the tip switch clear, at the last position it had, which
+ * is how Windows learns about a lift. A frame must not carry more contacts
+ * than the maximum, or Windows drops the whole frame; when lifts and new
+ * contacts together are more, the lifts go in a frame of their own first.
  *
- * Called with Ctx->Lock held.
+ * Down changes only when the report was taken. If one is refused, Pending
+ * stays set and the caller comes back: a lift that is lost here would leave
+ * the contact down in Windows for good.
+ *
+ * Returns FALSE while something is still to be sent. Called with Ctx->Lock
+ * held.
+ */
+BOOLEAN
+FtSendPending(
+    _In_ PFT_DEVICE_CONTEXT Ctx
+    )
+{
+    FT_HID_CONTACT contacts[FT_MAX_POINTS];
+    FT_POINT left[FT_MAX_POINTS];
+    ULONG n, kept, added, i;
+    LONG j;
+
+    if (!Ctx->Pending || !Ctx->VhfStarted) {
+        return TRUE;
+    }
+
+    /* Contacts that were down: still down (new position) or lifted. */
+    n = 0;
+    kept = 0;
+    for (i = 0; i < Ctx->DownCount; i++) {
+        j = FtFind(Ctx->Now, Ctx->NowCount, Ctx->Down[i].Id);
+        if (j >= 0) {
+            FtMakeContact(&contacts[n++], &Ctx->Now[j], TRUE);
+            left[kept++] = Ctx->Now[j];
+        } else {
+            FtMakeContact(&contacts[n++], &Ctx->Down[i], FALSE);
+        }
+    }
+    added = Ctx->NowCount - kept;
+
+    if (n + added > FT_MAX_POINTS) {
+        /* Lifts and moves first; then only the new ones are left to add. */
+        if (!NT_SUCCESS(FtSubmit(Ctx, contacts, n, FtScanTime(Ctx)))) {
+            return FALSE;
+        }
+        RtlCopyMemory(Ctx->Down, left, kept * sizeof(left[0]));
+        Ctx->DownCount = kept;
+        for (n = 0; n < kept; n++) {
+            FtMakeContact(&contacts[n], &left[n], TRUE);
+        }
+    }
+
+    for (i = 0; i < Ctx->NowCount && n < FT_MAX_POINTS; i++) {
+        if (FtFind(Ctx->Down, Ctx->DownCount, Ctx->Now[i].Id) < 0) {
+            FtMakeContact(&contacts[n++], &Ctx->Now[i], TRUE);
+        }
+    }
+
+    /* Nothing down before and nothing now: no report at all. */
+    if (n != 0 && !NT_SUCCESS(FtSubmit(Ctx, contacts, n, FtScanTime(Ctx)))) {
+        return FALSE;
+    }
+
+    RtlCopyMemory(Ctx->Down, Ctx->Now, Ctx->NowCount * sizeof(Ctx->Now[0]));
+    Ctx->DownCount = Ctx->NowCount;
+    Ctx->Pending = FALSE;
+    return TRUE;
+}
+
+/*
+ * One controller frame: the contacts now down, each ID once. Called with
+ * Ctx->Lock held.
  */
 VOID
 FtReportFrame(
@@ -264,57 +355,16 @@ FtReportFrame(
     _In_ ULONG Count
     )
 {
-    FT_HID_CONTACT contacts[FT_MAX_POINTS * 2];
-    ULONG n = 0;
-    ULONG i;
-    LONG j;
-    ULONG newCount = 0;
-    USHORT scanTime;
-
-    if (!Ctx->VhfStarted) {
-        return;
-    }
     if (Now == NULL) {
         Count = 0;
     }
-
-    scanTime = (USHORT)(KeQueryInterruptTime() / 1000);
-
-    for (i = 0; i < Ctx->DownCount; i++) {
-        j = FtFind(Now, Count, Ctx->Down[i].Id);
-        if (j >= 0) {
-            FtMakeContact(&contacts[n++], &Now[j], TRUE);
-        } else {
-            FtMakeContact(&contacts[n++], &Ctx->Down[i], FALSE);
-        }
+    if (Count > FT_MAX_POINTS) {
+        Count = FT_MAX_POINTS;
     }
-
-    for (i = 0; i < Count; i++) {
-        if (FtFind(Ctx->Down, Ctx->DownCount, Now[i].Id) < 0) {
-            newCount++;
-        }
+    if (Count != 0) {
+        RtlCopyMemory(Ctx->Now, Now, Count * sizeof(Now[0]));
     }
-
-    if (n + newCount > FT_MAX_POINTS) {
-        FtSubmit(Ctx, contacts, n, scanTime);
-        n = 0;
-        for (i = 0; i < Count; i++) {
-            FtMakeContact(&contacts[n++], &Now[i], TRUE);
-        }
-        FtSubmit(Ctx, contacts, n, (USHORT)(scanTime + 1));
-    } else {
-        for (i = 0; i < Count; i++) {
-            if (FtFind(Ctx->Down, Ctx->DownCount, Now[i].Id) < 0) {
-                FtMakeContact(&contacts[n++], &Now[i], TRUE);
-            }
-        }
-        if (n != 0) {
-            FtSubmit(Ctx, contacts, n, scanTime);
-        }
-    }
-
-    for (i = 0; i < Count; i++) {
-        Ctx->Down[i] = Now[i];
-    }
-    Ctx->DownCount = Count;
+    Ctx->NowCount = Count;
+    Ctx->Pending = TRUE;
+    (void)FtSendPending(Ctx);
 }

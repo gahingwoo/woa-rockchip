@@ -4,8 +4,7 @@ A Windows driver for the Realtek RTL8852BE (Wi-Fi 6, PCIe) on the JLCLab
 (LCKFB) TaishanPi 4M's M.2 E-key slot, built in stages. On the board
 (Windows 11 IoT 26300, 2026-12-16): the probe, W1 (power on, firmware
 download, efuse, MAC init), W2 (interrupt, RX path), W3 (radio up,
-passive scan) and W4a (Windows lists networks) pass. W4b (connect: open,
-WPA2-Personal, WPA2-Enterprise) is in code and not board-tested. Plan:
+passive scan) and W4 (Windows lists networks and connects) pass. Design:
 [DESIGN.md](DESIGN.md).
 
 Two drivers from the same sources, install one:

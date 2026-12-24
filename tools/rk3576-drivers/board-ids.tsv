@@ -1,0 +1,98 @@
+# The devices each board's firmware publishes for a driver of the package,
+# and which driver takes them. check_ids.py compares this with the INFs of
+# the built package, so a driver missing from a board's list, an INF without
+# the board's ID and a wrong Windows build limit fail the build.
+#
+# Read from the firmware's ACPI tables (edk2-rk3576 0.6.2, quartz64_uefi
+# v2.3-tspi1m.4, edk2-rk3588 for the TaishanPi 4M and other RK3588 boards).
+# When the firmware gets a new device, add its line here. What the boards
+# behind the id rk3588 have, and what may not be on its list: rk3588-ids.tsv.
+#
+#   boards   comma list of board ids
+#   id       hardware ID (ACPI, or the bus ID of a card on the board)
+#   builds   Windows builds that need the driver: "RK3576" is 19041 to 22631,
+#            "N-" is N and later
+#   drivers  folders of drivers.tsv, comma separated: exactly one of them
+#            must take the ID on each of those builds
+#
+# boards                    id                        builds  drivers
+# ROCK 4D: the firmware publishes no eMMC today; the driver waits there.
+tspi3m,cm5io,rock4d         ACPI\RKCP0D40             RK3576  dwcsdhc
+tspi3m,cm5io,rock4d         ACPI\RKCPFE2C             RK3576  dwcmshc
+tspi3m,cm5io                ACPI\RKCPFE2D             RK3576  dwcmshc
+cm5io,rock4d                PCI\CC_010802             19041-21999 rk3xnvme
+tspi3m,cm5io,rock4d         ACPI\RKCP3002             RK3576  rk3xgpio
+tspi3m,cm5io,rock4d         ACPI\RKCP3001             RK3576  rk3xi2c
+tspi3m,cm5io,rock4d         ACPI\ARMH0330             RK3576  pl330dma
+tspi3m,cm5io,rock4d         ACPI\RKCP6543             RK3576  dwc_eqos,dwc_eqos10
+tspi3m,cm5io,rock4d         ACPI\RKCP3003             RK3576  rk3xspi
+tspi3m,cm5io,rock4d         ACPI\RKCP0383             RK3576  vdpu383
+tspi3m,cm5io,rock4d         ACPI\RKCP0ADC             RK3576  rk3xsaradc
+tspi3m,cm5io,rock4d         ACPI\RKCP3006             RK3576  rk3xuart
+cm5io,rock4d                ACPI\RKCP806B             RK3576  rk806pwrkey
+tspi3m,cm5io,rock4d         ACPI\RKCP1ED0             RK3576  rkled
+rock4d                      ACPI\RKCP2416             RK3576  rkeeprom
+tspi3m                      ACPI\RKCP9271             RK3576  gt9271
+tspi3m                      ACPI\RKCP4345             RK3576  bcm4345bt
+cm5io                       ACPI\RKCP4362             RK3576  bcm4345bt
+tspi3m                      SD\VID_02D0&PID_A9BF&FN_1 RK3576  bcmwlwdi,bcmwlwifi
+cm5io                       SD\VID_02D0&PID_AAE8&FN_1 RK3576  bcmwlwdi,bcmwlwifi
+tspi3m,cm5io,rock4d         ACPI\RKCP3004             RK3576  rk3xi2sbus
+tspi3m,cm5io,rock4d         CSAUDIO\RK&CLTR           RK3576  csaudiork3x
+tspi3m,cm5io,rock4d         ACPI\RKCP8388             RK3576  es8323
+tspi3m,cm5io,rock4d         ACPI\HYMB0001             RK3576  rk3576-null
+tspi3m,cm5io,rock4d         ACPI\RKCP0806             RK3576  rk3576-null
+tspi3m,cm5io,rock4d         ACPI\RKCP3005             RK3576  rk3576-null
+rock4d                      ACPI\HISI0031             RK3576  rk3576-null
+tspi3m,cm5io,rock4d         ACPI\AMZN0001             RK3576  rk3576-null
+tspi3m,cm5io,rock4d         ACPI\RKCP7402             RK3576  maliwddm
+tspi3m,cm5io,rock4d         ACPI\RKCP7403             RK3576  malivop
+tspi3m,cm5io,rock4d         ACPI\RKCP3576             RK3576  rknpu
+
+tspi1m                      ACPI\RKCP6D40             19041-  dwcsdhc
+tspi1m                      ACPI\RKCP6E2C             19041-  dwcmshc
+tspi1m                      ACPI\RKCP6E2D             19041-  dwcmshc
+tspi1m                      ACPI\RKCP3002             19041-  rk3xgpio
+tspi1m                      ACPI\RKCP3001             19041-  rk3xi2c
+tspi1m                      ACPI\ARMH0330             19041-  pl330dma
+tspi1m                      ACPI\RKCP6543             19041-  dwc_eqos,dwc_eqos10
+tspi1m                      ACPI\RKCP6ADC             19041-  rk3xsaradc
+tspi1m                      ACPI\RKCP809B             19041-  rk806pwrkey
+tspi1m                      ACPI\RKCP0809             19041-  rk3576-null
+tspi1m                      ACPI\HISI0031             19041-  rk3576-null
+tspi1m                      ACPI\RKCP1ED0             19041-  rkled
+tspi1m                      ACPI\RKCP5406             19041-  ft5x06
+tspi1m                      ACPI\RKCP7101             19041-  gp7101
+tspi1m                      ACPI\RKCP4343             19041-  bcm4345bt
+tspi1m                      SD\VID_02D0&PID_A9A6&FN_1 19041-  bcmwlwdi,bcmwlwifi
+tspi1m                      ACPI\RKCP6004             19041-  rk3xi2sbus
+tspi1m                      CSAUDIO\RK&CLTR           19041-  csaudiork3x
+tspi1m                      ACPI\RKCP6809             19041-  rk809codec
+# edk2 hides the EHCI PNP ID from Windows (EHID 0), so the inbox INF does not
+# match RKCP0D20.
+tspi1m,tspi4m,rk3588        ACPI\RKCP0D20             26100-  rkcp0d20-ehci
+tspi1m                      ACPI\RKCP6402             19041-  maliwddm
+
+# The TaishanPi 4M: Windows 11 only.
+tspi4m                      ACPI\RKCP0D40             22000-  dwcsdhc
+tspi4m                      ACPI\RKCPFE2C             22000-  wp-dwcmshc
+tspi4m                      PCI\CC_010802             22000-  rk3xnvme11
+tspi4m                      ACPI\RKCP3002             22000-  rk3xgpio
+tspi4m                      ACPI\RKCP3001             22000-  rk3xi2c
+tspi4m                      ACPI\ARMH0330             22000-  pl330dma
+tspi4m                      ACPI\RKCP6543             22000-  dwc_eqos
+tspi4m                      ACPI\RKCP0ADC             22000-  rk3xsaradc
+tspi4m                      ACPI\RKCP1ED0             22000-  rkled
+tspi4m                      ACPI\RKCP9271             22000-  gt9271
+tspi4m                      ACPI\RKCP3003             22000-  wp-rk3xi2sbus
+tspi4m                      CSAUDIO\RK&CLTR           22000-  wp-csaudiork3x
+tspi4m                      ACPI\ESSX8388             22000-  wp-es8323
+tspi4m,rk3588               ACPI\RKCP0D21             22000-  rkohci
+tspi4m                      PCI\VEN_10EC&DEV_B852     22000-  rtw8852bewifi
+tspi4m                      USB\VID_0BDA&PID_B85B     22000-  rtkbtusb
+tspi4m                      ACPI\RKCP0302             22000-  rkusbcpd
+tspi4m                      ACPI\RKCPDEE0             22000-  rk3xhdmirx
+tspi4m,rk3588               ACPI\RKCP7410             22000-  maliwddm
+tspi4m,rk3588               ACPI\RKCP0381             22000-  vdpu383
+tspi4m,rk3588               ACPI\RKCP0981             22000-  vdpu383
+tspi4m,rk3588               ACPI\RKCP3588             22000-  rknpu-kmdf,rknpumcdm

@@ -27,14 +27,19 @@ hands the HCI link to the in-box BthMini; how is in its README.
 | Bluetooth bus | UART6 (uart6m1, RTS/CTS), `brcm,bcm4345c5`, max 1.5 Mbaud | UART4 (uart4m1, RTS/CTS) |
 | Bluetooth GPIOs | shutdown GPIO1 PC7, host wake GPIO0 PB1, device wake GPIO1 PD4 | BT power GPIO1 PC7 (not in the mainline tree) |
 
-For Wi-Fi the firmware declares nothing in ACPI and powers nothing: Linux
-sequences the Wi-Fi supply, reset and LPO clock through `mmc-pwrseq`. For
+For Wi-Fi the firmware declares `\_SB.SDIO` (`RKCPFE2D`) and powers the module
+only with its setup option "SDIO Wi-Fi (experimental)" on, which is off by
+default ([wifi.md](wifi.md)). Linux sequences supply, reset and LPO clock
+through `mmc-pwrseq`. For
 Bluetooth on the TaishanPi 3M the firmware declares `\_SB.BTH0` (`RKCP4345`)
 with UART6, BT_REG_ON and BT_WAKE, muxes the UART pins and sets its clock.
 
 ## Wi-Fi: what a driver takes
 
-- No Windows driver exists for these chips on ARM64. worproject's Raspberry
+Written before bcmwlsdio existed and kept for the reasoning. The driver has
+been written since; what it does today is in [wifi.md](wifi.md).
+
+- No other Windows driver exists for these chips on ARM64. worproject's Raspberry
   Pi driver table lists the Pi 3B+/4's CYW43455 (the same family) as having
   no driver. Windows 10 IoT Core had a closed ARM32-only Broadcom SDIO driver
   for the Pi 3; it does not load on ARM64. Microsoft's own Pi BSP
@@ -55,6 +60,6 @@ Rough size: 6 to 9 person-months to scan, connect with WPA2 and roam on one
 chip, then 1 to 2 more for WPA3, power management and hardening; the second
 chip is a further bring-up.
 
-Until then use Ethernet. A USB Wi-Fi adapter works only if its exact
+On a board without a driver use Ethernet. A USB Wi-Fi adapter works only if its exact
 hardware ID has a Windows ARM64 driver (Microsoft Update Catalog, ARM64
 filter, or the inbox `net*.inf` of the 23H2 image); none is confirmed.

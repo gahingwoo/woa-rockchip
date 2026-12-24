@@ -78,6 +78,8 @@ typedef struct _PL330DMA_THREAD {
     int ev;
     /* If the channel isn't in use yet */
     BOOLEAN Free;
+    /* Given back while it did not stop: nobody's, but not free either */
+    BOOLEAN Stuck;
     /* Parent Device */
     struct _PL330DMA_CONTEXT *Device;
     /* Only 1 at a time */
@@ -117,6 +119,9 @@ typedef struct _PL330DMA_CONTEXT
 
     //Interrupt Context
     UINT32 irqLastEvents;
+
+    //The debug registers, INTEN and a channel's start and stop
+    KSPIN_LOCK DmaLock;
 } PL330DMA_CONTEXT, *PPL330DMA_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(PL330DMA_CONTEXT, GetDeviceContext)
@@ -149,6 +154,7 @@ BOOLEAN _start(PPL330DMA_THREAD Thread);
 
 PPL330DMA_THREAD GetHandle(PPL330DMA_CONTEXT pDevice, int Idx);
 BOOLEAN FreeHandle(PPL330DMA_CONTEXT pDevice, PPL330DMA_THREAD Thread);
+BOOLEAN StopAllThreads(PPL330DMA_CONTEXT pDevice);
 void StopThread(PPL330DMA_CONTEXT pDevice, PPL330DMA_THREAD Thread);
 void GetThreadRegisters(PPL330DMA_CONTEXT pDevice, PPL330DMA_THREAD Thread, UINT32* cpc, UINT32* sa, UINT32* da);
 
@@ -158,6 +164,15 @@ NTSTATUS SubmitAudioDMA(
     BOOLEAN fromDevice,
     UINT32 srcAddr, UINT32 dstAddr,
     UINT32 len, UINT32 periodLen
+);
+
+NTSTATUS SubmitAudioDMAFrom(
+    PPL330DMA_CONTEXT pDevice,
+    PPL330DMA_THREAD Thread,
+    BOOLEAN fromDevice,
+    UINT32 srcAddr, UINT32 dstAddr,
+    UINT32 len, UINT32 periodLen,
+    UINT32 startOffset
 );
 
 NTSTATUS RegisterNotificationCallback(

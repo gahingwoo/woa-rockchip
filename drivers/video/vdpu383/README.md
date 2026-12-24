@@ -1,26 +1,25 @@
-# vdpu383: RK3576 video decoder, bring-up
+# vdpu383: RK3576 video decoder
 
 English | [简体中文](README.zh-CN.md)
 
 A KMDF driver for the RK3576 H.264/HEVC/VP9/AV1 decoder (RKVDEC, VDPU383 in
 Rockchip's naming), plus a test program that parses streams, builds the
 decoder's register file and checks the output against reference MD5s.
-Applications do not see this driver directly. The decoder Edge will use is
-planned as a VIDEO_DECODE node inside the display driver
-([wddm-mali](https://github.com/gahingwoo/wddm-mali)); the register
-builder in [lib](lib) is plain C (no KMDF, WDM or C library calls, no
-allocation, no floating point) so it can move there unchanged.
+Applications do not see this driver directly: Edge, Chrome and mpv decode
+through the D3D11 driver of [wddm-mali](https://github.com/gahingwoo/wddm-mali),
+which passes the work on to it. The register builder in [lib](lib) is plain C
+(no KMDF, WDM or C library calls, no allocation, no floating point).
 
 The device `ACPI\RKCP0383` exists only when *Video Decoder (VDPU383)* is
 enabled in the firmware setup (on by default since edk2-rk3576 0.5.0; see
-[features](../../../docs/features.md#video-decoder)).
+[features](../../../docs/dev/features.md#video-decoder)).
 
 | Codec | Status |
 |---|---|
 | H.264 | board-tested (JLCLab (LCKFB) TaishanPi 3M): six conformance streams bit exact, 0 hardware errors |
 | HEVC Main | board-tested: 60/75 MATCH with contiguous buffers (`Iommu` 0), 14 large streams failed to allocate there; not yet re-run on the IOMMU path |
 | VP9 profile 0/2 | board-tested: 215/216; the failure (vp90-2-trac3849) is fixed in the builder, not re-run |
-| AV1 Main | CI only (parser and builder on Linux with `--null`) |
+| AV1 Main | board-tested in Edge, Chrome and mpv through wddm-mali |
 | IOMMU buffers (`Iommu` 1, default) | board-tested with H.264 and VP9 |
 
 History: `git log -- drivers/video/vdpu383 tools/vdpu383test`.
@@ -30,7 +29,7 @@ History: `git log -- drivers/video/vdpu383 tools/vdpu383test`.
 | Path | What |
 |---|---|
 | [lib/vdpu383_h264.c](lib/vdpu383_h264.c), [lib/v383_dxva.h](lib/v383_dxva.h) | H.264: DXVA_PicParams_H264 + DXVA_Qmatrix_H264 + bitstream to registers 0..383 and the auxiliary buffer (from Rockchip MPP, used as MIT); DXVA structures checked against dxva.h at compile time |
-| [lib/vdpu383_hevc.c](lib/vdpu383_hevc.c), [lib/v383_dxva_hevc.h](lib/v383_dxva_hevc.h) | HEVC Main, from MPP, checked against mainline rkvdec-vdpu383-hevc.c; rebuilds the SPS reference picture sets, which DXVA does not carry |
+| [lib/vdpu383_hevc.c](lib/vdpu383_hevc.c), [lib/v383_dxva_hevc.h](lib/v383_dxva_hevc.h) | HEVC Main and Main 10, from MPP, checked against mainline rkvdec-vdpu383-hevc.c; rebuilds the SPS reference picture sets, which DXVA does not carry |
 | [lib/vdpu383_vp9.c](lib/vdpu383_vp9.c), [lib/vdpu383_vp9_probs.c](lib/vdpu383_vp9_probs.c), [lib/v383_dxva_vp9.h](lib/v383_dxva_vp9.h) | VP9 profile 0 and 2: registers from MPP hal_vp9d_vdpu383.c (MIT), packers written fresh to MPP's layout (byte equal output), default probabilities from mainline v4l2-vp9.c (GPL-2.0). Keeps frame contexts, segment maps and motion vectors between frames (V383_Vp9State) |
 | [lib/vdpu383_av1.c](lib/vdpu383_av1.c), [lib/vdpu383_av1_cdf.c](lib/vdpu383_av1_cdf.c), [lib/v383_dxva_av1.h](lib/v383_dxva_av1.h) | AV1 Main 8/10 bit: DXVA_PicParams_AV1 to registers and the 672-byte global record, from MPP (MIT); keeps reference slot state per surface (V383_Av1State) and can wrap DXVA tile data in OBUs |
 | [driver.c](driver.c), [warmup.c](warmup.c), [vdpu383_ioctl.h](vdpu383_ioctl.h), [vdpu383_check.h](vdpu383_check.h) | the KMDF driver, its interface `\\.\VDPU383`, and what a session may do (shared with wddm-mali) |
@@ -63,14 +62,10 @@ when the device starts (restart the device or reboot after a change):
 | `WarmupAtD0` | 1 | run the warm-up decode at every D0 entry and IP reset. 0: never (H.264 is then wrong until `vdpu383test warmup` runs) |
 | `Iommu` | 1 | map buffers through the decoder IOMMU. 0: physically contiguous buffers below 4 GiB, paging off (large surfaces fail with error 1450) |
 | `WakeBoost` | 1 | the thread waiting for a decode gets a video I/O priority boost when it completes. 0: no boost |
-| `UserAccess` | 0 | Who may open `\\.\VDPU383` from user mode. 0: SYSTEM and administrators, one handle. 1: every user, many handles. 2: low-integrity processes too. With 1 or 2, `VDPU383_RUN_NO_ADDR_CHECK` is ignored and each handle may hold at most 384 MiB. Players need none of it: they decode through the display driver (sessions, below) |
 
-`UserAccess` 1 and 2 are for test boards only, as a back-out for the
-display driver's path. The interface lets the caller write decoder
-registers; the driver checks that every address register points into a
-buffer of that handle, but not that the decoder stays inside it. User-mode
-handles share one IOMMU directory, so one process can reach another's
-buffers; with `Iommu` 0 the decoder can reach any memory.
+`\\.\VDPU383` opens from user mode for SYSTEM and administrators only, one
+handle at a time (`vdpu383test`). Players decode through the display driver
+(sessions, below).
 
 The driver also writes breadcrumbs to the same key, flushed at once, so they
 survive a hang or bugcheck (boot with the firmware option off if the decoder
@@ -93,7 +88,7 @@ stops Windows):
 
 A session is a file object opened from kernel mode: wddm-mali's
 maliwddm opens one for each D3D device whose process decodes, and makes
-that process's calls in it (wddm-mali docs/CHROMIUM-VIDEO.md, C2). A
+that process's calls in it (wddm-mali docs/dev/CHROMIUM-VIDEO.md, C2). A
 session ([vdpu383_check.h](vdpu383_check.h)):
 
 - may get information, allocate, free, import and run; nothing else (no
@@ -115,7 +110,7 @@ gets the same counters with wddm-mali's `vdectest kmd`.
 `IOCTL_VDPU383_IMPORT` maps the pages of a maliwddm allocation (a D3D11
 decoder output texture) at decoder IO addresses, so the decoder writes the
 picture into the texture and the UMD copies nothing (wddm-mali
-docs/VIDEO-DECODE.md, section 8). The caller passes a token from maliwddm's
+docs/dev/VIDEO-DECODE.md, section 8). The caller passes a token from maliwddm's
 escape; vdpu383.sys gets the pages from maliwddm kernel to kernel
 (`\Callback\MaliwddmVdecExport`, `vdpu383_import.h`), which checks the token
 and the process. IOMMU on only. When the pages go away (eviction,
@@ -261,6 +256,9 @@ VP9 sets as on the RK3576 (`hevc-conformance.ps1`, `vp9-conformance.ps1`;
 skip the 10-bit stream). VP9 A/B flags if a stream fails: `--vp9-mpp`,
 `--vp9-exact-lasttile`, `--vp9-intra-default-coef`, `--vp9-surface-colmv`, `--stride mpp`. VP9 frames under 32 px are refused on the VDPU381 (board: their inter frames decode wrong; `--vp9-allow-tiny` decodes them anyway; the runners count them as SKIPPED). Board 2026-12-20: HEVC 75/75 (parser and DXVA-only), VP9 168/215 with every remaining failure under 32 px but one: vp90-2-16-intra-only, known issue (its fifth frame times out). Rerun 2026-12-21: 161/215, the same output from the older tool, so not a regression; the 54 not matching are the refused tiny sizes, vp90-2-16-intra-only and five sizes from 32 to 34 px wide (32x34, 32x66, 34x34, 34x64, 34x66). AV1 is not this decoder: the RK3588 decodes AV1 in a
 separate block (`av1d`, a Verisilicon design); see the AV1 section below.
+
+HEVC Main 10 on the RK3576 (VDPU383): the register builder takes it since
+2026-12-24, checked without a device only, not on a board.
 
 10 bit: HEVC Main 10 and VP9 profile 2 on the VDPU381. Board 2026-12-21
 (`r88-10bit-conformance.ps1`): 18/18 streams bit exact, parser and

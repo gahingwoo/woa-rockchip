@@ -1,13 +1,13 @@
-# vdpu383：RK3576 视频解码器，初始调试
+# vdpu383：RK3576 视频解码器
 
 [English](README.md) | 简体中文
 
 RK3576 H.264/HEVC/VP9/AV1 解码器（RKVDEC，Rockchip 的叫法是 VDPU383）的 KMDF 驱动，外加一个测试程序：
-它解析码流、生成解码器的寄存器文件，并把输出和参考 MD5 对比。应用程序不会直接用到这个驱动。Edge 将来要用的解码器
-计划作为显示驱动（[wddm-mali](https://github.com/gahingwoo/wddm-mali)）里的 VIDEO_DECODE 节点；
-[lib](lib) 里的寄存器生成代码是纯 C（不调用 KMDF、WDM 或 C 库，不分配内存，不用浮点），可以原样搬过去。
+它解析码流、生成解码器的寄存器文件，并把输出和参考 MD5 对比。应用程序不会直接用到这个驱动：Edge、Chrome 和 mpv 通过
+[wddm-mali](https://github.com/gahingwoo/wddm-mali) 的 D3D11 驱动解码，再由它把工作交给本驱动。
+[lib](lib) 里的寄存器生成代码是纯 C（不调用 KMDF、WDM 或 C 库，不分配内存，不用浮点）。
 
-只有在固件设置里打开 *Video Decoder (VDPU383)*（edk2-rk3576 从 0.5.0 起默认打开，见[硬件功能](../../../docs/features.zh-CN.md#视频解码器)）后，
+只有在固件设置里打开 *Video Decoder (VDPU383)*（edk2-rk3576 从 0.5.0 起默认打开，见[硬件功能](../../../docs/dev/features.zh-CN.md#视频解码器)）后，
 `ACPI\RKCP0383` 这个设备才存在。
 
 | 编码格式 | 状态 |
@@ -15,7 +15,7 @@ RK3576 H.264/HEVC/VP9/AV1 解码器（RKVDEC，Rockchip 的叫法是 VDPU383）�
 | H.264 | 已上板（JLCLab (LCKFB) TaishanPi 3M）：六个一致性码流逐位一致，硬件错误为 0 |
 | HEVC Main | 已上板：用连续缓冲区（`Iommu` 0）60/75 MATCH，14 个大码流分配失败；还没在 IOMMU 路径上重跑 |
 | VP9 profile 0/2 | 已上板：215/216；失败的那个（vp90-2-trac3849）已在生成代码里修正，尚未重跑 |
-| AV1 Main | 仅 CI（解析器和生成代码在 Linux 上用 `--null` 跑） |
+| AV1 Main | 已上板：通过 wddm-mali 在 Edge、Chrome 和 mpv 里 |
 | IOMMU 缓冲区（`Iommu` 1，默认） | 已上板，跑过 H.264 和 VP9 |
 
 历史记录：`git log -- drivers/video/vdpu383 tools/vdpu383test`。
@@ -25,7 +25,7 @@ RK3576 H.264/HEVC/VP9/AV1 解码器（RKVDEC，Rockchip 的叫法是 VDPU383）�
 | 路径 | 内容 |
 |---|---|
 | [lib/vdpu383_h264.c](lib/vdpu383_h264.c), [lib/v383_dxva.h](lib/v383_dxva.h) | H.264：把 DXVA_PicParams_H264 + DXVA_Qmatrix_H264 + 码流转换成寄存器 0..383 和辅助缓冲区（来自 Rockchip MPP，按 MIT 使用）；DXVA 结构体在编译时对照 dxva.h 检查 |
-| [lib/vdpu383_hevc.c](lib/vdpu383_hevc.c), [lib/v383_dxva_hevc.h](lib/v383_dxva_hevc.h) | HEVC Main，来自 MPP，对照主线 rkvdec-vdpu383-hevc.c 核对；重建 DXVA 不携带的 SPS 参考图像集 |
+| [lib/vdpu383_hevc.c](lib/vdpu383_hevc.c), [lib/v383_dxva_hevc.h](lib/v383_dxva_hevc.h) | HEVC Main 和 Main 10（RK3576 的 Main 10 没上过板），来自 MPP，对照主线 rkvdec-vdpu383-hevc.c 核对；重建 DXVA 不携带的 SPS 参考图像集 |
 | [lib/vdpu383_vp9.c](lib/vdpu383_vp9.c), [lib/vdpu383_vp9_probs.c](lib/vdpu383_vp9_probs.c), [lib/v383_dxva_vp9.h](lib/v383_dxva_vp9.h) | VP9 profile 0 和 2：寄存器来自 MPP hal_vp9d_vdpu383.c（MIT），打包代码按 MPP 的布局重新编写（输出逐字节相同），默认概率表来自主线 v4l2-vp9.c（GPL-2.0）。在帧之间保留帧上下文、分段图和运动矢量（V383_Vp9State） |
 | [lib/vdpu383_av1.c](lib/vdpu383_av1.c), [lib/vdpu383_av1_cdf.c](lib/vdpu383_av1_cdf.c), [lib/v383_dxva_av1.h](lib/v383_dxva_av1.h) | AV1 Main 8/10 bit：DXVA_PicParams_AV1 转换成寄存器和 672 字节的全局记录，来自 MPP（MIT）；按 surface 保存参考槽状态（V383_Av1State），可以把 DXVA 的 tile 数据包进 OBU |
 | [driver.c](driver.c), [warmup.c](warmup.c), [vdpu383_ioctl.h](vdpu383_ioctl.h) | KMDF 驱动和它的接口 `\\.\VDPU383` |
@@ -57,14 +57,11 @@ RK3576 H.264/HEVC/VP9/AV1 解码器（RKVDEC，Rockchip 的叫法是 VDPU383）�
 | `WarmupAtD0` | 1 | 每次进入 D0 和 IP 复位时运行预热解码。0：从不运行（H.264 会出错，直到运行 `vdpu383test warmup`） |
 | `Iommu` | 1 | 缓冲区经解码器 IOMMU 映射。0：4 GiB 以下的物理连续缓冲区，关闭分页（大 surface 会以错误 1450 失败） |
 | `WakeBoost` | 1 | 解码完成时，等待解码的线程获得视频 I/O 的优先级提升。0：不提升 |
-| `UserAccess` | 0 | 谁能从用户态打开 `\\.\VDPU383`。0：SYSTEM 和管理员，一个句柄。1：所有用户，多个句柄。2：低完整性进程也可以。为 1 或 2 时忽略 `VDPU383_RUN_NO_ADDR_CHECK`，每个句柄最多持有 384 MiB。播放器都不需要它：它们经显示驱动解码（见下面的会话） |
 
-`UserAccess` 1 和 2 只用于测试板，作为显示驱动路径的退路。这个接口允许调用者写解码器寄存器；驱动检查每个地址寄存器都指向该句柄自己的缓冲区，
-但不检查解码器是否停留在缓冲区内。用户态句柄共用一个 IOMMU 页目录，所以一个进程能碰到另一个进程的缓冲区；
-`Iommu` 为 0 时它能访问任意内存。
+用户态只有 SYSTEM 和管理员能打开 `\\.\VDPU383`，一次一个句柄（`vdpu383test`）。播放器经显示驱动解码（见下面的会话）。
 
 会话（接口版本 4，[vdpu383_check.h](vdpu383_check.h)）：从内核态打开的文件对象。wddm-mali 的 maliwddm
-为每个要解码的 D3D 设备开一个，在里面替那个进程发调用（wddm-mali docs/CHROMIUM-VIDEO.md，C2）。会话只能
+为每个要解码的 D3D 设备开一个，在里面替那个进程发调用（wddm-mali docs/dev/CHROMIUM-VIDEO.md，C2）。会话只能
 取信息、分配、释放、导入和解码；每次解码的每个地址寄存器都按它自己的缓冲区和导入检查（不含 SRAM，不看标志）；
 不读回寄存器，最多等 2 秒，只能导入发给自己进程的令牌；解码时用它自己的 IOMMU 页目录，里面只有它的缓冲区，
 所以解码器碰不到别的会话或用户句柄的内存；需要 `Iommu` 1；拿不到物理地址和寄存器内容。最多 64 个会话。

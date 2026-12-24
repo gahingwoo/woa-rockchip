@@ -1,5 +1,6 @@
 /*
- * rk3xnvme - NVMe storport miniport for Windows 10 on the RK3576 boards.
+ * rk3xnvme - NVMe storport miniport for Windows 10 on the RK3576 boards and
+ * Windows 11 on the RK3588 (rk3xnvme11).
  *
  * Windows 10 ARM64 maps the DMA common buffers of a non-coherent device
  * (_CCA 0) as Device memory, where any unaligned access faults. So every
@@ -90,6 +91,28 @@
 #define RKNVME_SQE_BYTES      64u
 #define RKNVME_CQE_BYTES      16u
 #define RKNVME_IO_QID         1u
+#define RKNVME_CACHE_LINE     64u     /* Cortex-A53, A55, A72, A76 */
+/* DC CIVAC for __sys (wdm.h ARM64_SYSINSTR): clean and invalidate by address
+   to the point of coherency. The number is ARM64_DC_CIVAC of Microsoft's
+   ksarm64.h, which only assembler sources can include; drivers.yml looks for
+   the instruction in the built driver. */
+#define RKNVME_DC_CIVAC       ARM64_SYSINSTR(1, 3, 7, 14, 1)
+C_ASSERT(RKNVME_DC_CIVAC == 0x1BF1);
+
+/* Line interrupts in a row without a completion: from the first number on
+   the doorbells are written again, at the second the interrupt is masked. */
+#define RKNVME_IDLE_RING      10u
+#define RKNVME_IDLE_MASK      20u
+/* Period of the poll while commands are outstanding or a reset runs. */
+#define RKNVME_TICK_US        10000u
+/* Longest wait for one admin command during bring-up. */
+#define RKNVME_ADMIN_MS       10000u
+/* Shutdown notification: the drive's own RTD3E, within these limits. */
+#define RKNVME_SHUTDOWN_MIN_MS 5000u
+#define RKNVME_SHUTDOWN_MAX_MS 15000u
+/* Unique ids of the two event log entries. */
+#define RKNVME_LOG_RING       0x100u
+#define RKNVME_LOG_MASK       0x200u
 
 /*
  * The DMA area, one storport uncached extension, page aligned:
@@ -97,6 +120,9 @@
  *   page 1  admin CQ        page 4  identify buffer
  *   page 2  I/O SQ          page 5  Dataset Management ranges (one UNMAP at a time)
  *                           page 6+ PRP lists, RKNVME_PRP_LIST_BYTES each
+ *
+ * The crash dump and hibernation port driver hands out memory that is only
+ * 8-byte aligned, so one page more is asked for and the start rounded up.
  */
 #define RKNVME_OFF_ASQ        (0u * RKNVME_PAGE)
 #define RKNVME_OFF_ACQ        (1u * RKNVME_PAGE)
@@ -107,6 +133,9 @@
 #define RKNVME_OFF_PRP        (6u * RKNVME_PAGE)
 #define RKNVME_DMA_BYTES      (RKNVME_OFF_PRP + RKNVME_SLOTS * RKNVME_PRP_LIST_BYTES)
 
+#define RKNVME_EXT_BYTES      (RKNVME_DMA_BYTES + RKNVME_PAGE)
+
+C_ASSERT(RKNVME_EXT_BYTES <= 48u * 1024u);  /* the dump port driver has less than 64 KiB */
 C_ASSERT(RKNVME_ADMIN_DEPTH * RKNVME_SQE_BYTES <= RKNVME_PAGE);
 C_ASSERT(RKNVME_IO_DEPTH * RKNVME_SQE_BYTES <= RKNVME_PAGE);
 C_ASSERT(RKNVME_SLOTS < RKNVME_IO_DEPTH);
@@ -155,6 +184,26 @@ typedef struct _RKNVME_QUEUE {
     PULONG CqDoorbell;
 } RKNVME_QUEUE, *PRKNVME_QUEUE;
 
+/* Bring-up of the controller, one short step at a time (InitAdvance). */
+typedef enum _RKNVME_INIT_STEP {
+    RkInitIdle = 0,
+    RkInitDisable,          /* CC.EN cleared, waiting for CSTS.RDY = 0 */
+    RkInitEnable,           /* CC.EN set, waiting for CSTS.RDY = 1 */
+    RkInitCtrl,             /* the rest: one admin command each */
+    RkInitQueues,
+    RkInitCq,
+    RkInitSq,
+    RkInitNs,
+    RkInitNsList
+} RKNVME_INIT_STEP;
+
+typedef enum _RKNVME_INIT_RESULT {
+    RkInitWait = 0,         /* nothing new */
+    RkInitMoved,            /* the next step has begun */
+    RkInitDone,             /* the controller takes I/O */
+    RkInitFailed
+} RKNVME_INIT_RESULT;
+
 /* Per request, in the SRB extension. */
 typedef struct _RKNVME_SRB_EXT {
     ULONG Slot;
@@ -169,7 +218,18 @@ typedef struct _RKNVME_DEVEXT {
     BOOLEAN Ready;          /* queues up, I/O may be issued */
     BOOLEAN ShutDown;
 
-    PUCHAR Dma;             /* uncached extension, RKNVME_DMA_BYTES */
+    RKNVME_INIT_STEP InitStep;
+    ULONG InitUsLeft;       /* time left for the current step */
+    USHORT InitCid;         /* its admin command */
+    ULONG InitNsid;         /* the namespace being identified */
+    BOOLEAN Known;          /* the drive was identified once: it must stay the same */
+    BOOLEAN Resetting;      /* InitAdvance runs from the timer and the interrupt */
+    UCHAR DeadStatus;       /* not Ready for good: SRB status for requests, or 0 */
+    PSCSI_REQUEST_BLOCK ResetSrb;               /* reset request, completed at its end */
+    PSCSI_REQUEST_BLOCK Held[RKNVME_SLOTS];     /* requests that came during a reset */
+    ULONG HeldCount;
+
+    PUCHAR Dma;             /* page aligned, RKNVME_DMA_BYTES in the uncached extension */
     STOR_PHYSICAL_ADDRESS DmaPhys;
 
     RKNVME_QUEUE Admin;
@@ -198,7 +258,15 @@ typedef struct _RKNVME_DEVEXT {
     ULONG MaxXfer;          /* bytes */
     BOOLEAN VolatileCache;  /* VWC */
     BOOLEAN Dsm;            /* ONCS: Dataset Management, so UNMAP (TRIM) */
-    BOOLEAN ReadsZero;      /* DLFEAT: deallocated blocks read as zeroes */
+    ULONG ShutdownMs;       /* longest wait for the shutdown notification */
+
+    BOOLEAN ReadOnly;       /* Parameters\Device ReadOnly: refuse every write */
+    BOOLEAN LineIrq;        /* RkNvmeInterrupt was called: INTMS is ours to use */
+    BOOLEAN IntMasked;      /* INTMS set by InterruptIdle, the timer clears it */
+    ULONG IdleRun;          /* line interrupts in a row with no completion */
+    ULONG RingCount;        /* times the doorbells were written again */
+    ULONG MaskCount;        /* times the interrupt was masked */
+    ULONG Logged;           /* RKNVME_LOG_* already in the event log */
 
     ULONG InterruptCount;
     ULONG SpuriousCount;

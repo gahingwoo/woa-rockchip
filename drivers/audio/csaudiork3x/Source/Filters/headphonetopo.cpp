@@ -174,6 +174,7 @@ Routine Description:
 } // PropertyHandler_HeadphoneSaiTopoFilter
 
 //=============================================================================
+#pragma code_seg()
 NTSTATUS
 EventHandler_HeadphoneSaiJack
 (
@@ -186,10 +187,12 @@ Routine Description:
   KSEVENT_PINCAPS_JACKINFOCHANGE on the SAI headphone topology: the port
   keeps the list, CCsAudioRk3xHW::jack_report generates the event.
 
+  Not paged: an event handler "must reside in nonpaged memory" (Microsoft
+  Learn, PCPFNEVENT_HANDLER). It is also called for the REMOVE, when the
+  endpoint goes away.
+
 --*/
 {
-    PAGED_CODE();
-
     ASSERT(EventRequest);
 
     DPF_ENTER(("[EventHandler_HeadphoneSaiJack]"));

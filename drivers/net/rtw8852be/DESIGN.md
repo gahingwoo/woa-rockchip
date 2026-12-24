@@ -7,8 +7,7 @@ firmware download, efuse, MAC init), W2 (INTx, RX rings, C2H) and W3
 (BB/RF init from the firmware elements, Wi-Fi-only coex, RCK/DACK/RX DCK,
 20 MHz channels, passive scan: 18 BSS on 2.4 and 5 GHz) pass on the board.
 W4a (rtw8852bewifi.sys: WiFiCx adapter, Windows-driven passive scans)
-passes on the board (19 BSS, 2026-12-16). W4b (connection) is in code,
-not board-tested. See
+passes on the board (19 BSS, 2026-12-16), and so does W4b (connection). See
 [README.md](README.md).
 
 ## Why our own driver

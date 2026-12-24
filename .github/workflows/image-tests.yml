@@ -1,0 +1,71 @@
+name: Image tests
+
+# Nightly: the driver package of main, put into Microsoft's own ARM64 images
+# with install.cmd as a user does from WinPE, then looked for in the image
+# (tools/checks/real-image.ps1). Half an hour or more per board, so never in
+# a pull request; tools/checks/run.sh has what a pull request checks.
+
+on:
+  schedule:
+    - cron: '17 1 * * *'
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/image-tests.yml'
+      - 'tools/checks/real-image.ps1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    name: install.cmd ${{ matrix.board }} on Windows 11 ${{ matrix.build }}
+    runs-on: windows-2025
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { board: tspi3m, build: 22631 }
+          - { board: tspi1m, build: 22631 }
+          - { board: tspi4m, build: 26100 }
+    steps:
+      - uses: actions/checkout@v4
+      - name: The package (rolling "ci" release)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download ci -R gahingwoo/woa-rockchip -p 'rk3576-drivers-arm64*.zip' -D C:\zip
+          if ($LASTEXITCODE) { throw 'no package in the ci release' }
+          Expand-Archive (Get-ChildItem C:\zip\*.zip | Select-Object -First 1) -DestinationPath C:\p
+          Get-Content C:\p\rk3576-drivers\VERSION.txt
+      - name: The image (4 GB, from Microsoft)
+        shell: pwsh
+        run: |
+          $esd = @{
+            '22631' = @('f2bdb0b494f7a52697a3b155da7794d28b91914a', 'http://dl.delivery.mp.microsoft.com/filestreamingservice/files/48c0db41-e529-47bb-8049-b8d2f2708271/22631.2861.231204-0538.23H2_NI_RELEASE_SVC_REFRESH_CLIENTCONSUMER_RET_A64FRE_en-us.esd')
+            '26100' = @('c78fd344e845d3b17cb91c40bf4a856459da1b6c', 'http://dl.delivery.mp.microsoft.com/filestreamingservice/files/37acc189-7f4f-4e07-976c-1cf0a099ec79/26100.4349.250607-1500.ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_en-us.esd')
+          }['${{ matrix.build }}']
+          curl.exe -sSfL --retry 5 -o C:\w.esd $esd[1]
+          if ($LASTEXITCODE) { throw 'download' }
+          if ((Get-FileHash C:\w.esd -Algorithm SHA1).Hash -ne $esd[0]) { throw 'not the image Microsoft lists' }
+          $i = (Get-WindowsImage -ImagePath C:\w.esd | Where-Object ImageName -eq 'Windows 11 Pro').ImageIndex
+          New-Item -ItemType Directory C:\img | Out-Null
+          dism /English /Apply-Image /ImageFile:C:\w.esd /Index:$i /ApplyDir:C:\img | Select-Object -Last 2
+          if ($LASTEXITCODE) { throw 'apply' }
+          Remove-Item C:\w.esd
+      - name: install.cmd
+        shell: pwsh
+        run: |
+          # PowerShell 7's module path would hide Get-FileHash from the scripts' Windows PowerShell.
+          $env:PSModulePath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules"
+          cmd /c 'C:\p\rk3576-drivers\install.cmd C:\img\ ${{ matrix.board }}'
+          if ($LASTEXITCODE) { throw "install.cmd: $LASTEXITCODE" }
+      - name: Every driver is where Windows looks for it
+        shell: powershell
+        run: .\tools\checks\real-image.ps1 -Image C:\img -Package C:\p\rk3576-drivers -Board ${{ matrix.board }}

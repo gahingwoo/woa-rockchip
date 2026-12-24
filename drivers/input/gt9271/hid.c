@@ -142,7 +142,7 @@ GtEvtVhfGetFeature(
 }
 
 static
-VOID
+NTSTATUS
 GtSubmit(
     _In_ PGT_DEVICE_CONTEXT Ctx,
     _In_reads_(Count) const GT_HID_CONTACT *Contacts,
@@ -169,9 +169,10 @@ GtSubmit(
 
     /* VHF copies the report; the stack buffer may go away. */
     status = VhfReadReportSubmit(Ctx->Vhf, &packet);
-    if (!NT_SUCCESS(status)) {
+    if (!NT_SUCCESS(status) && Ctx->SubmitErrors++ < 10) {
         GT_LOG("VhfReadReportSubmit failed 0x%08X", status);
     }
+    return status;
 }
 
 static
@@ -207,15 +208,102 @@ GtFind(
 }
 
 /*
- * Turn one controller frame (the contacts now down) into reports.
+ * The scan time of the next frame, 100 us units, rolling over at 16 bits.
+ * KeQueryInterruptTime only moves with the clock tick, up to 15.6 ms, so
+ * two frames 10 ms apart could carry the same time: hence the precise one,
+ * and never the same or an earlier value twice.
+ */
+static
+USHORT
+GtScanTime(
+    _Inout_ PGT_DEVICE_CONTEXT Ctx
+    )
+{
+    ULONG64 qpc;
+    ULONGLONG t = KeQueryInterruptTimePrecise(&qpc) / 1000;
+
+    if (t <= Ctx->LastScanTime) {
+        t = Ctx->LastScanTime + 1;
+    }
+    Ctx->LastScanTime = t;
+    return (USHORT)t;
+}
+
+/*
+ * Tell Windows what changed between the contacts it knows (Down) and those
+ * down now (Now). A contact that was down and is not any more is reported
+ * once more with the tip switch clear, at the last position it had, which
+ * is how Windows learns about a lift. A frame must not carry more contacts
+ * than the maximum, or Windows drops the whole frame; when lifts and new
+ * contacts together are more, the lifts go in a frame of their own first.
  *
- * A contact that was down and is not any more is reported once more with
- * the tip switch clear, at the last position it had, which is how Windows
- * learns about a lift. A frame must not carry more contacts than the
- * maximum, or Windows drops the whole frame; when lifts and new contacts
- * together are more than ten, the lifts go in a frame of their own first.
+ * Down changes only when the report was taken. If one is refused, Pending
+ * stays set and the caller comes back: a lift that is lost here would leave
+ * the contact down in Windows for good.
  *
- * Called with Ctx->Lock held.
+ * Returns FALSE while something is still to be sent. Called with Ctx->Lock
+ * held.
+ */
+BOOLEAN
+GtSendPending(
+    _In_ PGT_DEVICE_CONTEXT Ctx
+    )
+{
+    GT_HID_CONTACT contacts[GT_MAX_POINTS];
+    GT_POINT left[GT_MAX_POINTS];
+    ULONG n, kept, added, i;
+    LONG j;
+
+    if (!Ctx->Pending || !Ctx->VhfStarted) {
+        return TRUE;
+    }
+
+    /* Contacts that were down: still down (new position) or lifted. */
+    n = 0;
+    kept = 0;
+    for (i = 0; i < Ctx->DownCount; i++) {
+        j = GtFind(Ctx->Now, Ctx->NowCount, Ctx->Down[i].Id);
+        if (j >= 0) {
+            GtMakeContact(&contacts[n++], &Ctx->Now[j], TRUE);
+            left[kept++] = Ctx->Now[j];
+        } else {
+            GtMakeContact(&contacts[n++], &Ctx->Down[i], FALSE);
+        }
+    }
+    added = Ctx->NowCount - kept;
+
+    if (n + added > GT_MAX_POINTS) {
+        /* Lifts and moves first; then only the new ones are left to add. */
+        if (!NT_SUCCESS(GtSubmit(Ctx, contacts, n, GtScanTime(Ctx)))) {
+            return FALSE;
+        }
+        RtlCopyMemory(Ctx->Down, left, kept * sizeof(left[0]));
+        Ctx->DownCount = kept;
+        for (n = 0; n < kept; n++) {
+            GtMakeContact(&contacts[n], &left[n], TRUE);
+        }
+    }
+
+    for (i = 0; i < Ctx->NowCount && n < GT_MAX_POINTS; i++) {
+        if (GtFind(Ctx->Down, Ctx->DownCount, Ctx->Now[i].Id) < 0) {
+            GtMakeContact(&contacts[n++], &Ctx->Now[i], TRUE);
+        }
+    }
+
+    /* Nothing down before and nothing now: no report at all. */
+    if (n != 0 && !NT_SUCCESS(GtSubmit(Ctx, contacts, n, GtScanTime(Ctx)))) {
+        return FALSE;
+    }
+
+    RtlCopyMemory(Ctx->Down, Ctx->Now, Ctx->NowCount * sizeof(Ctx->Now[0]));
+    Ctx->DownCount = Ctx->NowCount;
+    Ctx->Pending = FALSE;
+    return TRUE;
+}
+
+/*
+ * One controller frame: the contacts now down, each ID once. Called with
+ * Ctx->Lock held.
  */
 VOID
 GtReportFrame(
@@ -224,58 +312,16 @@ GtReportFrame(
     _In_ ULONG Count
     )
 {
-    GT_HID_CONTACT contacts[GT_MAX_POINTS * 2];
-    ULONG n = 0;
-    ULONG i;
-    LONG j;
-    ULONG newCount = 0;
-    USHORT scanTime;
-
-    if (!Ctx->VhfStarted) {
-        return;
+    if (Now == NULL) {
+        Count = 0;
     }
-
-    /* 100 us units, rolling over at 16 bits. */
-    scanTime = (USHORT)(KeQueryInterruptTime() / 1000);
-
-    /* Contacts that were down: still down (new position) or lifted. */
-    for (i = 0; i < Ctx->DownCount; i++) {
-        j = GtFind(Now, Count, Ctx->Down[i].Id);
-        if (j >= 0) {
-            GtMakeContact(&contacts[n++], &Now[j], TRUE);
-        } else {
-            GtMakeContact(&contacts[n++], &Ctx->Down[i], FALSE);
-        }
+    if (Count > GT_MAX_POINTS) {
+        Count = GT_MAX_POINTS;
     }
-
-    for (i = 0; i < Count; i++) {
-        if (GtFind(Ctx->Down, Ctx->DownCount, Now[i].Id) < 0) {
-            newCount++;
-        }
+    if (Count != 0) {
+        RtlCopyMemory(Ctx->Now, Now, Count * sizeof(Now[0]));
     }
-
-    if (n + newCount > GT_MAX_POINTS) {
-        /* Lifts and moves first, then everything that is down now. */
-        GtSubmit(Ctx, contacts, n, scanTime);
-        n = 0;
-        for (i = 0; i < Count; i++) {
-            GtMakeContact(&contacts[n++], &Now[i], TRUE);
-        }
-        GtSubmit(Ctx, contacts, n, (USHORT)(scanTime + 1));
-    } else {
-        for (i = 0; i < Count; i++) {
-            if (GtFind(Ctx->Down, Ctx->DownCount, Now[i].Id) < 0) {
-                GtMakeContact(&contacts[n++], &Now[i], TRUE);
-            }
-        }
-        /* Nothing down before and nothing now: no report at all. */
-        if (n != 0) {
-            GtSubmit(Ctx, contacts, n, scanTime);
-        }
-    }
-
-    for (i = 0; i < Count; i++) {
-        Ctx->Down[i] = Now[i];
-    }
-    Ctx->DownCount = Count;
+    Ctx->NowCount = Count;
+    Ctx->Pending = TRUE;
+    (void)GtSendPending(Ctx);
 }

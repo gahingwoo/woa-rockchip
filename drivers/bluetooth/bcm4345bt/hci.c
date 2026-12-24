@@ -11,7 +11,9 @@
  *   3. If the patchram file is there: Download Minidriver (0xFC2E), 50 ms,
  *      every record of the .hcd as an HCI command, each one waited for,
  *      250 ms after the final Launch RAM. The controller is back at 115200.
- *      HCI_Reset again, 100 ms.
+ *      HCI_Reset again, 100 ms. With DownloadBaud set, 0xFC18 to that speed
+ *      comes first; if the download then fails, the module is power cycled
+ *      and the file sent at 115200.
  *   4. Update UART Baud Rate (0xFC18) to the operating speed, then the
  *      host side follows.
  *   5. Read BD_ADDR. If it is a known placeholder address (btbcm.c), write a
@@ -680,6 +682,48 @@ DownloadPatchram(_In_ PBT_DEVICE_CONTEXT Ctx, _In_reads_bytes_(Length) const UCH
     return STATUS_SUCCESS;
 }
 
+/*
+ * The patchram at Ctx->DownloadBaud, and once more at 115200 on a fresh
+ * controller if that was another speed and did not work. The controller is
+ * at 115200 when this returns, with or without success.
+ */
+static NTSTATUS
+SendPatchram(_In_ PBT_DEVICE_CONTEXT Ctx, _In_reads_bytes_(Length) const UCHAR *Fw, _In_ ULONG Length)
+{
+    ULONG baud = Ctx->DownloadBaud;
+    ULONGLONG start = KeQueryInterruptTime();
+    NTSTATUS status;
+
+    for (;;) {
+        status = (baud != BT_INIT_BAUD) ? SetOperatingSpeed(Ctx, baud) : STATUS_SUCCESS;
+        if (NT_SUCCESS(status)) {
+            status = DownloadPatchram(Ctx, Fw, Length);
+        }
+        /* After Launch RAM, or after a failed download, it is at 115200 again. */
+        UartFlush(Ctx);
+        UartSetBaud(Ctx, BT_INIT_BAUD);
+        if (NT_SUCCESS(status)) {
+            status = HciReset(Ctx);
+        }
+        if (NT_SUCCESS(status) || baud == BT_INIT_BAUD) {
+            break;
+        }
+        BT_LOG("patchram at %lu baud failed 0x%08X, again at %u", baud, status, BT_INIT_BAUD);
+        baud = BT_INIT_BAUD;
+        BtPower(Ctx, FALSE);
+        BtDelayMs(20);
+        UartFlush(Ctx);
+        BtPower(Ctx, TRUE);
+        BtDelayMs(100);
+        if (!NT_SUCCESS(HciReset(Ctx))) {
+            break;
+        }
+    }
+    BtRecordStatus(Ctx, L"PatchramBaud", baud);
+    BtRecordStatus(Ctx, L"PatchramMs", (ULONG)((KeQueryInterruptTime() - start) / 10000));
+    return status;
+}
+
 static VOID
 FixAddress(_In_ PBT_DEVICE_CONTEXT Ctx)
 {
@@ -779,15 +823,9 @@ BtBringUp(_In_ PBT_DEVICE_CONTEXT Ctx)
     BtRecordStatus(Ctx, L"FirmwareLoaded", 0);
     BtCrumb(Ctx, L"BringUp: patchram");
     if (NT_SUCCESS(LoadFirmware(Ctx, &fw, &fwLen))) {
-        status = DownloadPatchram(Ctx, (const UCHAR *)WdfMemoryGetBuffer(fw, NULL), fwLen);
+        status = SendPatchram(Ctx, (const UCHAR *)WdfMemoryGetBuffer(fw, NULL), fwLen);
         WdfObjectDelete(fw);
-        /* After Launch RAM, or after a failed download, it is at 115200 again. */
-        UartFlush(Ctx);
-        UartSetBaud(Ctx, BT_INIT_BAUD);
-        if (NT_SUCCESS(status)) {
-            status = HciReset(Ctx);
-            BtRecordStatus(Ctx, L"FirmwareLoaded", NT_SUCCESS(status) ? 1 : 0);
-        }
+        BtRecordStatus(Ctx, L"FirmwareLoaded", NT_SUCCESS(status) ? 1 : 0);
         if (!NT_SUCCESS(status)) {
             /* Start over on ROM firmware rather than leave a half-patched chip. */
             BT_LOG("patchram failed 0x%08X, falling back to the ROM firmware", status);

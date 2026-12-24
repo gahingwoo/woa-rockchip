@@ -18,6 +18,7 @@
 #include "lib/vpu981_av1.h"     /* the RK3588 AV1 decoder (registers, IOMMU) */
 #include "vdpu383_import.h"
 #include "vdpu383_check.h"
+#include "vdpu383_policy.h"
 #include "../../include/rk_devmem.h"   /* uncached DMA memory: aligned accesses */
 
 #define V383_LOG(fmt, ...) \
@@ -59,9 +60,6 @@
 #define V383_IOVA_PAGES         0x100000u           /* 4 GiB / 4 KiB */
 #define V383_IOVA_FIRST         0x01000000u         /* 16 MiB */
 #define V383_PT_COUNT           1024u
-/* more page faults than this in one decode: the IOMMU interrupt is masked
- * until the decode has been stopped, so a runaway core cannot storm */
-#define V383_MMU_FAULTS_PER_RUN 32
 
 /*
  * One IOMMU directory and its page tables (made on first use). Dom0 is the
@@ -82,7 +80,8 @@ typedef struct _V383_DOMAIN {
  * process Pid; vdpu383_check.h). */
 typedef struct _V383_FILE {
     BOOLEAN         Session;
-    BOOLEAN         CountedUser;    /* a user-mode open counted against UserAccess 0's one handle */
+    BOOLEAN         Closed;         /* cleanup ran: nothing may be added (AllocLock) */
+    BOOLEAN         CountedUser;    /* a user-mode open, of which there is one at a time */
     HANDLE          Pid;
     PV383_DOMAIN    Dom;            /* session: its directory, NULL with the IOMMU off */
 } V383_FILE, *PV383_FILE;
@@ -104,7 +103,8 @@ typedef struct _V383_ALLOC {
     ULONG           Dma;        /* what the decoder is given: IO address or physical */
     SIZE_T          Size;
     PMDL            Mdl;
-    PVOID           UserVa;
+    PVOID           UserVa;     /* V383MapLock */
+    LIST_ENTRY      MapLink;    /* in V383Maps while UserVa is there */
     /* IOCTL_VDPU383_IMPORT: another driver's pages at Dma (Iova TRUE, no
      * Mdl, no UserVa, no Process). Dead: the exporter took them back (or
      * they were never entered), the entries are clear, the IO addresses
@@ -113,9 +113,6 @@ typedef struct _V383_ALLOC {
     BOOLEAN         Dead;
     ULONG64         Token;
 } V383_ALLOC, *PV383_ALLOC;
-
-/* Contiguous memory one open handle may hold (V383Alloc). */
-#define V383_MAX_PER_FILE   (384u * 1024 * 1024)
 
 /* The decoders this driver runs (DEVICE_CONTEXT.Ip, VDPU383_INFO.ip). */
 #define V38X_IP_VDPU383     383     /* RK3576 RKVDEC, ACPI\RKCP0383 */
@@ -171,7 +168,6 @@ typedef struct _DEVICE_CONTEXT {
     volatile LONG   StepSeq;
     ULONG           WarmupAtD0;     /* Device Parameters WarmupAtD0, default 1: at D0 entry and after an IP reset */
     ULONG           WarmRuns;       /* warm-ups the driver ran by itself */
-    ULONG           UserAccess;     /* Device Parameters UserAccess, default 0 (EvtDeviceAdd) */
 
     /* warm-up */
     PVOID           WarmVa;
@@ -197,7 +193,8 @@ typedef struct _DEVICE_CONTEXT {
     ULONG           IovaHint;
     ULONG           IovaPagesMapped;
     ULONG           MmuEnables;
-    volatile LONG   RunMmuFaults;   /* fault interrupts during the current decode */
+    volatile LONG   RunMmuFaults;   /* fault interrupts while the current decode is pending */
+    volatile LONG   MmuFaultBurst;  /* fault interrupts since the run started or the IOMMU was set up */
     ULONG           RunFaultAddr;
     ULONG           RunFaultStatus;
     volatile LONG   MmuFaults;      /* all of them */
@@ -209,6 +206,7 @@ typedef struct _DEVICE_CONTEXT {
      * mutex: the registry breadcrumbs of a run need PASSIVE_LEVEL. Taken
      * before AllocLock and MmuLock. */
     KEVENT          RunGate;
+    VDPU383_RUN_IN  RunIn;          /* the decode's own copy of its request (under RunGate) */
     ULONG           Imports, Revokes, ImportFailures;
 
     /* sessions (vdpu383_check.h) and user-mode opens, under AllocLock */

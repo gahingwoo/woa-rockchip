@@ -42,7 +42,6 @@ controller and is left to UEFI; this driver does not handle it.
 - Input clock assumed `RK3XSPI_INPUT_CLK_HZ` (200 MHz, from `_DSD`, biased so
   the bus never overclocks); read from `_DSD` once exported discretely.
 - Polled; no DMA. Fine for typical SPI peripheral traffic.
-- **Compiled with the WDK in CI (`ci.yml`, `winpe.yml`); not yet run on
-  silicon.** The SPI engine is
+- The driver starts on the CM5-IO and the TaishanPi 3M. The SPI engine is
   kernel-verified; SpbCx struct/field names come from the WDK headers
   (`SPBCx.h`, `reshub.h`) and are checked at compile time.

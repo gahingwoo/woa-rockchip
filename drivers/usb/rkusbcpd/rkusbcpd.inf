@@ -5,6 +5,8 @@
 ; Target: Windows on ARM64. Binds ACPI\RKCP0302, the FUSB302 the firmware
 ; declares on I2C1 (\_SB.I2C1.PDC0) when the setup option "USB-C
 ; DisplayPort" is on. Needs rk3xi2c and rk3xgpio. See docs\dev\usbc-pd.md.
+; ACPI\RKCP7302 is the same chip on the RK3576 boards: the port's 5 V switch
+; only.
 ;
 ; Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
 ; SPDX-License-Identifier: GPL-2.0-only
@@ -33,6 +35,7 @@ rkusbcpd.sys = 1
 
 [Standard.NTARM64.10.0...16299]
 %RKPD.DeviceDesc% = RKPD_Inst,ACPI\RKCP0302
+%RKPD76.DeviceDesc% = RKPD_Inst,ACPI\RKCP7302
 
 [RKPD_Inst.NT]
 CopyFiles = RKPD_CopyFiles
@@ -66,4 +69,5 @@ KmdfLibraryVersion = 1.31
 ProviderName     = "woa-rockchip"
 DiskName         = "Rockchip USB-C Port Installation Disk"
 RKPD.DeviceDesc  = "USB-C port controller (FUSB302, DisplayPort Alt Mode)"
+RKPD76.DeviceDesc = "USB-C port power (FUSB302)"
 RKPD.SvcDesc     = "Rockchip USB-C Port Driver (FUSB302)"

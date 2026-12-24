@@ -104,6 +104,7 @@ typedef struct _HRX_STREAM {
 
     BOOLEAN     Want;               /* a pin is running */
     PKSPIN      ActivePin;          /* under HRX_DEVICE.Lock */
+    PVOID volatile Owner;           /* the pin (HRX_PIN) that has the receiver */
 
     /* ISR state, under the interrupt spin lock */
     BOOLEAN     Running;
@@ -112,6 +113,8 @@ typedef struct _HRX_STREAM {
     ULONG       StormCount;
     ULONGLONG   StormStart;
     BOOLEAN     Storm;
+    ULONG       Status2, Status11;  /* the picture the buffers are for (hdmirx_guard.h) */
+    BOOLEAN     PictureChanged;     /* it is another one now: the ISR stopped the DMA */
     LONGLONG    Qpc[HRX_RING];
     ULONG       FrameSeq[HRX_RING];
     ULONG       Hist[64];           /* first 32 interrupts: DMA_STATUS1, time in us */

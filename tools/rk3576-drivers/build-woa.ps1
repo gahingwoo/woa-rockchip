@@ -13,6 +13,8 @@
 #     package, whose DriverVer is stamped here
 # N goes into DriverVer, so a package outranks the one installed before it.
 # Every package is signed with one certificate made for this run.
+# Programs that go with a driver ($Extra) are built into DIR\woa-extra\<dir>,
+# for assemble.py --driver-file; they are not in the catalog.
 #
 # Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
 # SPDX-License-Identifier: GPL-2.0-only
@@ -98,6 +100,10 @@ $PackageOnly = @{
     'rtw8852bewifi' = @('rtw8852bewifi.inf', 'rtw8852bewifi.sys')
 }
 
+$Extra = @{
+    'rkvenc' = @('tools\rkvencmft\rkvencmft.vcxproj', 'tools\rkvencmft\rkvencmft-tool.vcxproj')
+}
+
 # The symbols of each driver go to DIR\pdb\<dir>, outside the package, so a
 # disassembly of the shipped .sys can be read with function names (the
 # alignment audit of the code the compiler actually emitted).
@@ -162,6 +168,20 @@ foreach ($d in $dirs) {
     $infOnly += $d
 }
 
+foreach ($d in @($dirs | Where-Object { $Extra.ContainsKey($_) })) {
+    $to = Join-Path $Out "woa-extra\$d"
+    New-Item -ItemType Directory -Force -Path $to | Out-Null
+    foreach ($v in $Extra[$d]) {
+        Write-Host "== $d ($v)"
+        msbuild $v /p:Configuration=Release /p:Platform=ARM64 /p:WindowsTargetPlatformVersion=$Wdk /m /nologo /v:minimal
+        if ($LASTEXITCODE -ne 0) { throw "msbuild failed for $v" }
+        $o = Join-Path (Split-Path $v -Parent) 'ARM64\Release'
+        $n = @(Get-ChildItem $o -File | Where-Object { $_.BaseName -eq [IO.Path]::GetFileNameWithoutExtension($v) -and $_.Extension -in '.dll', '.exe' })
+        if ($n.Count -ne 1) { throw "${v}: $($n.Count) programs in $o, want 1" }
+        Copy-Item $n[0].FullName -Destination $to -Force
+    }
+}
+
 $kits = 'C:\Program Files (x86)\Windows Kits\10'
 $st   = Join-Path $kits "bin\$Wdk\x86\signtool.exe"
 $i2c  = Join-Path $kits "bin\$Wdk\x86\inf2cat.exe"
@@ -192,6 +212,9 @@ foreach ($d in $dirs) {
         if ($sig.Status -eq 'NotSigned') { throw "$($sig.Path) came out unsigned" }
     }
     if (-not (Get-ChildItem $p -Filter *.inf)) { throw "${d}: no .inf" }
+    # Two builds of one day with the same version: Windows keeps the old one
+    # (rk3xi2c, rk3xgpio and pl330dma had 1.0.0.0 in every package).
+    if ($Build -gt 0 -and (Select-String -Path (Join-Path $p '*.inf') -Pattern '^\s*DriverVer\s*=.*,\s*1\.0\.0(\.0)?\s*$')) { throw "${d}: DriverVer without the run number (TimeStamp in its project)" }
     if (-not (Get-ChildItem $p -Filter *.cat)) { throw "${d}: no .cat" }
     if (($infOnly -notcontains $d) -and -not (Get-ChildItem $p -Filter *.sys)) { throw "${d}: no .sys" }
 }

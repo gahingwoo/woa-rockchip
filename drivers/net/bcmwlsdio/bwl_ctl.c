@@ -10,8 +10,8 @@
  * data frames inside the firmware's credit window.
  *
  * The receive loop is OpenBSD bwfm's bwfm_sdio_rx_frames and
- * bwfm_sdio_task; the abort after a bad frame is Linux brcmfmac's
- * brcmf_sdio_rxfail.
+ * bwfm_sdio_task; the aborts after a bad frame are Linux brcmfmac's
+ * brcmf_sdio_rxfail and brcmf_sdio_txfail.
  *
  * Copyright (c) 2010-2016 Broadcom Corporation
  * Copyright (c) 2016,2017 Patrick Wildt <patrick@blueri.se>
@@ -23,9 +23,6 @@
 
 #include "bwl.h"
 #include "bwl_regs.h"
-
-/* An event is at least the Ethernet header, bcmeth_hdr and the message. */
-#define EV_MIN (14u + 10u + 48u)
 
 typedef struct want {
     int  Active;
@@ -59,6 +56,31 @@ RxAbort(bwl_dev *Dev)
     }
 }
 
+/*
+ * brcmf_sdio_txfail: a frame goes out in several CMD53s, and one of them
+ * failed. The chip holds the first part and would take the next frame for
+ * the rest of it; every frame after that would be garbage. Abort F2 and end
+ * the write frame. The sequence number stays: the firmware saw no frame.
+ */
+static void
+TxAbort(bwl_dev *Dev)
+{
+    u8 hi = 0, lo = 0;
+    int i;
+
+    Dev->Stats.TxAborts++;
+    (void)BwlWrite8(Dev, CCCR_ABORT, 2);
+    (void)BwlWrite8(Dev, F1_FRAMECTRL, FRAMECTRL_WF_TERM);
+    for (i = 0; i < 3; i++) {
+        if (BwlRead8(Dev, F1_WFRAMEBCHI, &hi) || BwlRead8(Dev, F1_WFRAMEBCLO, &lo)) {
+            break;
+        }
+        if (hi == 0 && lo == 0) {
+            break;
+        }
+    }
+}
+
 static void
 Dispatch(bwl_dev *Dev, const bwl_frame *F, want *W)
 {
@@ -66,7 +88,6 @@ Dispatch(bwl_dev *Dev, const bwl_frame *F, want *W)
     bwl_event ev;
     const u8 *p;
     u32 plen;
-    int r;
 
     switch (F->Channel) {
     case SDPCM_CH_CONTROL:
@@ -88,31 +109,34 @@ Dispatch(bwl_dev *Dev, const bwl_frame *F, want *W)
         return;
 
     case SDPCM_CH_EVENT:
+        /* The firmware's own events, and only those, come on this channel
+         * (brcmf_sdio_fromevntchan, brcmf_rx_event). */
+        if (BwlBcdcData(F->Payload, F->PayloadLen, &p, &plen, NULL) || BwlEventParse(p, plen, &ev)) {
+            Dev->Stats.RxErrors++;
+            return;
+        }
+        Dev->Stats.EventsRx++;
+        Dev->Stats.LastEvent = ev.Type;
+        Dev->Stats.LastEventStatus = ev.Status;
+        BwlWlanEvent(Dev, &ev);
+        return;
+
     case SDPCM_CH_DATA:
+        /* From the air: data whatever its ethertype, never an event
+         * (brcmf_rx_frame with handle_event false). */
         if (BwlBcdcData(F->Payload, F->PayloadLen, &p, &plen, NULL)) {
             Dev->Stats.RxErrors++;
             return;
         }
-        r = BwlEventParse(p, plen, &ev);
-        if (r == 0) {
-            Dev->Stats.EventsRx++;
-            Dev->Stats.LastEvent = ev.Type;
-            Dev->Stats.LastEventStatus = ev.Status;
-            BwlWlanEvent(Dev, &ev);
-        } else if (r == BWL_E_STATE || plen < EV_MIN) {
-            /* an ordinary data frame (also a short one the event parser refused) */
-            Dev->Stats.DataRx++;
-            if (plen >= 14) {
-                Dev->Wlan.RxData++;
-                if (BwlGetBe16(p + 12) == ETHERTYPE_EAPOL) {
-                    Dev->Wlan.RxEapol++;
-                }
-                if (Dev->Wlan.Net && Dev->Wlan.Net->rx_eth) {
-                    Dev->Wlan.Net->rx_eth(Dev->Ctx, p, plen);
-                }
+        Dev->Stats.DataRx++;
+        if (plen >= 14) {
+            Dev->Wlan.RxData++;
+            if (BwlGetBe16(p + 12) == ETHERTYPE_EAPOL) {
+                Dev->Wlan.RxEapol++;
             }
-        } else {
-            Dev->Stats.RxErrors++;  /* a Broadcom frame that is not a well-formed event */
+            if (Dev->Wlan.Net && Dev->Wlan.Net->rx_eth) {
+                Dev->Wlan.Net->rx_eth(Dev->Ctx, p, plen);
+            }
         }
         return;
 
@@ -201,7 +225,12 @@ RxGlom(bwl_dev *Dev, const bwl_frame *Desc, want *W, u32 *NextLen)
     return BWL_OK;
 }
 
-/* Read frames until the firmware has none left (header 0/0), at most 64. */
+/*
+ * Read frames until the firmware has none left (header 0/0), at most 64.
+ * RxPending stays set when it stops before that, at the 64 or after an
+ * error: the frame indication was acknowledged already, and the firmware
+ * gives another only for the next frame.
+ */
 static int
 RxFrames(bwl_dev *Dev, want *W)
 {
@@ -225,6 +254,7 @@ RxFrames(bwl_dev *Dev, want *W)
         }
         r = BwlSdpcmParseHeader(b, have, &f);
         if (r == BWL_E_STATE) {
+            Dev->RxPending = 0;     /* the only proof that nothing is left */
             return BWL_OK;
         }
         if (r || (nextlen && f.FrameLen > nextlen)) {
@@ -309,6 +339,9 @@ Poll(bwl_dev *Dev, want *W)
         }
     }
     if (st & INTSTATUS_HMB_FRAME_IND) {
+        Dev->RxPending = 1;
+    }
+    if (Dev->RxPending) {
         return RxFrames(Dev, W);
     }
     return BWL_OK;
@@ -389,6 +422,7 @@ BwlTxEth(bwl_dev *Dev, const u8 *Eth, u32 Len, unsigned Prio)
     }
     r = BwlFrameRw(Dev, b, (u32)len, 1);
     if (r) {
+        TxAbort(Dev);
         Dev->Wlan.TxDataDrops++;
         return r;
     }
@@ -454,6 +488,7 @@ BwlDcmd(bwl_dev *Dev, u32 Cmd, int Set, const u8 *In, u32 InLen, u8 *Out, u32 Ou
     }
     r = BwlFrameRw(Dev, b, (u32)len, 1);
     if (r) {
+        TxAbort(Dev);
         return r;
     }
     Dev->TxSeq++;

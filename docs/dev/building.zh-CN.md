@@ -31,9 +31,9 @@ msbuild drivers\bluetooth\bcm4345bt\bcm4345bt.vcxproj /p:Configuration=Release /
 板子需要打开测试签名：`bcdedit /set testsigning on`，然后重启。这样，证书链不到受信任根证书的签名也会被接受；
 但没有签名的驱动仍然不行。
 
-- 新安装：`tools/woa-deploy/deploy-windows.cmd` 会注入驱动。见[安装 Windows](../INSTALL.zh-CN.md)。
+- 新安装：`tools/woa-deploy/deploy-windows.cmd` 会注入驱动。见[安装 Windows](INSTALL.zh-CN.md)。
 - 已有的系统，在 WinPE 下离线安装：`tools/woa-deploy/add-drivers.cmd`。
-- 已有的系统，在线安装单个驱动：见[驱动](../drivers.zh-CN.md)。
+- 已有的系统，在线安装单个驱动：见[驱动](drivers.zh-CN.md)。
 
 ## 没有 WDK 时查看头文件
 
@@ -61,8 +61,40 @@ msbuild drivers\bluetooth\bcm4345bt\bcm4345bt.vcxproj /p:Configuration=Release /
 ## 一次 push 会运行什么
 
 `ci.yml` 在每次 push 时运行。`winpe.yml` 在 push 改动了
-`tools/woa-debug/**`、`tools/woa-deploy/**`、`drivers/bluetooth/**` 或这个工作流本身时运行。
+`drivers/**`、`build/**`、`tools/woa-debug/**`、`tools/woa-deploy/**`、驱动表或这个工作流本身时运行。
 
 在 `main` 上，两者都把结果放到滚动的 `ci` 预发布版：`winpe.yml` 放 WinPE 映像，`ci.yml` 放 RK3576 工具包
 `rk3576-tools-arm64.zip`。两者都经过 `.github/scripts/ci-release.sh`：它先上传新文件，保留另一个工作流的文件和它们在
 `SHA256SUMS.txt` 里的行，移动 tag，最后才删除被替换的文件。它从不删除整个 release，所以某一步失败时，上一次的构建仍然留着。
+
+## 静态分析
+
+`static-analysis.yml` 在改动驱动的 pull request 上和每周一运行，也可以手动运行。它用 WDK 的驱动规则跑 MSVC `/analyze`，
+再跑 InfVerif、ApiValidator，以及带微软 Windows 驱动查询的 CodeQL，约 6 分钟。
+出现 [baseline.tsv](../../.github/analysis/baseline.tsv) 里没有的发现时失败。
+
+- 真正的缺陷：修掉。
+- 其他情况：从该次运行的 `static-analysis-*` 产物里把那一行复制到 `baseline.tsv`，写上类别
+  （`annotation`、`noise` 或 `accepted`）和理由。
+- 新的 INF：把它和它能通过的模式加进 `infverif.tsv`，日志里会列出这些模式。
+
+## 做正式版
+
+1. 推送分支 `rel-<版本>`（如 `rel-0.9.0`）。`drivers.yml`、`winpe.yml` 和 `ci.yml` 会构建它，
+   [release.yml](../../.github/workflows/release.yml) 用它们的结果组装出 `<版本>-dryrun` 的发布文件。
+   什么都不会发布：文件只在这次运行的 `release-files` 产物里（保留 3 天）。
+2. 合并到 `main`，推送 tag `<版本>`。同样的工作流为这个 tag 运行，`release.yml` 建一个带这些文件的**草稿** release。
+3. 把发布说明贴进草稿，检查，手动发布。
+
+文件由 `.github/scripts/make-release.sh` 生成：WinPE 映像、驱动包、工具包，每个再有一份 0.9.0 之前的名字
+（`woa-rk3576-winpe-`、`rk3576-drivers-arm64-`、`rk3576-tools-arm64-`，Maskrom Studio 找的是这些），
+以及列出这六个文件的 `SHA256SUMS.txt`。
+
+GPU 和 NPU 驱动取自 `drivers.yml` 运行时 wddm-mali 和 woa-rockchip-npu 的 `main` 最近一次成功的构建。
+NPU 工具取自 `ci.yml` 里 `NPU_REF` 指定的提交：发布前把它改成和驱动相同的提交。
+
+## 哪块板子要哪些驱动
+
+驱动包按 `tools/rk3576-drivers/drivers.tsv` 生成。`tools/rk3576-drivers/board-ids.tsv` 列出每块板子的固件发布的设备。
+`drivers.yml` 对做好的包运行 `check_ids.py`：在每个支持的 Windows 版本上，每个设备在该板的列表里必须恰好有一个驱动。
+固件发布新设备时，要加上对应的一行。

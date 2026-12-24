@@ -90,6 +90,7 @@ typedef struct _RTW_DEVICE_CONTEXT {
 
     /* W2 */
     WDFINTERRUPT Interrupt;     /* only with StopAfter W2 or later */
+    volatile LONG IntConnected; /* between EvtInterruptEnable and EvtInterruptDisable */
     RTW_W2_STATS W2;
 
     /* W3: the BSS list copied out of the DPC's, sorted */
@@ -136,6 +137,7 @@ typedef struct _RTW_DEVICE_CONTEXT {
     volatile LONG JoinWatch;
     ULONG JoinFrames, JoinBeacons, JoinSeenCount, JoinTargetBeacons, JoinTargetProbeResp;
     UCHAR JoinSeen[4][6];
+    ULONG RxEapolKeys, TxEapolKeys;
     ULONG RxDataFrames, RxDataDrops, RxDelivered, RxEapol, TxDataFrames, TxDataErrors, TxEapol, TxMgmtFrames;
     /* W4c */
     ULONG TxDropsNotLinked, TxDropsTooBig;
@@ -150,6 +152,7 @@ typedef struct _RTW_DEVICE_CONTEXT {
     UCHAR BaTxAggNum, BaTxDensity;
     ULONG TxAggFrames;
     rtw_rxdup RxDup;                /* the DPC's, under the interrupt lock */
+    rtw_rxpn RxPn;                  /* the same */
 #ifdef RTW_WIFICX
     NETADAPTER Adapter;
     NETPACKETQUEUE TxQueue, RxQueue;
@@ -190,6 +193,16 @@ VOID RtwW1Release(_In_ PRTW_DEVICE_CONTEXT Ctx);
 NTSTATUS RtwW2CreateInterrupt(_In_ PRTW_DEVICE_CONTEXT Ctx);
 BOOLEAN RtwW2Check(_In_ PRTW_DEVICE_CONTEXT Ctx);
 VOID RtwW2Run(_In_ PRTW_DEVICE_CONTEXT Ctx);
+
+/*
+ * Is there an interrupt to lock out? The worker runs from PrepareHardware on,
+ * and stops in ReleaseHardware when a start fails half way, so it also runs
+ * while the interrupt is not connected. WdfInterruptAcquireLock takes nothing
+ * then, and WdfInterruptReleaseLock, when the interrupt is connected in
+ * between, releases a lock nobody took. No ISR or DPC runs before the
+ * connect. Ask once, and take and drop the lock in the same branch.
+ */
+BOOLEAN RtwInterruptConnected(_In_ PRTW_DEVICE_CONTEXT Ctx);
 
 /* w3.c */
 VOID RtwW3Run(_In_ PRTW_DEVICE_CONTEXT Ctx);

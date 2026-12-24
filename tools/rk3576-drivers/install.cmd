@@ -13,6 +13,14 @@ rem                                             to take them at the next boot;
 rem                                             a task checks after that boot
 rem                                             that they did (verify-bound.ps1)
 rem
+rem   install.cmd /online rk3588                any other RK3588 or RK3588S
+rem                                             board: GPU, video decoders, NPU,
+rem                                             USB 2.0 ports.
+rem                                             It checks the Windows and the
+rem                                             firmware first (rk3588.ps1)
+rem   install.cmd /uninstall rk3588             removes what that installed
+rem                                             (uninstall-online.ps1)
+rem
 rem Which drivers go in depends on the target's Windows build:
 rem boards\<board>-builds.txt (and -builds-optional.txt) give each driver the
 rem builds it is for (drivers.tsv's os column), and the ones that cover the
@@ -31,6 +39,10 @@ rem first boot. Either way the drivers are installed. The same run fetches
 rem the module's Bluetooth patchram for bcm4345bt, so it also runs when only
 rem bcm4345bt is in the selection (Windows 11).
 rem
+rem /optional: rkvenc, the experimental video encoder (TaishanPi 4M; on the
+rem RK3576 boards untested and without firmware for it yet). It stays
+rem off until drivers\rkvenc\encoder.ps1 -On; encoder.ps1 -Remove removes it.
+rem
 rem TaishanPi 4M (RK3588): maliwddm needs the G610's firmware
 rem (install-gpu-firmware.ps1: mali_csffw.bin into System32\drivers) and
 rem rtw8852bewifi the RTL8852B files (drivers\rtw8852bewifi\install-firmware.ps1:
@@ -39,7 +51,8 @@ rem (drivers\rtkbtusb\install-firmware.ps1: System32\drivers\rtl_bt),
 rem downloaded the same way.
 rem
 rem <board> is tspi3m, cm5io, rock4d, tspi1m (TaishanPi 1M, RK3566) or
-rem tspi4m (TaishanPi 4M, RK3588).
+rem tspi4m (TaishanPi 4M, RK3588); rk3588 is any other RK3588 board, online
+rem only.
 rem boards\<board>.txt lists the driver
 rem folders installed by default, boards\<board>-optional.txt the ones added
 rem with /optional (untested on that board). manifest.json says what each is.
@@ -54,9 +67,10 @@ rem newest staged image when they are not on it, and does nothing when they
 rem are.
 rem
 rem The packages are test-signed: the Windows needs test signing on
-rem (bcdedit /set testsigning on). Offline, the certificates are not trusted
-rem by this script (Maskrom Studio writes them into the image); Windows then
-rem still loads the drivers, Plug and Play may ask about the publisher once.
+rem (bcdedit /set testsigning on). Their certificates are trusted, offline by
+rem certs\trust-offline.cmd: an untrusted driver ranks behind any inbox one,
+rem whatever its ID, and a Windows update that registers stornvme again would
+rem get the NVMe drive back.
 rem
 rem Copyright (c) 2026 Ga Hing Woo ^<gahing@gahingwoo.com^>
 rem SPDX-License-Identifier: GPL-2.0-only
@@ -76,6 +90,11 @@ if exist "%HERE%VERSION.txt" set /p VER=<"%HERE%VERSION.txt"
 echo RK3576 driver package %VER%, board %B%.
 
 if /i "%T%"=="/online" goto :online
+if /i "%T%"=="/uninstall" goto :uninstall
+if /i "%B%"=="rk3588" (
+  echo Board rk3588 goes into a running Windows only: install.cmd /online rk3588.
+  exit /b 2
+)
 
 if "%T:~-1%"=="\" set T=%T:~0,-1%
 if not exist "%T%\Windows\System32\config\SYSTEM" (
@@ -104,32 +123,59 @@ for %%L in (%LISTS%) do (
     )
   )
 )
-rem rk3xnvme in the selection (Windows 10): win10-nvme.cmd keeps stornvme off
-rem the NVMe controller, where it faults (bugcheck 0x7E).
-set NV=
-for %%L in (%LISTS%) do findstr /x /i "rk3xnvme" %%L >nul 2>&1 && set NV=1
-rem bcmwlwdi, bcmwlwifi or bcm4345bt in the selection: the module's firmware,
-rem Wi-Fi files and Bluetooth patchram (see the top).
-set WIFI=
-for %%L in (%LISTS%) do findstr /x /i "bcmwlwdi bcmwlwifi bcm4345bt" %%L >nul 2>&1 && set WIFI=1
+rem rk3xnvme (Windows 10) or rk3xnvme11 (TaishanPi 4M) in the selection:
+rem win10-nvme.cmd keeps stornvme off the NVMe controller, where it faults
+rem (bugcheck 0x7E) or hangs. bcmwlwdi, bcmwlwifi or bcm4345bt: the module's
+rem firmware, Wi-Fi files and Bluetooth patchram.
 rem TaishanPi 4M: the G610 and RTL8852B firmware (see the top).
+rem Compared here, not with findstr: WinPE has no findstr.exe, so none of
+rem these was ever set there.
+set NV=
+set WIFI=
+set ENC=
 set FWG610=
 set FWRTW=
 set FWRTKBT=
-if /i "%B%"=="tspi4m" for %%L in (%LISTS%) do findstr /x /i "maliwddm" %%L >nul 2>&1 && set FWG610=1
-if /i "%B%"=="tspi4m" for %%L in (%LISTS%) do findstr /x /i "rtw8852bewifi" %%L >nul 2>&1 && set FWRTW=1
-if /i "%B%"=="tspi4m" for %%L in (%LISTS%) do findstr /x /i "rtkbtusb" %%L >nul 2>&1 && set FWRTKBT=1
+for %%L in (%LISTS%) do for /f "usebackq eol=# delims=" %%d in (%%L) do (
+  for %%w in (rk3xnvme rk3xnvme11) do if /i "%%d"=="%%w" set NV=1
+  for %%w in (bcmwlwdi bcmwlwifi bcm4345bt) do if /i "%%d"=="%%w" set WIFI=1
+  if /i "%%d"=="rkvenc" set ENC=1
+  if /i "%B%"=="tspi4m" (
+    if /i "%%d"=="maliwddm" set FWG610=1
+    if /i "%%d"=="rtw8852bewifi" set FWRTW=1
+    if /i "%%d"=="rtkbtusb" set FWRTKBT=1
+  )
+)
 if exist "%SEL%" del "%SEL%" >nul 2>&1
 if not "%E%"=="0" exit /b 1
 if defined NV (
-  call "%HERE%win10-nvme.cmd" %T%\ || exit /b 1
+  call "%HERE%win10-nvme.cmd" %T%\ %B% || exit /b 1
 )
+call :trust || exit /b 1
 if defined WIFI call :wifi_firmware
 if defined FWG610 call :script_firmware "install-gpu-firmware.ps1" "Mali-G610 firmware mali_csffw.bin"
 if defined FWRTW call :script_firmware "drivers\rtw8852bewifi\install-firmware.ps1" "RTL8852B Wi-Fi firmware"
 if defined FWRTKBT call :script_firmware "drivers\rtkbtusb\install-firmware.ps1" "RTL8852B Bluetooth patch"
+if defined ENC echo rkvenc: after the first boot, as administrator: powershell -ExecutionPolicy Bypass -File drivers\rkvenc\encoder.ps1 -On ^(needs "Video encoder (experimental)" on in the firmware setup^).
 echo RK3576 drivers %VER% added to %T%\.
 echo If %T%\ already had RK3576 drivers: after its first boot, run install.cmd /online %B% once, which moves the SD/eMMC host services to the new image if DISM did not and removes the audio devices an older package left behind.
+echo If that Windows has started before: after its next boot, run install.cmd /online %B% once. A device that got no driver at the first start ^(code 28^) does not take one added from outside by itself.
+exit /b 0
+
+:trust
+if not exist "%HERE%certs\trust-offline.cmd" exit /b 0
+reg load HKLM\RKDRVTR "%T%\Windows\System32\config\SOFTWARE" >nul 2>&1 || (
+  echo Could not load the SOFTWARE hive of %T%\.
+  exit /b 1
+)
+call "%HERE%certs\trust-offline.cmd" HKLM\RKDRVTR
+set TR=%errorlevel%
+reg unload HKLM\RKDRVTR >nul 2>&1
+if not "%TR%"=="0" (
+  echo Could not trust the drivers' certificates in %T%\.
+  exit /b 1
+)
+echo The drivers' certificates are trusted in %T%\.
 exit /b 0
 
 :wifi_firmware
@@ -220,8 +266,24 @@ if not defined PS set PS=powershell
 "%PS%" -NoProfile -ExecutionPolicy Bypass -File "%HERE%install-online.ps1" -Board %B% %OPT%
 exit /b %errorlevel%
 
+:uninstall
+if /i not "%B%"=="rk3588" (
+  echo Only install.cmd /online rk3588 keeps a record to uninstall from.
+  exit /b 2
+)
+net session >nul 2>&1 || (
+  echo Run this from an administrator command prompt.
+  exit /b 2
+)
+call :native_ps
+if not defined PS set PS=powershell
+"%PS%" -NoProfile -ExecutionPolicy Bypass -File "%HERE%uninstall-online.ps1"
+exit /b %errorlevel%
+
 :usage
 echo Usage: install.cmd W:\ ^<board^> [/optional]
 echo        install.cmd /online ^<board^> [/optional]
-echo ^<board^>: tspi3m, cm5io, rock4d, tspi1m or tspi4m
+echo        install.cmd /online rk3588
+echo        install.cmd /uninstall rk3588
+echo ^<board^>: tspi3m, cm5io, rock4d, tspi1m or tspi4m; rk3588 for any other RK3588 board
 exit /b 2

@@ -1,6 +1,6 @@
 ;
 ; rkcp0d20-ehci.inf - the USB 2.0 EHCI host that the firmware publishes as
-; ACPI\RKCP0D20 (TaishanPi 1M USB 2.0 Type-A port), on Windows 11 24H2
+; ACPI\RKCP0D20 (USB 2.0 ports of the TaishanPi 1M and 4M), on Windows 11 24H2
 ; (26100) and later, with the inbox usbehci.
 ;
 ; RK35xx EHCI descriptors are in uncached memory, where usbehci's interlocked

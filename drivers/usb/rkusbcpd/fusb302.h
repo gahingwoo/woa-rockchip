@@ -96,6 +96,7 @@ void FusbProbe(const FUSB_OPS *Ops, FUSB_PROBE *P);
 int FusbReset(const FUSB_OPS *Ops);
 int FusbWatchStart(const FUSB_OPS *Ops);
 int FusbWatchPoll(const FUSB_OPS *Ops, upd_u8 *Lines);
+/* 1 there, 0 gone, -1 the chip did not answer */
 int FusbSinkPresent(const FUSB_OPS *Ops);
 int FusbSourcePresent(const FUSB_OPS *Ops);
 
@@ -105,7 +106,8 @@ int FusbSourcePresent(const FUSB_OPS *Ops);
  * left running by the firmware: Soft_Reset first, and DP Status before
  * Enter Mode; AdoptLanes is what the PHY carries (2 or 4), so Configure is
  * skipped when the pin needs the same. MayCycleVbus: one VBUS off/on is
- * allowed for a partner that gave up on PD.
+ * allowed for a partner that gave up on PD; when adopting, also for one
+ * that does not even answer (always for one that does).
  */
 void FusbDpAltMode(const FUSB_OPS *Ops, const FUSB_PROBE *P, upd_u32 VbusMilliAmps,
                    int VconnSupply, int MayCycleVbus, upd_u32 AdoptLanes, FUSB_DP *Dp);
@@ -139,12 +141,14 @@ typedef struct {
     upd_u32 VbusMilliAmps;
     int VconnSupply;
     int UseIrq;
+    int UsbOnly;            /* set after RkPortInit: see RkPortSetUsbOnly */
     RK_PORT_STATE State;
     FUSB_PROBE Probe;
     FUSB_DP Dp;
     UDP_TYPEC_MAP Map;      /* what the port wants (valid for a sink) */
     UDP_TYPEC_MAP PhyMap;   /* what the PHY has (RkPortPhyApplied) */
     int PhyMapValid;
+    int PhyDpOn;            /* DP powered in the PHY at the start: a session that had a picture */
     int VbusOn;
     upd_u8 IgnoreLines;
     upd_u8 GoneCount;
@@ -159,6 +163,13 @@ typedef struct {
 #define RK_PORT_EV_DETACHED     0x10u
 
 void RkPortInit(RK_PORT *Port, const FUSB_OPS *Ops, upd_u32 VbusMilliAmps, int VconnSupply, int UseIrq);
+/*
+ * A host port with no DisplayPort (the RK3576 boards): 5 V for a sink, off
+ * again when it leaves, and nothing else. No PD message is sent, no lane
+ * mapping is asked for, and a sink the firmware already powers keeps its
+ * 5 V without being probed again. Call between RkPortInit and RkPortStart.
+ */
+void RkPortSetUsbOnly(RK_PORT *Port);
 /* What the PHY carries now (read from the hardware by the driver); Valid 0
  * when it could not be read (the PMA held in reset). */
 void RkPortSetPhyMap(RK_PORT *Port, const UDP_TYPEC_MAP *Map, int Valid);

@@ -41,7 +41,8 @@ ACPI\RKCP9271   gt9271.sys  (this driver; class HIDClass)
   ISR runs at passive level (`PassiveHandling`) and does the I2C itself.
   While a finger is down the driver also looks at the controller every
   100 ms, so that a missed edge cannot leave a contact stuck; it never lifts
-  a contact on a timeout. With no interrupt in `_CRS` it polls every 10 ms.
+  a contact on a timeout. After an interrupt without data, an I2C error or a
+  report Windows did not take, it looks again every 5 ms, four times. With no interrupt in `_CRS` it polls every 10 ms.
 - **No reset**. The GT9xx reset sequence also selects the I2C address from
   the level of the interrupt line; the firmware leaves the controller
   running at 0x5d and that is the state this driver uses.
@@ -54,7 +55,10 @@ ACPI\RKCP9271   gt9271.sys  (this driver; class HIDClass)
 - **Lifts**: a contact that disappears from a frame is sent once more with
   the tip switch clear at its last position. A frame never carries more than
   ten contacts; when lifts plus new contacts would, the lifts go first in a
-  frame of their own.
+  frame of their own. A report that is refused is sent again before the next
+  frame is read, so a lift cannot be lost there.
+- **Test without a board**: `make -C drivers/input/test run` runs this driver
+  and [ft5x06](../ft5x06) against a model of the controller.
 
 Raw points are mapped onto the panel's native portrait range (0..799 by
 0..1279) the way Linux applies its touchscreen properties: invert raw X
@@ -75,7 +79,7 @@ the Windows desktop has on this screen. Whether touch follows a rotated
 ## Status
 
 Board-tested on the TaishanPi 3M: ten touch points
-([features](../../../docs/features.md)). If it does not start, the log lines
+([features](../../../docs/dev/features.md)). If it does not start, the log lines
 (`DbgPrintEx`, IHV driver component) start with `gt9271:`.
 
 Written from the Goodix GT9xx register description and Microsoft's VHF, SPB

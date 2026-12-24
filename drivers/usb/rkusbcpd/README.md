@@ -3,6 +3,8 @@
 The TaishanPi 4M USB-C port under Windows: PD 2.0 (5 V source, DFP),
 DisplayPort Alt Mode, hot-plug, and the USBDP PHY0 lane mapping. Binds
 `ACPI\RKCP0302`. Design: [docs/dev/usbc-pd.md](../../../docs/dev/usbc-pd.md).
+On the TaishanPi 3M and the CM5-IO (`ACPI\RKCP7302`) it only switches the
+port's 5 V, optional and not tried on a board; `Pd_HostOnly` is 1 there.
 Board-tested 2026-12-21 on the TaishanPi 4M: an adapter plugged in after boot, DP cable replug and adapter flip all bring the picture back (with wddm-mali UsbcDp 2). Needs rk3xi2c from main eeffc33 or newer.
 
 | File | What |

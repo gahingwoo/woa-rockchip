@@ -25,6 +25,7 @@
 
 #include "hdmirx.h"
 #include "hdmirx_regs.h"
+#include "hdmirx_guard.h"
 
 static VOID HrxStreamStop(_In_ PHRX_DEVICE Dev);
 
@@ -40,6 +41,7 @@ static VOID HrxStreamStop(_In_ PHRX_DEVICE Dev);
 #define HRX_POLL_MS             250
 #define HRX_HPD_TRY_MS          8000
 #define HRX_LOCK_RETRY_MS       2000
+#define HRX_START_RETRY_MS      2000
 #define HRX_MODE_CHECK_MS       1000
 
 /* snps_hdmirx.c: clk_hdmirx_ref, which mainline assumes */
@@ -911,7 +913,7 @@ HrxCaptureOne(_In_ PHRX_DEVICE Dev, _In_ ULONG Seq)
     HrxWriteDiagDword(Dev, L"CaptureUVOffset", uvOffset);
     HrxWriteDiagDword(Dev, L"CaptureBytes", total);
 
-    if (w < 100 || h < 100 || w > 4096 || h > 4096) {
+    if (w < 100 || h < 100 || w > 4096 || h > 4096 || !hrx_format_known(pix)) {
         HrxWriteDiagDword(Dev, L"CaptureStatus", (ULONG)STATUS_INVALID_DEVICE_STATE);
         HrxWriteDiagDword(Dev, L"CaptureSeqDone", Seq);
         return;
@@ -1051,6 +1053,20 @@ HrxDmaIsr(_In_ PKINTERRUPT Interrupt, _In_opt_ PVOID Context)
     }
 
     s->Errors |= st & HRX_DMA_ERRORS;
+
+    /*
+     * Another size or format: the DMA would go on writing frames of the new
+     * one into buffers of the old one until the thread's next mode check.
+     * Read twice, so that a value caught changing does not stop a stream.
+     */
+    if (!hrx_same_picture(RD(dev, DMA_STATUS2), RD(dev, DMA_STATUS11), s->Status2, s->Status11) &&
+        !hrx_same_picture(RD(dev, DMA_STATUS2), RD(dev, DMA_STATUS11), s->Status2, s->Status11)) {
+        HrxUpdate(dev, DMA_CONFIG6, HDMIRX_DMA_EN, 0);
+        HrxUpdate(dev, DMA_CONFIG4, HRX_DMA_INTS, 0);
+        s->PictureChanged = TRUE;       /* the thread polls it (HrxStep) */
+        return TRUE;
+    }
+
     if (st & HDMIRX_DMA_IDLE_INT) {
         s->Idles++;
         if (s->LineFlags > HRX_SKIP_FRAMES && s->Next >= 0) {
@@ -1232,7 +1248,7 @@ static VOID
 HrxStreamStart(_In_ PHRX_DEVICE Dev)
 {
     HRX_STREAM *s = &Dev->Stream;
-    ULONG w, h, pix, sy, suv, rows, st, i;
+    ULONG w, h, pix, sy, suv, rows, st, st2, st11, i;
     SIZE_T size, sizeUv;
     KIRQL irql;
 
@@ -1242,10 +1258,16 @@ HrxStreamStart(_In_ PHRX_DEVICE Dev)
     st = RD(Dev, DMA_STATUS2);
     w = st >> 16;
     h = st & 0xffff;
+    st2 = st;
     st = RD(Dev, DMA_STATUS11);
+    st11 = st;
     pix = st & HDMIRX_FORMAT_MASK;
     if (((st & HDMIRX_TYPE_MASK) >> 7) & 1) {
         HrxWriteDiagDword(Dev, L"StreamRefused", 1);    /* interlaced: not yet */
+        return;
+    }
+    if (!hrx_format_known(st)) {
+        HrxWriteDiagDword(Dev, L"StreamRefused", 4);
         return;
     }
     if (w < 100 || h < 100 || w > 4096 || h > 4096) {
@@ -1262,6 +1284,10 @@ HrxStreamStart(_In_ PHRX_DEVICE Dev)
     sizeUv = rows ? ROUND_TO_PAGES((SIZE_T)suv * rows) : 0;
 
     HrxStreamWaitReader(Dev);
+    if (*(volatile LONG *)&s->Reading >= 0) {
+        HrxWriteDiagDword(Dev, L"StreamRefused", 5);    /* a frame is still read: its buffer stays */
+        return;
+    }
     {
         /* StreamCached 0 in Device Parameters: write-combined buffers, as before */
         ULONG cachedParam = 1, v;
@@ -1301,7 +1327,12 @@ HrxStreamStart(_In_ PHRX_DEVICE Dev)
             if (sizeUv != 0) {
                 s->PaUv[i] = MmGetPhysicalAddress(s->VaUv[i]);
             }
-            /* whatever the last owner left dirty must not land on DMA data later */
+            /* a frame that is not written completely must not show what was here before */
+            RtlZeroMemory(s->VaY[i], size);
+            if (sizeUv != 0) {
+                RtlZeroMemory(s->VaUv[i], sizeUv);
+            }
+            /* whatever is left dirty must not land on DMA data later */
             if (s->AllocCache == MmCached) {
                 HrxDcacheCleanInvalidate(s->VaY[i], size);
                 if (sizeUv != 0) {
@@ -1340,6 +1371,9 @@ HrxStreamStart(_In_ PHRX_DEVICE Dev)
     s->HistCount = 0;
     s->IsrCount = 0;
     s->Storm = FALSE;
+    s->Status2 = st2;
+    s->Status11 = st11;
+    s->PictureChanged = FALSE;
     s->Running = TRUE;
     KeReleaseInterruptSpinLock(s->DmaInt, irql);
 
@@ -1348,8 +1382,11 @@ HrxStreamStart(_In_ PHRX_DEVICE Dev)
     HrxUpdate(Dev, DMA_CONFIG7, LINE_FLAG_NUM_MASK, LINE_FLAG_NUM(h / 2));
     WR(Dev, DMA_CONFIG5, 0xffffffff);
     WR(Dev, CED_DYN_CONTROL, 0x1);
+    /* one step to the ISR, which may turn both off again */
+    irql = KeAcquireInterruptSpinLock(s->DmaInt);
     HrxUpdate(Dev, DMA_CONFIG4, HRX_DMA_INTS, HRX_DMA_INTS_STREAM);
     HrxUpdate(Dev, DMA_CONFIG6, HDMIRX_DMA_EN, HDMIRX_DMA_EN);
+    KeReleaseInterruptSpinLock(s->DmaInt, irql);
 
     s->Starts++;
     HrxWriteDiagDword(Dev, L"StreamCfg1", RD(Dev, DMA_CONFIG1));
@@ -1528,11 +1565,31 @@ HrxStep(_In_ PHRX_DEVICE Dev)
                 HrxCaptureOne(Dev, req);
             }
         }
-        if (Dev->Stream.Running && Dev->Stream.Storm) {
+        if (Dev->Stream.Running && Dev->Stream.PictureChanged) {
+            /* lock again if it is still another picture, else just restart */
+            BOOLEAN other = !hrx_same_picture(RD(Dev, DMA_STATUS2), RD(Dev, DMA_STATUS11),
+                                              Dev->Stream.Status2, Dev->Stream.Status11);
+
+            HrxStreamStop(Dev);
+            rx->StreamRetryAfter = now + 100;
+            if (other) {
+                rx->ModeChanges++;
+                HrxWriteDiagDword(Dev, L"ModeChanges", rx->ModeChanges);
+                HRX_LOG("the picture changed while streaming");
+                rx->Locked = FALSE;
+                HrxDmaStop(Dev);
+                HrxWriteDiagDword(Dev, L"Locked", 0);
+                rx->NextLockTry = now + 50;
+                return;
+            }
+        } else if (Dev->Stream.Running && Dev->Stream.Storm) {
             HrxStreamStop(Dev);
             rx->StreamRetryAfter = now + 5000;
         } else if (Dev->Stream.Want && !Dev->Stream.Running && now >= rx->StreamRetryAfter) {
             HrxStreamStart(Dev);
+            if (!Dev->Stream.Running) {     /* interlaced, or no contiguous memory: not at every step */
+                rx->StreamRetryAfter = now + HRX_START_RETRY_MS;
+            }
         } else if (!Dev->Stream.Want && Dev->Stream.Running) {
             HrxStreamStop(Dev);
         } else if (Dev->Stream.Running && now >= rx->NextStreamReport) {
@@ -1696,6 +1753,10 @@ HrxHwProbe(_In_ PHRX_DEVICE Dev)
     HrxWriteDiagDword(Dev, L"RegPhyCregStatus", RD(Dev, PHYCREG_STATUS));
 }
 
+/* exported by the kernel, declared only in ntifs.h */
+NTSYSAPI NTSTATUS NTAPI ZwWaitForSingleObject(_In_ HANDLE Handle, _In_ BOOLEAN Alertable,
+                                              _In_opt_ PLARGE_INTEGER Timeout);
+
 VOID
 HrxHwGetSignal(_In_ PHRX_DEVICE Dev, _Out_ HRX_SIGNAL *Signal)
 {
@@ -1725,17 +1786,22 @@ HrxHwStart(_In_ PHRX_DEVICE Dev)
     HrxWriteDiagDword(Dev, L"DmaIrqConnect", (ULONG)Dev->Stream.ConnectStatus);
     status = PsCreateSystemThread(&h, THREAD_ALL_ACCESS, NULL, NULL, NULL, HrxThread, Dev);
     if (!NT_SUCCESS(status)) {
+        HrxDisconnectDma(Dev);
         return status;
     }
     status = ObReferenceObjectByHandle(h, THREAD_ALL_ACCESS, *PsThreadType, KernelMode,
                                        (PVOID *)&Dev->Rx.Thread, NULL);
-    ZwClose(h);
     if (!NT_SUCCESS(status)) {
-        /* the thread runs on; make it stop */
+        /* the thread runs; the device goes away, so wait until it has stopped */
+        Dev->Rx.Thread = NULL;
         Dev->Rx.Stop = TRUE;
         KeSetEvent(&Dev->Rx.Wake, IO_NO_INCREMENT, FALSE);
-        Dev->Rx.Thread = NULL;
+        (VOID)ZwWaitForSingleObject(h, FALSE, NULL);
+        HrxDisconnectDma(Dev);
+        KeFlushQueuedDpcs();
+        HrxStreamFree(Dev);
     }
+    ZwClose(h);
     return status;
 }
 

@@ -126,9 +126,8 @@ static NTSTATUS GetStringProperty(
 		goto Exit;
 	}
 
-	if (outputBuffer->Signature != ACPI_EVAL_OUTPUT_BUFFER_SIGNATURE_V1 &&
-		outputBuffer->Count < 1 &&
-		outputBuffer->Argument->Type != ACPI_METHOD_ARGUMENT_INTEGER &&
+	if (outputBuffer->Signature != ACPI_EVAL_OUTPUT_BUFFER_SIGNATURE_V1 ||
+		outputBuffer->Count < 1 ||
 		outputBuffer->Argument->DataLength < 1) {
 		status = STATUS_ACPI_INVALID_ARGUMENT;
 		goto Exit;
@@ -137,6 +136,7 @@ static NTSTATUS GetStringProperty(
 	if (property) {
 		RtlZeroMemory(property, propertyLen);
 		RtlCopyMemory(property, outputBuffer->Argument->Data, min(propertyLen, outputBuffer->Argument->DataLength));
+		property[propertyLen - 1] = 0;
 	}
 
 Exit:
@@ -255,6 +255,7 @@ Status
 
 	if (pDevice->MMIOAddress) {
 		MmUnmapIoSpace(pDevice->MMIOAddress, pDevice->MMIOSize);
+		pDevice->MMIOAddress = NULL;
 	}
 
 	return status;
@@ -315,6 +316,23 @@ Status
 	return STATUS_SUCCESS;
 }
 
+/*
+ * On the way out of D0, removal included, while the interrupts are still
+ * connected: no channel runs and no event is left to signal. A client that
+ * holds a channel starts it again after the next D0 entry.
+ */
+NTSTATUS
+OnD0ExitPreInterruptsDisabled(
+_In_  WDFDEVICE               FxDevice,
+_In_  WDF_POWER_DEVICE_STATE  FxTargetState
+)
+{
+	UNREFERENCED_PARAMETER(FxTargetState);
+
+	(void)StopAllThreads(GetDeviceContext(FxDevice));
+	return STATUS_SUCCESS;
+}
+
 NTSTATUS
 Pl330DmaEvtDeviceAdd(
 IN WDFDRIVER       Driver,
@@ -343,6 +361,7 @@ IN PWDFDEVICE_INIT DeviceInit
 		pnpCallbacks.EvtDeviceReleaseHardware = OnReleaseHardware;
 		pnpCallbacks.EvtDeviceD0Entry = OnD0Entry;
 		pnpCallbacks.EvtDeviceD0Exit = OnD0Exit;
+		pnpCallbacks.EvtDeviceD0ExitPreInterruptsDisabled = OnD0ExitPreInterruptsDisabled;
 
 		WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &pnpCallbacks);
 	}
@@ -383,6 +402,7 @@ IN PWDFDEVICE_INIT DeviceInit
 	devContext = GetDeviceContext(device);
 
 	devContext->FxDevice = device;
+	KeInitializeSpinLock(&devContext->DmaLock);
 
 	//
 	// Create an interrupt object for hardware notifications
@@ -479,6 +499,7 @@ IN PWDFDEVICE_INIT DeviceInit
 		Pl330DMAInterface.StopDMA = StopThread;
 		Pl330DMAInterface.GetThreadRegisters = GetThreadRegisters;
 		Pl330DMAInterface.SubmitAudioDMA = SubmitAudioDMA;
+		Pl330DMAInterface.SubmitAudioDMAFrom = SubmitAudioDMAFrom;
 
 		Pl330DMAInterface.RegisterNotificationCallback = RegisterNotificationCallback;
 		Pl330DMAInterface.UnregisterNotificationCallback = UnregisterNotificationCallback;

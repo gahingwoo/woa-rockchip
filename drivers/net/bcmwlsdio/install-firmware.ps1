@@ -73,7 +73,9 @@ param(
     [ValidateSet('armbian', 'rpi')] [string] $Source = 'armbian',
     [ValidateSet('43456', '43752', '43430')] [string] $Chip = '43456',
     [string] $Dir = '',
-    [string] $WindowsDir = ''
+    [string] $WindowsDir = '',
+    # Where to look for the board's module; only CI passes another place.
+    [string] $EnumRoot = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -139,6 +141,24 @@ if ($Chip -eq '43752' -or $Chip -eq '43430') {
     $set = $Source
 }
 $want = @($files[$set]) + $patchram[$Chip]
+
+# In the running Windows, the module this board has. Maskrom Studio up to
+# 0.4.1 asks for 43456 on a TaishanPi 1M too: its own files come as well then.
+if ($EnumRoot -eq '' -and $WindowsDir -eq '') { $EnumRoot = 'HKLM:\SYSTEM\CurrentControlSet\Enum' }
+if ($EnumRoot -ne '' -and $Dir -eq '') {
+    $modules = [ordered]@{
+        '43430' = 'ACPI\RKCP4343', 'SD\VID_02D0&PID_A9A6&FN_1'
+        '43752' = 'ACPI\RKCP4362', 'SD\VID_02D0&PID_AAE8&FN_1'
+        '43456' = 'ACPI\RKCP4345', 'SD\VID_02D0&PID_A9BF&FN_1'
+    }
+    foreach ($m in $modules.Keys) {
+        if ($m -eq $Chip) { continue }
+        if (-not ($modules[$m] | Where-Object { Test-Path -LiteralPath (Join-Path $EnumRoot $_) })) { continue }
+        Write-Host "This board has the BCM$m module, not the BCM${Chip}: its files too."
+        $own = if ($m -eq '43456') { 'armbian' } else { "armbian$m" }
+        $want += @($files[$own]) + $patchram[$m]
+    }
+}
 
 # An x86 PowerShell (what Windows 10 on Arm starts by default, over SSH
 # too) sees System32 redirected to SysWOW64: the files would land where the

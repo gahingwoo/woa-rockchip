@@ -38,9 +38,9 @@ signature that does not chain to a trusted root is then accepted; an unsigned
 driver still is not.
 
 - New installation: `tools/woa-deploy/deploy-windows.cmd` injects the drivers.
-  See [INSTALL.md](../INSTALL.md).
+  See [INSTALL.md](INSTALL.md).
 - Existing installation, offline from WinPE: `tools/woa-deploy/add-drivers.cmd`.
-- Existing installation, one driver, online: see [drivers](../drivers.md).
+- Existing installation, one driver, online: see [drivers](drivers.md).
 
 ## Headers without a WDK
 
@@ -69,8 +69,8 @@ which `/WX` turns into an error in every file.
 ## What a push runs
 
 `ci.yml` runs on every push. `winpe.yml` runs on a push that changes
-`tools/woa-debug/**`, `tools/woa-deploy/**`, `drivers/bluetooth/**` or the
-workflow itself.
+`drivers/**`, `build/**`, `tools/woa-debug/**`, `tools/woa-deploy/**`, the
+driver table or the workflow itself.
 
 On `main`, both put their result on the rolling `ci` pre-release:
 `winpe.yml` the WinPE image, `ci.yml` the RK3576 tools bundle as
@@ -79,3 +79,48 @@ which uploads the new files first, keeps the other workflow's files and
 their `SHA256SUMS.txt` lines, moves the tag, and only then removes the files
 it replaced. It never deletes the release, so a failed step leaves the
 previous build in place.
+
+## Static analysis
+
+`static-analysis.yml` runs on pull requests that touch the drivers and every
+Monday, or by hand. It runs MSVC `/analyze` with the WDK's driver rules,
+InfVerif, ApiValidator and CodeQL with Microsoft's Windows driver queries, in
+about 6 minutes, and fails on a finding that
+[baseline.tsv](../../.github/analysis/baseline.tsv) does not have.
+
+- A real defect: fix it.
+- Anything else: copy its line from the run's `static-analysis-*` artifact
+  into `baseline.tsv` with a class (`annotation`, `noise` or `accepted`) and a
+  reason.
+- A new INF: add it to `infverif.tsv` with the modes it passes; the log names
+  them.
+
+## Making a release
+
+1. Push a branch `rel-<version>` (`rel-0.9.0`). `drivers.yml`, `winpe.yml` and
+   `ci.yml` build it, and
+   [release.yml](../../.github/workflows/release.yml) puts the release files
+   together from their results as `<version>-dryrun`. Nothing is published:
+   the files are the artifact `release-files` of the run (3 days).
+2. Merge it to `main` and push the tag `<version>`. The same workflows run for
+   the tag, and `release.yml` makes a **draft** release with the files.
+3. Add the notes to the draft, check it, publish it by hand.
+
+`.github/scripts/make-release.sh` makes the files: the WinPE image, the driver
+package and the tools, each a second time under its name from before 0.9.0
+(`woa-rk3576-winpe-`, `rk3576-drivers-arm64-`, `rk3576-tools-arm64-`; Maskrom
+Studio looks for those), and `SHA256SUMS.txt` with all six.
+
+The GPU and NPU drivers come from the latest successful `main` builds of
+wddm-mali and woa-rockchip-npu at the time `drivers.yml` runs. For a board
+test of another GPU build, run it by hand with the input `gpu_branch`. The NPU tools
+come from the commit in `NPU_REF` in `ci.yml`: set it to the driver's commit
+before a release.
+
+## Which board needs which driver
+
+`tools/rk3576-drivers/drivers.tsv` is the list the package is built from.
+`tools/rk3576-drivers/board-ids.tsv` lists the devices each board's firmware
+publishes. `drivers.yml` runs `check_ids.py` on the finished package: every
+device must have exactly one driver on its board's list, on every supported
+Windows build. When the firmware publishes a new device, add its line.

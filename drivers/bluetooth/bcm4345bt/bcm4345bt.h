@@ -174,6 +174,7 @@ typedef struct _BT_DEVICE_CONTEXT {
     ULONG           RegsLength;
     ULONG           UartClock;
     ULONG           OperBaud;
+    ULONG           DownloadBaud;   /* for the patchram; BT_INIT_BAUD unless set */
     WDFINTERRUPT    Interrupt;
 
     /* GPIO: BT_REG_ON and BT_WAKE */

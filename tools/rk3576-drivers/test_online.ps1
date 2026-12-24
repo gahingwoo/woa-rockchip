@@ -11,9 +11,9 @@
 #
 # 1. Plan with seven fake devices: a GPU on an older maliwddm, an SAI bus
 #    with no driver and a second SAI bus that is not present (old driver)
-#    are marked; the SD host, the absent SDIO host (dwcmshc) and the
-#    Ethernet adapter on old drivers and a codec on a newer one are not.
-#    expected.json names the three marked ones with the DriverVer of their
+#    and the Ethernet adapter on an old driver are marked; the SD host and
+#    the absent SDIO host (dwcmshc) on old drivers and a codec on a newer
+#    one are not. expected.json names the four marked ones with the DriverVer of their
 #    package INF, the absent one as absent.
 # 1b. The dwcmshc service (2026-11-30, CM5-IO: its ImagePath stayed on the
 #    old package): with a fake ImagePath in an older package of the same
@@ -30,6 +30,10 @@
 # 4. Everything bound (one device on a newer package than expected): removes
 #    its task, marks nothing.
 # 5. Nobody signed in: restarts by itself.
+# 10. Board rk3588 (any RK3588 board): each check that stops the install
+#    says what to do, with made-up facts (-FakeSystem); another driver on
+#    the NPU leaves ours out; the GPU temperature line; the boot check's
+#    word about a missing temperature.
 # 7. The 2026-11-29 case: an audio device marked under one instance ID is
 #    absent after the restart, and the two audio devices are present under
 #    other IDs, one on the new package and one on the old. The check finds
@@ -46,6 +50,22 @@
 #    instance on a SAI with no present one, and gives the two present
 #    devices the endpoint name numbers 0 and 1; on a clean board it does
 #    nothing.
+# 11. A clock behind the certificates (2026-12-24, TaishanPi 4M): the plan
+#    says so; with a made-up clock, a time server's answer is enough, without
+#    one the clock goes to one minute after the certificate, a clock that is
+#    right is not touched, and one that cannot be set stops the install.
+#    An SD host that Windows reports as without a driver (code 28) is marked.
+# 12. The Ethernet adapter after the restart: still on the old driver it is
+#    marked again; without a driver, or stopped on the new one, the boot
+#    check goes back to the old package; a disabled one is left alone.
+# 13. A storage host whose INF changed (2026-12-24, TaishanPi 4M, Windows on
+#    NVMe, rk3xnvme11 1.15.48.2): FeatureScore and texts do not stop the new
+#    image, a number under Parameters is written first, another ID, an
+#    interrupt setting or Parameters\Device stop it. undo-storage.cmd.
+# 14. The same DriverVer on another file: said, not called up to date.
+# 15. Driver dates in the time zone of the machine, and with -Live in one
+#    west and one east of UTC too: a driver of the package's own day is up to
+#    date, for the plan and for the boot check.
 # 6. -Live only, for a throwaway machine (CI): CHANGES IT. Sets up the
 #    follow-up check with install-online.ps1's own functions in
 #    %ProgramData%\RK3576\drivers for one present device made to look stale
@@ -88,7 +108,7 @@ if ($Package) {
     $pkg = Join-Path $tmp 'pkg'
     $board = 'test'
     New-Item -ItemType Directory -Path (Join-Path $pkg 'boards') | Out-Null
-    foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1') { Copy-Item (Join-Path $here $f) $pkg }
+    foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'rk3588.ps1') { Copy-Item (Join-Path $here $f) $pkg }
     'ci-test' | Out-File (Join-Path $pkg 'VERSION.txt') -Encoding ascii
     $infs = [ordered]@{
         'maliwddm'   = @('ACPI\RKCP7402', '11/27/2026,7.11.32.717')
@@ -98,6 +118,19 @@ if ($Package) {
         'es8323'     = @('ACPI\RKCP8388', '11/27/2026,1.0.40.0')
         'csaudiork3x' = @('CSAUDIO\RK&CLTR', '11/27/2026,1.0.0.6')
     }
+    # board rk3588 (step 10), not in the made-up board's list
+    $r88Infs = [ordered]@{
+        'vdpu383'    = @('ACPI\RKCP0383, ACPI\RKCP0381, ACPI\RKCP0981', '11/27/2026,1.0.40.0')
+        'rknpumcdm'  = @('ACPI\RKCP3588', '11/27/2026,1.0.40.0')
+        'rknpu-kmdf' = @('ACPI\RKCP3588', '11/27/2026,1.0.40.0')
+        'rkcp0d20-ehci' = @('ACPI\RKCP0D20', '11/27/2026,1.0.40.0')
+        'rkohci'     = @('ACPI\RKCP0D21', '11/27/2026,1.0.40.0')
+    }
+    $infs['maliwddm'][0] = 'ACPI\RKCP7402, ACPI\RKCP7410'
+    $boardDirs = @($infs.Keys)
+    foreach ($d in $r88Infs.Keys) { $infs[$d] = $r88Infs[$d] }
+    "maliwddm`t0`t99999", "vdpu383`t0`t99999", "rknpumcdm`t26100`t99999", "rknpu-kmdf`t0`t26099", "rkcp0d20-ehci`t26100`t99999", "rkohci`t0`t99999" | Out-File (Join-Path $pkg 'boards\rk3588-builds.txt') -Encoding ascii
+    'maliwddm', 'vdpu383', 'rknpu-kmdf', 'rkohci' | Out-File (Join-Path $pkg 'boards\rk3588.txt') -Encoding ascii
     foreach ($d in $infs.Keys) {
         $dir = Join-Path $pkg "drivers\$d"
         New-Item -ItemType Directory -Path $dir | Out-Null
@@ -107,7 +140,7 @@ if ($Package) {
           '[Strings]', "Svc = `"$d`"") | Out-File (Join-Path $dir "$d.inf") -Encoding ascii
         "binary of $d" | Out-File (Join-Path $dir "$d.sys") -Encoding ascii
     }
-    @($infs.Keys) | Out-File (Join-Path $pkg "boards\$board.txt") -Encoding ascii
+    $boardDirs | Out-File (Join-Path $pkg "boards\$board.txt") -Encoding ascii
 }
 
 # 1. The plan.
@@ -166,14 +199,19 @@ Write-OldInf '11/25/2020,1.0.1.0'
 $o = Invoke-Plan $expPath
 $rc = $prc
 Check ($rc -eq 0) "plan exits 0 (got $rc)"
-Check ([bool]($o | Where-Object { $_ -like '3 device(s) would be marked for reinstall (1 of them not present)*' })) 'plan marks 3 devices, 1 not present'
+Check ([bool]($o | Where-Object { $_ -like '4 device(s) would be marked for reinstall (1 of them not present)*' })) 'plan marks 4 devices, 1 not present'
+Check ([bool]($o | Where-Object { $_ -like "    $ETH *: marked for reinstall" })) 'the Ethernet adapter on an old driver is marked'
+Check ([bool]($o | Where-Object { $_ -like 'Drivers that stay as they are: none*' })) 'the last line: nothing stays old'
 Check ([bool]($o | Where-Object { $_ -like "    $SAI1 *not present*: marked for reinstall (not present:*" })) 'the absent SAI bus is marked'
 Check ([bool]($o | Where-Object { $_ -like "    $SDIO *not present*: not marked (SD/SDIO host*" })) 'the absent SDIO host is not marked'
 Check ([bool]($o | Where-Object { $_ -like 'Follow-up check (would be set up): *rk3576-drivers-verify*' })) 'plan prints the follow-up line'
 $exp = Get-Content -LiteralPath $expPath -Raw | ConvertFrom-Json
 $ids = @($exp.devices | ForEach-Object { $_.id } | Sort-Object)
-$want = (@($SAI, $GPU, $SAI1) | Sort-Object) -join ' '
-Check (($ids -join ' ') -eq $want) "expected.json names the GPU and the two SAI buses only (got $($ids -join ' '))"
+$want = (@($SAI, $GPU, $SAI1, $ETH) | Sort-Object) -join ' '
+$eb = $exp.devices | Where-Object { $_.id -eq $ETH }
+Check ($eb.fallback.old -eq 'oem71.inf' -and $eb.fallback.new) "expected.json has the old Ethernet package to go back to ($($eb.fallback | ConvertTo-Json -Compress))"
+Check (-not ($exp.devices | Where-Object { $_.id -eq $GPU }).PSObject.Properties['fallback']) 'and none for the GPU'
+Check (($ids -join ' ') -eq $want) "expected.json names the GPU, Ethernet and the two SAI buses only (got $($ids -join ' '))"
 $a1 = $exp.devices | Where-Object { $_.id -eq $SAI1 }
 Check ($a1.absent -eq $true) 'expected.json says the second SAI bus was absent'
 Check (-not ($exp.devices | Where-Object { $_.id -eq $SAI }).PSObject.Properties['absent']) 'the present SAI bus is not called absent'
@@ -185,7 +223,8 @@ $sv = @($exp.services)
 Check ($sv.Count -eq 1 -and $sv[0].service -eq 'dwcmshc' -and $sv[0].image -eq $newPath -and $sv[0].previous -eq $oldPath) "expected.json lists the dwcmshc image ($($sv | ConvertTo-Json -Compress))"
 Write-OldInf '11/25/2020,1.0.1.0' @('[Extra]', 'Changed = 1')
 $o2 = Invoke-Plan (Join-Path $tmp 'expected2.json')
-Check ([bool]($o2 | Where-Object { $_ -like "dwcmshc: service dwcmshc: left on $oldPath*the INF changed beyond DriverVer*" })) 'an INF changed beyond DriverVer: left alone'
+Check ([bool]($o2 | Where-Object { $_ -like "dwcmshc: service dwcmshc: left on $oldPath*the new INF installs something else (?extra?*" })) 'an INF that installs something else: left alone'
+Check ([bool]($o2 | Where-Object { $_ -like 'Drivers that stay as they are: dwcmshc (on 1.0.1.0:*' })) 'the last line names it'
 Check ([bool]($o2 | Where-Object { $_ -like '0 service(s) would be pointed*' })) 'and nothing pointed'
 Check (@((Get-Content (Join-Path $tmp 'expected2.json') -Raw | ConvertFrom-Json).services).Count -eq 0) 'expected.json lists no service then'
 Write-OldInf '01/01/2099,9.0.0.0'
@@ -208,22 +247,23 @@ function Reset-State([int]$retries) {
     New-Item -ItemType Directory -Path $stDir | Out-Null
     Copy-Item (Join-Path $pkg 'verify-bound.ps1') $stDir
     Copy-Item (Join-Path $pkg 'mark-reinstall.ps1') $stDir
-    # expected.json naming the SD host and the Ethernet adapter as well: the
-    # boot check must not mark them whatever it says.
+    # expected.json naming the SD host as well: the boot check must not
+    # mark it whatever it says.
     $e = Get-Content -LiteralPath $expPath -Raw | ConvertFrom-Json
     $e.devices = @($e.devices) + @(
-        [pscustomobject]@{ id = $SD; name = 'SD'; dir = 'dwcmshc'; inf = 'dwcmshc.inf'; date = '2026-11-27'; version = '1.0.40.0' },
-        [pscustomobject]@{ id = $ETH; name = 'Ethernet'; dir = 'dwc_eqos'; inf = 'dwc_eqos.inf'; date = '2026-11-27'; version = '1.0.40.0' })
+        [pscustomobject]@{ id = $SD; name = 'SD'; dir = 'dwcmshc'; inf = 'dwcmshc.inf'; date = '2026-11-27'; version = '1.0.40.0' })
     Write-Json $e (Join-Path $stDir 'expected.json')
     "{ `"retries`": $retries, `"max`": 1 }" | Out-File (Join-Path $stDir 'state.json') -Encoding ascii
 }
-function Invoke-Verify($gpuBound, [string[]]$owners, $services = @{ dwcmshc = $newPath }, $pnp = $null) {
+function Invoke-Verify($gpuBound, [string[]]$owners, $services = @{ dwcmshc = $newPath }, $pnp = $null, $ethBound = $null) {
+    $x = $exp.devices | Where-Object { $_.id -eq $ETH }
+    if ($null -eq $ethBound) { $ethBound = @{ inf = 'oem90.inf'; date = $x.date; version = $x.version; problem = 0 } }
     $s = $exp.devices | Where-Object { $_.id -eq $SAI }
     $devs = [ordered]@{}
     $devs[$GPU] = $gpuBound
     $devs[$SAI] = @{ inf = 'oem90.inf'; date = $s.date; version = $s.version; problem = 0 }
     $devs[$SD] = @{ inf = 'oem3.inf'; date = '2020-01-01'; version = '1.0.0.0'; problem = 0 }
-    $devs[$ETH] = @{ inf = 'oem4.inf'; date = '2020-01-01'; version = '1.0.0.0'; problem = 0 }
+    $devs[$ETH] = $ethBound
     $sj = @{ devices = $devs; owners = $owners; services = $services }
     if ($null -ne $pnp) { $sj['pnp'] = $pnp }
     Write-Json $sj (Join-Path $tmp 'sim.json')
@@ -245,10 +285,10 @@ Check (Has $r "WOULD mark for reinstall: $GPU") 're-marks the GPU'
 $rt = @(Get-Content (Join-Path $stDir 'reinstall.txt') | Where-Object { $_.Trim() })
 Check (($rt -join ' ') -eq $GPU) "reinstall.txt is the GPU only (got $($rt -join ' '))"
 Check (Has $r "$SD (dwcmshc):*not re-marked") 'the SD host is not re-marked'
-Check (Has $r "$ETH (dwc_eqos):*not re-marked") 'the Ethernet adapter is not re-marked'
+Check (Has $r "$ETH (dwc_eqos): done*") 'the Ethernet adapter is done'
 Check (Has $r "$SAI (rk3xi2sbus): done*") 'the SAI bus is done'
 Check (Has $r "$SAI1 (rk3xi2sbus): absent, marked at the install; still absent*") 'the absent SAI bus is reported as absent and marked'
-Check (Has $r "service dwcmshc (dwcmshc): done, BINARY_PATH_NAME $newPath") 'the dwcmshc service is on the new image'
+Check (Has $r "service dwcmshc (dwcmshc): done, BINARY_PATH_NAME $newPath, from the*") 'the dwcmshc service is on the new image'
 Check (Has $r 'WOULD register task rk3576-drivers-restart-notice*') 'tells the user at sign-in'
 Check (Has $r 'WOULD tell the signed-in users now') 'tells the signed-in user now'
 Check (-not (Has $r 'WOULD restart*')) 'does not restart'
@@ -327,7 +367,7 @@ foreach ($x in @($e.services)) { $x.image = "\SystemRoot\$rel" }
 Write-Json $e (Join-Path $stDir 'expected.json')
 foreach ($shown in "\SystemRoot\\SystemRoot\$rel", "\SystemRoot\$rel", $rel, "$env:SystemRoot\$rel") {
     $r = Invoke-Verify $newer $user @{ dwcmshc = $shown }
-    Check (Has $r "service dwcmshc (dwcmshc): done, BINARY_PATH_NAME $shown") "BINARY_PATH_NAME $shown is the image it was pointed at"
+    Check (Has $r "service dwcmshc (dwcmshc): done, BINARY_PATH_NAME $shown, from the*") "BINARY_PATH_NAME $shown is the image it was pointed at"
     Check (-not (Has $r 'WOULD log event (WARNING):*service(s)*')) "and no warning for $shown"
 }
 $r = Invoke-Verify $newer $user @{ dwcmshc = "\SystemRoot\\SystemRoot\$($rel -replace '1111222233334444', '0000000000000000')" }
@@ -376,12 +416,219 @@ $r = Invoke-Verify $newer $user @{ dwcmshc = $newPath } $clean
 Check (Has $r 'audio: 2 present, 0 not present; 0 left behind*') 'a clean board: nothing left behind'
 Check (-not (Has $r 'WOULD remove-device*') -and -not (Has $r 'WOULD set the endpoint name number*')) 'and nothing changed'
 
+Write-Host '--- 10. any other RK3588 board'
+$G610 = 'ACPI\RKCP7410\0'
+$NPU = 'ACPI\RKCP3588\0'
+$good = @{ Arch = 'ARM64'; Admin = $true; SecureBoot = $false; TestSigning = $true }
+$gpuDev = @{ Id = $G610; Name = 'GPU'; Ids = @('ACPI\RKCP7410'); Driver = $null; Service = '' }
+$npuDev = @{ Id = $NPU; Name = 'NPU'; Ids = @('ACPI\RKCP3588'); Driver = $null; Service = '' }
+function Invoke-R88($facts, $devs, [int]$build = 26300, [string]$out = '') {
+    Write-Json $facts (Join-Path $tmp 'sys.json')
+    Write-Json @($devs) (Join-Path $tmp 'r88dev.json')
+    $a = @('-Board', 'rk3588', '-Plan', '-Build', $build, '-FakeSystem', (Join-Path $tmp 'sys.json'), '-FakeDevices', (Join-Path $tmp 'r88dev.json'))
+    if ($out) { $a += '-ExpectedOut', $out }
+    $r = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $pkg 'install-online.ps1') @a
+    $script:prc = $LASTEXITCODE
+    $r | ForEach-Object { Write-Host "  | $_" }
+    $r
+}
+function With($h, [string]$k, $v) { $n = $h.Clone(); $n[$k] = $v; $n }
+$r88Exp = Join-Path $tmp 'expected-r88.json'
+$r = Invoke-R88 $good @($gpuDev, $npuDev) 26300 $r88Exp
+Check ($prc -eq 0) "a board that is ready: exits 0 (got $prc)"
+Check (-not (Has $r 'Would stop:*')) 'and nothing stops it'
+Check (Has $r "    $G610 *: marked for reinstall") 'the GPU is marked'
+Check (Has $r "    $NPU *: marked for reinstall") 'the NPU is marked'
+Check ((Has $r 'rknpumcdm: would stage *') -and -not (Has $r 'rknpu-kmdf: would stage *')) 'one NPU driver, of the build'
+Check (Has $r 'vdpu383: the firmware does not describe the video decoder*') 'says the video decoder is not described'
+Check (Has $r 'maliwddm: would run install-gpu-firmware.ps1 *') 'fetches the GPU firmware'
+Check (Has $r 'GPU temperature: known once the driver has started.*') 'the temperature is not known yet'
+$r = Invoke-R88 $good @($gpuDev, $npuDev) 22631
+Check ((Has $r 'rknpu-kmdf: would stage *') -and -not (Has $r 'rknpumcdm: would stage *')) 'below 24H2: the other NPU driver'
+$r = Invoke-R88 (With $good 'Arch' 'AMD64') @($gpuDev)
+Check (Has $r 'Would stop: This Windows is AMD64*') 'not ARM64: stops'
+$r = Invoke-R88 (With $good 'Admin' $false) @($gpuDev)
+Check (Has $r 'Would stop: Not an administrator*') 'not an administrator: stops'
+$r = Invoke-R88 (With $good 'SecureBoot' $true) @($gpuDev)
+Check (Has $r 'Would stop: Secure Boot is on*') 'Secure Boot on: stops'
+$r = Invoke-R88 (With $good 'TestSigning' $false) @($gpuDev)
+Check ((Has $r 'Would stop: Test signing is off*') -and (Has $r '*bcdedit /set testsigning on*')) 'test signing off: stops with the command'
+$r = Invoke-R88 $good @($npuDev)
+Check (Has $r 'Would stop: The firmware does not describe the GPU*RK3588-OTHER-BOARDS*') 'no GPU device: stops and points to the guide'
+$r = Invoke-R88 $good @($gpuDev) 19045
+Check (Has $r 'Would stop: Windows build 19045*') 'Windows 10: stops'
+$foreign = @{ Inf = 'oem5.inf'; Date = '2020-01-01'; Version = '1.0.0.0' }
+$r = Invoke-R88 $good @((With (With $gpuDev 'Service' 'othergpu') 'Driver' $foreign))
+Check ((Has $r 'Would stop: The GPU already has another driver (othergpu, oem5.inf)*') -and (Has $r '*pnputil /delete-driver oem5.inf /uninstall*')) 'another GPU driver: stops'
+$r = Invoke-R88 $good @($gpuDev, (With (With $npuDev 'Service' 'othernpu') 'Driver' $foreign))
+Check ((Has $r 'rknpumcdm: left out, the NPU already has another driver (othernpu, oem5.inf)*') -and -not (Has $r 'rknpumcdm: would stage *') -and -not (Has $r 'Would stop:*')) 'another NPU driver: ours is left out, the rest goes on'
+# The USB 2.0 hosts: ours where nothing drives them, left out next to
+# worproject's driver, whose service is usbehci as well.
+$ehciDev = @{ Id = 'ACPI\RKCP0D20\0'; Name = 'EHCI'; Ids = @('ACPI\RKCP0D20'); Driver = $null; Service = '' }
+$ohciDev = @{ Id = 'ACPI\RKCP0D21\0'; Name = 'OHCI'; Ids = @('ACPI\RKCP0D21'); Driver = $null; Service = '' }
+$r = Invoke-R88 $good @($gpuDev, $ehciDev, $ohciDev)
+Check ((Has $r 'rkcp0d20-ehci: would stage *') -and (Has $r '    ACPI\RKCP0D20\0 *: marked for reinstall')) 'USB 2.0 host without a driver: ours, marked'
+Check ((Has $r 'rkohci: would stage *') -and (Has $r '    ACPI\RKCP0D21\0 *: marked for reinstall')) 'USB 1.1 host: ours, marked'
+$r = Invoke-R88 $good @($gpuDev, (With (With $ehciDev 'Service' 'usbehci') 'Driver' $foreign), $ohciDev)
+Check ((Has $r 'rkcp0d20-ehci: left out, the USB 2.0 host already has another driver (usbehci, oem5.inf)*') -and -not (Has $r 'rkcp0d20-ehci: would stage *') -and (Has $r 'rkohci: would stage *')) "worproject's USB 2.0 driver stays, the USB 1.1 one goes in"
+$r = Invoke-R88 $good @($gpuDev, $ehciDev, $ohciDev) 22631
+Check (-not (Has $r 'rkcp0d20-ehci: would stage *') -and (Has $r 'rkohci: would stage *')) 'below 24H2: no USB 2.0 driver'
+. (Join-Path $pkg 'rk3588.ps1')
+$usb = [pscustomobject]@{ Service = 'usbehci'; Inf = 'oem5.inf' }
+Check ((Test-R88Ours $usb @('oem4.inf', 'oem5.inf')) -and -not (Test-R88Ours $usb @('oem4.inf')) -and -not (Test-R88Ours $usb @())) 'a second run knows its own usbehci by the INF'
+$ours = With (With $gpuDev 'Service' 'maliwddm') 'Driver' $foreign
+$r = Invoke-R88 (With $good 'Trace' @{ GpuClkR88TempValid = 0; GpuClkR88NoTemp = 1; TsadcMapped = 0 }) @($ours)
+Check ((Has $r 'GPU temperature: NOT available*') -and -not (Has $r 'Would stop:*')) 'our older driver ran without a temperature: says so'
+$r = Invoke-R88 (With (With $good 'Trace' @{ GpuClkR88TempValid = 1; TsadcMapped = 1 }) 'GpuClkR88' 0) @($ours)
+Check ((Has $r 'GPU temperature: available.') -and (Has $r 'GpuClkR88 is 0:*reg delete*')) 'a GpuClkR88 of 0 left from the old guide is named'
+$r = Invoke-R88 (With (With $good 'Trace' @{ GpuClkR88TempValid = 0; TsadcMapped = 0 }) 'GpuClkR88' 750) @($ours)
+Check (Has $r 'GpuClkR88 is 750:*even without a temperature*') 'a clock set by hand without a temperature is named'
+
+$xe = Get-Content -LiteralPath $r88Exp -Raw | ConvertFrom-Json
+$xg = $xe.devices | Where-Object { $_.id -eq $G610 }
+Check ($xe.board -eq 'rk3588' -and $xg.dir -eq 'maliwddm') 'expected.json is for rk3588'
+foreach ($case in @(@{ t = @{ GpuClkR88TempValid = 0; GpuClkR88NoTemp = 1 }; want = 'GPU temperature: *stays at the clock the firmware set*'; tell = $true },
+                    @{ t = @{ GpuClkR88TempValid = 1 }; want = 'GPU temperature: available'; tell = $false },
+                    @{ t = $null; want = 'GPU temperature: maliwddm has not said*'; tell = $false })) {
+    Reset-State 0
+    Copy-Item -LiteralPath $r88Exp -Destination (Join-Path $stDir 'expected.json') -Force
+    $devs = @{}
+    foreach ($d in $xe.devices) { $devs[$d.id] = @{ inf = 'oem90.inf'; date = $d.date; version = $d.version; problem = 0 } }
+    Write-Json @{ devices = $devs; owners = $user; trace = $case.t } (Join-Path $tmp 'sim.json')
+    $r = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $stDir 'verify-bound.ps1') -Simulate (Join-Path $tmp 'sim.json')
+    $r | ForEach-Object { Write-Host "  | $_" }
+    Check (Has $r $case.want) "the boot check says: $($case.want)"
+    Check ((Has $r 'WOULD tell the signed-in users about the GPU temperature') -eq $case.tell) "and $(if ($case.tell) { 'tells' } else { 'does not bother' }) the user"
+    Check (Has $r 'WOULD delete task rk3576-drivers-verify') 'and removes its task'
+}
+
+Write-Host '--- 11. a clock behind the certificates, an SD host without a driver'
+$src = Join-Path $pkg 'install-online.ps1'
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($src, [ref]$null, [ref]$null)
+foreach ($f in $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Repair-Clock' }, $true)) { Invoke-Expression $f.Extent.Text }
+function Say([string]$t) { $script:said += $t; Write-Host "  | $t" }
+$from = New-Object DateTime 2026, 12, 23, 9, 30, 0, ([DateTimeKind]::Utc)
+$server = $from.AddDays(1)
+foreach ($c in @(
+    @{ what = 'a clock that is right is not touched'; days = 1; answer = $true; canSet = $true; ok = $true; asked = 0; set = 0; end = $from.AddDays(1) },
+    @{ what = 'six days behind, a time server answers'; days = -6; answer = $true; canSet = $true; ok = $true; asked = 1; set = 0; end = $server },
+    @{ what = 'six days behind, no answer: one minute after the signing'; days = -6; answer = $false; canSet = $true; ok = $true; asked = 1; set = 1; end = $from.AddMinutes(1) },
+    @{ what = 'six days behind and the clock cannot be set'; days = -6; answer = $false; canSet = $false; ok = $false; asked = 1; set = 1; end = $from.AddDays(-6) })) {
+    $script:clock = $from.AddDays($c.days); $script:asked = 0; $script:sets = 0; $script:said = @()
+    $ok = Repair-Clock $from { $script:clock } `
+        { $script:asked++; if ($c.answer) { $script:clock = $server } else { throw 'no answer' } } `
+        { param($to) $script:sets++; if (-not $c.canSet) { throw 'not allowed' }; $script:clock = $to }
+    Check ($ok -is [bool] -and $ok -eq $c.ok -and $asked -eq $c.asked -and $sets -eq $c.set -and $clock -eq $c.end) "$($c.what) ($ok, asked $asked, set $sets, $($clock.ToString('s')))"
+}
+if (Test-Path (Join-Path $pkg 'certs\*.cer')) {
+    foreach ($c in @(@('2020-01-01T00:00:00Z', $true), @('2099-01-01T00:00:00Z', $false))) {
+        $r = & powershell -NoProfile -ExecutionPolicy Bypass -File $src -Board $board -Plan -FakeDevices (Join-Path $tmp 'fake.json') -Build 22631 -FakeNow $c[0]
+        Check (($LASTEXITCODE -eq 0) -and ([bool]($r | Where-Object { $_ -like 'The clock is behind the signing of these drivers*' }) -eq $c[1])) "plan at $($c[0]): $(if ($c[1]) { 'says' } else { 'says nothing' })"
+    }
+}
+$bare = @(
+    @{ Id = $SD; Name = 'SD'; Ids = @('ACPI\RKCPFE2C'); Driver = $null; Problem = 'CM_PROB_FAILED_INSTALL' },
+    @{ Id = $SDIO; Name = 'SDIO'; Ids = @('ACPI\RKCPFE2D'); Driver = $null; Problem = 'CM_PROB_NONE' })
+Write-Json $bare (Join-Path $tmp 'bare.json')
+$r = & powershell -NoProfile -ExecutionPolicy Bypass -File $src -Board $board -Plan -FakeDevices (Join-Path $tmp 'bare.json') -FakeServices (Join-Path $tmp 'services.json') -FakeStore $store -Build 22631
+Check ([bool]($r | Where-Object { $_ -like "    $SD *no driver*: marked for reinstall" })) 'an SD host without a driver (code 28) is marked'
+Check ([bool]($r | Where-Object { $_ -like "    $SDIO *not marked (SD/SDIO host*" })) 'one that Windows does not report so is not'
+
+Write-Host '--- 12. the Ethernet adapter after the restart'
+$x = $exp.devices | Where-Object { $_.id -eq $ETH }
+foreach ($c in @(
+    @{ what = 'still on the old driver: marked again'; d = @{ inf = 'oem71.inf'; date = '2020-01-01'; version = '1.0.0.0'; problem = 0 }; back = $false; mark = $true },
+    @{ what = 'no driver: back to the old package'; d = @{ inf = $null; date = $null; version = $null; problem = 28 }; back = $true; mark = $false },
+    @{ what = 'stopped on the new driver: back to the old package'; d = @{ inf = 'oem90.inf'; date = $x.date; version = $x.version; problem = 10 }; back = $true; mark = $false },
+    @{ what = 'disabled by the user: left alone'; d = @{ inf = 'oem90.inf'; date = $x.date; version = $x.version; problem = 22 }; back = $false; mark = $false })) {
+    Reset-State 0
+    $r = Invoke-Verify $newer $user @{ dwcmshc = $newPath } $null $c.d
+    Check ((Has $r 'WOULD go back: pnputil /delete-driver*') -eq $c.back -and (Has $r "WOULD mark for reinstall: $ETH") -eq $c.mark) $c.what
+    if ($c.back) { Check ((Has $r 'every device but the network adapter (dwc_eqos)*') -and (Has $r 'WOULD log event (WARNING):*network adapter did not start*')) '  and says so' }
+}
+
+Write-Host '--- 13. a storage host whose INF changed'
+foreach ($f in $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -in 'Remove-InfComment', 'Get-InfBody', 'Get-InfChange', 'Get-UndoScript' }, $true)) { Invoke-Expression $f.Extent.Text }
+$inf = @('[Version]', 'DriverVer = 12/23/2026,1.15.48.2', '[Manufacturer]', '%P% = M,NTARM64.10.0...22000', '[M.NTARM64.10.0...22000]', '%D% = I,PCI\CC_010802',
+         '[I.NT]', 'CopyFiles = C', '[C]', 'n.sys', '[I.NT.HW]', 'AddReg = H', '[H]', 'HKR, Interrupt Management\MessageSignaledInterruptProperties, MSISupported, 0x00010001, 1',
+         '[I.NT.Services]', 'AddService = n,2,S', '[S]', 'StartType = 0 ; boot', 'ServiceBinary = %13%\n.sys', 'AddReg = R',
+         '[R]', 'HKR, Parameters, IoTimeoutValue, 0x00010001, 30', '[Strings]', 'D = "NVMe"') -join "`n"
+$fa = Join-Path $tmp 'a.inf'; $fb = Join-Path $tmp 'b.inf'
+$inf | Out-File $fa -Encoding ascii
+function Try-Inf([string]$from, [string]$to) {
+    if (-not $inf.Contains($from)) { throw "the test INF has no $from" }
+    $inf.Replace($from, $to) | Out-File $fb -Encoding Unicode
+    Get-InfChange $fa $fb 'n'
+}
+$c = Try-Inf '1.15.48.2' '2.0.0.0'
+Check (-not $c.Stop -and -not $c.Values.Count) 'DriverVer only: goes'
+$c = Try-Inf 'CopyFiles = C' "CopyFiles = C`nFeatureScore = 80 ; before stornvme"
+Check (-not $c.Stop -and -not $c.Values.Count) 'FeatureScore added (1.15.48.2 to now): goes'
+$c = Try-Inf '"NVMe"' '"NVMe controller"'
+Check (-not $c.Stop) 'another text: goes'
+$c = Try-Inf 'IoTimeoutValue, 0x00010001, 30' "IoTimeoutValue, 0x00010001, 60`nHKR, Parameters\Queue, Depth, 0x00010003, 0xFFFFFFFF"
+Check (-not $c.Stop -and $c.Values.Count -eq 2 -and $c.Values[0].Name -eq 'IoTimeoutValue' -and $c.Values[0].Value -eq 60 -and -not $c.Values[0].Keep -and
+       $c.Values[1].Key -eq 'Parameters\Queue' -and $c.Values[1].Value -eq 4294967295 -and $c.Values[1].Keep) 'numbers under Parameters: go, and are written'
+foreach ($t in @(@('MSISupported, 0x00010001, 1', 'MSISupported, 0x00010001, 0', 'an interrupt setting'), @('PCI\CC_010802', 'PCI\CC_010803', 'another ID'),
+                 @('StartType = 0', 'StartType = 3', 'another start type'), @('Parameters, IoTimeoutValue', 'Parameters\Device, ReadOnly', "the user's Parameters\Device"),
+                 @("`nn.sys", "`nn.sys`nm.sys", 'another file'), @('0x00010001, 30', '0x00000000, "30"', 'a text value'))) {
+    $c = Try-Inf $t[0] $t[1]
+    Check ([bool]$c.Stop) "$($t[2]): stays ($($c.Stop))"
+}
+$real = Join-Path $pkg 'drivers\rk3xnvme11\rk3xnvme11.inf'
+if (Test-Path $real) {
+    @(Get-Content $real) -notmatch '^\s*FeatureScore' -replace '^(\s*DriverVer\s*=).*$', '$1 12/23/2026,1.15.48.2' | Out-File $fa -Encoding ascii
+    $c = Get-InfChange $fa $real 'rk3xnvme11'
+    Check (-not $c.Stop -and -not $c.Values.Count) "the real rk3xnvme11.inf over 1.15.48.2: goes ($($c.Stop))"
+}
+$u = Get-UndoScript @([pscustomobject]@{ Service = 'n'; Previous = '\SystemRoot\x%y\n.sys' }) @([pscustomobject]@{ Service = 'n'; Key = 'Parameters'; Name = 'A'; Previous = $null }, [pscustomobject]@{ Service = 'n'; Key = 'Parameters'; Name = 'B'; Previous = 5 })
+Check ((Has $u 'reg add "%S%\n" /v ImagePath /t REG_EXPAND_SZ /d "\SystemRoot\x%%y\n.sys" /f*') -and (Has $u 'reg delete "%S%\n\Parameters" /v "A" /f*') -and (Has $u 'reg add "%S%\n\Parameters" /v "B" /t REG_DWORD /d 5 /f*')) 'undo-storage.cmd puts the image and the numbers back'
+
+Write-Host '--- 14. the same DriverVer on another file'
+$gi = @(Get-ChildItem (Join-Path $pkg 'drivers\maliwddm') -Filter *.inf)[0]
+$gl = $o | Where-Object { $_ -like 'maliwddm: would stage *' } | Select-Object -First 1
+if ($gl -match '\((\d\d/\d\d/\d{4}),([\d.]+);') {
+    $same = @{ Inf = 'oem71.inf'; Date = [DateTime]::ParseExact($Matches[1], 'MM/dd/yyyy', [Globalization.CultureInfo]::InvariantCulture).ToString('yyyy-MM-dd'); Version = $Matches[2] }
+    Write-Json @(@{ Id = $GPU; Name = 'GPU'; Ids = @('ACPI\RKCP7402'); Driver = $same }) (Join-Path $tmp 'same.json')
+    $gs = @(Get-ChildItem $gi.DirectoryName -Filter maliwddm.sys)[0].FullName
+    foreach ($c in @(@($oldPath, $true), @($gs, $false))) {
+        Write-Json @{ maliwddm = $c[0] } (Join-Path $tmp 'same-svc.json')
+        $r = & powershell -NoProfile -ExecutionPolicy Bypass -File $src -Board $board -Plan -FakeDevices (Join-Path $tmp 'same.json') -FakeServices (Join-Path $tmp 'same-svc.json') -FakeStore $store -Build 22631
+        Check ((Has $r 'Drivers that stay as they are:*maliwddm (another build with the same version*') -eq $c[1]) $(if ($c[1]) { 'another file: named in the last line' } else { 'the same file: up to date' })
+    }
+} else { Check $false "no DriverVer in: $gl" }
+
+# Windows gives a driver date as midnight UTC in local time ("...Z" cast to
+# a DateTime is the same). The scripts run in processes of their own, which
+# see a zone that was just set.
+function Test-Zone {
+    [TimeZoneInfo]::ClearCachedData()
+    $z = [TimeZoneInfo]::Local.Id
+    Write-Host "--- 15. driver dates, time zone $z ($([TimeZoneInfo]::Local.BaseUtcOffset))"
+    foreach ($f in 'install-online.ps1', 'verify-bound.ps1') {
+        $a = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $pkg $f), [ref]$null, [ref]$null)
+        foreach ($x in $a.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Get-DriverDay' }, $true)) { Invoke-Expression $x.Extent.Text }
+        $got = @([DateTime]'2026-12-23T00:00:00Z', [DateTime]'2026-06-23T00:00:00Z', '2026-12-23', (New-Object DateTime 2026, 12, 23)) | ForEach-Object { (Get-DriverDay $_).ToString('yyyy-MM-dd') }
+        Check (($got -join ' ') -eq '2026-12-23 2026-06-23 2026-12-23 2026-12-23' -and $null -eq (Get-DriverDay $null)) "${f}: the day of the INF ($($got -join ' '))"
+    }
+    $utc = @{ Inf = 'oem71.inf'; Date = "$($same.Date)T00:00:00Z"; Version = $same.Version }
+    Write-Json @(@{ Id = $GPU; Name = 'GPU'; Ids = @('ACPI\RKCP7402'); Driver = $utc }) (Join-Path $tmp 'zone.json')
+    $r = & powershell -NoProfile -ExecutionPolicy Bypass -File $src -Board $board -Plan -FakeDevices (Join-Path $tmp 'zone.json') -Build 22631
+    Check (Has $r "    $GPU *: up to date") 'the plan: a device on the package is up to date'
+    Reset-State 0
+    $x = $exp.devices | Where-Object { $_.id -eq $ETH }
+    $r = Invoke-Verify @{ inf = 'oem99.inf'; date = "$($g.date)T00:00:00Z"; version = $g.version; problem = 0 } $user @{ dwcmshc = $newPath } $null `
+        @{ inf = 'oem90.inf'; date = "$($x.date)T00:00:00Z"; version = $x.version; problem = 0 }
+    Check ((Has $r "$GPU (maliwddm): done*") -and (Has $r "$ETH (dwc_eqos): done*") -and -not (Has $r 'WOULD mark*')) 'the boot check: both are done, nothing is marked'
+}
+Test-Zone
+
 function Invoke-Live {
     $here = $pkg
     $src = Join-Path $pkg 'install-online.ps1'
     $tok = $null; $err = $null
     $ast = [System.Management.Automation.Language.Parser]::ParseFile($src, [ref]$tok, [ref]$err)
-    $want = 'Test-Newer', 'Get-Expected', 'Set-AdminOnly', 'Register-Followup', 'Native', 'Invoke-MarkTask', 'Get-ServiceImage'
+    $want = 'Test-Newer', 'Get-Expected', 'Set-AdminOnly', 'Register-Followup', 'Native', 'Invoke-MarkTask', 'Get-ServiceImage', 'Get-ServiceValue', 'Get-UndoScript'
     foreach ($f in $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
         if ($want -contains $f.Name) { Invoke-Expression $f.Extent.Text }
     }
@@ -418,10 +665,29 @@ function Invoke-Live {
     $oldStored = Get-ServiceImage $svc
     Copy-Item (Join-Path $pkg 'mark-reinstall.ps1') $lw
     "$svc`t$newImg" | Out-File (Join-Path $lw 'images.txt') -Encoding ascii
+    "$svc`tParameters\PnpInterface`t5`t1", "$svc`tParameters`tBig`t4294967295" | Out-File (Join-Path $lw 'values.txt') -Encoding ascii
     $ml = Invoke-MarkTask $lw
     $ml | ForEach-Object { Write-Host "  | $_" }
     Check ([bool]($ml | Where-Object { $_ -like "$svc  ImagePath $oldStored -> $newImg" })) 'mark-reinstall.ps1 set the ImagePath as SYSTEM'
     Check ((Get-ServiceImage $svc) -eq $newImg) 'Get-ServiceImage reads it back'
+    $Plan = $false
+    Check ((Get-ServiceValue $svc 'Parameters\PnpInterface' '5') -eq 1 -and (Get-ServiceValue $svc 'Parameters' 'Big') -eq 4294967295) 'and set the two numbers of values.txt'
+    # undo-storage.cmd on a stand-in Windows made of this service's key
+    $uw = Join-Path $lw 'w'
+    New-Item -ItemType Directory -Path "$uw\Windows\System32\config" | Out-Null
+    & reg.exe add 'HKLM\SOFTWARE\rkundo\Select' /v Current /t REG_DWORD /d 2 /f | Out-Null
+    & reg.exe copy "HKLM\SYSTEM\CurrentControlSet\Services\$svc" "HKLM\SOFTWARE\rkundo\ControlSet002\Services\$svc" /s /f | Out-Null
+    & reg.exe save HKLM\SOFTWARE\rkundo "$uw\Windows\System32\config\SYSTEM" /y | Out-Null
+    & reg.exe delete HKLM\SOFTWARE\rkundo /f | Out-Null
+    Get-UndoScript @([pscustomobject]@{ Service = $svc; Previous = $oldStored }) @(
+        [pscustomobject]@{ Service = $svc; Key = 'Parameters'; Name = 'Big'; Previous = $null },
+        [pscustomobject]@{ Service = $svc; Key = 'Parameters\PnpInterface'; Name = '5'; Previous = 7 }) | Out-File (Join-Path $lw 'undo-storage.cmd') -Encoding ascii
+    & cmd.exe /c "$lw\undo-storage.cmd $uw" | Out-Host
+    Check ($LASTEXITCODE -eq 0) "undo-storage.cmd exits 0 ($LASTEXITCODE)"
+    & reg.exe load HKLM\RKCHK "$uw\Windows\System32\config\SYSTEM" | Out-Null
+    $q = (& reg.exe query "HKLM\RKCHK\ControlSet002\Services\$svc" /s) -join "`n"
+    & reg.exe unload HKLM\RKCHK | Out-Null
+    Check ($q.Contains($oldStored) -and -not $q.Contains($newImg) -and $q -match '(?m)^\s+5\s+REG_DWORD\s+0x7\s*$' -and $q -notmatch 'Big') 'the hive has the old image and the old numbers'
     $kind = (Get-Item -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$svc").GetValueKind('ImagePath')
     Check ($kind -eq 'ExpandString') "it is REG_EXPAND_SZ ($kind)"
     $script:svcExpect = @([ordered]@{ service = $svc; dir = 'livetest'; inf = 'livetest.inf'; image = $newImg; previous = $oldImg; date = '2099-01-01'; version = '1.0.0.0' })
@@ -457,7 +723,7 @@ function Invoke-Live {
     $r = Start-Verify
     Check (Has $r "$($dev.InstanceId) (livetest):*NOT BOUND") 'the stale device is not bound'
     Check (Has $r "$absent (livetest): absent, marked at the install*") 'the absent device is skipped, said to be marked'
-    Check (Has $r "service $svc (livetest): done, BINARY_PATH_NAME $newImg") 'sc qc shows the new image'
+    Check (Has $r "service $svc (livetest): done, BINARY_PATH_NAME $newImg, from the*") 'sc qc shows the new image'
     Check (Has $r "  $($dev.InstanceId)  ConfigFlags*") 'mark-reinstall.ps1 ran as SYSTEM'
     $cf = [int](Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Enum\$($dev.InstanceId)" -Name ConfigFlags).ConfigFlags
     Check ([bool]($cf -band 0x20)) ('the reinstall bit is set (0x{0:x8})' -f $cf)
@@ -477,6 +743,15 @@ function Invoke-Live {
     Check (-not (Get-ScheduledTask -TaskName 'rk3576-drivers-restart-notice' -ErrorAction SilentlyContinue)) 'the sign-in notice is gone'
     & sc.exe delete $svc | Out-Null
     Remove-Item -Recurse -Force $lw -ErrorAction SilentlyContinue
+
+    $zone = (& tzutil.exe /g)
+    try {
+        foreach ($z in 'Pacific Standard Time', 'China Standard Time') {
+            & tzutil.exe /s $z
+            Check ((& tzutil.exe /g) -eq $z) "the time zone is $z"
+            Test-Zone
+        }
+    } finally { & tzutil.exe /s $zone; [TimeZoneInfo]::ClearCachedData() }
 
     Write-Host '--- 6c. live, the endpoint name number'
     $vb = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $pkg 'verify-bound.ps1'), [ref]$tok, [ref]$err)

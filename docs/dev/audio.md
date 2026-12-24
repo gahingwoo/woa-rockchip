@@ -9,7 +9,7 @@ them.
 |---|---|---|---|---|
 | Headphone jack and jack microphone (ES8388) | JLCLab (LCKFB) TaishanPi 3M | `PcdAnalogAudioPreset` (TRUE on this board) | rk3xi2sbus, csaudiork3x 1.0.0.135 or later, es8323, pl330dma | board-tested |
 | HDMI output, 48 kHz stereo | TaishanPi 3M | `PcdHdmiAudioPreset` (TRUE) | the same, and wddm-mali driving HDMI | board-tested |
-| HDMI output | CM5-IO | `PcdHdmiAudioPreset` (TRUE) | the same | CI only |
+| HDMI output | CM5-IO | `PcdHdmiAudioPreset` (TRUE) | the same | board-tested |
 | ES8388: CN3 header (OUT2 on test pads), LIN2/RIN2 differential microphone pads | CM5-IO | edk2-rk3576 0.5.0 | the same, es8323 with optional interrupt | CI only |
 | ES8388: headphone jack, LIN1 microphone | ROCK 4D | edk2-rk3576 0.5.0 | the same | board-tested (jack detect not tried) |
 | HDMI output | ROCK 4D | edk2-rk3576 0.5.0 | the same, and wddm-mali driving HDMI | board-tested |
@@ -53,6 +53,14 @@ master, two 32-bit slots per frame on lane 0, sclk = 64 fs, one 32-bit FIFO
 word per sample. Every SAI endpoint is therefore 48 kHz stereo with 24
 valid bits in a 32-bit container. sclk and LRCK run from start-up to D3, also
 between streams; start and stop gate TX or RX and its DMA.
+
+A paused stream keeps its position and goes on there. Each stream takes its
+PL330 channel at start and gives it back at pause or stop. `pl330dma` cannot
+be removed (disabled, updated in Device Manager) while a stream has one;
+otherwise it can, and the next stream finds the new instance. When the audio
+device is removed, `hw_quiesce` ends all use of the registers, the interrupt
+and the DMA before the bus device goes, also under a stream that is still open.
+[`tools/drvtest`](../../tools/drvtest) runs this code on the host.
 
 `rockchip,sai-tx-route` and `rockchip,sai-rx-route` are mainline's
 `rockchip,sai-tx-route`/`-rx-route` packed one nibble per lane, lane 0 in bits
@@ -209,7 +217,7 @@ answers, or when it is not installed, the endpoint stays plugged. It writes
 `JackSaradc` (1 when following rk3xsaradc) and `JackSaradcStates` next to the
 other `Jack*` values. `JackDetect` = 0 turns this off too. CI only.
 
-## TaishanPi 1M (RK3566): I2S/TDM and the RK809 (CI only)
+## TaishanPi 1M (RK3566): I2S/TDM and the RK809
 
 The RK3566 has no SAI. Its I2S1 (`rockchip,rk3568-i2s-tdm`, 0xFE410000) is
 the RK3588 I2S/TDM block the drivers came with, so csaudiork3x runs its
@@ -264,7 +272,7 @@ The PL330 programs are 32-bit: the audio buffer must be below 4 GB.
 1. Firmware: edk2-rk3576 0.5.0 or later.
 2. The signed packages are on the WinPE media in `woa-audio\`, next to the
    run's test certificate. They are not injected by the deploy script.
-   Install them as in [drivers](../drivers.md): trust the certificate, then
+   Install them as in [drivers](drivers.md): trust the certificate, then
    `pnputil /add-driver ...` (stage only, no `/install`) for rk3xi2sbus,
    csaudiork3x and es8323, and restart.
    `pl330dma` is already installed from `woa-drivers\`. The CI workflow's

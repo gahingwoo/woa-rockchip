@@ -622,14 +622,24 @@ OhciEvtIoCanceledOnQueue(WDFQUEUE Queue, WDFREQUEST Request)
 {
     POHCI_CONTROLLER Hc = OhciQueueContext(Queue)->Hc;
     WDF_REQUEST_PARAMETERS params;
+    BOOLEAN deferred = FALSE;
 
-    /* Completed from a DPC, not on the thread that cancelled it. */
+    /*
+     * Completed from a DPC, not on the thread that cancelled it. A program
+     * may have queued any number on one pipe, and they are all cancelled at
+     * once: with no room left they are completed here, never dropped.
+     */
     WDF_REQUEST_PARAMETERS_INIT(&params);
     WdfRequestGetParameters(Request, &params);
     WdfSpinLockAcquire(Hc->Lock);
-    OhciDefer(Hc, Request, (PURB)params.Parameters.Others.Arg1,
-              STATUS_CANCELLED, USBD_STATUS_CANCELED);
+    if (Hc->DeferredCount < OHCI_DEFERRED_COUNT - OHCI_DEFERRED_ACTIVE) {
+        OhciDefer(Hc, Request, (PURB)params.Parameters.Others.Arg1,
+                  STATUS_CANCELLED, USBD_STATUS_CANCELED);
+        deferred = TRUE;
+    }
     WdfSpinLockRelease(Hc->Lock);
+    if (!deferred)
+        OhciFailUrb(Request, (PURB)params.Parameters.Others.Arg1, USBD_STATUS_CANCELED);
 }
 
 VOID
@@ -651,4 +661,35 @@ OhciCheckTimeouts(POHCI_CONTROLLER Hc)
         }
         OhciBeginAbort(Hc, P, USBD_STATUS_TIMEOUT, STATUS_IO_TIMEOUT);
     }
+}
+
+/*
+ * The controller is stopped and has forgotten what it had retired: end every
+ * transfer. A stopped controller reads no ED, so nothing waits for a frame.
+ */
+VOID
+OhciFailAll(POHCI_CONTROLLER Hc)
+{
+    ULONG i;
+
+    for (i = OHCI_ED_FIRST_PIPE; i < OHCI_ED_COUNT; i++) {
+        POHCI_PIPE P = &Hc->Pipes[i];
+
+        if (!P->InUse)
+            continue;
+        if (P->AbortReclaim) {
+            OhciReclaimAbort(Hc, (USHORT)i);
+        } else if (P->State == XferActive) {
+            if (P->Cancelable) {
+                P->Cancelable = FALSE;
+                if (WdfRequestUnmarkCancelable(P->Request) == STATUS_CANCELLED)
+                    continue;   /* the cancel routine aborts it */
+            }
+            OhciBeginAbort(Hc, P, USBD_STATUS_DEVICE_GONE, STATUS_NO_SUCH_DEVICE);
+        }
+    }
+    /* Its done queue went with the reset: no orphan comes back on its own. */
+    for (i = 0; i < OHCI_TD_COUNT; i++)
+        if (Hc->TdSw[i].InUse && (Hc->TdSw[i].Flags & TD_SW_ORPHAN))
+            OhciFreeTd(Hc, i);
 }

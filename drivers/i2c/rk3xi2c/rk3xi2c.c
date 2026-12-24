@@ -121,9 +121,9 @@ static NTSTATUS GetIntegerProperty(
 		goto Exit;
 	}
 
-	if (outputBuffer->Signature != ACPI_EVAL_OUTPUT_BUFFER_SIGNATURE_V1 &&
-		outputBuffer->Count < 1 &&
-		outputBuffer->Argument->Type != ACPI_METHOD_ARGUMENT_INTEGER &&
+	if (outputBuffer->Signature != ACPI_EVAL_OUTPUT_BUFFER_SIGNATURE_V1 ||
+		outputBuffer->Count < 1 ||
+		outputBuffer->Argument->Type != ACPI_METHOD_ARGUMENT_INTEGER ||
 		outputBuffer->Argument->DataLength < 1) {
 		status = STATUS_ACPI_INVALID_ARGUMENT;
 		goto Exit;
@@ -254,6 +254,7 @@ Status
 	PRK3XI2C_CONTEXT pDevice = GetDeviceContext(FxDevice);
 	if (pDevice->MMIOAddress) {
 		MmUnmapIoSpace(pDevice->MMIOAddress, pDevice->MMIOSize);
+		pDevice->MMIOAddress = NULL;
 	}
 
 	return status;
@@ -290,6 +291,20 @@ Status
 	Rk3xI2CPrint(DEBUG_LEVEL_INFO, DBG_INIT,
 		"Version: %d\n", version);
 
+	/*
+	 * KMDF calls EvtDeviceD0Entry before it enables the interrupt
+	 * (Microsoft Learn: "PnP and power management callback sequences"), so
+	 * this is the place to make sure the controller cannot raise one the
+	 * driver did not ask for: whatever the firmware, an earlier driver
+	 * instance or the state before Dx left enabled or pending is dropped.
+	 * The controller is idle here: the SPB queue is power-managed, so no
+	 * transfer runs before D0Entry has returned.
+	 */
+	write32(pDevice, REG_IEN, 0);
+	write32(pDevice, REG_IPD, REG_INT_ALL);
+	pDevice->state = STATE_IDLE;
+	pDevice->isBusy = FALSE;
+
 	return status;
 }
 
@@ -315,10 +330,18 @@ Status
 
 --*/
 {
-    UNREFERENCED_PARAMETER(FxDevice);
 	UNREFERENCED_PARAMETER(FxTargetState);
 
 	NTSTATUS status = STATUS_SUCCESS;
+	PRK3XI2C_CONTEXT pDevice = GetDeviceContext(FxDevice);
+
+	/*
+	 * The interrupt is already disabled (KMDF disables it before
+	 * EvtDeviceD0Exit). Leave the controller with nothing enabled, so a
+	 * stale IEN cannot fire the moment the interrupt is enabled again.
+	 */
+	write32(pDevice, REG_IEN, 0);
+	write32(pDevice, REG_IPD, REG_INT_ALL);
 
 	return status;
 }

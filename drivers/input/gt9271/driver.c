@@ -26,6 +26,7 @@ extern UCHAR GtReportDescriptor[];
 extern USHORT GtReportDescriptorLength;
 
 EVT_VHF_ASYNC_OPERATION GtEvtVhfGetFeature;
+BOOLEAN GtSendPending(_In_ PGT_DEVICE_CONTEXT Ctx);
 VOID GtReportFrame(_In_ PGT_DEVICE_CONTEXT Ctx, _In_reads_opt_(Count) const GT_POINT *Now, _In_ ULONG Count);
 
 DRIVER_INITIALIZE DriverEntry;
@@ -111,7 +112,12 @@ GtClearStatus(
 
 /*
  * Read one frame if the controller has one: status, points, clear the
- * status, report. Returns TRUE if a frame was there. Lock held.
+ * status, report. Returns TRUE if that is done, FALSE if there is a reason to
+ * look again soon: no frame yet, an I2C error, a report Windows did not take.
+ *
+ * The buffer is cleared only once all of the frame was read. Until then the
+ * controller keeps it, so nothing is lost and no finger seems to lift
+ * because its bytes did not arrive. Lock held.
  */
 static
 BOOLEAN
@@ -127,7 +133,13 @@ GtServiceLocked(
     const UCHAR *p;
     NTSTATUS status;
 
+    /* The frame before this one first; this one waits in the controller. */
+    if (!GtSendPending(Ctx)) {
+        return FALSE;
+    }
+
     /* Status and the first point in one go; most frames have one finger. */
+    Ctx->Unread = TRUE;
     status = GtRead(Ctx, GT_REG_STATUS, buf, 1 + GT_POINT_SIZE);
     if (!NT_SUCCESS(status)) {
         if (Ctx->ReadErrors++ < 10) {
@@ -137,12 +149,15 @@ GtServiceLocked(
     }
 
     if ((buf[0] & GT_STATUS_READY) == 0) {
+        Ctx->Unread = FALSE;
         return FALSE;
     }
 
     points = buf[0] & GT_STATUS_POINTS_MASK;
     if (points > GT_MAX_POINTS) {
-        points = GT_MAX_POINTS;
+        /* Not a frame. Leave the contacts as they are, wait for the next. */
+        Ctx->Unread = !NT_SUCCESS(GtClearStatus(Ctx));
+        return FALSE;
     }
 
     if (points > 1) {
@@ -153,13 +168,13 @@ GtServiceLocked(
             if (Ctx->ReadErrors++ < 10) {
                 GT_LOG("point read failed 0x%08X", status);
             }
-            /* Keep what was read: the first point. */
-            points = 1;
+            return FALSE;
         }
     }
 
     /* The controller does not refill the buffer until this is cleared. */
     status = GtClearStatus(Ctx);
+    Ctx->Unread = !NT_SUCCESS(status);
     if (!NT_SUCCESS(status) && Ctx->ReadErrors++ < 10) {
         GT_LOG("status clear failed 0x%08X", status);
     }
@@ -197,7 +212,8 @@ GtServiceLocked(
     }
 
     GtReportFrame(Ctx, now, count);
-    return TRUE;
+    /* Not cleared: the same frame is read again, which changes nothing. */
+    return NT_SUCCESS(status) && !Ctx->Pending;
 }
 
 static
@@ -211,7 +227,9 @@ GtArmTimer(
     }
     if (Ctx->Polled) {
         WdfTimerStart(Ctx->Timer, WDF_REL_TIMEOUT_IN_MS(GT_POLL_MS));
-    } else if (Ctx->DownCount != 0) {
+    } else if (Ctx->Rechecks != 0) {
+        WdfTimerStart(Ctx->Timer, WDF_REL_TIMEOUT_IN_MS(GT_RECHECK_MS));
+    } else if (Ctx->DownCount != 0 || Ctx->Pending || Ctx->Unread) {
         WdfTimerStart(Ctx->Timer, WDF_REL_TIMEOUT_IN_MS(GT_GUARD_POLL_MS));
     }
 }
@@ -229,7 +247,7 @@ GtEvtInterruptIsr(
     /* Passive-level ISR (PassiveHandling): I2C can be done right here. */
     WdfWaitLockAcquire(ctx->Lock, NULL);
     if (ctx->Running) {
-        GtServiceLocked(ctx);
+        ctx->Rechecks = GtServiceLocked(ctx) ? 0 : GT_RECHECKS;
         GtArmTimer(ctx);
     }
     WdfWaitLockRelease(ctx->Lock);
@@ -254,7 +272,11 @@ GtEvtTimer(
 
     WdfWaitLockAcquire(ctx->Lock, NULL);
     if (ctx->Running) {
-        GtServiceLocked(ctx);
+        if (GtServiceLocked(ctx)) {
+            ctx->Rechecks = 0;
+        } else if (ctx->Rechecks != 0) {
+            ctx->Rechecks--;
+        }
         GtArmTimer(ctx);
     }
     WdfWaitLockRelease(ctx->Lock);
@@ -428,13 +450,16 @@ GtEvtD0Entry(
     UNREFERENCED_PARAMETER(PreviousState);
 
     WdfWaitLockAcquire(ctx->Lock, NULL);
-    ctx->DownCount = 0;
     ctx->ReadErrors = 0;
+    ctx->SubmitErrors = 0;
+    ctx->Rechecks = 0;
+    /* A lift that D0Exit could not get rid of. */
+    (void)GtSendPending(ctx);
     /*
      * A frame the firmware read last may still be flagged ready; the
      * controller sends nothing new until the flag is cleared.
      */
-    (void)GtClearStatus(ctx);
+    ctx->Unread = !NT_SUCCESS(GtClearStatus(ctx));
     ctx->Running = TRUE;
     GtArmTimer(ctx);
     WdfWaitLockRelease(ctx->Lock);

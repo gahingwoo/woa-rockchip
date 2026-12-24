@@ -52,6 +52,7 @@
 #define FT_MAX_POINTS           5
 
 #define FT_GEN_OFFSET           3
+#define FT_GEN_TD_STATUS        2       /* bits 3:0: number of points */
 #define FT_GEN_POINT_LEN        6
 #define FT_M06_OFFSET           5
 #define FT_M06_POINT_LEN        4
@@ -78,6 +79,12 @@ typedef enum _FT_VERSION {
  * interrupt: a controller that holds its line low while touched (instead of
  * pulsing it per frame) gives one edge per touch. */
 #define FT_GUARD_POLL_MS        20
+/* After a failed read or a refused report: look again soon, this many
+ * times. */
+#define FT_RECHECK_MS           5
+#define FT_RECHECKS             4
+/* A slot that this many good frames in a row do not name is lifted. */
+#define FT_ABSENT_FRAMES        3
 /* With no interrupt in _CRS at all. */
 #define FT_POLL_MS              20
 
@@ -148,14 +155,25 @@ typedef struct _FT_DEVICE_CONTEXT {
     /* Per controller track id (0..FT_MAX_POINTS-1), as Linux keeps its MT
      * slots: a point marked "reserved" in a frame leaves its slot as it was. */
     BOOLEAN         SlotDown[FT_MAX_POINTS];
+    UCHAR           SlotAbsent[FT_MAX_POINTS];
     USHORT          SlotX[FT_MAX_POINTS];
     USHORT          SlotY[FT_MAX_POINTS];
 
-    /* Contacts down after the last frame sent. */
+    /* The last controller frame; Pending: Windows does not have it yet. */
+    FT_POINT        Now[FT_MAX_POINTS];
+    ULONG           NowCount;
+    BOOLEAN         Pending;
+
+    /* The contacts Windows was told are down. */
     FT_POINT        Down[FT_MAX_POINTS];
     ULONG           DownCount;
 
     ULONG           ReadErrors;
+    ULONG           SubmitErrors;
+
+    /* Quick looks left after an interrupt without a frame or an error. */
+    ULONG           Rechecks;
+    ULONGLONG       LastScanTime;
 
     UCHAR           Descriptor[FT_DESCRIPTOR_MAX];
     USHORT          DescriptorLength;
@@ -169,4 +187,5 @@ WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(FT_DEVICE_CONTEXT, FtGetContext)
 /* hid.c */
 NTSTATUS FtBuildDescriptor(_Inout_ PFT_DEVICE_CONTEXT Ctx);
 EVT_VHF_ASYNC_OPERATION FtEvtVhfGetFeature;
+BOOLEAN FtSendPending(_In_ PFT_DEVICE_CONTEXT Ctx);
 VOID FtReportFrame(_In_ PFT_DEVICE_CONTEXT Ctx, _In_reads_opt_(Count) const FT_POINT *Now, _In_ ULONG Count);

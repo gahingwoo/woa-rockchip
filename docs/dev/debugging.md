@@ -39,8 +39,9 @@ Run from an administrator prompt with the stick inserted. Each writes a
 timestamped folder under `woa-debug\` on the stick.
 
 - `net-debug.cmd`: the `dwc_eqos` ETW trace, a pktmon capture with per-layer
-  counters, a DHCP attempt and a static-IP ARP test, adapter properties and
-  event logs. It also turns off Fast Startup. `dwc_eqos` reports zero in
+  counters, a DHCP attempt, adapter properties and event logs. With
+  `-TestAddress <free address> -PingTarget <router>` it also does a static-IP
+  ARP test. It also turns off Fast Startup. `dwc_eqos` reports zero in
   `Get-NetAdapterStatistics` whatever happens, so read pktmon instead.
 - `net-update.cmd`: replaces the installed `dwc_eqos` with the one on the
   stick. `pnputil /add-driver` alone keeps the copy DISM installed; this

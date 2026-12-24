@@ -407,7 +407,7 @@ OhciEvtInterruptTx(UCXROOTHUB RootHub, WDFREQUEST Request)
                 map[i / 8] |= (UCHAR)(1 << (i % 8));
     }
     OhciHist(Hc, OHCI_HIST_INTERRUPT_TX, map[0],
-             Hc->NumPorts ? OhciRead(Hc, OHCI_RH_PORT_STATUS(1)) : 0);
+             Hc->NumPorts && Hc->Started ? OhciRead(Hc, OHCI_RH_PORT_STATUS(1)) : 0);
     OhciHubComplete(Request, urb, USBD_STATUS_SUCCESS);
 }
 

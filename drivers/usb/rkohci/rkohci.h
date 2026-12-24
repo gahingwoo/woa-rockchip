@@ -303,6 +303,8 @@ typedef struct _OHCI_DEFERRED {
 } OHCI_DEFERRED;
 
 #define OHCI_DEFERRED_COUNT 64
+/* Of these, kept for transfers in flight: one per pipe with a bounce page. */
+#define OHCI_DEFERRED_ACTIVE OHCI_BOUNCE_COUNT
 
 /* Port event ring, DiagPortHistory (REG_BINARY, pairs of ULONGs). */
 #define OHCI_HIST_COUNT              32
@@ -416,14 +418,23 @@ typedef struct _OHCI_QUEUE_CONTEXT {
 } OHCI_QUEUE_CONTEXT, *POHCI_QUEUE_CONTEXT;
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(OHCI_QUEUE_CONTEXT, OhciQueueContext)
 
-/* ---- Accessors ---- */
+/*
+ * ---- Accessors ----
+ * Regs is NULL before PrepareHardware maps it and after ReleaseHardware: an
+ * endpoint that is cleaned up, or a root hub request that comes in, then
+ * reads all ones like a removed controller instead of faulting.
+ */
 static __forceinline ULONG OhciRead(POHCI_CONTROLLER Hc, ULONG Reg)
 {
+    if (Hc->Regs == NULL)
+        return 0xFFFFFFFF;
     return READ_REGISTER_ULONG((volatile ULONG *)(Hc->Regs + Reg));
 }
 
 static __forceinline void OhciWrite(POHCI_CONTROLLER Hc, ULONG Reg, ULONG Value)
 {
+    if (Hc->Regs == NULL)
+        return;
     WRITE_REGISTER_ULONG((volatile ULONG *)(Hc->Regs + Reg), Value);
 }
 
@@ -583,6 +594,7 @@ VOID     OhciFinishPipe(POHCI_CONTROLLER Hc, USHORT Pipe);
 VOID     OhciBeginAbort(POHCI_CONTROLLER Hc, POHCI_PIPE P, USBD_STATUS Usbd, NTSTATUS Nt);
 VOID     OhciReclaimAbort(POHCI_CONTROLLER Hc, USHORT Pipe);
 VOID     OhciCheckTimeouts(POHCI_CONTROLLER Hc);
+VOID     OhciFailAll(POHCI_CONTROLLER Hc);
 NTSTATUS OhciStartSetAddress(POHCI_CONTROLLER Hc, USHORT Pipe, WDFREQUEST Request,
                              PUSBDEVICE_ADDRESS Payload, UCHAR Address);
 VOID     OhciEmptyEd(POHCI_CONTROLLER Hc, POHCI_PIPE P, BOOLEAN ClearHalt, BOOLEAN ClearToggle);

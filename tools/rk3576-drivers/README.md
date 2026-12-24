@@ -1,11 +1,12 @@
-# RK3576 Windows driver package
+# Rockchip Windows driver package
 
 English | [简体中文](README.zh-CN.md)
 
-Every Windows driver for the RK3576 boards in one zip,
-`rk3576-drivers-arm64-<version>.zip`, with one version and one install
-script. Maskrom Studio installs it for the chosen board. Get it from
-[release 0.7.0](https://github.com/gahingwoo/woa-rockchip/releases/tag/0.7.0)
+Every Windows driver for the RK3576 boards and the TaishanPi 1M and 4M in one
+zip, `rockchip-drivers-arm64-<version>.zip` (the same file also has its old
+name, `rk3576-drivers-arm64-<version>.zip`), with one version and one install
+script. Maskrom Studio installs it for the chosen board. Get it from the
+[latest release](https://github.com/gahingwoo/woa-rockchip/releases/latest)
 (the [`ci` pre-release](https://github.com/gahingwoo/woa-rockchip/releases/tag/ci)
 has the untested build of `main`).
 
@@ -13,7 +14,7 @@ has the untested build of `main`).
 
 `drivers.tsv` says which driver goes onto which board. In short:
 
-- All boards: eMMC, SD/SDIO, GPIO, I2C, DMA, Ethernet, SPI, video decoder
+- The RK3576 boards: eMMC, SD/SDIO, GPIO, I2C, DMA, Ethernet, SPI, video decoder
   (VDPU383), SARADC keys, 40-pin UART, LEDs, audio (SAI bus, ES8388 codec,
   HDMI and codec endpoints), the no-driver devices (`rk3576-null`: RK806,
   pin controller, RTC, UART2, PCIe DBI), GPU (maliwddm) and NPU (rknpu).
@@ -21,17 +22,25 @@ has the untested build of `main`).
 - CM5-IO and ROCK 4D: also the RK806 power button. ROCK 4D: the HAT EEPROM.
 - CM5-IO and ROCK 4D on Windows 10 only: NVMe (`rk3xnvme`; the inbox
   stornvme faults there). Windows 10 installs also remove `stornvme.inf` from
-  the DriverDatabase entry for `PCI\CC_010802` (`win10-nvme.cmd W:\`
+  both DriverDatabase entries for `PCI\CC_010802` (`win10-nvme.cmd W:\`
   offline, the SYSTEM task online), see
   [its README](../../drivers/storage/rk3xnvme/README.md). A tool that runs
   DISM itself instead of `install.cmd` runs `win10-nvme.cmd W:\` after it.
+- TaishanPi 4M: NVMe (`rk3xnvme11`, the same driver for Windows 11; the inbox
+  stornvme hangs Windows there and is disabled). Offline it is
+  `win10-nvme.cmd W:\ tspi4m`.
 - TaishanPi 3M and CM5-IO: Wi-Fi, with the lower filter `bwlsdflt.sys`:
   `bcmwlwdi` (WDI) on Windows 10, `bcmwlwifi` (WiFiCx) on Windows 11 up to
   23H2.
 - TaishanPi 3M and CM5-IO: Bluetooth (`bcm4345bt`).
+- JLCLab (LCKFB) TaishanPi 1M (RK3566, `tspi1m`): the same but SPI, the
+  40-pin UART, the video decoder and the NPU; its own touch screen (`ft5x06`),
+  backlight (`gp7101`) and codec (`rk809codec`), the power button, Wi-Fi and
+  Bluetooth (BCM43430), and on 24H2 and later the USB 2.0 port
+  (`rkcp0d20-ehci`).
 - JLCLab (LCKFB) TaishanPi 4M (RK3588, `tspi4m`), Windows 11: eMMC, GPIO,
-  I2C, DMA, Ethernet, the GT9271 touch screen, USB 1.1 devices on the USB
-  2.0 ports (`rkohci`), HDMI IN as a camera (`rk3xhdmirx`), the RTL8852BE
+  I2C, DMA, Ethernet, the GT9271 touch screen, the USB 2.0 ports on 24H2 and
+  later (`rkcp0d20-ehci`) and USB 1.1 devices on them (`rkohci`), HDMI IN as a camera (`rk3xhdmirx`), the RTL8852BE
   Wi-Fi (`rtw8852bewifi`), the video decoders (`vdpu383`), DisplayPort
   hot-plug on USB-C (`rkusbcpd`), the GPU
   (maliwddm, Mali-G610) and the NPU: `rknpu-kmdf` (rknpu, KMDF) below
@@ -40,7 +49,15 @@ has the untested build of `main`).
   and audio are worproject's RK3588 builds from their v0.2 release,
   unchanged (`wp-dwcmshc`, `wp-rk3xi2sbus`, `wp-csaudiork3x`, `wp-es8323`):
   ours of the same name drive the RK3576 blocks. Also the Recovery key
-  (`rk3xsaradc`, as the power button) and the status LED (`rkled`).
+  (`rk3xsaradc`, as the power button) and the status LED (`rkled`). Only with
+  `/optional`: the experimental [video encoder](../../docs/video-encoder.md)
+  (`rkvenc`), which stays off until `encoder.ps1 -On`.
+- TaishanPi 3M, CM5-IO and ROCK 4D with `/optional`: `rkvenc` for the
+  RK3576's encoder (H.264) and, not on the ROCK 4D, `rkusbcpd` for the 5 V of
+  the USB-C port. Neither was tried on a board, and both need devices that no
+  firmware publishes yet.
+- Any other RK3588 or RK3588S board (`rk3588`): the GPU, the video decoders,
+  the NPU and the USB 2.0 ports, see [below](#any-other-rk3588-board).
 
 Windows 10 (19041 to 19045) and Windows 11 get the drivers for their
 build: on Windows 10, Ethernet is `dwc_eqos10` (NetAdapterCx 2.0) instead of
@@ -103,7 +120,52 @@ board: after the first boot, `install.cmd /online <board>` points it there
 if it is not (and does nothing if it is), and removes the old audio
 devices (see above).
 
-The board is `tspi3m`, `cm5io`, `rock4d`, `tspi1m` or `tspi4m`.
+The board is `tspi3m`, `cm5io`, `rock4d`, `tspi1m` or `tspi4m`, or `rk3588`
+for any other RK3588 board.
+
+## Any other RK3588 board
+
+For an Orange Pi 5, ROCK 5B, NanoPC-T6 and so on with Windows 11. The RK3588
+GPU driver is work in progress, and we test only on the TaishanPi 4M. The
+firmware must describe the GPU:
+[which firmware, and how](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.md).
+From an administrator prompt, with a network (it downloads the GPU's
+firmware):
+
+    install.cmd /online rk3588
+    shutdown /r /t 0
+
+It first checks ARM64, Windows 11, administrator rights, Secure Boot, test
+signing, the GPU's device and that no other GPU driver is on it. If something
+is missing it says what to do and changes nothing. To remove what it
+installed, and only that, use the same package:
+
+    install.cmd /uninstall rk3588
+    shutdown /r /t 0
+
+| Installed | Device | Needs |
+|---|---|---|
+| `maliwddm` | GPU, `RKCP7410` | the GPU in the firmware |
+| `vdpu383` | video decoders, `RKCP0381` and `RKCP0981` | the firmware's video decoder option |
+| `rknpumcdm` (24H2 and later) or `rknpu-kmdf` | NPU, `RKCP3588` | the firmware's NPU option |
+| `rkcp0d20-ehci` (24H2 and later) | USB 2.0 ports, `RKCP0D20` | |
+| `rkohci` | USB 1.1 keyboards and mice on those ports, `RKCP0D21` | |
+
+Without its option a driver waits; it installs by itself when the device
+appears. A USB port that already has worproject's driver keeps it. Everything
+else is left out on purpose:
+
+- SD, eMMC, Ethernet, I2C, GPIO, DMA and audio: most of these boards already
+  run worproject's
+  [drivers](https://github.com/worproject/Rockchip-Windows-Drivers). Two
+  drivers for one device replace each other, and Windows may be running from
+  that disk.
+- Touch, Wi-Fi, Bluetooth, USB-C, HDMI IN, keys and LEDs: they depend on the
+  chips and pins of our boards.
+
+Without a GPU temperature from the firmware the driver keeps the firmware's
+GPU clock by itself. A message says so two minutes after the restart (not on
+Windows Home); it is in `%ProgramData%\RK3576\drivers\verify-bound.log` too.
 
 ## Wi-Fi firmware and Bluetooth patchram
 
@@ -118,6 +180,7 @@ Otherwise run it after the first boot, as administrator, then restart:
 
     powershell -ExecutionPolicy Bypass -File install-firmware.ps1 -Chip 43456   (TaishanPi 3M)
     powershell -ExecutionPolicy Bypass -File install-firmware.ps1 -Chip 43752   (CM5-IO)
+    powershell -ExecutionPolicy Bypass -File install-firmware.ps1 -Chip 43430   (TaishanPi 1M)
 
 TaishanPi 4M: `install.cmd` also runs `install-gpu-firmware.ps1`
 (`mali_csffw.bin`, the Mali-G610's firmware, into `System32\drivers`) and
@@ -163,4 +226,5 @@ the same run), worproject's v0.2 release by SHA-256, and runs
 `assemble.py`, which fails if a driver Windows 10 gets asks for more than
 KMDF 1.31 (a warning for the GPU and NPU). `test_assemble.py` tests it; the workflow also plans an
 online install of each board on a Windows runner, and `test_online.ps1`
-runs the follow-up check against made-up devices.
+runs the follow-up check against made-up devices. `rk3588` is also installed
+and uninstalled for real on a Windows on ARM runner, without the hardware.

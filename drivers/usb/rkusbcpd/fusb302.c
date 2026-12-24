@@ -227,7 +227,8 @@ int FusbWatchPoll(const FUSB_OPS *o, upd_u8 *Lines)
     return 1;
 }
 
-/* Our Rp and the measure block on the attached line: only the threshold moves. */
+/* Our Rp and the measure block on the attached line: only the threshold moves.
+ * 1 there, 0 gone, -1 the chip did not answer: that says nothing about the plug. */
 int FusbSinkPresent(const FUSB_OPS *o)
 {
     upd_u8 st0 = ST0_COMP;
@@ -235,7 +236,7 @@ int FusbSinkPresent(const FUSB_OPS *o)
 
     Us(o, 250);
     ok = ok && Rd(o, REG_STATUS0, &st0);
-    return ok && !(st0 & ST0_COMP);
+    return !ok ? -1 : !(st0 & ST0_COMP);
 }
 
 int FusbSourcePresent(const FUSB_OPS *o)
@@ -248,7 +249,7 @@ int FusbSourcePresent(const FUSB_OPS *o)
         l1 = SinkBcLvl(o, SW0_MEAS_CC1, &ok1);
     l2 = SinkBcLvl(o, SW0_MEAS_CC2, &ok2);
     (void)Wr(o, REG_SWITCHES0, SW0_PDWN1 | SW0_PDWN2);
-    return ok1 && ok2 && (l1 || l2);
+    return !ok1 || !ok2 ? -1 : (l1 || l2);
 }
 
 /* ---- PD (Fusb302Pd.c) ---- */
@@ -383,13 +384,17 @@ static int PdTxHardReset(PD_CTX *c)
     return 0;
 }
 
-/* The next message for us: GoodCRCs and repeated MessageIDs dropped. */
+/* The next message for us: GoodCRCs and repeated MessageIDs dropped. A FIFO
+ * that never reads empty (the chip gone from the bus, a partner that floods)
+ * is an error, so that the caller always gets its turn back. */
+#define RX_SKIP_MAX 64
+
 static PD_RX PdRxOne(PD_CTX *c, PD_MSG *m)
 {
     upd_u8 st1, head[3], rest[32];
-    upd_u32 i, id;
+    upd_u32 i, id, n;
 
-    for (;;) {
+    for (n = 0; n < RX_SKIP_MAX; n++) {
         if (!PollIrqA(c))
             return PdRxError;
         if (c->Dp->IrqA & IRQA_HARDRESET) {
@@ -417,6 +422,7 @@ static PD_RX PdRxOne(PD_CTX *c, PD_MSG *m)
         c->Dp->RxId = (signed char)id;
         return PdRxMsg;
     }
+    return PdRxError;
 }
 
 static void TakeStatus(PD_CTX *c, upd_u32 Status)
@@ -686,7 +692,8 @@ static int OtherLineIsRa(const FUSB_OPS *o, int Cc1)
 }
 
 /* Soft_Reset (MessageID 0) and its Accept: both sides' MessageIDs start
- * over, the contract is negotiated again, modes stay entered. */
+ * over, the contract is negotiated again, modes stay entered. 1 accepted,
+ * 0 only its GoodCRC came, -1 not even that: nobody there speaks PD. */
 static int PdSoftReset(PD_CTX *c)
 {
     PD_MSG m;
@@ -695,7 +702,7 @@ static int PdSoftReset(PD_CTX *c)
     c->Dp->RxId = -1;
     c->Dp->Contract = 0;
     if (!PdTxCtrl(c, PD_CTRL_SOFT_RESET))
-        return 0;
+        return -1;
     return PdWait(c, WantAccept, 0, T_SENDER_RESPONSE, &m) == PdRxMsg;
 }
 
@@ -733,7 +740,14 @@ void FusbDpAltMode(const FUSB_OPS *o, const FUSB_PROBE *P, upd_u32 VbusMilliAmps
             Us(o, 10000);
         Dp->Step = FusbDpPdInit;
         if (adopt) {
-            if (!PdSoftReset(&c)) {
+            int sr = PdSoftReset(&c);
+
+            /* A partner that speaks PD may be started over without VBUS. A
+             * plain USB device may not: what is left of the session is our
+             * own last attempt, and the device is in use. */
+            if (sr >= 0)
+                MayCycleVbus = 1;
+            if (sr <= 0 && MayCycleVbus) {
                 /* No answer: a Hard Reset, then everything from the start. */
                 LOG(o, "adopt: no Accept to Soft_Reset, sending Hard Reset");
                 (void)PdTxHardReset(&c);
@@ -786,7 +800,8 @@ upd_u32 FusbDpService(const FUSB_OPS *o, upd_u32 VbusMilliAmps, FUSB_DP *Dp)
     PD_RX rx;
     upd_u32 ev = 0, i, irqHpdBefore = Dp->IrqHpds;
     int hpdBefore = Dp->Hpd;
-    upd_u8 st0 = ST0_COMP, d;
+    int present;
+    upd_u8 d;
 
     c.O = o;
     c.Pdo = UpdSourcePdo(VbusMilliAmps ? VbusMilliAmps : 500);
@@ -819,14 +834,11 @@ upd_u32 FusbDpService(const FUSB_OPS *o, upd_u32 VbusMilliAmps, FUSB_DP *Dp)
         ev |= FUSB_EV_IRQ_HPD;
 
     /* Still attached? Two open readings in a row make a detach. */
-    if (Wr(o, REG_MEASURE, MDAC_1V6)) {
-        Us(o, 250);
-        (void)Rd(o, REG_STATUS0, &st0);
-    }
-    if (st0 & ST0_COMP) {
+    present = FusbSinkPresent(o);
+    if (present == 0) {
         if (++Dp->DetachCount >= GONE_POLLS)
             ev |= FUSB_EV_DETACHED;
-    } else {
+    } else if (present > 0) {
         Dp->DetachCount = 0;
     }
     return ev;
@@ -885,6 +897,12 @@ void RkPortInit(RK_PORT *p, const FUSB_OPS *Ops, upd_u32 VbusMilliAmps, int Vcon
     (void)UdpTypecMap(0, 2, &p->Map);
 }
 
+void RkPortSetUsbOnly(RK_PORT *p)
+{
+    p->UsbOnly = 1;
+    p->VconnSupply = 0;
+}
+
 void RkPortSetPhyMap(RK_PORT *p, const UDP_TYPEC_MAP *Map, int Valid)
 {
     if (Valid)
@@ -904,6 +922,8 @@ static upd_u32 WantMap(RK_PORT *p)
     upd_u32 lanes = (p->State == RkPortSinkDp) ? p->Dp.DpLanes : 2;
 
     (void)UdpTypecMap(!p->Probe.Cc1, lanes, &p->Map);
+    if (p->UsbOnly)
+        return 0;           /* the PHY is the firmware's */
     if (!p->PhyMapValid || !MapsEqual(&p->Map, &p->PhyMap))
         return RK_PORT_EV_MAP;
     return 0;
@@ -942,6 +962,11 @@ static upd_u32 Attach(RK_PORT *p, int MayCycleVbus)
             SetVbus(p, 1);
             Us(o, T_VBUS_SINK_BOOT);
         }
+        if (p->UsbOnly) {
+            p->State = RkPortSinkUsb;
+            p->Attaches++;
+            break;
+        }
         FusbDpAltMode(o, &p->Probe, p->VbusMilliAmps, p->VconnSupply, MayCycleVbus, 0, &p->Dp);
         p->State = (p->Dp.Configured && (p->Dp.DpLanes == 2 || p->Dp.DpLanes == 4)) ?
                    RkPortSinkDp : RkPortSinkUsb;
@@ -970,6 +995,25 @@ static upd_u32 Attach(RK_PORT *p, int MayCycleVbus)
 }
 
 /*
+ * What the RK3576 firmware leaves at ExitBootServices for a sink: our Rp and
+ * the measure block on its line (Rk3576Fusb302Lib), the 5 V on, no PD.
+ */
+static int FirmwareSink(RK_PORT *p, int *Cc1)
+{
+    upd_u8 sw0;
+    int pu1, pu2;
+
+    if (!Rd(p->Ops, REG_SWITCHES0, &sw0))
+        return 0;
+    pu1 = (sw0 & (SW0_PU_EN1 | SW0_MEAS_CC1)) == (SW0_PU_EN1 | SW0_MEAS_CC1);
+    pu2 = (sw0 & (SW0_PU_EN2 | SW0_MEAS_CC2)) == (SW0_PU_EN2 | SW0_MEAS_CC2);
+    if (pu1 == pu2 || (sw0 & (SW0_PDWN1 | SW0_PDWN2)))
+        return 0;
+    *Cc1 = pu1;
+    return FusbSinkPresent(p->Ops) > 0;
+}
+
+/*
  * A PD session the firmware left running: Rp on exactly one line,
  * automatic GoodCRC on, and the sink still there.
  */
@@ -986,7 +1030,7 @@ static int FirmwareSession(RK_PORT *p, int *Cc1)
     if (!(sw1 & SW1_AUTO_GCRC) || pu1 == pu2)
         return 0;
     *Cc1 = pu1;
-    return FusbSinkPresent(o);
+    return FusbSinkPresent(o) > 0;
 }
 
 upd_u32 RkPortStart(RK_PORT *p)
@@ -1002,7 +1046,18 @@ upd_u32 RkPortStart(RK_PORT *p)
         return RK_PORT_EV_CHANGED;
     }
     p->Probe.DeviceId = id;
-    if (FirmwareSession(p, &cc1)) {
+    if (p->UsbOnly && FirmwareSink(p, &cc1)) {
+        p->Probe.Partner = FusbSink;
+        p->Probe.Cc1 = cc1;
+        p->Probe.RpPresented = 1;
+        SetVbus(p, 1);
+        LOG(o, "a USB device on CC%d, powered by the firmware", cc1 ? 1 : 2);
+        p->State = RkPortSinkUsb;
+        p->Adoptions++;
+        p->Generation++;
+        return RK_PORT_EV_CHANGED | WantMap(p);
+    }
+    if (!p->UsbOnly && FirmwareSession(p, &cc1)) {
         /* The PHY's DP lane count tells which pin family the firmware set. */
         lanes = (p->PhyMapValid && (p->PhyMap.DpLanes == 2 || p->PhyMap.DpLanes == 4)) ?
                 p->PhyMap.DpLanes : 2;
@@ -1013,7 +1068,7 @@ upd_u32 RkPortStart(RK_PORT *p)
         if (o->Vbus)
             o->Vbus(o->Ctx, 1);
         LOG(o, "adopting the firmware's PD session on CC%d, PHY %u DP lanes", cc1 ? 1 : 2, lanes);
-        FusbDpAltMode(o, &p->Probe, p->VbusMilliAmps, p->VconnSupply, 1, lanes, &p->Dp);
+        FusbDpAltMode(o, &p->Probe, p->VbusMilliAmps, p->VconnSupply, p->PhyDpOn, lanes, &p->Dp);
         p->Adoptions++;
         p->State = (p->Dp.Configured && (p->Dp.DpLanes == 2 || p->Dp.DpLanes == 4)) ?
                    RkPortSinkDp : RkPortSinkUsb;
@@ -1040,6 +1095,16 @@ upd_u32 RkPortPollMs(const RK_PORT *p)
     case RkPortOff:     return 2000;
     default:            return 200;
     }
+}
+
+/* Two open readings in a row; one that failed neither counts nor clears. */
+static int Gone(RK_PORT *p, int Present)
+{
+    if (Present == 0)
+        p->GoneCount++;
+    else if (Present > 0)
+        p->GoneCount = 0;
+    return p->GoneCount >= GONE_POLLS;
 }
 
 upd_u32 RkPortPoll(RK_PORT *p)
@@ -1094,14 +1159,12 @@ upd_u32 RkPortPoll(RK_PORT *p)
         break;
 
     case RkPortSinkUsb:
-        p->GoneCount = FusbSinkPresent(o) ? 0 : (upd_u8)(p->GoneCount + 1);
-        if (p->GoneCount >= GONE_POLLS)
+        if (Gone(p, FusbSinkPresent(o)))
             return GoIdle(p, "unplugged");
         break;
 
     case RkPortSource:
-        p->GoneCount = FusbSourcePresent(o) ? 0 : (upd_u8)(p->GoneCount + 1);
-        if (p->GoneCount >= GONE_POLLS)
+        if (Gone(p, FusbSourcePresent(o)))
             return GoIdle(p, "source unplugged");
         break;
 

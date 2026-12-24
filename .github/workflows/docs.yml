@@ -5,8 +5,8 @@ name: docs
 # edk2-rk3576, maskrom-studio and wddm-mali.
 
 on:
-  push:
-  pull_request:
+  push:    # branches and pull requests: contributor.yml
+    branches: [main, 'rel-[0-9]*']
   workflow_dispatch:
 
 permissions:

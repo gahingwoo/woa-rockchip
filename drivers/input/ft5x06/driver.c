@@ -221,18 +221,30 @@ FtTransform(
  * Read one frame and report it: edt_ft5x06_ts_isr. Each point updates the
  * slot of its track id; a reserved point leaves its slot alone, an up event
  * lifts it, M06's down events are skipped (their coordinates are bogus).
- * Lock held.
+ *
+ * The controller says "up" in one frame only. If that one was not read (an
+ * I2C error, a missed edge), the point is just gone from the next, and
+ * leaving its slot alone would keep the contact down for good. So a slot
+ * that is not named in FT_ABSENT_FRAMES frames in a row, while the frame's
+ * own point count (TD_STATUS) agrees with the points it names, is lifted.
+ * M06 has no such count.
+ *
+ * Returns FALSE if there is a reason to look again soon. Lock held.
  */
 static
-VOID
+BOOLEAN
 FtServiceLocked(
     _In_ PFT_DEVICE_CONTEXT Ctx
     )
 {
     UCHAR buf[FT_FRAME_MAX + 4];
     FT_POINT now[FT_MAX_POINTS];
-    ULONG offset, pointLen, len, count = 0, i;
+    ULONG offset, pointLen, len, count = 0, touching = 0, named = 0, i;
     NTSTATUS status;
+
+    if (!FtSendPending(Ctx)) {
+        return FALSE;
+    }
 
     RtlZeroMemory(buf, sizeof(buf));
     if (Ctx->Version == FtM06) {
@@ -255,7 +267,7 @@ FtServiceLocked(
         if (Ctx->ReadErrors++ < 10) {
             FT_LOG("frame read failed 0x%08X", status);
         }
-        return;
+        return FALSE;
     }
 
     for (i = 0; i < FT_MAX_POINTS; i++) {
@@ -279,14 +291,27 @@ FtServiceLocked(
         if (id >= FT_MAX_POINTS) {
             continue;
         }
+        named |= 1u << id;
         if (type == FT_EVENT_UP) {
             Ctx->SlotDown[id] = FALSE;
             continue;
         }
         FtTransform(&Ctx->Geo, &x, &y);
+        touching++;
         Ctx->SlotDown[id] = TRUE;
         Ctx->SlotX[id] = (USHORT)x;
         Ctx->SlotY[id] = (USHORT)y;
+    }
+
+    for (i = 0; i < FT_MAX_POINTS; i++) {
+        if ((named & (1u << i)) != 0 || !Ctx->SlotDown[i]) {
+            Ctx->SlotAbsent[i] = 0;
+        } else if (Ctx->Version != FtM06 &&
+                   (ULONG)(buf[FT_GEN_TD_STATUS] & 0x0F) == touching &&
+                   ++Ctx->SlotAbsent[i] >= FT_ABSENT_FRAMES) {
+            Ctx->SlotDown[i] = FALSE;
+            Ctx->SlotAbsent[i] = 0;
+        }
     }
 
     for (i = 0; i < FT_MAX_POINTS; i++) {
@@ -299,6 +324,7 @@ FtServiceLocked(
     }
 
     FtReportFrame(Ctx, now, count);
+    return !Ctx->Pending;
 }
 
 static
@@ -312,7 +338,9 @@ FtArmTimer(
     }
     if (Ctx->Polled) {
         WdfTimerStart(Ctx->Timer, WDF_REL_TIMEOUT_IN_MS(FT_POLL_MS));
-    } else if (Ctx->DownCount != 0) {
+    } else if (Ctx->Rechecks != 0) {
+        WdfTimerStart(Ctx->Timer, WDF_REL_TIMEOUT_IN_MS(FT_RECHECK_MS));
+    } else if (Ctx->DownCount != 0 || Ctx->Pending) {
         WdfTimerStart(Ctx->Timer, WDF_REL_TIMEOUT_IN_MS(FT_GUARD_POLL_MS));
     }
 }
@@ -330,7 +358,7 @@ FtEvtInterruptIsr(
     /* Passive-level ISR (PassiveHandling): I2C right here. */
     WdfWaitLockAcquire(ctx->Lock, NULL);
     if (ctx->Running) {
-        FtServiceLocked(ctx);
+        ctx->Rechecks = FtServiceLocked(ctx) ? 0 : FT_RECHECKS;
         FtArmTimer(ctx);
     }
     WdfWaitLockRelease(ctx->Lock);
@@ -352,7 +380,11 @@ FtEvtTimer(
 
     WdfWaitLockAcquire(ctx->Lock, NULL);
     if (ctx->Running) {
-        FtServiceLocked(ctx);
+        if (FtServiceLocked(ctx)) {
+            ctx->Rechecks = 0;
+        } else if (ctx->Rechecks != 0) {
+            ctx->Rechecks--;
+        }
         FtArmTimer(ctx);
     }
     WdfWaitLockRelease(ctx->Lock);
@@ -595,9 +627,13 @@ FtEvtD0Entry(
     UNREFERENCED_PARAMETER(PreviousState);
 
     WdfWaitLockAcquire(ctx->Lock, NULL);
-    ctx->DownCount = 0;
     RtlZeroMemory(ctx->SlotDown, sizeof(ctx->SlotDown));
+    RtlZeroMemory(ctx->SlotAbsent, sizeof(ctx->SlotAbsent));
     ctx->ReadErrors = 0;
+    ctx->SubmitErrors = 0;
+    ctx->Rechecks = 0;
+    /* A lift that D0Exit could not get rid of. */
+    (void)FtSendPending(ctx);
     ctx->Running = TRUE;
     FtArmTimer(ctx);
     WdfWaitLockRelease(ctx->Lock);

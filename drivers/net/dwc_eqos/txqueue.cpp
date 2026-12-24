@@ -633,7 +633,7 @@ TxQueueCancel(_In_ NETPACKETQUEUE queue)
             auto txOperationMode = Read32(&context->mtlRegs->Tx_Operation_Mode);
             txOperationMode.FlushTxQueue = true;
             Write32(&context->mtlRegs->Tx_Operation_Mode, txOperationMode);
-            for (retry = 0;; retry += 1)
+            for (retry = 0; retry != MaxRetry; retry += 1)
             {
                 KeStallExecutionProcessor(20);
                 if (!Read32(&context->mtlRegs->Tx_Operation_Mode).FlushTxQueue)
@@ -672,6 +672,9 @@ TxQueueStop(_In_ NETPACKETQUEUE queue)
     context->descBegin = 0;
     context->descEnd = 0;
     DeviceSetNotificationTxQueue(context->deviceContext, nullptr);
+
+    // The descriptor ring and the frames behind it are freed next.
+    DeviceWaitTxDmaStopped(context->deviceContext);
 
     TraceEntryExit(TxQueueStop, LEVEL_INFO);
 }

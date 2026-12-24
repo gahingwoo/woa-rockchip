@@ -76,7 +76,8 @@ private:
         _In_ eDeviceType deviceType,
         _In_ PMDL mdl,
         _In_ IPortWaveRTStream* stream,
-        _In_ UINT32 byteCount
+        _In_ UINT32 byteCount,
+        _In_ UINT32 startOffset
     );
 
     STDMETHODIMP_(NTSTATUS) StartDMA(
@@ -838,10 +839,11 @@ CAdapterCommon::PrepareDMA(
     _In_ eDeviceType deviceType,
     _In_ PMDL mdl,
     _In_ IPortWaveRTStream* stream,
-    _In_ UINT32 byteCount
+    _In_ UINT32 byteCount,
+    _In_ UINT32 startOffset
 ) {
     if (m_pHW) {
-        return  m_pHW->rk3x_program_dma(deviceType, mdl, stream, byteCount);
+        return  m_pHW->rk3x_program_dma(deviceType, mdl, stream, byteCount, startOffset);
     }
     return STATUS_NO_SUCH_DEVICE;
 }
@@ -890,6 +892,8 @@ STDMETHODIMP_(char*)
 CAdapterCommon::GetTopology(
     _Out_ BOOLEAN* isJack
 ) {
+    if (isJack)
+        *isJack = FALSE;
     if (m_pHW) {
         if (isJack)
             *isJack = m_pHW->isJack;
@@ -1282,17 +1286,10 @@ Note:
 {
     DPF_ENTER(("[CAdapterCommon::PowerChangeState]"));
 
-    // Notify all registered miniports of a power state change
-    PLIST_ENTRY le = NULL;
-    for (le = m_SubdeviceCache.Flink; le != &m_SubdeviceCache; le = le->Flink)
-    {
-        MINIPAIR_UNKNOWN *pRecord = CONTAINING_RECORD(le, MINIPAIR_UNKNOWN, ListEntry);
-
-        if (pRecord->PowerInterface)
-        {
-            pRecord->PowerInterface->PowerChangeState(NewState);
-        }
-    }
+    // Not the list of subdevices, as in Microsoft's sample: none of our
+    // miniports has a power interface, and the removal frees the list on
+    // another thread while PortCls may still be in here (this device goes to
+    // D3 by itself 3 s after the last sound).
 
     // is this actually a state change??
     //
@@ -1384,18 +1381,8 @@ Return Value:
 
     DPF_ENTER(("[CAdapterCommon::QueryPowerChangeState]"));
 
-    // query each miniport for it's power state, we're finished if even one indicates
-    // it cannot go to this power state.
-    PLIST_ENTRY le = NULL;
-    for (le = m_SubdeviceCache.Flink; le != &m_SubdeviceCache && NT_SUCCESS(status); le = le->Flink)
-    {
-        MINIPAIR_UNKNOWN *pRecord = CONTAINING_RECORD(le, MINIPAIR_UNKNOWN, ListEntry);
-
-        if (pRecord->PowerInterface)
-        {
-            status = pRecord->PowerInterface->QueryPowerChangeState(NewStateQuery);
-        }
-    }
+    // As in PowerChangeState: the list of subdevices is not touched here.
+    UNREFERENCED_PARAMETER(NewStateQuery);
 
     return status;
 } // QueryPowerChangeState
@@ -2094,6 +2081,12 @@ CAdapterCommon::Cleanup()
 {
     PAGED_CODE();
     DPF_ENTER(("[CAdapterCommon::Cleanup]"));
+    // From PnpHandler, before this device and then the bus device go:
+    // streams, ports and handles may outlive this, the registers do not.
+    if (m_pHW)
+    {
+        m_pHW->hw_quiesce();
+    }
     EmptySubdeviceCache();
 }
 
@@ -2503,7 +2496,7 @@ Return Value:
 
         // Allocate the key value name string
         pwstrKeyValueName = (PWSTR)ExAllocatePoolZero(NonPagedPool, kvFullInfo->NameLength + sizeof(WCHAR)*2, MINADAPTER_POOLTAG);
-        IF_TRUE_ACTION_JUMP(kvFullInfo == NULL, ntStatus = STATUS_INSUFFICIENT_RESOURCES, loop_exit);
+        IF_TRUE_ACTION_JUMP(pwstrKeyValueName == NULL, ntStatus = STATUS_INSUFFICIENT_RESOURCES, loop_exit);
 
         // Copy the key value name from the full information struct
         RtlStringCbCopyNW(pwstrKeyValueName, kvFullInfo->NameLength + sizeof(WCHAR)*2, kvFullInfo->Name, kvFullInfo->NameLength);
@@ -2523,6 +2516,7 @@ Return Value:
         if (pwstrKeyValueName)
         {
             ExFreePoolWithTag(pwstrKeyValueName, MINADAPTER_POOLTAG);
+            pwstrKeyValueName = NULL;
         }
 
         // Bail if anything failed
@@ -2609,7 +2603,7 @@ Return Value:
 
         // Allocate the key name string 
         pwstrKeyName = (PWSTR)ExAllocatePoolZero(NonPagedPool, kBasicInfo->NameLength + sizeof(WCHAR), MINADAPTER_POOLTAG);
-        IF_TRUE_ACTION_JUMP(kBasicInfo == NULL, ntStatus = STATUS_INSUFFICIENT_RESOURCES, loop_exit);
+        IF_TRUE_ACTION_JUMP(pwstrKeyName == NULL, ntStatus = STATUS_INSUFFICIENT_RESOURCES, loop_exit);
 
         // Copy the key name from the basic information struct
         RtlStringCbCopyNW(pwstrKeyName, kBasicInfo->NameLength + sizeof(WCHAR), kBasicInfo->Name, kBasicInfo->NameLength);
@@ -2625,14 +2619,14 @@ Return Value:
 
         // Open the currently enumerated source key
         ntStatus = ZwOpenKey(&hCurrentSourceKey, KEY_READ, &hCurrentSourceKeyAttributes);
-        IF_FAILED_ACTION_JUMP(ntStatus, ZwClose(hCurrentSourceKey), loop_exit);
+        IF_FAILED_JUMP(ntStatus, loop_exit);
 
         // Initialize attributes to create the new destination key
         InitializeObjectAttributes(&hNewDestinationKeyAttributes, &strKeyName, OBJ_KERNEL_HANDLE, _hDestinationKey, NULL);
 
         // Create the key at the destination
         ntStatus = ZwCreateKey(&hNewDestinationKey, KEY_WRITE, &hNewDestinationKeyAttributes, 0, NULL, REG_OPTION_NON_VOLATILE, &ulDisposition);
-        IF_FAILED_ACTION_JUMP(ntStatus, ZwClose(hCurrentSourceKey), loop_exit);
+        IF_FAILED_JUMP(ntStatus, loop_exit);
 
         // Now copy the contents of the currently enumerated key to the destination
         ntStatus = CopyRegistryKey(hCurrentSourceKey, hNewDestinationKey, TRUE);
@@ -2643,18 +2637,21 @@ Return Value:
         if (pwstrKeyName)
         {
             ExFreePoolWithTag(pwstrKeyName, MINADAPTER_POOLTAG);
+            pwstrKeyName = NULL;
         }
 
         // Close the current source key
         if (hCurrentSourceKey)
         {
             ZwClose(hCurrentSourceKey);
+            hCurrentSourceKey = NULL;
         }
 
         // Close the new destination key
         if (hNewDestinationKey)
         {
             ZwClose(hNewDestinationKey);
+            hNewDestinationKey = NULL;
         }
 
         // Bail if anything failed
@@ -2734,6 +2731,7 @@ Return Value:
         &KSCATEGORY_AUDIO,
         &referenceString,
         &TemplateSymbolicLinkName);
+    IF_FAILED_JUMP(ntStatus, Exit);
 
     // Open the template device interface's registry key path
     ntStatus = IoOpenDeviceInterfaceRegistryKey(&TemplateSymbolicLinkName, GENERIC_READ, &hTemplateDeviceInterfaceParametersKey);

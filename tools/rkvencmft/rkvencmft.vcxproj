@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  rkvencmft.dll: see README.md.
+
+      msbuild tools\rkvencmft\rkvencmft.vcxproj /p:Configuration=Release /p:Platform=ARM64
+
+  /p:Simulate=true builds it without the driver, for tests (simdevice.cpp).
+-->
+<Project DefaultTargets="Build" ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|ARM64">
+      <Configuration>Debug</Configuration>
+      <Platform>ARM64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|ARM64">
+      <Configuration>Release</Configuration>
+      <Platform>ARM64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{F6A055A7-1B0A-49F3-9654-AED71F7075EF}</ProjectGuid>
+    <RootNamespace>rkvencmft</RootNamespace>
+    <Keyword>Win32Proj</Keyword>
+    <Platform Condition="'$(Platform)' == ''">ARM64</Platform>
+  </PropertyGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Debug'">true</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Release'">false</UseDebugLibraries>
+  </PropertyGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+
+  <PropertyGroup>
+    <Variant Condition="'$(Simulate)'=='true'">Sim</Variant>
+    <OutDir>$(ProjectDir)$(Platform)\$(Configuration)$(Variant)\</OutDir>
+    <IntDir>$(ProjectDir)$(Platform)\$(Configuration)$(Variant)\obj\rkvencmft\</IntDir>
+  </PropertyGroup>
+
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>Level4</WarningLevel>
+      <TreatWarningAsError>true</TreatWarningAsError>
+      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <RuntimeLibrary Condition="'$(Configuration)'=='Release'">MultiThreaded</RuntimeLibrary>
+      <RuntimeLibrary Condition="'$(Configuration)'=='Debug'">MultiThreadedDebug</RuntimeLibrary>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <ModuleDefinitionFile>rkvencmft.def</ModuleDefinitionFile>
+      <AdditionalDependencies>mfplat.lib;mfuuid.lib;strmiids.lib;ole32.lib;advapi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+
+  <ItemGroup>
+    <ClCompile Include="encoder.cpp" />
+    <ClCompile Include="ratecontrol.c" />
+    <ClCompile Include="device.cpp" Condition="'$(Simulate)'!='true'" />
+    <ClCompile Include="simdevice.cpp" Condition="'$(Simulate)'=='true'" />
+    <ClCompile Include="..\mftenctest\graystream.c" Condition="'$(Simulate)'=='true'" />
+    <ClCompile Include="..\mftenctest\hevcstream.c" Condition="'$(Simulate)'=='true'" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ClInclude Include="device.h" />
+    <ClInclude Include="ratecontrol.h" />
+    <ClInclude Include="rkvencmft.h" />
+    <ClInclude Include="..\..\drivers\video\rkvenc\rkvenc_ioctl.h" />
+  </ItemGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

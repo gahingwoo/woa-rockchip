@@ -26,12 +26,14 @@ import hashlib
 import json
 import os
 import shutil
+import struct
 import sys
 import zipfile
 
-BOARDS = ('tspi3m', 'cm5io', 'rock4d', 'tspi1m', 'tspi4m')
-# "all" in drivers.tsv: the RK3576 boards. The TaishanPi 1M (RK3566) and
-# 4M (RK3588) take only the rows that name them.
+BOARDS = ('tspi3m', 'cm5io', 'rock4d', 'tspi1m', 'tspi4m', 'rk3588')
+# "all" in drivers.tsv: the RK3576 boards. The TaishanPi 1M (RK3566), the
+# 4M (RK3588) and rk3588 (any other RK3588 board) take only the rows that
+# name them.
 ALL_BOARDS = ('tspi3m', 'cm5io', 'rock4d')
 FROM = ('woa', 'gpu', 'npu', 'npumcdm', 'wp')
 # Files a driver folder may carry; symbols and documentation stay out.
@@ -80,21 +82,27 @@ def covers(r, build):
 
 def gaps(rows):
     """Per driver limited to builds N and later: the builds that neither it
-    nor a stand-in (a row with :<dir>) covers, as (row, lo, hi)."""
+    nor a stand-in (a row with :<dir>) covers on a board, as (row, lo, hi,
+    boards). A stand-in counts only on the boards it is for: dwc_eqos10 is
+    not on the TaishanPi 4M, which has no Ethernet on Windows 10."""
     out = []
     for r in rows:
         # Only a driver for the newest Windows is missing anywhere: one for
         # older builds only (a workaround) is not, above its range.
         if r['of'] or tuple(r['builds']) == (0, BUILD_MAX) or r['builds'][1] != BUILD_MAX:
             continue
-        spans = sorted(tuple(x['builds']) for x in rows if x is r or x['of'] == r['dir'])
-        at = OLDEST_BUILD
-        for lo, hi in spans:
-            if lo > at:
-                out.append((r, at, lo - 1))
-            at = max(at, hi + 1)
-        if at <= BUILD_MAX:
-            out.append((r, at, BUILD_MAX))
+        found = {}
+        for b in r['default'] + r['optional']:
+            spans = sorted(tuple(x['builds']) for x in rows
+                           if x is r or (x['of'] == r['dir'] and b in x['default'] + x['optional']))
+            at = OLDEST_BUILD
+            for lo, hi in spans:
+                if lo > at:
+                    found.setdefault((at, lo - 1), []).append(b)
+                at = max(at, hi + 1)
+            if at <= BUILD_MAX:
+                found.setdefault((at, BUILD_MAX), []).append(b)
+        out += [(r, lo, hi, on) for (lo, hi), on in found.items()]
     return out
 
 
@@ -331,6 +339,21 @@ def main():
         if not os.path.isfile(src):
             sys.exit(f'no signer certificate {src}')
         shutil.copy2(src, os.path.join(certs, name))
+    # trust-offline.cmd <SOFTWARE hive>: the same certificates into Root and
+    # TrustedPublisher of a Windows that is not running, where certutil would
+    # put them (value Blob: the certificate as property 32).
+    cmd = ['@echo off', 'rem trust-offline.cmd HKLM\\X: trust these test certificates in the SOFTWARE hive loaded there.']
+    for name, _ in signers:
+        der = open(os.path.join(certs, name), 'rb').read()
+        blob = struct.pack('<III', 32, 1, len(der)) + der
+        for store in ('ROOT', 'TrustedPublisher'):
+            cmd.append(f'reg add "%~1\\Microsoft\\SystemCertificates\\{store}\\Certificates\\{hashlib.sha1(der).hexdigest().upper()}"'
+                       f' /v Blob /t REG_BINARY /d {blob.hex()} /f >nul || exit /b 1')
+    cmd.append('exit /b 0')
+    if max(map(len, cmd)) > 8000:
+        sys.exit('a certificate is too long for a command line')
+    with open(os.path.join(certs, 'trust-offline.cmd'), 'w', newline='\r\n') as f:
+        f.write('\n'.join(cmd) + '\n')
 
     # boards\<board>-builds.txt (and -builds-optional.txt): each driver with
     # the builds it is for, "dir<TAB>min<TAB>max"; install.cmd and
@@ -355,12 +378,12 @@ def main():
                             f.write(r['dir'] + '\n')
     missing = gaps(rows)
     with open(os.path.join(bd, 'skipped.txt'), 'w', newline='\r\n') as f:
-        for r, lo, hi in missing:
-            f.write(f"{r['dir']}\t{lo}\t{hi}\t{','.join(r['default'] + r['optional'])}\t{r['what']}\n")
+        for r, lo, hi, on in missing:
+            f.write(f"{r['dir']}\t{lo}\t{hi}\t{','.join(on)}\t{r['what']}\n")
     with open(os.path.join(bd, 'win10-skipped.txt'), 'w', newline='\r\n') as f:
-        for r, lo, hi in missing:
+        for r, lo, hi, on in missing:
             if lo <= WIN10_BUILD <= hi:
-                f.write(f"{r['dir']}\t{','.join(r['default'] + r['optional'])}\t{r['what']}\n")
+                f.write(f"{r['dir']}\t{','.join(on)}\t{r['what']}\n")
 
     sources = {}
     for s in a.source:
@@ -379,9 +402,14 @@ def main():
         f.write('\n')
     with open(os.path.join(root, 'VERSION.txt'), 'w', newline='\r\n') as f:
         f.write(a.version + '\n')
-    shutil.copy2(a.install, os.path.join(root, 'install.cmd'))
-    for rd in a.readme + a.script:
-        shutil.copy2(rd, os.path.join(root, os.path.basename(rd)))
+    for f, n in [(a.install, 'install.cmd')] + [(f, os.path.basename(f)) for f in a.readme + a.script]:
+        shutil.copy2(f, os.path.join(root, n))
+        if n.endswith('.cmd'):
+            # cmd.exe can miss a label in a file with LF line ends.
+            with open(f, 'rb') as x:
+                data = x.read().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
+            with open(os.path.join(root, n), 'wb') as x:
+                x.write(data)
     shutil.rmtree(npu_tmp)
 
     # Inside the package too: every file's SHA-256, for a check after copying it around.

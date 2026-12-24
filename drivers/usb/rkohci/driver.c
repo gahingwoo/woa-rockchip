@@ -221,12 +221,16 @@ static NTSTATUS
 OhciEvtReleaseHardware(WDFDEVICE Device, WDFCMRESLIST Translated)
 {
     POHCI_CONTROLLER Hc = OhciFdoContext(Device)->Hc;
+    PUCHAR regs;
 
     UNREFERENCED_PARAMETER(Translated);
-    if (Hc->Regs != NULL) {
-        MmUnmapIoSpace(Hc->Regs, Hc->RegsLength);
-        Hc->Regs = NULL;
-    }
+    /* under the lock: whoever holds it may be between two register accesses */
+    WdfSpinLockAcquire(Hc->Lock);
+    regs = Hc->Regs;
+    Hc->Regs = NULL;
+    WdfSpinLockRelease(Hc->Lock);
+    if (regs != NULL)
+        MmUnmapIoSpace(regs, Hc->RegsLength);
     return STATUS_SUCCESS;
 }
 
@@ -236,8 +240,17 @@ OhciEvtD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE PreviousState)
     POHCI_CONTROLLER Hc = OhciFdoContext(Device)->Hc;
     NTSTATUS status;
 
-    UNREFERENCED_PARAMETER(PreviousState);
     OhciStage(Hc, OHCI_STAGE_D0_ENTRY);
+    /*
+     * Back from hibernation the board was off: clocks and PHY are as the
+     * firmware left them, and PrepareHardware, which checks and mends that
+     * before the first register access, does not run again.
+     */
+    if (PreviousState != WdfPowerDeviceD3Final && !Hc->CfgSkipPlatformCheck) {
+        status = OhciPlatformCheck(Hc);
+        if (!NT_SUCCESS(status))
+            return status;
+    }
     status = OhciStart(Hc);
     if (!NT_SUCCESS(status))
         return status;
@@ -385,8 +398,9 @@ OhciEvtGetCurrentFrameNumber(UCXCONTROLLER UcxController, PULONG FrameNumber)
 
 /*
  * UCX asks for a reset after UcxControllerNeedsReset (an unrecoverable
- * error). The schedule memory is kept: the registers are programmed again
- * and UCX is told the state was preserved.
+ * error). OhciStart resets the bus, so every device is back at address 0:
+ * the transfers end, and UCX is told that the state is gone, for the hub
+ * driver to enumerate the devices again. The schedule memory is kept.
  */
 static VOID
 OhciEvtControllerReset(UCXCONTROLLER UcxController)
@@ -396,11 +410,14 @@ OhciEvtControllerReset(UCXCONTROLLER UcxController)
     NTSTATUS status;
 
     OhciStop(Hc);
+    WdfSpinLockAcquire(Hc->Lock);
+    OhciFailAll(Hc);
+    WdfSpinLockRelease(Hc->Lock);
     status = OhciStart(Hc);
     if (!NT_SUCCESS(status)) {
         UcxControllerSetFailed(UcxController);
         return;
     }
-    UCX_CONTROLLER_RESET_COMPLETE_INFO_INIT(&info, UcxControllerStatePreserved, TRUE);
+    UCX_CONTROLLER_RESET_COMPLETE_INFO_INIT(&info, UcxControllerStateLost, TRUE);
     UcxControllerResetComplete(UcxController, &info);
 }

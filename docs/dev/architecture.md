@@ -8,7 +8,7 @@ How the drivers fit together, and where they come from.
 
 Windows finds hardware through ACPI. The firmware and its ACPI tables are in
 [edk2-rk3576](https://github.com/gahingwoo/edk2-rk3576) (which device on which
-board: its [ACPI page](https://edk2.gahingwoo.com/dev/acpi.html)). This
+board: its [ACPI page](https://edk2-rk3576.gahingwoo.com/dev/acpi.html)). This
 repository has the drivers for the controllers Windows has no inbox driver
 for. Windows has no clock, reset, power-domain or pin driver for this SoC, so
 the firmware sets each block up once and the drivers only program the block
@@ -26,7 +26,7 @@ itself.
 | Touch (JLCLab (LCKFB) TaishanPi 3M) | `RKCP9271` | [gt9271](../../drivers/input/gt9271) | VHF |
 | Bluetooth (TaishanPi 3M) | `RKCP4345` | [bcm4345bt](../../drivers/bluetooth/bcm4345bt) | BthX bus driver, in-box BthMini |
 | Audio | `RKCP3004`, `RKCP8388` | [rk3xi2sbus, csaudiork3x, es8323](../../drivers/audio) | ([audio](audio.md)) |
-| NVMe | PCIe | inbox stornvme | |
+| NVMe | PCIe | inbox stornvme | rk3xnvme on Windows 10 and on the TaishanPi 4M |
 | USB | `PNP0D10` | inbox usbxhci | |
 | GPU and display | `RKCP7402`, `RKCP7403` | [wddm-mali](https://github.com/gahingwoo/wddm-mali) | WDDM |
 | NPU | `RKCP3576` | [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu) | KMDF |

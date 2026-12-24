@@ -971,6 +971,60 @@ test_wlan_pure(void)
     free(q);
 }
 
+/*
+ * CMD53 errors on F2 with a link up. A frame to the chip goes out in
+ * pieces: when one fails, the chip must be told to forget the first ones
+ * (brcmf_sdio_txfail), or it takes the next frame for the rest. A read
+ * error costs the frame it hit, not those behind it, though the firmware
+ * indicates none of them again; nor do more frames than one pass reads.
+ */
+static void
+test_f2_errors(fake_chip *f, bwl_dev *d)
+{
+    unsigned char big[1400], eth[64];
+    unsigned i, sent = f->DataFromHost, bad = f->Violations, errors, total = 0;
+
+    memset(big, 0x5A, sizeof(big));
+    memset(big, 0x02, 6);
+    memcpy(big + 6, d->Wlan.Mac, 6);
+    big[12] = 0x08; big[13] = 0x00;
+    f->FailCmd53At = f->Cmd53 + 2;                          /* the second 512 (or 256) bytes */
+    CHECK_EQ(BwlTxEth(d, big, sizeof(big), 0), BWL_E_IO);
+    CHECK_EQ(d->Stats.TxAborts, 1);
+    for (i = 0; i < 2; i++) {
+        CHECK_EQ(BwlTxEth(d, eth, arp_request(d->Wlan.Mac, eth), 0), 0);
+        seen.NRx = 0;
+        CHECK(BwlService(d) >= 0);
+        CHECK_EQ(seen.NRx, 1);
+    }
+    CHECK_EQ(f->DataFromHost - sent, 2);
+    CHECK_EQ(f->Violations, bad);
+
+    /* three frames; the header read of the first fails */
+    memset(eth, 0, sizeof(eth));
+    for (i = 0; i < 3; i++) FakeApFrame(f, 0x0800, eth, 46);
+    seen.NRx = 0;
+    errors = 0;
+    f->FailCmd53At = f->Cmd53 + 3;                          /* intstatus read, its write, the header */
+    for (i = 0; i < 3; i++) errors += BwlService(d) < 0;
+    CHECK_EQ(errors, 1);
+    CHECK_EQ(seen.NRx, 2);
+    f->FailCmd53At = 0;
+
+    /* more than one pass takes */
+    for (i = 0; i < 150; i++) FakeApFrame(f, 0x0800, eth, 46);
+    seen.NRx = 0;
+    for (i = 0; i < 4; i++) {
+        int r = BwlService(d);
+
+        CHECK(r >= 0);
+        total += (unsigned)r;
+    }
+    CHECK_EQ(total, 150);
+    CHECK_EQ(seen.NRx, 150);
+    seen.NRx = 0;
+}
+
 static void
 test_wlan(int model)
 {
@@ -1173,6 +1227,28 @@ test_wlan(int model)
     for (i = 0; i < 3 && seen.NRx == 0; i++) CHECK(BwlService(&d) >= 0);
     CHECK_EQ(f.ArpReplies - before, 1);
     CHECK_EQ(seen.NRx, 1);
+    test_f2_errors(&f, &d);
+    /* A frame from the air laid out like a firmware event is data: only the
+     * event channel carries events. */
+    {
+        u8 ev[10 + 48];
+        u32 events = d.Stats.EventsRx, data = d.Stats.DataRx;
+
+        memset(ev, 0, sizeof(ev));
+        ev[6] = 0x10; ev[7] = 0x18;
+        ev[9] = BRCM_SUBTYPE_EVENT;
+        ev[10 + 7] = E_DEAUTH_IND;
+        memcpy(ev + 10 + 24, d.Wlan.Bssid, 6);
+        d.Wlan.Events = 0;
+        seen.NRx = 0;
+        FakeApFrame(&f, ETHERTYPE_BRCM, ev, sizeof(ev));
+        for (i = 0; i < 3 && seen.NRx == 0; i++) CHECK(BwlService(&d) >= 0);
+        CHECK_EQ(seen.NRx, 1);
+        CHECK_EQ(d.Stats.DataRx - data, 1);
+        CHECK_EQ(d.Stats.EventsRx, events);
+        CHECK_EQ(d.Wlan.Events & BWL_EV_DISCONNECT, 0);
+        CHECK_EQ(d.Wlan.Link, BWL_LINK_UP);
+    }
     /* the AP leaves */
     FakeApDeauth(&f, 7);
     CHECK_EQ(service_until(&d, BWL_EV_DISCONNECT, 5), 0);
