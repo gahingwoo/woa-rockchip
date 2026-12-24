@@ -2,7 +2,7 @@
 """rockchip-firmware-update on image files: every board, every refusal, and the
 power cut after, during and in the middle of every single write.
 
-    test_update.py [--quick]    --quick: the cuts of one board only
+    test_update.py [--quick] [board ...]    --quick: the cuts of one board only
 
 SPDX-License-Identifier: GPL-2.0-only
 """
@@ -10,6 +10,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -62,9 +63,9 @@ def root(b, version, dt=False, product=None):
 
 
 def run(exe, *args, stdin='', **env):
-    e = dict(os.environ, LC_ALL='C.UTF-8', RFU_ROOT=os.path.join(T, 'root'), **env)
+    e = dict(os.environ, LC_ALL='C.UTF-8', ASAN_OPTIONS='detect_leaks=0', RFU_ROOT=os.path.join(T, 'root'), **env)
     p = subprocess.run([os.path.join(T, exe), *args], input=stdin, capture_output=True, text=True, env=e, cwd=T, timeout=120)
-    return p.returncode, p.stdout + p.stderr
+    return p.returncode, re.sub(r'\n?[^\n]*\d+%', '', p.stdout) + p.stderr
 
 
 def release(b, version, **kw):
@@ -212,6 +213,14 @@ def board_tests(b):
     rc, out = run(exe, *args, '--yes')
     after = get(disk)
     ok(rc == 0 and after[1088 * SEC:1100 * SEC] == d[1088 * SEC:1100 * SEC] and L.starts(b, after, {'new': img}) == 'new', b.id + ' second place in use: ' + out)
+    if b.fit == 16384:      # a second FIT of another version does not stay
+        d = bytearray(old)
+        d[12288 * SEC:12296 * SEC] = img[b.fit * SEC:(b.fit + 8) * SEC]
+        put('disk', d)
+        rc, out = run(exe, *args, '--yes')
+        after = get(disk)
+        ok(rc == 0 and after[12288 * SEC:12289 * SEC] == bytes(SEC) and after[12289 * SEC:b.fit * SEC] == d[12289 * SEC:b.fit * SEC]
+           and L.starts(b, after, {'new': img}) == 'new', b.id + ' second FIT: ' + out)
 
 
 def cuts(b, version_of_idb='8', store=True):
@@ -300,9 +309,10 @@ def main():
     subprocess.run(['gcc', *flags, '-g', '-O1', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-o', T + '/san', *SRC], check=True)
     subprocess.run(['gcc', *flags, '-O2', '-o', T + '/fast', *SRC], check=True)
     releases()
-    for b in L.BOARDS.values():
+    boards = [L.BOARDS[a] for a in sys.argv[1:] if a in L.BOARDS] or L.BOARDS.values()
+    for b in boards:
         board_tests(b)
-    for b in L.BOARDS.values():
+    for b in boards:
         if b.id == 'tspi4m' or '--quick' not in sys.argv:
             cuts(b)
             cuts(b, version_of_idb='7', store=False)

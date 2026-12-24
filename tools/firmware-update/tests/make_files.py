@@ -18,8 +18,8 @@ want = bytearray(old)
 idb = L.idblock(b, '8')
 for lba in (64, 1088):
     want[lba * L.SEC:lba * L.SEC + len(idb)] = idb
-end = max(b.fit * L.SEC + b.total + 3 + o + s for _, o, s in b.images) // L.SEC + 1
-end = min(end, b.nv[0])
+end = max(b.fit * L.SEC + ((b.total + 511) & ~511) + o + s for _, o, s in b.images)
+end = min((end + L.SEC - 1) // L.SEC, b.nv[0])
 want[b.fit * L.SEC:end * L.SEC] = new[b.fit * L.SEC:end * L.SEC]
 for name, data in (('emmc', old), ('new.img', new), ('emmc.want', want)):
     with open(os.path.join(out, name), 'wb') as f:

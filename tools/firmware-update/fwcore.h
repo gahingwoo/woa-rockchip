@@ -33,6 +33,7 @@ typedef struct {
     const char *stamp;                      /* part of the version string, UTF-16 in the image */
     const char *main_image;                 /* the FIT image with EDK2 */
     uint32_t fit_lba, nv_lba, nv_count;
+    uint32_t fit_b;             /* where a second FIT's header would be, 0: no such place */
     uint32_t end;                           /* first sector past the firmware's area; the copy ends here */
     fw_part own[2];                         /* the firmware's own partitions, all have to be there */
     int own_count;
@@ -71,6 +72,8 @@ typedef struct {
 void fw_inspect(const uint8_t *m, uint32_t sectors, const fw_board *b, fw_info *out);
 /* length of a whole idblock (every SHA-256 right) at `lba`, else 0 */
 uint32_t fw_idb_sectors(const uint8_t *m, uint32_t sectors, uint32_t lba);
+/* the version string of this board's EDK2 lies where the FIT belongs, whatever its header looks like */
+int fw_has_stamp(const uint8_t *m, const fw_board *b);
 int fw_is_store(const uint8_t *sector);     /* a UEFI variable store starts here */
 int fw_is_empty(const uint8_t *p, size_t n);
 

@@ -25,16 +25,16 @@
 const fw_board fw_boards[] = {
     { "tspi3m", "TaishanPi 3M", RK3576_REPO, "TaishanPi3M-emmc-edk2-", ".img", "TaishanPi3M",
       "TaishanPi 3M", "lckfb,tspi-3m-rk3576", "rk3576-lckfb-tspi-3m", "rk3576-TaishanPi3M-", "edk2",
-      16384, 43648, 384, 65536, { { 64, 131071, NULL }, { 0, 0, NULL } }, 1 },
+      16384, 43648, 384, 12288, 65536, { { 64, 131071, NULL }, { 0, 0, NULL } }, 1 },
     { "cm5io", "ArmSoM CM5-IO", RK3576_REPO, "CM5IO-emmc-edk2-", ".img", "CM5IO",
       "CM5-IO", "armsom,cm5-io", "rk3576-armsom-cm5-io", "rk3576-CM5IO-", "edk2",
-      16384, 43648, 384, 65536, { { 64, 131071, NULL }, { 0, 0, NULL } }, 1 },
+      16384, 43648, 384, 12288, 65536, { { 64, 131071, NULL }, { 0, 0, NULL } }, 1 },
     { "tspi4m", "TaishanPi 4M", "gahingwoo/edk2-rk3588", "tspi-4m_UEFI_Release_", ".img", "tspi4m",
       "TaishanPi 4M", "lckfb,tspi-4m-rk3588", "tspi-4m", "-tspi4m.", "edk2",
-      2048, 15872, 384, 18432, { { 2048, 0, "uboot" }, { 0, 0, NULL } }, 1 },
+      2048, 15872, 384, 0, 18432, { { 2048, 0, "uboot" }, { 0, 0, NULL } }, 1 },
     { "tspi1m", "TaishanPi 1M", "gahingwoo/quartz64_uefi", "TAISHANPI-1M_EFI.img.gz", "", "tspi1m",
       "TaishanPi 1M", "lckfb,tspi-rk3566", "rk3566-lckfb-tspi", "-tspi1m.", "uboot",
-      20480, 26368, 256, 30720, { { 64, 20479, "loader" }, { 20480, 0, "uboot" } }, 2 },
+      20480, 26368, 256, 0, 30720, { { 64, 20479, "loader" }, { 20480, 0, "uboot" } }, 2 },
 };
 const int fw_board_count = (int)(sizeof fw_boards / sizeof fw_boards[0]);
 
@@ -260,6 +260,13 @@ static void find_version(const uint8_t *p, size_t n, const char *stamp, char *ou
     }
 }
 
+int fw_has_stamp(const uint8_t *m, const fw_board *b)
+{
+    char v[80] = "";
+    find_version(m + (size_t)b->fit_lba * SEC, (size_t)(b->nv_lba - b->fit_lba) * SEC, b->stamp, v, sizeof v);
+    return v[0] != 0;
+}
+
 int fw_is_store(const uint8_t *s)
 {
     static const uint8_t guid[16] = { 0x8d, 0x2b, 0xf1, 0xff, 0x96, 0x76, 0x8b, 0x4c, 0xa9, 0x85, 0x27, 0x47, 0x07, 0x5b, 0x4f, 0x50 };
@@ -291,17 +298,19 @@ void fw_inspect(const uint8_t *m, uint32_t sectors, const fw_board *b, fw_info *
     for (int i = 0; i < fw_board_count; i++)
         if (!strcmp(f.desc, fw_boards[i].fit_desc)) o->board = &fw_boards[i];
     if (!o->board) { snprintf(o->why, sizeof o->why, "it is for \"%s\"", f.desc); return; }
+    /* The images follow the header at the next sector: the releases are made with mkimage -B 0x200. */
     uint64_t nv0 = (uint64_t)b->nv_lba * SEC, nv1 = nv0 + (uint64_t)b->nv_count * SEC, end = base + f.total;
     for (int i = 0; i < f.n; i++) {
         fit_image *g = &f.img[i];
         if (!g->has_offset && !g->has_size) continue;       /* its data is in the header */
-        uint64_t s = base + (g->from_start ? 0 : (f.total + 3u) & ~3u) + g->offset, e = s + g->size;
+        uint64_t s = base + (g->from_start ? 0 : (f.total + SEC - 1) & ~(SEC - 1)) + g->offset, e = s + g->size;
         uint8_t h[32];
-        if (!g->has_offset || !g->has_size || e > room) { snprintf(o->why, sizeof o->why, "it is not whole (%s)", g->name); return; }
-        if (!strcmp(g->name, "nvdata")) {
+        if (!g->has_offset || !g->has_size) { snprintf(o->why, sizeof o->why, "it is not whole (%s)", g->name); return; }
+        if (!strcmp(g->name, "nvdata")) {       /* may lie behind the end of a file: it is not in there */
             if (s != nv0 || e != nv1) { snprintf(o->why, sizeof o->why, "it keeps the UEFI settings at another place"); return; }
             continue;
         }
+        if (e > room) { snprintf(o->why, sizeof o->why, "it is not whole (%s)", g->name); return; }
         if (!strcmp(g->name, b->main_image)) {
             have_main = 1;
             find_version(m + s, g->size, b->stamp, o->version, sizeof o->version);
@@ -394,13 +403,17 @@ void fw_make_plan(const fw_board *b, const uint8_t *cur, const uint8_t *img, con
     if (memcmp(cur + (size_t)IDB_LBA * SEC, idb, (size_t)n * SEC)) {
         /* The second place: an idblock, free, or our own torn copy (its first sector is zero).
          * Anything else that lies there stays. */
-        if (!memcmp(two, "RKNS", 4) || fw_is_empty(two, SEC)) {
+        if (IDB2_LBA + n <= b->fit_lba && (!memcmp(two, "RKNS", 4) || fw_is_empty(two, SEC))) {
             p->second_place = 1;
             add(p, "idblock 2", IDB2_LBA, n, idb, cur, b);
         }
         add(p, "idblock", IDB_LBA, n, idb, cur, b);
     }
     add(p, "FIT", b->fit_lba, next->fit_end - b->fit_lba, img + (size_t)b->fit_lba * SEC, cur, b);
+    /* A second FIT, from a firmware with two copies: this tool writes one, so the
+     * other must not stay behind as a different version. Last, when the first is whole. */
+    static const uint8_t zero[SEC] = { 0 };
+    if (b->fit_b && be32(cur + (size_t)b->fit_b * SEC) == 0xd00dfeed) add(p, "FIT 2 off", b->fit_b, 1, zero, cur, b);
 }
 
 uint32_t fw_plan_sectors(const fw_plan *p, const uint8_t *cur)

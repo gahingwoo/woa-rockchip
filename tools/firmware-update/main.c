@@ -543,8 +543,9 @@ static int run(int argc, char **argv)
     int store = fw_is_store(nv) || fw_is_empty(nv, nvb), repair = 0;
     if (now.board && now.board != b) { say(T("The eMMC holds the firmware of the %s.", "eMMC 里是 %s 的固件。"), now.board->title); return stop("That does not fit this board.", "和这块板子不符。"); }
     if (now.state != FW_OK || !now.idb_count) {
-        /* An update that was cut off: the FIT's first sector is zero, or parts of it are old and parts new. */
-        repair = store && (now.board == b || (now.state == FW_NO_FIT && fw_is_empty(cur + (size_t)b->fit_lba * SEC, SEC)) || fw_is_store(nv));
+        /* An update that was cut off: the FIT's first sector is zero or half written, or parts are old and parts
+         * new. The settings or our EDK2 behind it say that this place is ours. */
+        repair = store && (now.board == b || (now.state == FW_NO_FIT && fw_is_empty(cur + (size_t)b->fit_lba * SEC, SEC)) || fw_is_store(nv) || fw_has_stamp(cur, b));
         if (!repair) { say("eMMC: %s", now.why); return stop("The eMMC does not hold our UEFI firmware. Use Maskrom Studio on a PC.", "eMMC 里没有我们的 UEFI 固件。请用电脑上的 Maskrom Studio。"); }
     }
     if (!store) return stop("The UEFI settings are not where this firmware keeps them. Use Maskrom Studio on a PC.", "UEFI 设置不在固件应有的位置。请用电脑上的 Maskrom Studio。");

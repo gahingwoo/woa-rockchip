@@ -52,7 +52,7 @@ BOARDS = {
                     asset='TAISHANPI-1M_EFI.img.gz', features='tspi1m', stamp='v2.3-tspi1m.%s', fit=20480, total=3049,
                     images=[('atf-1', 0, 106496), ('atf-2', 106496, 7764), ('atf-3', 114688, 20739), ('atf-4', 135680, 40960),
                             ('atf-5', 176640, 8192), ('atf-6', 184832, 8192), ('optee', 193024, 465320), ('fdt', 658432, 57604),
-                            ('uboot', 0x100000 - 3052, 2097152)],
+                            ('uboot', 0x100000 - 3072, 2097152)],
                     nvname=None, nv=(26368, 256), parts=[(64, 20479, 'loader'), (20480, 30719, 'uboot')], os_first=30720, end=32768, idb=(116, 268)),
 }
 
@@ -115,7 +115,7 @@ def make(b, version, desc=None, nv=None):
     img[:34 * SEC] = gpt([p for p in b.parts], 32768)
     idb = idblock(b, version)
     img[64 * SEC:64 * SEC + len(idb)] = idb
-    base, ext = b.fit * SEC, (b.total + 3) & ~3
+    base, ext = b.fit * SEC, (b.total + 511) & ~511
     nv = nv or b.nv
     images = {}
     for name, off, size in b.images:
@@ -134,8 +134,8 @@ def make(b, version, desc=None, nv=None):
             images[name]['hash'] = {'value': hashlib.sha256(d).digest(), 'algo': 'sha256'}
     if b.nvname:
         images['nvdata'] = {'data-size': nv[1] * SEC, 'data-offset': nv[0] * SEC - base - ext}
-        img[nv[0] * SEC:(nv[0] + nv[1]) * SEC] = b'\xff' * (nv[1] * SEC) if len(img) > nv[0] * SEC else b''
-        del img[b.end * SEC:]
+        if b.end > nv[0]:       # the 4M's file ends before its settings
+            img[nv[0] * SEC:(nv[0] + nv[1]) * SEC] = b'\xff' * (nv[1] * SEC)
     img[base:base + b.total] = fdt(b.total, {'images': images, 'configurations': {'default': 'conf', 'conf': {'description': desc or b.desc}}})
     return bytes(img)
 
@@ -182,7 +182,7 @@ def starts(b, d, versions, second=True):
     if d[base:base + 4] != b'\xd0\x0d\xfe\xed':
         return 'no fit'
     nv = range(b.nv[0] * SEC, (b.nv[0] + b.nv[1]) * SEC)
-    end = max(base + b.total + 3 + o + s for _, o, s in b.images)
+    end = max(base + ((b.total + 511) & ~511) + o + s for _, o, s in b.images)
     for name, img in versions.items():      # with a mark, the whole FIT has to be one of them
         if d[base:min(end, nv.start)] == img[base:min(end, nv.start)]:
             return name
