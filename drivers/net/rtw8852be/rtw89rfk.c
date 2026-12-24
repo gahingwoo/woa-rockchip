@@ -242,6 +242,19 @@ rtw89b_track(void *state, const rtw89b_chan *chan, unsigned char *thermal)
     rtw8852b_dpk_track(rtwdev);
 }
 
+/* rtw8852b_rfk_band_changed. Without TSSI running there is nothing to move to the band */
+void
+rtw89b_band(void *state, const rtw89b_chan *chan)
+{
+    struct rtw89_dev *rtwdev = (struct rtw89_dev *)state;
+
+    if (!rtwdev->is_tssi_mode[RF_PATH_A] && !rtwdev->is_tssi_mode[RF_PATH_B]) {
+        return;
+    }
+    set_chan(rtwdev, chan);
+    rtw8852b_tssi_scan(rtwdev, RTW89_PHY_0, &rtwdev->chan);
+}
+
 void
 rtw89b_result_get(void *state, rtw89b_result *r)
 {

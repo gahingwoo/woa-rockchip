@@ -2746,6 +2746,16 @@ test_rfk89(const u8 *file, u32 file_len, const u8 *img, u32 len)
             if (c == 0 && engine == 1) {
                 printf("  all four %u ms; tracking: thermal %u %u\n", ms, f.d.phy.rfk89_thermal[0], f.d.phy.rfk89_thermal[1]);
             }
+            /* a scan on the other band with TSSI running: its tables for that band, once */
+            rec = a;
+            a->n = a->over = 0;
+            f.d.ops = &rec_ops;
+            CHECK(rtw_set_channel_bw(&f.d, chans[c].ch == 6 ? 36 : 6, RTW_BW_20, &cfg) == RTW_OK, "the other band");
+            k = a->n;
+            rtw_rfk89_band(&f.d);
+            f.d.ops = &sim_ops;
+            rec = NULL;
+            CHECK(a->n > k + 50 && f.d.phy.rfk89_bands == 1 && a->over == 0, "band change with TSSI: %u writes", a->n - k);
         }
     }
     /* nothing calibrated: tracking does nothing, and no bit does nothing */
@@ -2754,7 +2764,15 @@ test_rfk89(const u8 *file, u32 file_len, const u8 *img, u32 len)
     rtw_rfk89_track(&f.d);
     rtw_rfk89_run(&f.d, 0);
     rtw_rfk89_run(&f.d, RTW89B_DPK_TRK);
-    CHECK(f.d.phy.rfk89_tracks == 0 && f.d.phy.rfk89_ready == 0, "off is off");
+    rtw_rfk89_band(&f.d);
+    rtw_rfk89_setup(&f.d);
+    rec = a;
+    a->n = 0;
+    f.d.ops = &rec_ops;
+    rtw_rfk89_band(&f.d);       /* no TSSI: no write */
+    f.d.ops = &sim_ops;
+    rec = NULL;
+    CHECK(f.d.phy.rfk89_tracks == 0 && f.d.phy.rfk89_bands == 0 && a->n == 0, "off is off");
     free(a);
     free(b);
     free(chip);

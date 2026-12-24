@@ -253,7 +253,7 @@ typedef struct rtw_phy_state {
     /* rtw89's own calibrations (rtwrfk89.c, rtw89rfk.c): their state, and what they did */
     u64 rfk89[RTW89B_WORDS];
     int rfk89_ready;
-    u32 rfk89_runs, rfk89_last, rfk89_tracks;
+    u32 rfk89_runs, rfk89_last, rfk89_tracks, rfk89_bands;
     u32 rfk89_coex, rfk89_sch_tx;   /* coexistence notices and TX scheduler stops asked for, not done */
     u8 rfk89_thermal[2];
     rtw89b_result rfk89_res;
@@ -690,6 +690,7 @@ void rtw_rfk89_cfg(const rtw_dev *d, rtw89b_cfg *cfg);
 void rtw_rfk89_setup(rtw_dev *d);
 void rtw_rfk89_reset(rtw_dev *d);
 void rtw_rfk89_run(rtw_dev *d, u32 what);
+void rtw_rfk89_band(rtw_dev *d);
 void rtw_rfk89_track(rtw_dev *d);
 u32 rtw_rfk_iqk(rtw_dev *d);    /* rtwiqk.c: TX and RX IQ calibration; 0, or what failed (iqk_fail) */
 

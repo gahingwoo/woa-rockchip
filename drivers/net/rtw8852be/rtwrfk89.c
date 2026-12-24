@@ -181,6 +181,21 @@ rtw_rfk89_run(rtw_dev *d, u32 what)
     d->phy.rfk89_last = what;
 }
 
+/* the radio is on another band than before (a scan): TSSI, if it runs, for that band */
+void
+rtw_rfk89_band(rtw_dev *d)
+{
+    rtw89b_chan c;
+
+    if (!d->phy.rfk89_ready || d->phy.chan.channel == 0 ||
+        (d->phy.rfk89_res.tssi_mode[0] == 0 && d->phy.rfk89_res.tssi_mode[1] == 0)) {
+        return;
+    }
+    rfk89_chan(d, &c);
+    rtw89b_band(d->phy.rfk89, &c);
+    d->phy.rfk89_bands++;
+}
+
 void
 rtw_rfk89_track(rtw_dev *d)
 {

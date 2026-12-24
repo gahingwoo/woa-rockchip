@@ -658,14 +658,19 @@ int
 RtwScanChannel(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ UCHAR Channel)
 {
     rtw_w3_cfg cfg;
+    u8 band;
     int ret;
 
     if (!Ctx->RadioReady) {
         return RTW_EPERM;
     }
     W4Config(Ctx, &cfg);
+    band = Ctx->Core.phy.chan.band;
     /* the radio already there (a scan while linked): leave it alone */
     ret = Ctx->Core.phy.chan.channel == Channel ? RTW_OK : rtw_set_channel(&Ctx->Core, Channel, &cfg);
+    if (ret == RTW_OK && Ctx->Core.phy.chan.band != band) {
+        rtw_rfk89_band(&Ctx->Core);     /* rtw8852b_rfk_band_changed; nothing unless Rfk89's TSSI runs */
+    }
     WdfInterruptAcquireLock(Ctx->Interrupt);
     Ctx->W2.channel = Channel;      /* for beacons without a DS parameter set */
     WdfInterruptReleaseLock(Ctx->Interrupt);
@@ -723,6 +728,10 @@ RtwJoinChannel(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ UCHAR Channel, _In_ UCHAR Bw, 
     W4Config(Ctx, &cfg);
     /* Rfk89: which calibrations run as Linux rtw89 has them (rtw89rfk.c), RTW89B_* bits; 0: none */
     rfk = Knob(Ctx, L"Rfk89", 0, 0, RTW89B_ALL);
+    if ((rfk & (RTW89B_TSSI | RTW89B_DPK)) != 0) {
+        /* our RX DCK and IQK do not know of a path in TSSI mode, and rtw89 runs all four together */
+        rfk |= RTW89B_RX_DCK | RTW89B_IQK;
+    }
     Ctx->Rfk89 = rfk;
     if (Ctx->Core.phy.chan.channel != Channel || Ctx->Core.phy.chan.bw != Bw) {
         ret = rtw_set_channel_bw(&Ctx->Core, Channel, Bw, &cfg);

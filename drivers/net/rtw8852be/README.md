@@ -269,8 +269,9 @@ found:
 | 0x20 | DPK (predistortion) | each join |
 | 0x40 | DPK tracking by temperature | every 2 seconds while connected |
 
-TSSI runs without its alignment packets, and Bluetooth is not told of a
-calibration: keep Bluetooth idle while testing these.
+0x10 and 0x20 bring 0x04 and 0x08 with them. TSSI runs without its
+alignment packets, and Bluetooth is not told of a calibration: keep
+Bluetooth idle while testing these.
 
 The calibration code in `rtw89/` is Linux rtw89's `rtw8852b_rfk.c` and its
 tables (Copyright Realtek Corporation, GPL-2.0 OR BSD-3-Clause), generated
