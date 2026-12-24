@@ -3,7 +3,7 @@
  "offline": [
   {"dir": "rk3xgpio", "from": "media/woa-drivers/rk3xgpio", "soc": ["RK3566", "RK3576", "RK3588"], "builds": [19041, 99999]},
   {"dir": "dwcsdhc", "from": "media/woa-drivers/dwcsdhc", "soc": ["RK3566", "RK3576", "RK3588"], "builds": [19041, 99999]},
-  {"dir": "dwcmshc", "from": "media/woa-drivers/dwcmshc", "soc": ["RK3566", "RK3576", "RK3588"], "builds": [19041, 99999]},
+  {"dir": "dwcmshc", "from": "media/woa-drivers/dwcmshc", "soc": ["RK3566", "RK3576"], "builds": [19041, 99999]},
   {"dir": "rk3xnvme", "from": "offline/rk3xnvme", "soc": ["RK3576"], "builds": [19041, 21999], "stornvme": "rank"},
   {"dir": "rk3xnvme11", "from": "offline/rk3xnvme11", "soc": ["RK3588"], "builds": [22000, 99999], "stornvme": "off"}
  ],

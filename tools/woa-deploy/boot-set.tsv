@@ -1,0 +1,51 @@
+# boot-set.tsv - which driver packages go into Windows before its first start.
+#
+# Only what a board needs to boot and to get through the first setup pages is
+# added to the WinPE image and to the offline Windows (DISM /Add-Driver).
+# Every other package is copied to C:\woa-late and installed after the first
+# sign-in by late-drivers.ps1, one after the other, the GPU last. A package
+# that is not named here is after-sign-in.
+#
+# Columns, separated by tabs (spaces work too; only "reason" may hold spaces):
+#   soc      RK3566, RK3576, RK3588 or all
+#   board    all, or one board id of tools\rk3576-drivers\board-ids.tsv
+#            (tspi1m, tspi3m, tspi4m, cm5io, rock4d). Information for the
+#            checker: the deploy scripts select by soc only, because an INF
+#            binds nothing on a board whose firmware does not publish its ID.
+#   package  the folder in woa-drivers, as in tools\rk3576-drivers\drivers.tsv
+#   inf      the INF in it
+#   where    a comma list of winpe and offline, or after-sign-in
+#            winpe         in boot.wim, so that WinPE sees the target disk.
+#                          tools\winpe-kit\make-kit.py takes the kit's image
+#                          drivers and their SoCs from these rows.
+#            offline       added to the applied Windows before its first start
+#            after-sign-in named here only to say why it is NOT in the set
+#   reason   why
+#
+# Inbox, so in no row: USB 3 host (usbxhci on the DWC3, PNP0D10), USB
+# keyboard, mouse and storage (hidusb, kbdhid, mouhid, usbstor, uaspstor),
+# the PCIe host (pci.sys on the firmware's ECAM), NVMe on the RK3576 with
+# Windows 11 (stornvme), the disk on SD and eMMC (sdstor, made boot-start by
+# deploy-windows.cmd and add-drivers.cmd), the display of the setup pages
+# (BasicDisplay on the firmware's frame buffer).
+#
+# soc	board	package	inf	where	reason
+all	all	dwcsdhc	dwcsdhc.inf	winpe,offline	eMMC host (boot-start). Without it INACCESSIBLE_BOOT_DEVICE; WinPE cannot see the eMMC.
+RK3576	all	dwcmshc	dwcmshc.inf	winpe,offline	SD slot host: Windows on an SD card, and WinPE reading its files from one.
+RK3566	tspi1m	dwcmshc	dwcmshc.inf	winpe,offline	SD slot host: Windows on an SD card, and WinPE reading its files from one.
+RK3588	tspi4m	wp-dwcmshc	dwcmshc.inf	offline	SD slot host of the RK3588 (worproject's build; ours refuses that controller). Not in the WinPE kit, which holds only our own drivers.
+RK3588	tspi4m	rk3xnvme11	rk3xnvme.inf	winpe,offline	NVMe on the RK3588: inbox stornvme hangs Windows there. win10-nvme.cmd takes stornvme.inf out of PCI\CC_010802 and disables its service in the same image.
+RK3576	cm5io	rk3xnvme	rk3xnvme.inf	winpe,offline	NVMe under Windows 10 only (19041-21999): stornvme faults there (0x7E). Windows 11 keeps stornvme. win10-nvme.cmd unbinds stornvme.
+RK3576	rock4d	rk3xnvme	rk3xnvme.inf	winpe,offline	As on the CM5-IO.
+RK3588	tspi4m	rkcp0d20-ehci	rkcp0d20-ehci.inf	offline	USB 2.0 ports from build 26100 (INF only, inbox usbehci): a keyboard or mouse there must work on the setup pages.
+RK3566	tspi1m	rkcp0d20-ehci	rkcp0d20-ehci.inf	offline	The USB 2.0 Type-A port, the only place for a keyboard on the 1M. deploy-windows.cmd adds it with the third-party usbehci (ehci-3rdparty.ps1).
+all	all	rk3xgpio	rk3xgpio.inf	winpe,offline	GPIO: SD card detect (so in WinPE too), and the touch screen's interrupt and reset lines.
+all	all	rk3xi2c	rk3xi2c.inf	offline	I2C: the touch screen sits on it.
+RK3576	tspi3m	gt9271	gt9271.inf	offline	Touch on the setup pages: a board with only the DSI screen has no other input.
+RK3588	tspi4m	gt9271	gt9271.inf	offline	Touch on the setup pages: a board with only the DSI screen has no other input.
+RK3566	tspi1m	ft5x06	ft5x06.inf	offline	Touch on the setup pages (3.1in screen).
+all	all	dwc_eqos	dwc_eqos.inf	offline	Ethernet, Windows 11. Yes: with a cable it is the way in when setup hangs (sshd), and it sets the clock, which the test certificates need. It does nothing without a cable; setup needs no network (BypassNRO).
+RK3576	all	dwc_eqos10	dwc_eqos.inf	offline	Ethernet, Windows 10 build of dwc_eqos. As above.
+RK3566	tspi1m	dwc_eqos10	dwc_eqos.inf	offline	Ethernet, Windows 10 build of dwc_eqos. As above.
+all	all	maliwddm	maliwddm.inf	after-sign-in	GPU. A hang in its user-mode driver blocked the setup pages (white or black screen, 2026-12-24). Installed last.
+all	all	malivop	malivop.inf	after-sign-in	Display controller name, part of the GPU package.

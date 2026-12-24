@@ -21,4 +21,6 @@ others from the medium.
     registry.ps1 -Kit C:\kit                       (Windows, needs the ADK's DISM)
     python make-kit.py <version> C:\kit <out.zip>
 
-To add a storage driver, add a line to `offline` in `kit.json`.
+To add a storage driver, add a row with `winpe` to
+`tools/woa-deploy/boot-set.tsv` and a line to `offline` in `kit.json`;
+`make-kit.py` stops when the two disagree.

@@ -9,7 +9,9 @@
     offline/   drivers that go only into boot.wim (NVMe)
     registry/  <Windows>/<driver>.json from driver-registry.py
     image/     startnet.cmd
-kit.json beside this script says which driver is for which SoC and build.
+kit.json beside this script says where each image driver comes from and for
+which builds; which drivers are in the image, and for which SoC, comes from
+tools/woa-deploy/boot-set.tsv (the rows that say winpe).
 
 Nothing of Microsoft may be in the kit: a program or driver that names
 Microsoft as its maker, and a boot.wim, BCD or .efi file, stop this script.
@@ -26,10 +28,35 @@ TOP = ('media', 'offline', 'registry', 'image')
 NOT_OURS = re.compile(r'(\.(wim|esd|efi|sdi|mui|ttf|cab|msi|ppkg)|/bcd)$', re.I)
 MAKER = 'CompanyName'.encode('utf-16-le')
 MICROSOFT = 'Microsoft Corp'.encode('utf-16-le')
+BOOT_SET = os.path.join(HERE, '..', 'woa-deploy', 'boot-set.tsv')
+ALL_SOCS = ('RK3566', 'RK3576', 'RK3588')
 
 
 def text(b):
     return b.decode('utf-16') if b[:2] in (b'\xff\xfe', b'\xfe\xff') else b.decode('latin-1')
+
+
+def boot_set(path):
+    """package -> SoCs, for the rows of boot-set.tsv that say winpe."""
+    socs = {}
+    for line in open(path, encoding='utf-8'):
+        f = line.split()
+        if len(f) < 5 or f[0].startswith('#') or 'winpe' not in f[4].split(','):
+            continue
+        which = ALL_SOCS if f[0] == 'all' else (f[0],)
+        socs.setdefault(f[2], set()).update(which)
+    return socs
+
+
+def apply_boot_set(kit, want):
+    """The image drivers are those boot-set.tsv names, for the SoCs it names."""
+    have = {d['dir'] for d in kit['offline']}
+    for n in sorted(set(want) - have):
+        raise SystemExit(f'boot-set.tsv puts {n} into WinPE, kit.json has no line for it')
+    for d in kit['offline']:
+        if d['dir'] not in want:
+            raise SystemExit(f'kit.json has {d["dir"]}, boot-set.tsv does not put it into WinPE')
+        d['soc'] = [s for s in ALL_SOCS if s in want[d['dir']]]
 
 
 def main():
@@ -48,6 +75,7 @@ def main():
             raise SystemExit(f'{p} is not ours to give away')
 
     kit = json.load(open(os.path.join(HERE, 'kit.json')))
+    apply_boot_set(kit, boot_set(BOOT_SET))
     names = {p.lower(): p for p in files}
     if 'image/startnet.cmd' not in files:
         raise SystemExit('no image/startnet.cmd')
