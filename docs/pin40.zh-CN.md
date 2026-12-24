@@ -82,3 +82,5 @@ powershell -ExecutionPolicy Bypass -File i2c-scan.ps1 -Bus I2C7
 - 在 Windows 运行时切换引脚功能。功能由 Setup 里的两个选项决定。
 - 在程序里设置上拉或下拉。需要的话请自己外接电阻。
 - 泰山派 4M 和泰山派 1M。
+
+泰山派 4M 没有 40 针排针。PWM（3M 的 22、36 脚，驱动 rk3xpwm）正在做：[pin40-pwm](dev/pin40-pwm.zh-CN.md)；用带 PWM 的固件时，6 号以后的 Windows 引脚号会前移，见 `tools/pin40/pins/tspi3m.json`。

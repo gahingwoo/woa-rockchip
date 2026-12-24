@@ -84,3 +84,5 @@ and 18 instead. Pins not listed are power, ground or not usable.
 - Changing a pin's function while Windows runs. It is fixed by the two Setup options.
 - Pull-ups and pull-downs from a program. Add your own resistor if you need one.
 - TaishanPi 4M and TaishanPi 1M.
+
+The TaishanPi 4M has no 40-pin header. PWM (pins 22 and 36 of the 3M, driver rk3xpwm) is in work: [dev/pin40-pwm.md](dev/pin40-pwm.md); with that firmware the Windows pin numbers after 6 move up, see `tools/pin40/pins/tspi3m.json`.

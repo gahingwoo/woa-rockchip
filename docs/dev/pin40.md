@@ -220,3 +220,5 @@ Nothing above has run on hardware. In this order, one board at a time
 5. Then the CM5-IO (on its branch) and the ROCK 4D, the same steps; on the
    CM5-IO, check the debug console on pins 8/10 keeps working with both
    options on.
+
+The TaishanPi 4M has no 40-pin header. PWM (pins 22 and 36 of the 3M, driver rk3xpwm) is in work: [pin40-pwm.md](pin40-pwm.md); with that firmware the Windows pin numbers after 6 move up, see `tools/pin40/pins/tspi3m.json`.

@@ -1,6 +1,6 @@
 # 40-pin header PWM (design note, TaishanPi 3M)
 
-Status: not implemented. GPIO, I2C, SPI and UART are covered by
+Status: driver skeleton in `rk3xpwm` (drivers/pwm), firmware on edk2-rk3576 branch header-pins (PWM2 ch6 pin 22, ch7 pin 36); neither compiled with the WDK nor run on a board. GPIO, I2C, SPI and UART are covered by
 [pin40.md](pin40.md); PWM is missing. This note collects what an
 implementation needs. Items marked "to check" are not proven by a file on
 disk.

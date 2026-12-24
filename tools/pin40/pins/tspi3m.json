@@ -35,7 +35,7 @@
    "use": "uart",
    "bus": "UART4",
    "signal": "TX",
-   "windows_pin_uart_off": 15
+   "windows_pin_uart_off": 13
   },
   {
    "header": 10,
@@ -43,7 +43,7 @@
    "use": "uart",
    "bus": "UART4",
    "signal": "RX",
-   "windows_pin_uart_off": 16
+   "windows_pin_uart_off": 14
   },
   {
    "header": 11,
@@ -98,8 +98,9 @@
   {
    "header": 22,
    "soc": "GPIO2_D6",
-   "use": "gpio",
-   "windows_pin": 7
+   "use": "pwm",
+   "bus": "PWM2_CH6",
+   "signal": "OUT"
   },
   {
    "header": 23,
@@ -140,37 +141,38 @@
    "header": 29,
    "soc": "GPIO2_C0",
    "use": "gpio",
-   "windows_pin": 8
+   "windows_pin": 7
   },
   {
    "header": 31,
    "soc": "GPIO2_B0",
    "use": "gpio",
-   "windows_pin": 9
+   "windows_pin": 8
   },
   {
    "header": 32,
    "soc": "GPIO2_C7",
    "use": "gpio",
-   "windows_pin": 10
+   "windows_pin": 9
   },
   {
    "header": 33,
    "soc": "GPIO4_A7",
    "use": "gpio",
-   "windows_pin": 11
+   "windows_pin": 10
   },
   {
    "header": 35,
    "soc": "GPIO0_D2",
    "use": "gpio",
-   "windows_pin": 12
+   "windows_pin": 11
   },
   {
    "header": 36,
    "soc": "GPIO2_D7",
-   "use": "gpio",
-   "windows_pin": 13
+   "use": "pwm",
+   "bus": "PWM2_CH7",
+   "signal": "OUT"
   },
   {
    "header": 37,
@@ -178,13 +180,13 @@
    "use": "uart",
    "bus": "UART8",
    "signal": "TX",
-   "windows_pin_uart_off": 17
+   "windows_pin_uart_off": 15
   },
   {
    "header": 38,
    "soc": "GPIO3_A2",
    "use": "gpio",
-   "windows_pin": 14
+   "windows_pin": 12
   },
   {
    "header": 40,
@@ -192,7 +194,8 @@
    "use": "uart",
    "bus": "UART8",
    "signal": "RX",
-   "windows_pin_uart_off": 18
+   "windows_pin_uart_off": 16
   }
- ]
+ ],
+ "note": "Numbering of edk2-rk3576 branch header-pins (PWM on pins 22 and 36). Firmware up to 0.7 offers 22 and 36 as GPIO: Windows pins 7 and 13, 19 pins in all."
 }

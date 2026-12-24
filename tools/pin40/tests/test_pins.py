@@ -6,7 +6,7 @@ Pin40RhProxy.asl from the firmware) and --board NAME it also checks that
 the GPIO order in the data is the order of the firmware's table."""
 import argparse, glob, json, os, re, sys
 
-USES = {"gpio", "uart", "i2c", "spi", "reserved", "power", "ground", "nc", "adc"}
+USES = {"gpio", "uart", "i2c", "spi", "pwm", "reserved", "power", "ground", "nc", "adc"}
 SOC = re.compile(r"^GPIO[0-4]_[A-D][0-7]$")
 errors = []
 
@@ -36,7 +36,7 @@ def check(f):
             if s in socs:
                 err(f, "SoC pin %s twice" % s)
             socs.add(s)
-        if use in ("uart", "i2c", "spi") and not (p.get("bus") and p.get("signal")):
+        if use in ("uart", "i2c", "spi", "pwm") and not (p.get("bus") and p.get("signal")):
             err(f, "pin %s: bus or signal missing" % h)
         if "windows_pin" in p and use != "gpio":
             err(f, "pin %s: only a gpio pin has windows_pin" % h)
