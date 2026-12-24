@@ -2319,6 +2319,69 @@ test_ro_session(void)
     CHECK(rtw_bar_parse(f, 20, me, ap, &tid, &ssn) == 0, "BAR: a block ack");
 }
 
+/* the packet number check behind the reorder buffer, as w4.c's PushRx does it */
+typedef struct pn_out { rtw_rxpn pn; u32 up, refused; } pn_out;
+
+static void
+pn_got(void *c, const u8 *f, u32 len, u32 tag)
+{
+    pn_out *o = c;
+
+    (void)tag;
+    if (rtw_rx_pn_ok(&o->pn, f, len, 0)) {
+        o->up++;
+    } else {
+        o->refused++;
+    }
+}
+
+static u32
+pn_frame(u8 *f, u32 sn, u32 pn)
+{
+    memset(f, 0, 64);
+    f[0] = 0x88; f[1] = 0x42;           /* QoS data, from DS, protected */
+    rtw_put_le16(f + 22, (u16)((sn & 0xFFF) << 4));
+    f[26] = (u8)pn; f[27] = (u8)(pn >> 8); f[29] = 0x20; f[30] = (u8)(pn >> 16);
+    return 64;
+}
+
+static void
+test_pn_after_reorder(void)
+{
+    static rtw_ro ro;
+    static u8 mem[64 * RTW_FQ_SLOT];
+    static pn_out a, b;
+    u8 f[64];
+    u32 i, n;
+
+    /* sequence numbers 0 to 64 of TID 0; the sender's frames of another TID take every other
+     * packet number. Number 1 is lost and comes again after the 63 that followed it. */
+    memset(&a, 0, sizeof(a));
+    memset(&b, 0, sizeof(b));
+    ro.mem = mem;
+    rtw_ro_start(&ro, 0, 0, pn_got, &b);
+    for (i = 0; i <= 65; i++) {
+        u32 sn = i == 0 ? 0 : i <= 63 ? i + 1 : i == 64 ? 1 : 65;
+
+        n = pn_frame(f, sn, 100 + 2 * sn);
+        pn_got(&a, f, n, 1);                            /* as the frames arrive */
+        rtw_ro_rx(&ro, f, n, 1, i, pn_got, &b);         /* behind the reorder buffer */
+    }
+    CHECK(a.up == 65 && a.refused == 1, "PN on arrival: %u up, %u refused", a.up, a.refused);
+    CHECK(b.up == 66 && b.refused == 0 && ro.count == 0 && ro.head == 66, "PN in order: %u up, %u refused, head %u",
+          b.up, b.refused, ro.head);
+    /* a recorded frame sent again under a new sequence number is still refused */
+    n = pn_frame(f, 66, 100 + 2 * 40);
+    rtw_ro_rx(&ro, f, n, 1, 70, pn_got, &b);
+    CHECK(b.up == 66 && b.refused == 1 && ro.head == 67, "PN replay: %u up, %u refused", b.up, b.refused);
+    /* and one that is not reordered (a group frame, no session) is checked all the same */
+    n = pn_frame(f, 67, 100 + 2 * 67);
+    pn_got(&b, f, n, 1);
+    pn_got(&b, f, n, 1);
+    CHECK(b.up == 67 && b.refused == 2, "PN without a session: %u up, %u refused", b.up, b.refused);
+    rtw_ro_stop(&ro, pn_got, &b);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -2387,6 +2450,7 @@ main(int argc, char **argv)
     test_reorder();
     printf("data path: block ack sessions\n");
     test_ro_session();
+    test_pn_after_reorder();
 
     free(buf);
     printf("%s (%d failures)\n", failures ? "FAIL" : "PASS", failures);

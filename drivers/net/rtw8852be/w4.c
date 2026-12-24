@@ -243,12 +243,24 @@ MacEq(_In_reads_(6) const u8 *A, _In_reads_(6) const u8 *B)
     return RtlEqualMemory(A, B, 6) ? TRUE : FALSE;
 }
 
-/* a data frame, in order, into NetAdapter's FIFO; the interrupt lock held */
+/*
+ * A data frame, in order, into NetAdapter's FIFO; the interrupt lock held.
+ * Its packet number is checked here and not as the frame arrives: the
+ * frames of a block ack session are in the sender's order only after the
+ * reorder buffer (mac80211 checks it after reordering too). A repeated
+ * frame comes after up to 63 later ones of its TID, and the sender's one
+ * counter also numbers its frames of other TIDs in between, so on arrival
+ * it can be further behind than the 64 numbers rtw_rx_pn_ok remembers.
+ */
 static void
 PushRx(void *C, const u8 *F, u32 Len, u32 Tag)
 {
     PRTW_DEVICE_CONTEXT ctx = (PRTW_DEVICE_CONTEXT)C;
 
+    if (!rtw_rx_pn_ok(&ctx->RxPn, F, Len, (u32)(KeQueryInterruptTime() / 10000))) {
+        ctx->RxDataDrops++;
+        return;     /* sent before: a replay */
+    }
     if (rtw_fq_push(&ctx->RxData, F, Len, Tag)) {
         ctx->RxPending = 1;
         ctx->RxDataFrames++;
@@ -376,10 +388,7 @@ RtwOnFrame(void *C, const rtw_rx_pkt *P)
         if (rtw_rx_dup(&ctx->RxDup, f, P->len)) {
             return;     /* a retry of a frame already taken (our ACK did not get through) */
         }
-        if (!rtw_rx_pn_ok(&ctx->RxPn, f, P->len, (u32)(KeQueryInterruptTime() / 10000))) {
-            ctx->RxDataDrops++;
-            return;     /* sent before: a replay */
-        }
+        /* the packet number: PushRx */
         if ((f[4] & 1u) == 0) {
             int tid = rtw_ro_tid(f, P->len);
 
