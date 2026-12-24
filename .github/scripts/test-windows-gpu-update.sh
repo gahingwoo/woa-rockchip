@@ -41,8 +41,8 @@ def hive(tree):
             if isinstance(v, int):
                 size, off, kind = 0x80000004, v, 4
             else:
-                raw = (v + '\0').encode('utf-16-le')
-                size, off, kind = len(raw), cell(raw), 2
+                raw = ((v if isinstance(v, str) else '\0'.join(v) + '\0') + '\0').encode('utf-16-le')
+                size, off, kind = len(raw), cell(raw), 2 if isinstance(v, str) else 7
             vals.append(cell(b'vk' + struct.pack('<HIIIHH', len(n), size, off, kind, 1, 0) + n.encode()))
         # half of the lists as lh, half as ri over li, as Windows has both
         sub = 0xffffffff
@@ -76,14 +76,19 @@ def acl(path):
     os.setxattr(path, 'system.ntfs_acl', head + dacl + owner + group)
     os.setxattr(path, 'system.ntfs_attrib', struct.pack('<I', 0x20 | 1))
 
-def config(where, build, folder):
+def config(where, names, folder):
+    """names: system32 or store, as maliwddm.inf writes them for Windows 11 and 10."""
     services = {'disk': {'Start': 0}, 'other': {'ImagePath': 'x'}}
+    adapters = {'0000': {'DriverDesc': 'Microsoft Basic Display Adapter'}, 'Properties': {}}
     if folder != '-':
-        services['MaliWddm'] = {'Start': 3, 'ImagePath': '\\SystemRoot\\System32\\DriverStore\\FileRepository\\' + folder + '\\maliwddm.sys'}
+        store = '\\SystemRoot\\System32\\DriverStore\\FileRepository\\' + folder + '\\'
+        services['MaliWddm'] = {'Start': 3, 'ImagePath': store + 'maliwddm.sys'}
+        path = store.replace('\\SystemRoot', 'C:\\Windows') if names == 'store' else ''
+        adapters['0001'] = {'UserModeDriverName': [path + ('maliumd_arm64.dll' if path else 'maliumd.dll')] * 4,
+                            'UserModeDriverNameWow': [path + 'maliumd_x86.dll'] * 4}
     with open(where + '/SYSTEM', 'wb') as f:
-        f.write(hive({'ControlSet001': {'Services': {}}, 'ControlSet002': {'Services': services}, 'Select': {'Current': 2}}))
-    with open(where + '/SOFTWARE', 'wb') as f:
-        f.write(hive({'Microsoft': {'Windows NT': {'CurrentVersion': {'CurrentBuild': build}}, 'Windows': {}}}))
+        f.write(hive({'ControlSet001': {'Services': {}}, 'Select': {'Current': 2}, 'ControlSet002': {
+            'Services': services, 'Control': {'Class': {'{4d36e968-e325-11ce-bfc1-08002be10318}': adapters}}}}))
 
 def state(top):
     """Every file with its sum, its access rights and its attributes."""
@@ -153,7 +158,7 @@ package() { # version, folder it goes to
     (cd "$2" && sha256sum -- *.zip > SHA256SUMS.txt)
 }
 
-windows() { # image name, build, DriverVer version, folder in the registry: sets dev
+windows() { # image name, system32 or store, DriverVer version, folder in the registry: sets dev
     local f i=0
     truncate -s 150M "$1.img"
     dev=$(losetup -f --show "$1.img"); loops+=("$dev")
@@ -164,11 +169,12 @@ windows() { # image name, build, DriverVer version, folder in the registry: sets
     printf '[Version]\r\nDriverVer = 12/22/2026,%s\r\n' "$3" > "mnt/$drv/maliwddm.inf"
     echo kernel > "mnt/$drv/maliwddm.sys"
     local names="$drv/maliumd_arm64.dll $drv/maliumd_x86.dll"
-    [ "$2" -lt 22000 ] || names="$names $drv/maliumd_fwd.dll $drv/maliumd_x64.dll"
-    if [ "$2" -ge 22000 ] && [ "$4" != - ]; then
-        names="$names Windows/System32/maliumd.dll Windows/System32/maliumd_arm64.dll Windows/System32/maliumd_x64.dll Windows/SysWOW64/maliumd_x86.dll"
+    if [ "$2" = system32 ]; then
+        names="$names $drv/maliumd_fwd.dll $drv/maliumd_x64.dll $drv/maligl_arm64.dll $drv/maligl_x64.dll"
+        [ "$4" = - ] || names="$names Windows/System32/maliumd.dll Windows/System32/maliumd_arm64.dll Windows/System32/maliumd_x64.dll Windows/SysWOW64/maliumd_x86.dll"
     fi
     for f in $names; do i=$((i + 1)); { printf 'MZ old %s' $i; head -c 900000 /dev/urandom; } > "mnt/$f"; python3 make.py acl "mnt/$f"; done
+    if [ "$2" = system32 ] && [ "$4" != - ]; then cp "mnt/$drv"/maligl_*.dll mnt/Windows/System32/; fi
     umount mnt
 }
 state() { # every file of the image $1 with its rights
@@ -180,13 +186,13 @@ rights() { cut -d' ' -f2-; }
 run() { WINDOWS_PARTITION=$1 bash "$script" "${@:2}" > out 2>&1; }
 fails() { if run "$@"; then echo "not refused: $*"; cat out; false; fi; }
 has() { grep -q -- "$1" out; }
-updated() { # image $1 holds the files of zip folder p in every place
+updated() { # image $1 holds the files of zip folder p where Windows loads them, and nowhere else
     mount -t ntfs-3g -o ro "$1" mnt
     local n=p/rk3576-drivers/drivers/maliwddm f
     cmp $n/maliumd_fwd.dll mnt/Windows/System32/maliumd.dll
     cmp $n/maliumd_x86.dll mnt/Windows/SysWOW64/maliumd_x86.dll
     for f in arm64 x64; do cmp $n/maliumd_$f.dll mnt/Windows/System32/maliumd_$f.dll; done
-    for f in fwd arm64 x64 x86; do cmp $n/maliumd_$f.dll "mnt/$drv/maliumd_$f.dll"; done
+    for f in fwd arm64 x64 x86; do grep -aq '^MZ old' "mnt/$drv/maliumd_$f.dll"; done
     [ -z "$(find mnt -name '*.gpu*')" ]
     [ -f "mnt/$drv/maliwddm.sys" ]
     umount mnt
@@ -199,7 +205,7 @@ package 0.8.3 rel/0.8.3
 zip=$t/rel/0.8.3/rockchip-drivers-arm64-0.8.3.zip
 
 echo "downloaded, twice, undo"
-windows a 22631 13.23.16.746 "$folder"; a=$dev
+windows a system32 13.23.16.746 "$folder"; a=$dev
 state "$a" > a.before
 (cd dl && run "$a" 2>/dev/null) || { cat dl/out; false; }
 updated "$a"
@@ -311,28 +317,22 @@ fails "$a" "$zip"; has 'cannot be copied'; state "$a" | cmp - a.before
 umount backups
 
 echo "a kernel driver that does not go with it"
-windows c 22631 2.23.30.534 "$folder"; c=$dev; state "$c" > c.before
+windows c system32 2.23.30.534 "$folder"; c=$dev; state "$c" > c.before
 fails "$c" "$zip"; has 'does not go with'; state "$c" | cmp - c.before
 echo "a Windows that has not been started yet"
-windows d 22631 13.23.16.746 -; d=$dev; state "$d" > d.before
+windows d system32 13.23.16.746 -; d=$dev; state "$d" > d.before
 fails "$d" "$zip"; has 'has not installed the graphics driver yet'; state "$d" | cmp - d.before
 
 echo "installed, but the registry on the disk does not know it yet"
-windows g 22631 13.23.16.746 "$folder"; g=$dev
+windows g system32 13.23.16.746 "$folder"; g=$dev
 mount -t ntfs-3g "$g" mnt
-for f in arm64 x64; do cp "mnt/$drv/maliumd_$f.dll" "mnt/Windows/System32/maliumd_$f.dll"; done
-python3 make.py config mnt/Windows/System32/config 22631 -
+python3 make.py config mnt/Windows/System32/config system32 -
 umount mnt
 run "$g" "$zip"; updated "$g"; run "$g" "$zip"; has 'Nothing to change'; run "$g" --undo
 
-echo "Windows 10: only the driver store"
-windows e 19045 7.36.32.224 "$folder"; e=$dev; state "$e" > e.before
-run "$e" "$zip"
-mount -t ntfs-3g -o ro "$e" mnt
-cmp p/rk3576-drivers/drivers/maliwddm/maliumd_arm64.dll "mnt/$drv/maliumd_arm64.dll"
-cmp p/rk3576-drivers/drivers/maliwddm/maliumd_x86.dll "mnt/$drv/maliumd_x86.dll"
-[ ! -e mnt/Windows/System32/maliumd_arm64.dll ]; umount mnt
-run "$e" --undo; state "$e" | cmp - e.before
+echo "Windows 10 loads the files from the driver store: refused"
+windows e store 7.36.32.224 "$folder"; e=$dev; state "$e" > e.before
+fails "$e" "$zip"; has 'from its driver store'; state "$e" | cmp - e.before
 
 echo "a Windows without our driver"
 mount -t ntfs-3g "$d" mnt; mv "mnt/$drv" mnt/$store/malivop.inf_arm64_1; umount mnt
@@ -340,7 +340,7 @@ if WINDOWS_PARTITION=$d bash "$off" > out; then false; fi
 has 'no graphics driver of ours'; has 'malivop.inf_arm64_1'
 
 echo "two Windows, and one of them refused"
-windows b 26100 0.15.52.631 "$folder"; b=$dev; state "$b" > b.before
+windows b system32 0.15.52.631 "$folder"; b=$dev; state "$b" > b.before
 run "$a $b" "$zip"; updated "$a"; updated "$b"
 run "$a $b" --undo; state "$a" | cmp - a.before; state "$b" | cmp - b.before
 fails "$c $b" "$zip"; updated "$b"; state "$c" | cmp - c.before

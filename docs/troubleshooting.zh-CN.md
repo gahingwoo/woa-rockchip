@@ -18,9 +18,9 @@
 
 3. 重启，选择 Windows，做完初始设置。
 
-脚本把最新的配套驱动包里的显卡文件放进 Windows，并备份原来的文件；运行 `sudo bash windows-gpu-update.sh --undo` 可以换回去。如果板子连不上 GitHub，在别的电脑上从[发布页](https://github.com/gahingwoo/woa-rockchip/releases)下载 `rockchip-drivers-arm64-<版本>.zip`，拷到板子上，把文件名写在脚本名后面。以后再在 Windows 里安装完整的驱动包：`install.cmd /online <板子>`。
+脚本把最新的配套驱动包里的显卡文件放进 Windows 11，并备份原来的文件；运行 `sudo bash windows-gpu-update.sh --undo` 可以换回去。如果板子连不上 GitHub，在别的电脑上从[发布页](https://github.com/gahingwoo/woa-rockchip/releases)下载 `rockchip-drivers-arm64-<版本>.zip`，拷到板子上，把文件名写在脚本名后面。以后再在 Windows 里安装完整的驱动包：`install.cmd /online <板子>`。
 
-如果脚本拒绝更新，就改为关掉 Windows 的显卡驱动。画面会慢一些，安装 0.8.3 或更新的驱动包后显卡自动恢复：
+如果脚本拒绝更新（Windows 10 就会这样），就改为关掉 Windows 的显卡驱动。画面会慢一些，安装 0.8.3 或更新的驱动包后显卡自动恢复：
 
     curl -fsSLO https://raw.githubusercontent.com/gahingwoo/woa-rockchip/main/tools/armbian/windows-gpu-off.sh
     sudo bash windows-gpu-off.sh

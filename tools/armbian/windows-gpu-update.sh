@@ -3,8 +3,8 @@
 # windows-gpu-update.sh [rockchip-drivers-arm64-X.zip]
 # windows-gpu-update.sh --undo
 # Run in Armbian on a board that also has Windows. Puts the user mode part of
-# the graphics driver (maliumd_*.dll) of a newer driver package into that
-# Windows. This cures the white page in the first setup and the touch keyboard
+# the graphics driver (maliumd*.dll) of a newer driver package into System32
+# and SysWOW64 of that Windows; its driver store is not touched. This cures the white page in the first setup and the touch keyboard
 # that hangs (packages 0.8.0 and 0.8.1). Without a file it downloads the
 # package. The kernel driver stays: for a complete update run install.cmd of
 # the package in Windows.
@@ -126,19 +126,38 @@ class Hive:
             data = self.d[at:at + (size & 0x7fffffff)]
             if self.u32(v + 0xc) == 4:
                 return struct.unpack('<I', data)[0]
-            return data.decode('utf-16-le').split('\0')[0]
+            text = data.decode('utf-16-le').rstrip('\0')
+            return text.split('\0') if self.u32(v + 0xc) == 7 else text
         raise KeyError(name)
 
 def inuse(config):
-    """The Windows build, and the driver store folder of the installed maliwddm."""
-    build = Hive(config + '/SOFTWARE').value(r'Microsoft\Windows NT\CurrentVersion', 'CurrentBuild')
+    """The driver store folder of the installed maliwddm, and where the files
+    named by UserModeDriverName and UserModeDriverNameWow are loaded from: a
+    bare name is one in System32 (SysWOW64 for x86), a path one in the store."""
     s = Hive(config + '/SYSTEM')
+    control = 'ControlSet%03d' % s.value('Select', 'Current')
     try:
-        image = s.value(r'ControlSet%03d\Services\maliwddm' % s.value('Select', 'Current'), 'ImagePath')
+        image = s.value(control + r'\Services\maliwddm', 'ImagePath')
         folder = re.search(r'FileRepository\\(maliwddm\.inf_arm64_[0-9a-z]+)\\', image, re.I).group(1)
     except (KeyError, AttributeError):
         folder = '-'
-    print(build, folder)
+    where = '-'
+    for n in range(100): # display adapters, those of other drivers too
+        adapter = control + r'\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\%04d' % n
+        names = []
+        for value in 'UserModeDriverName', 'UserModeDriverNameWow':
+            try:
+                v = s.value(adapter, value)
+                names.append({x.lower() for x in ([v] if isinstance(v, str) else v)})
+            except KeyError:
+                names.append(set())
+        if not any('maliumd' in x for x in names[0] | names[1]):
+            continue
+        if names != [{'maliumd.dll'}, {'maliumd_x86.dll'}]:
+            where = 'store'
+        elif where == '-':
+            where = 'system32'
+    print(folder, where)
 
 def getx(path, name):
     # Not os.getxattr: it tries a buffer of 128 bytes first, which ntfs-3g
@@ -283,41 +302,44 @@ replace() {
 
 windows() { # $m is mounted for writing
     local s32=Windows/System32 store=Windows/System32/DriverStore/FileRepository
-    local build folder ver ready change keep i t off
-    read -r build folder < <(helper inuse "$m/$s32/config")
-    if [ "${folder:--}" = - ] && [ -f "$m/$s32/maliumd_arm64.dll" ]; then
+    local folder where ver ready change keep i t off
+    read -r folder where < <(helper inuse "$m/$s32/config")
+    if [ "${folder:--}" = - ] || [ "$where" = - ]; then
         # After a hard power off the last changes are only in the registry's
         # log, which is not read here. The driver is installed all the same
-        # when System32 has the files of one folder of the store.
+        # when System32 has the OpenGL files of one folder of the store:
+        # maliwddm.inf copies them there with the others and only then gives
+        # the names without a path.
         t=0
         for i in "$m/$store"/maliwddm.inf_*; do
-            same "$m/$s32/maliumd_arm64.dll" "$i/maliumd_arm64.dll" && same "$m/$s32/maliumd_x64.dll" "$i/maliumd_x64.dll" || continue
-            t=$((t + 1)) folder=${i##*/} build=22000
+            same "$m/$s32/maligl_arm64.dll" "$i/maligl_arm64.dll" && same "$m/$s32/maligl_x64.dll" "$i/maligl_x64.dll" || continue
+            t=$((t + 1)) folder=${i##*/} where=system32
         done
-        [ $t = 1 ] || folder=-
+        [ $t = 1 ] || folder=${folder:+-}
     fi
     [ -n "${folder:-}" ] || { say "$p: the registry of Windows cannot be read, nothing was changed.  读不出 Windows 的注册表，什么都没改。"; return 1; }
     [ "$folder" = - ] || folder=$(find "$m/$store" -maxdepth 1 -iname "$folder" -printf '%f\n' | head -1)
-    # Where maliwddm.inf puts the four files. They go together: a program of
-    # one architecture shares pictures with one of another. OpenGL, Vulkan
-    # and OpenCL are files of their own and stay.
+    if [ -n "$folder" ] && [ "$where" = store ]; then
+        # Windows 10. Files in the store must stay as they were signed.
+        say "$p: this Windows loads the graphics files from its driver store, which must not be changed from outside. Nothing was changed."
+        say "    Install the driver package in Windows (install.cmd /online <board>), or switch the graphics driver off with windows-gpu-off.sh."
+        say "$p：这个 Windows 直接从驱动库加载显卡文件，驱动库不能从外面改，所以什么都没改。"
+        say "    请在 Windows 里安装驱动包（install.cmd /online <板子>），或者用 windows-gpu-off.sh 关掉显卡驱动。"
+        return 1
+    fi
+    # The files Windows loads. The copies in the driver store stay as they
+    # were signed. The four go together: a program of one architecture shares
+    # pictures with one of another. OpenGL, Vulkan and OpenCL are files of
+    # their own and stay.
     targets=() sources=() ready=
     if [ -n "$folder" ] && [ "$folder" != - ]; then
         ready=1
-        if [ "$build" -ge 22000 ]; then
-            targets=("$s32/maliumd.dll" "$s32/maliumd_arm64.dll" "$s32/maliumd_x64.dll" Windows/SysWOW64/maliumd_x86.dll
-                     "$store/$folder"/maliumd_{fwd,arm64,x64,x86}.dll)
-            sources=("$new"/maliumd_{fwd,arm64,x64,x86}.dll "$new"/maliumd_{fwd,arm64,x64,x86}.dll)
-        else # Windows 10 has two and runs them from the store
-            targets=("$store/$folder"/maliumd_{arm64,x86}.dll)
-            sources=("$new"/maliumd_{arm64,x86}.dll)
-        fi
+        targets=("$s32/maliumd.dll" "$s32/maliumd_arm64.dll" "$s32/maliumd_x64.dll" Windows/SysWOW64/maliumd_x86.dll)
+        sources=("$new"/maliumd_{fwd,arm64,x64,x86}.dll)
         back
         for t in "${targets[@]}"; do { [ -f "$m/$t" ] && [ ! -L "$m/$t" ]; } || ready=; done
     fi
     if [ -z "$ready" ]; then
-        # Device installation takes a package for unsigned when a file differs
-        # from the catalogue, so a driver that is not installed yet is left alone.
         say "$p: this Windows has not installed the graphics driver yet, nothing was changed. Start Windows once and come back,"
         say "    or switch the graphics driver off with windows-gpu-off.sh."
         say "$p：这个 Windows 还没有装好显卡驱动，什么都没改。请先启动一次 Windows 再来，或者用 windows-gpu-off.sh 关掉显卡驱动。"

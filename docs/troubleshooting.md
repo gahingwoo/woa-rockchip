@@ -22,16 +22,16 @@ A touch keyboard that hangs has the same cause.
 3. Restart, choose Windows and finish the setup.
 
 The script puts the graphics files of the newest fitting driver package into
-Windows and keeps the old ones; `sudo bash windows-gpu-update.sh --undo` brings
+Windows 11 and keeps the old ones; `sudo bash windows-gpu-update.sh --undo` brings
 them back. If the board cannot reach GitHub, download
 `rockchip-drivers-arm64-<version>.zip` from the
 [releases](https://github.com/gahingwoo/woa-rockchip/releases) on another
 computer, copy it to the board and give its name after the script's. Later
 install the whole package in Windows: `install.cmd /online <board>`.
 
-If the script refuses, switch the graphics driver of Windows off instead. The
-picture is slower until you install driver package 0.8.3 or later, which
-switches it on again:
+If the script refuses, as it does with Windows 10, switch the graphics driver
+of Windows off instead. The picture is slower until you install driver package
+0.8.3 or later, which switches it on again:
 
     curl -fsSLO https://raw.githubusercontent.com/gahingwoo/woa-rockchip/main/tools/armbian/windows-gpu-off.sh
     sudo bash windows-gpu-off.sh
