@@ -6,6 +6,45 @@ Firmware problems (MaskROM, flashing, settings) are on edk2-rk3576's
 [troubleshooting](https://edk2-rk3576.gahingwoo.com/troubleshooting.html). To
 collect data from Windows, see [debugging](dev/debugging.md).
 
+## White page in the first setup
+
+Seen on the TaishanPi 3M with driver packages 0.8.0 and 0.8.1; 0.8.3 fixes it.
+
+1. Connect a USB keyboard and press RESET on the board.
+2. At the first setup page press Shift+F10 and run this. If it asks for a
+   restart, run `shutdown /r /t 0`.
+
+       pnputil /disable-device "ACPI\RKCP7402\0"
+
+3. Finish the setup. The picture is slower for now.
+4. Unpack the [driver package](https://github.com/gahingwoo/woa-rockchip/releases) 0.8.3 or later. In that folder, in a
+   Command Prompt opened as administrator:
+
+       install.cmd /online <board>
+       pnputil /enable-device "ACPI\RKCP7402\0"
+       shutdown /r /t 0
+
+`RKCP7402` is the GPU of the CM5-IO, the TaishanPi 3M and the ROCK 4D.
+
+If the board also has Armbian, that is easier. Start Armbian and run:
+
+    curl -fsSLO https://raw.githubusercontent.com/gahingwoo/woa-rockchip/main/tools/armbian/windows-gpu-off.sh
+    sudo bash windows-gpu-off.sh
+
+It switches the graphics driver of Windows off by renaming one file. Restart,
+choose Windows, finish the setup, then do step 4 without the `enable-device`
+line: the new driver package switches the graphics on again.
+
+## The RECOVERY key switches Windows off
+
+On the TaishanPi 3M a press on RECOVERY is a press on the power button. To
+make it do nothing, run as administrator:
+
+    powercfg /setacvalueindex scheme_current sub_buttons pbuttonaction 0
+    powercfg /setactive scheme_current
+
+With 3 instead of 0 it shuts down again.
+
 ## INACCESSIBLE_BOOT_DEVICE (0x7B)
 
 With second parameter `0xC0000034`, Windows found no driver for its boot

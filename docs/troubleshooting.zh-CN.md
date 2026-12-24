@@ -4,6 +4,40 @@
 
 固件方面的问题（MaskROM、刷写、设置）见 edk2-rk3576 的[故障排查](https://edk2-rk3576.gahingwoo.com/troubleshooting.zh-CN.html)。要从 Windows 收集数据，见[调试](dev/debugging.zh-CN.md)。
 
+## 初始设置停在白屏
+
+在 TaishanPi 3M 上用 0.8.0 和 0.8.1 驱动包时会出现，0.8.3 已修复。
+
+1. 接上 USB 键盘，按板子上的 RESET。
+2. 出现第一个设置页面时按 Shift+F10，运行下面这行。如果提示要重启，运行 `shutdown /r /t 0`。
+
+       pnputil /disable-device "ACPI\RKCP7402\0"
+
+3. 做完初始设置。这时画面会慢一些。
+4. 解压 0.8.3 或更新的[驱动包](https://github.com/gahingwoo/woa-rockchip/releases)，在这个文件夹里以管理员身份打开命令提示符，运行：
+
+       install.cmd /online <板子>
+       pnputil /enable-device "ACPI\RKCP7402\0"
+       shutdown /r /t 0
+
+`RKCP7402` 是 CM5-IO、TaishanPi 3M 和 ROCK 4D 的 GPU。
+
+如果板上还有 Armbian，就更简单。启动 Armbian，运行：
+
+    curl -fsSLO https://raw.githubusercontent.com/gahingwoo/woa-rockchip/main/tools/armbian/windows-gpu-off.sh
+    sudo bash windows-gpu-off.sh
+
+它只改一个文件名，关掉 Windows 的显卡驱动。重启，选择 Windows，做完初始设置，再做第 4 步，不用运行 `enable-device` 那一行：新驱动包会让显卡恢复。
+
+## 按 RECOVERY 键会关机
+
+在 TaishanPi 3M 上，按 RECOVERY 等于按电源键。想让它什么都不做，以管理员身份运行：
+
+    powercfg /setacvalueindex scheme_current sub_buttons pbuttonaction 0
+    powercfg /setactive scheme_current
+
+把 0 换成 3，就恢复成关机。
+
 ## INACCESSIBLE_BOOT_DEVICE（0x7B）
 
 第二个参数是 `0xC0000034` 时，表示 Windows 找不到系统盘的驱动。安装脚本已经处理了目前遇到的三种原因；如果用别的方法装的系统，逐一检查：
