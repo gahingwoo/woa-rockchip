@@ -60,6 +60,8 @@ build.
 | Video decoder | vdpu383, [wddm-mali](https://github.com/gahingwoo/wddm-mali) (D3D11) | board-tested | after the 0.8.0 package. Edge, Chrome, ffmpeg: H.264, HEVC Main, VP9 profile 0, and AV1 with firmware newer than v1.1-tspi4m.1; 10-bit with `UmdVideo10Bit` 1. Turn on *ACPI / Device Tree* > *Video decoder (experimental)* in the firmware setup. VP9 under 32x32 px decodes in software |
 | Video encoder, H.264 and HEVC | [rkvenc](../video-encoder.md) | board-tested, experimental | off by default; needs firmware with the option *Video encoder (experimental)*, newer than v1.1-tspi4m.1. ffmpeg uses it. The chip encodes 260 pictures of 1080p a second, 66 of 2160p (HEVC) |
 
+![Edge on the TaishanPi 4M: a 4K H.264 film, and media-internals naming D3D11VideoDecoder, the hardware decoder](../imgs/tspi4m-win11-video-decoder.png)
+
 ## Maintainer notes
 
 The driver package has board id `tspi4m`. It does not install our

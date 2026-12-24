@@ -22,6 +22,13 @@ on the eMMC (NVMe on the ROCK 4D). The firmware comes first.
 
 ![TaishanPi 1M driving two displays under Windows 11: HDMI at 1920x1080 and its 480x800 DSI screen as an extended desktop](docs/imgs/tspi1m-win11-dual-display.png)
 
+![Windows 11 on the TaishanPi 4M (RK3588): Edge plays a 4K H.264 film with the hardware video decoder, Task Manager shows the Mali-G610 at 7 % and 49 °C](docs/imgs/tspi4m-win11-video-4k.png)
+
+TaishanPi 4M: 4K H.264 at 30 fps, decoded by the RK3588's video decoder. The
+GPU temperature in Task Manager comes with the next driver release. Film:
+[Big Buck Bunny](https://www.bigbuckbunny.org), (c) Blender Foundation,
+[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+
 ## Install
 
 These steps are for the RK3576 boards; the

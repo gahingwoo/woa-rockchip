@@ -48,6 +48,8 @@ TaishanPi 4M（RK3588）上的 Windows 11，装在 eMMC 上，从 0.8.0 正式�
 | 视频解码 | vdpu383、[wddm-mali](https://github.com/gahingwoo/wddm-mali)（D3D11） | 板测 | 0.8.0 之后的驱动包才有。Edge、Chrome、ffmpeg：H.264、HEVC Main、VP9 profile 0，固件比 v1.1-tspi4m.1 新时还有 AV1；10 bit 需设 `UmdVideo10Bit` 1。需在固件设置里打开 *ACPI / Device Tree* > *Video decoder (experimental)*。小于 32x32 像素的 VP9 走软件解码 |
 | H.264、HEVC 视频编码 | [rkvenc](../video-encoder.zh-CN.md) | 板测，实验性 | 默认关闭；固件要有 *Video encoder (experimental)* 选项（比 v1.1-tspi4m.1 新）。ffmpeg 可用。芯片编码速度：1080p 每秒 260 帧，2160p（HEVC）66 帧 |
 
+![TaishanPi 4M 上的 Edge：4K H.264 影片，media-internals 页显示硬件解码器 D3D11VideoDecoder](../imgs/tspi4m-win11-video-decoder.png)
+
 ## 维护说明
 
 驱动包里这块板的 id 是 `tspi4m`。它不会在这块板上装我们的 `dwcmshc`、`rk3xspi`、`rk3xi2sbus`、`csaudiork3x`

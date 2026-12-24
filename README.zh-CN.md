@@ -16,6 +16,10 @@ Rockchip RK3576 开发板（ArmSoM CM5-IO、JLCLab (LCKFB) TaishanPi 3M、Radxa 
 
 ![TaishanPi 1M 在 Windows 11 下同时驱动两块屏：HDMI 1920x1080，480x800 的 DSI 屏作为扩展桌面](docs/imgs/tspi1m-win11-dual-display.png)
 
+![TaishanPi 4M（RK3588）上的 Windows 11：Edge 用硬件解码器播放 4K H.264 影片，任务管理器显示 Mali-G610 占用 7%、49 °C](docs/imgs/tspi4m-win11-video-4k.png)
+
+TaishanPi 4M：4K H.264、30 帧，由 RK3588 的视频解码器解码。任务管理器里的 GPU 温度从下一个驱动版本开始显示。影片：[Big Buck Bunny](https://www.bigbuckbunny.org)，(c) Blender Foundation，[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/deed.zh-hans)。
+
 ## 安装
 
 下面是 RK3576 板子的步骤；[TaishanPi 4M](docs/boards/tspi4m-windows.zh-CN.md) 和 [TaishanPi 1M](docs/boards/tspi1m-windows.zh-CN.md) 见各自的页面。
