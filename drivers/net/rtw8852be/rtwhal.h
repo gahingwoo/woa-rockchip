@@ -502,6 +502,14 @@ typedef struct rtw_bss_list {
 } rtw_bss_list;
 
 int rtw_rx_parse(const u8 *buf, u32 buf_size, rtw_rx_pkt *p);
+
+/* rtwdata.c: DMA memory is uncached, so it is read once, in 8-byte loads */
+#define RTW_RX_PEEK         128u            /* a multiple of 8: descriptors and the frame's headers */
+#define RTW_RX_WRITE_SIZE   GENMASK(13, 0)  /* rtw89_pci_rxbd_info: bytes the chip wrote */
+void rtw_copy(u8 *dst, const u8 *src, u32 len);
+void rtw_copy_in(u8 *dst, const u8 *src, u32 len);
+void rtw_copy_out(u8 *dst, const u8 *src, u32 len);
+u32 rtw_rx_fetch(u8 *dst, const u8 *buf, u32 size, const u8 *mac);
 int rtw_c2h_parse(const u8 *data, u32 len, rtw_c2h *c);
 int rtw_beacon_parse(const u8 *frame, u32 len, u8 ch, rtw_bss *b);
 /* returns the entry's index, or -1 when the list is full */

@@ -536,9 +536,7 @@ rtw_rx_data_native(const u8 *f, u32 len, int hw_dec, u8 *out, u32 cap)
             out[i] = f[i];
         }
     }
-    for (i = 0; i < body; i++) {
-        out[24 + i] = f[hdr + sec + i];
-    }
+    rtw_copy(out + 24, f + hdr + sec, body);
     out[0] = (u8)(out[0] & ~0x80u);     /* QoS data -> data */
     out[1] = (u8)(out[1] & ~0x40u);     /* not protected any more */
     return 24 + body;
@@ -616,9 +614,7 @@ rtw_tx_data_prepare(rtw_sta *s, const u8 *f, u32 len, u8 *out, u32 cap, u16 *seq
         out[pos + 7] = (u8)(pn >> 40);
         pos += 8;
     }
-    for (i = 0; i < body; i++) {
-        out[pos + i] = f[hdr + i];
-    }
+    rtw_copy(out + pos, f + hdr, body);
     *seq_out = seq;
     return pos + body;
 }
@@ -670,7 +666,6 @@ int
 rtw_fq_push(rtw_fq *q, const u8 *data, u32 len, u32 tag)
 {
     u8 *slot;
-    u32 i;
 
     if (q->slots == 0 || len > RTW_FQ_SLOT - 8 || q->tail - q->head >= q->slots) {
         q->drops++;
@@ -679,9 +674,7 @@ rtw_fq_push(rtw_fq *q, const u8 *data, u32 len, u32 tag)
     slot = q->mem + (q->tail % q->slots) * RTW_FQ_SLOT;
     rtw_put_le32(slot, len);
     rtw_put_le32(slot + 4, tag);
-    for (i = 0; i < len; i++) {
-        slot[8 + i] = data[i];
-    }
+    rtw_copy(slot + 8, data, len);
     q->tail++;
     return 1;
 }

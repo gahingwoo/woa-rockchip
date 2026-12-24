@@ -1892,6 +1892,80 @@ test_w4c(void)
     CHECK(rtw_rx_dup(&d, f, 40) == 0, "other TID's frame dropped");
 }
 
+/* the data path: copies at every alignment, one RX buffer out of DMA memory */
+static void
+test_copies(void)
+{
+    static const u8 me[6] = { 0xFC, 0x23, 0xCD, 0x91, 0x09, 0x15 };
+    static u64 a64[64], b64[64], dma[512], cpu[512];
+    u8 *a = (u8 *)a64, *b = (u8 *)b64, f[1600];
+    rtw_rx_pkt p;
+    u32 i, so, dof, len, n, bad = 0;
+
+    for (so = 0; so < 8; so++) {
+        for (dof = 0; dof < 8; dof++) {
+            for (len = 0; len < 70; len++) {
+                int k;
+
+                for (k = 0; k < 3; k++) {
+                    for (i = 0; i < 100; i++) {
+                        a[i] = (u8)(i * 7 + 1);
+                        b[i] = 0xEE;
+                    }
+                    if (k == 0) {
+                        rtw_copy(b + dof, a + so, len);
+                    } else if (k == 1) {
+                        rtw_copy_in(b + dof, a + so, len);
+                    } else {
+                        rtw_copy_out(b + dof, a + so, len);
+                    }
+                    bad += memcmp(b + dof, a + so, len) != 0 || b[dof + len] != 0xEE || (dof && b[dof - 1] != 0xEE);
+                }
+            }
+        }
+    }
+    CHECK(bad == 0, "%u copies wrong", bad);
+    /* in place, downwards: the QoS control and CCMP header taken out */
+    for (len = 0; len < 90; len++) {
+        for (so = 0; so < 19; so++) {
+            for (i = 0; i < 120; i++) {
+                a[i] = (u8)(i * 5 + 3);
+            }
+            rtw_copy(a, a + so, len);
+            for (i = 0; i < len; i++) {
+                bad += a[i] != (u8)((i + so) * 5 + 3);
+            }
+        }
+    }
+    CHECK(bad == 0, "%u bytes wrong in place", bad);
+
+    /* a data frame to us: everything */
+    memset(f, 0, sizeof(f));
+    f[0] = 0x88;
+    memcpy(f + 4, me, 6);
+    for (i = 26; i < sizeof(f); i++) {
+        f[i] = (u8)(i * 3);
+    }
+    memset(cpu, 0xEE, sizeof(cpu));
+    n = build_rx((u8 *)dma, RTW89_CORE_RX_TYPE_WIFI, f, 1600, 1);
+    CHECK(rtw_rx_fetch((u8 *)cpu, (u8 *)dma, sizeof(dma), me) == n && memcmp(cpu, dma, n) == 0 &&
+              ((u8 *)cpu)[n] == 0xEE, "fetch: a frame to us");
+    /* to somebody else: the headers only, and the parser agrees; not without an address to compare */
+    ((u8 *)dma)[4 + 8 + 16 + 4] ^= 0x10;
+    memset(cpu, 0xEE, sizeof(cpu));
+    CHECK(rtw_rx_fetch((u8 *)cpu, (u8 *)dma, sizeof(dma), me) == RTW_RX_PEEK && ((u8 *)cpu)[RTW_RX_PEEK] == 0xEE &&
+              rtw_rx_parse((u8 *)cpu, sizeof(cpu), &p) == RTW_OK && p.len == RTW_RX_PEEK - 28 && p.pkt_size == 1600 &&
+              memcmp(p.data + 10, f + 10, 90) == 0, "fetch: a frame to another station");
+    CHECK(rtw_rx_fetch((u8 *)cpu, (u8 *)dma, sizeof(dma), NULL) == n, "fetch: cut without an address");
+    ((u8 *)dma)[4 + 8 + 16 + 4] = 0xFF;     /* a group frame */
+    CHECK(rtw_rx_fetch((u8 *)cpu, (u8 *)dma, sizeof(dma), me) == n, "fetch: a group frame cut");
+    /* a write size past the buffer is left to the parser */
+    rtw_put_le32((u8 *)dma, 0x3FFF);
+    CHECK(rtw_rx_fetch((u8 *)cpu, (u8 *)dma, 600, me) == RTW_RX_PEEK &&
+              rtw_rx_parse((u8 *)cpu, 600, &p) != RTW_OK, "fetch: a bad write size");
+    CHECK(rtw_rx_fetch((u8 *)cpu, (u8 *)dma, 3, me) == 3, "fetch: a tiny buffer");
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1954,6 +2028,8 @@ main(int argc, char **argv)
     test_sta(img, info.image_size);
     printf("W4c rate adaptation, block ack, duplicates\n");
     test_w4c();
+    printf("data path: copies\n");
+    test_copies();
 
     free(buf);
     printf("%s (%d failures)\n", failures ? "FAIL" : "PASS", failures);

@@ -92,6 +92,7 @@ typedef struct _RTW_DEVICE_CONTEXT {
     WDFINTERRUPT Interrupt;     /* only with StopAfter W2 or later */
     volatile LONG IntConnected; /* between EvtInterruptEnable and EvtInterruptDisable */
     RTW_W2_STATS W2;
+    DECLSPEC_ALIGN(8) u8 RxFetch[RTW_RX_BUF_SIZE];  /* the DPC's copy of the RX buffer it handles */
 
     /* W3: the BSS list copied out of the DPC's, sorted */
     rtw_bss_list W3Bss;

@@ -69,6 +69,11 @@ RtwOnRx(void *c, u32 ch, const u8 *buf, u32 size)
 {
     PRTW_DEVICE_CONTEXT ctx = (PRTW_DEVICE_CONTEXT)c;
 
+    if (size > sizeof(ctx->RxFetch)) {
+        return;
+    }
+    (VOID)rtw_rx_fetch(ctx->RxFetch, buf, size, ch == RTW89_RXCH_RXQ ? ctx->Core.mac_addr : NULL);
+    buf = ctx->RxFetch;
     if (ch != RTW89_RXCH_RXQ) {
 #ifdef RTW_WIFICX
         /* RPQ: TX release reports (W4a's ScanProbe); none from the bring-up */
