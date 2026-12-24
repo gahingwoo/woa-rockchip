@@ -31,7 +31,7 @@ RK3576 是 ARMv8.0。Windows 11 24H2 及以后的版本需要 ARMv8.1 原子指�
 
 不要用旧版本：0.3.0 之前（TaishanPi 3M）或 0.4.0 之前（CM5-IO）的固件，以及 0.1.0 的驱动，把 eMMC 跑在 148.5 MHz，可能悄悄损坏文件。
 
-请用 edk2-rk3576 [0.6.2](https://github.com/gahingwoo/edk2-rk3576/releases/tag/0.6.2) 固件，最低 0.5.0。更早的版本在 ROCK 4D 上启动不了 Windows，在 TaishanPi 3M 上没有触摸、蓝牙、音频和 USB-C。
+请用 edk2-rk3576 [0.7.0](https://github.com/gahingwoo/edk2-rk3576/releases/tag/0.7.0) 固件，最低 0.5.0。更早的版本在 ROCK 4D 上启动不了 Windows，在 TaishanPi 3M 上没有触摸、蓝牙、音频和 USB-C。
 
 装好后的布局：eMMC 第 1 分区是固件（不动），eMMC 其余部分是 Windows，NVMe（如果有）不动。
 
@@ -73,6 +73,18 @@ Windows 会完成初始设置（不联网也能完成），进入桌面，右下
 - 安装[驱动包](https://github.com/gahingwoo/woa-rockchip/releases/latest) `rockchip-drivers-arm64-<版本>.zip`：运行 `install.cmd /online <板子>`，然后重启。它包含全部驱动，GPU 驱动也在内（见[驱动包](../tools/rk3576-drivers/README.zh-CN.md)）。
 
 `tools/woa-deploy/add-drivers.cmd` 可以在 WinPE 下给已安装的系统添加或更新驱动，不会清除任何东西。其他方法见[驱动](drivers.zh-CN.md)。
+
+## 更新驱动
+
+1. 下载最新的[驱动包](https://github.com/gahingwoo/woa-rockchip/releases/latest)并解压。
+2. 在解压出的文件夹里，用管理员身份打开命令提示符，运行：
+
+       install.cmd /online <板子>
+
+   `<板子>` 是 `cm5io`、`tspi1m`、`tspi3m`、`tspi4m` 或 `rock4d`。
+3. 重启。
+
+文件、程序和设置都会保留。
 
 ## 各板说明
 

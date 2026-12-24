@@ -6,7 +6,11 @@
 
 ## 初始设置停在白屏
 
-在 TaishanPi 3M 上用 0.8.0 和 0.8.1 驱动包时会出现，0.8.3 已修复。
+0.8.0 和 0.8.1 驱动包会让首次设置停在白屏或黑屏，0.8.3 已修复。
+
+固件是 0.7.0 或更新时：重启，在[系统列表](https://edk2-rk3576.gahingwoo.com/choose-system.zh-CN.html)里选“不使用显卡驱动，仅一次”，完成设置，然后[更新驱动](INSTALL.zh-CN.md#更新驱动)。
+
+固件更旧时：
 
 1. 接上 USB 键盘，按板子上的 RESET。
 2. 出现第一个设置页面时按 Shift+F10，运行下面这行。如果提示要重启，运行 `shutdown /r /t 0`。
@@ -28,6 +32,17 @@
     sudo bash windows-gpu-off.sh
 
 它只改一个文件名，关掉 Windows 的显卡驱动。重启，选择 Windows，做完初始设置，再做第 4 步，不用运行 `enable-device` 那一行：新驱动包会让显卡恢复。
+
+## 蓝色的恢复界面
+
+Windows 连续几次启动失败后，会显示蓝色的“恢复”或“自动修复”界面。
+
+1. 记下界面上的错误代码和文件名。
+2. 重启。在固件的[系统列表](https://edk2-rk3576.gahingwoo.com/choose-system.zh-CN.html)里选“不使用显卡驱动，仅一次”（固件 0.7.0 或更新）。
+3. Windows 能启动的话，[更新驱动](INSTALL.zh-CN.md#更新驱动)。
+4. 还是不行的话，文件仍在盘上。用同一块板子上的 Armbian 把文件拷出来；TaishanPi 3M 也可以用 [USB 磁盘模式](https://edk2-rk3576.gahingwoo.com/dev/usb-disk-mode.zh-CN.html)接到电脑上拷。然后带上第 1 步的代码提一个 [issue](https://github.com/gahingwoo/woa-rockchip/issues)。
+
+不要选“重置此电脑”：它会删掉板子启动所需的驱动。
 
 ## 按 RECOVERY 键会关机
 

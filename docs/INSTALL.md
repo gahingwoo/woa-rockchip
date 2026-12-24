@@ -49,7 +49,7 @@ Do not use older parts: firmware before 0.3.0 (TaishanPi 3M) or 0.4.0
 (CM5-IO) and the 0.1.0 drivers ran the eMMC at 148.5 MHz and could corrupt
 files silently.
 
-Use edk2-rk3576 [0.6.2](https://github.com/gahingwoo/edk2-rk3576/releases/tag/0.6.2); 0.5.0 is the oldest that works. Older releases cannot start Windows on the
+Use edk2-rk3576 [0.7.0](https://github.com/gahingwoo/edk2-rk3576/releases/tag/0.7.0); 0.5.0 is the oldest that works. Older releases cannot start Windows on the
 ROCK 4D, and lack touch, Bluetooth, audio and USB-C on the TaishanPi 3M.
 
 The finished layout: firmware in eMMC partition 1 (untouched), Windows on the
@@ -113,6 +113,18 @@ After the first boot:
 `tools/woa-deploy/add-drivers.cmd` adds or updates drivers in an existing
 installation from WinPE without erasing it. Other ways:
 [drivers](drivers.md).
+
+## Updating the drivers
+
+1. Download the newest [driver package](https://github.com/gahingwoo/woa-rockchip/releases/latest) and unpack it.
+2. In that folder, in a Command Prompt opened as administrator:
+
+       install.cmd /online <board>
+
+   `<board>` is `cm5io`, `tspi1m`, `tspi3m`, `tspi4m` or `rock4d`.
+3. Restart.
+
+Files, programs and settings stay.
 
 ## Board notes
 

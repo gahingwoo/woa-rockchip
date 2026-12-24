@@ -8,7 +8,14 @@ collect data from Windows, see [debugging](dev/debugging.md).
 
 ## White page in the first setup
 
-Seen on the TaishanPi 3M with driver packages 0.8.0 and 0.8.1; 0.8.3 fixes it.
+Driver packages 0.8.0 and 0.8.1 can stop the first setup at a white or black
+page; 0.8.3 fixes it.
+
+With firmware 0.7.0 or later: restart, choose "no graphics driver, once" in
+the [list of systems](https://edk2-rk3576.gahingwoo.com/choose-system.html),
+finish the setup, then [update the drivers](INSTALL.md#updating-the-drivers).
+
+With an older firmware:
 
 1. Connect a USB keyboard and press RESET on the board.
 2. At the first setup page press Shift+F10 and run this. If it asks for a
@@ -34,6 +41,24 @@ If the board also has Armbian, that is easier. Start Armbian and run:
 It switches the graphics driver of Windows off by renaming one file. Restart,
 choose Windows, finish the setup, then do step 4 without the `enable-device`
 line: the new driver package switches the graphics on again.
+
+## Blue recovery screen
+
+Windows shows "Recovery" or "Automatic Repair" on a blue screen when it could
+not start several times.
+
+1. Write down the error code and the file name on the screen.
+2. Restart. In the firmware's
+   [list of systems](https://edk2-rk3576.gahingwoo.com/choose-system.html)
+   choose "no graphics driver, once" (firmware 0.7.0 or later).
+3. If Windows starts, [update the drivers](INSTALL.md#updating-the-drivers).
+4. If it does not, your files are still on the disk. Copy them with Armbian on
+   the same board, or on the TaishanPi 3M from a PC in
+   [USB disk mode](https://edk2-rk3576.gahingwoo.com/dev/usb-disk-mode.html).
+   Then open an [issue](https://github.com/gahingwoo/woa-rockchip/issues)
+   with the code from step 1.
+
+Do not choose "Reset this PC": it removes the drivers the board needs to start.
 
 ## The RECOVERY key switches Windows off
 
