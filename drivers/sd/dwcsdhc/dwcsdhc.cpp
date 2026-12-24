@@ -2264,6 +2264,17 @@ Routine Description:
 #define SDHC_CARD_READY_FOR_DATA    0x00000100
 #define SDHC_CARD_SWITCH_ERROR      0x00000080
 
+// The longest one wait for the card's transfer state, and the longest the
+// whole way back from HS200 may keep trying, in 100 ns. A switch (CMD6) that
+// works takes well under a second.
+#define SDHC_POLLED_BUSY_100NS      (2ULL * 10 * 1000 * 1000)
+#define SDHC_FALLBACK_100NS         (5ULL * 10 * 1000 * 1000)
+
+// The clock after a way back that failed. The card may still be in HS200
+// timing then, where the sampling point matters at speed; at 26 MHz a data
+// bit stands for 38 ns, far longer than the card's output delay.
+#define SDHC_FALLBACK_FAILED_KHZ    26000
+
 static
 NTSTATUS
 SdhcPolledWaitTransfer(
@@ -2280,9 +2291,14 @@ Routine Description:
     The status returned collects the error bits of every answer, which the
     card clears as it reports them.
 
+    Gives up after SDHC_POLLED_BUSY_100NS whatever the card and the
+    controller answer: the loop count alone does not say how long a round
+    takes.
+
 --*/
 
 {
+    ULONGLONG Deadline;
     ULONG Loop;
     ULONG Response;
     ULONG Seen;
@@ -2292,7 +2308,12 @@ Routine Description:
     Seen = 0;
     *CardStatus = 0;
     Status = STATUS_IO_TIMEOUT;
+    Deadline = KeQueryInterruptTime() + SDHC_POLLED_BUSY_100NS;
     for (Loop = 0; Loop < 2000; Loop++) {
+        if (KeQueryInterruptTime() >= Deadline) {
+            return STATUS_IO_TIMEOUT;
+        }
+
         Status = SdhcPolledCommand(SdhcExtension,
                                    (13 << 8) | SDHC_POLLED_R1,
                                    (ULONG)SdhcExtension->Rca << 16,
@@ -2684,14 +2705,18 @@ Return value:
 
     STATUS_SUCCESS - The card runs in high speed mode at 52 MHz.
 
-    Otherwise the card did not answer or refused the switch. The clock stays
-    at 400 kHz then: a card still in HS200 timing must not be read untuned at
-    speed.
+    Otherwise the card did not answer or refused the switch. The clock is
+    SDHC_FALLBACK_FAILED_KHZ then: a card still in HS200 timing must not be
+    read untuned at speed, but at 400 kHz the system disk is so slow that the
+    start looks frozen and nothing gets as far as reporting the error.
+
+    Bounded by SDHC_FALLBACK_100NS plus one round.
 
 --*/
 
 {
     ULONG CardStatus;
+    ULONGLONG Deadline;
     PSDPORT_SLOT_EXTENSION Slot;
     SDHC_EVENT_STATE State;
     NTSTATUS Status;
@@ -2708,7 +2733,13 @@ Return value:
     Status = SdhcSetClock(SdhcExtension, 400);
     if (NT_SUCCESS(Status)) {
         SdhcPolledBegin(SdhcExtension, &State);
+        Deadline = KeQueryInterruptTime() + SDHC_FALLBACK_100NS;
         for (Try = 0; Try < 3; Try++) {
+            if ((Try != 0) && (KeQueryInterruptTime() >= Deadline)) {
+                Status = STATUS_IO_TIMEOUT;
+                break;
+            }
+
             Status = SdhcPolledWaitTransfer(SdhcExtension, &CardStatus);
             if (!NT_SUCCESS(Status)) {
                 break;
@@ -2745,6 +2776,15 @@ Return value:
     if (NT_SUCCESS(Status)) {
         (VOID)SdhcSetHighSpeed(SdhcExtension, TRUE);
         Status = SdhcSetClock(SdhcExtension, 52000);
+
+    } else {
+
+        //
+        // The error is still returned; only the clock is not left at
+        // 400 kHz.
+        //
+
+        (VOID)SdhcSetClock(SdhcExtension, SDHC_FALLBACK_FAILED_KHZ);
     }
 
     if (Reason != NULL) {
