@@ -39,13 +39,14 @@ Every driver folder under `drivers/` has a README of its own.
 ## Releases
 
 The [latest release](https://github.com/gahingwoo/woa-rockchip/releases/latest)
-has `woa-rockchip-winpe-<version>.img.xz` (WinPE),
+has `rockchip-winpe-kit-<version>.zip` (our half of WinPE, see
+[tools/winpe-kit](../../tools/winpe-kit/README.md)),
 `rockchip-drivers-arm64-<version>.zip`, `rockchip-tools-arm64-<version>.zip`
 and `SHA256SUMS.txt`. Files with `rk3576` in the name are the same files under
 the names used up to 0.8.0.
 
 The [`ci`](https://github.com/gahingwoo/woa-rockchip/releases/tag/ci)
-pre-release has the WinPE image (`woa-rk3576-winpe-ci-<sha>.img.xz`), the
+pre-release has the WinPE kit (`rockchip-winpe-kit-ci-<sha>.zip`), the
 driver package and the tools of the latest successful build of `main`. Every
 successful build replaces it, and it is untested as a whole. Maskrom Studio's
 CI tier uses it.

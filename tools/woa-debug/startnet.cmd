@@ -1,6 +1,8 @@
 @echo off
 rem ---------------------------------------------------------------------------
-rem startnet.cmd - baked into boot.wim by .github/workflows/winpe.yml.
+rem startnet.cmd - put into boot.wim by .github/workflows/winpe.yml, and by
+rem Maskrom Studio, which makes WinPE from the user's own Windows ISO with the
+rem kit of tools/winpe-kit.
 rem
 rem WinPE runs this instead of a logon. wpeinit brings up PnP and networking;
 rem after that we look for the collector on the media we booted from and run it
@@ -37,6 +39,7 @@ drvload "%EHCI%\usbehci_nointerlocked.inf"
 
 :find
 set TRIES=0
+set LOADED=
 :again
 for %%d in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do (
     if exist "%%d:\woa-debug\collect.cmd" (
@@ -57,6 +60,16 @@ rem 40 s, 20 rounds of a 2 s ping.
 if defined EHCI if %TRIES% LSS 20 (
     set /a TRIES+=1
     ping -n 3 127.0.0.1 >nul
+    goto :again
+)
+rem The storage drivers are in the image and start by themselves. If the medium
+rem is not there all the same, load them once by hand and look again.
+if not defined LOADED (
+    set LOADED=1
+    for %%n in (rk3xgpio dwcsdhc dwcmshc) do (
+        for /d %%p in ("X:\Windows\System32\DriverStore\FileRepository\%%n.inf_*") do drvload "%%p\%%n.inf"
+    )
+    ping -n 6 127.0.0.1 >nul
     goto :again
 )
 echo No woa-debug\collect.cmd found on any volume - skipping collection.

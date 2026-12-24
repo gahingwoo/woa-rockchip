@@ -8,8 +8,8 @@
 
 - [ci.yml](../../.github/workflows/ci.yml) 在每次 push 时用 WDK 10.0.26100 构建 `build/RockchipDrivers.sln`、
   `rk3xspi`、`gt9271`、`bcm4345bt` 和 `tools/pageverify`，任何错误都会让它失败。它产出的驱动包没有签名。
-- [winpe.yml](../../.github/workflows/winpe.yml) 构建同样的驱动，用一次性的证书做测试签名，注入 ADK 22621 的
-  WinPE，然后上传映像。已签名的驱动包在映像的 `woa-drivers\` 文件夹里。要安装的就是这一套。
+- [winpe.yml](../../.github/workflows/winpe.yml) 构建同样的驱动，用一次性的证书做测试签名，然后做成
+  [WinPE kit](../../tools/winpe-kit/README.md)。已签名的驱动包在它的 `media/woa-drivers` 文件夹里。要安装的就是这一套。
 
 ## 本地构建
 
@@ -63,7 +63,7 @@ msbuild drivers\bluetooth\bcm4345bt\bcm4345bt.vcxproj /p:Configuration=Release /
 `ci.yml` 在每次 push 时运行。`winpe.yml` 在 push 改动了
 `drivers/**`、`build/**`、`tools/woa-debug/**`、`tools/woa-deploy/**`、驱动表或这个工作流本身时运行。
 
-在 `main` 上，两者都把结果放到滚动的 `ci` 预发布版：`winpe.yml` 放 WinPE 映像，`ci.yml` 放 RK3576 工具包
+在 `main` 上，两者都把结果放到滚动的 `ci` 预发布版：`winpe.yml` 放 WinPE kit，`ci.yml` 放 RK3576 工具包
 `rk3576-tools-arm64.zip`。两者都经过 `.github/scripts/ci-release.sh`：它先上传新文件，保留另一个工作流的文件和它们在
 `SHA256SUMS.txt` 里的行，移动 tag，最后才删除被替换的文件。它从不删除整个 release，所以某一步失败时，上一次的构建仍然留着。
 
@@ -86,9 +86,8 @@ msbuild drivers\bluetooth\bcm4345bt\bcm4345bt.vcxproj /p:Configuration=Release /
 2. 合并到 `main`，推送 tag `<版本>`。同样的工作流为这个 tag 运行，`release.yml` 建一个带这些文件的**草稿** release。
 3. 把发布说明贴进草稿，检查，手动发布。
 
-文件由 `.github/scripts/make-release.sh` 生成：WinPE 映像、驱动包、工具包，每个再有一份 0.9.0 之前的名字
-（`woa-rk3576-winpe-`、`rk3576-drivers-arm64-`、`rk3576-tools-arm64-`，Maskrom Studio 找的是这些），
-以及列出这六个文件的 `SHA256SUMS.txt`。
+文件由 `.github/scripts/make-release.sh` 生成：WinPE kit、驱动包、工具包，后两个再有一份 0.9.0 之前的名字
+（`rk3576-drivers-arm64-`、`rk3576-tools-arm64-`），以及列出这五个文件的 `SHA256SUMS.txt`。
 
 GPU 和 NPU 驱动取自 `drivers.yml` 运行时 wddm-mali 和 woa-rockchip-npu 的 `main` 最近一次成功的构建。
 NPU 工具取自 `ci.yml` 里 `NPU_REF` 指定的提交：发布前把它改成和驱动相同的提交。

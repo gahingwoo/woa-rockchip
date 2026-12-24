@@ -14,8 +14,8 @@
 - eMMC 上已有 1M 的 UEFI 固件：
   [quartz64_uefi](https://github.com/gahingwoo/quartz64_uefi/releases)
   v2.3-tspi1m.4 或更新（触摸屏需要 .2 起，屏幕旁的 HDMI 需要 .4 起）。
-- 写入 U 盘的 WinPE 镜像 `woa-rockchip-winpe-<版本>.img.xz`
-  （来自[最新正式版](https://github.com/gahingwoo/woa-rockchip/releases/latest)），另有一个 NTFS 或 exFAT 分区放 Windows 镜像。
+- 用 [Maskrom Studio](https://github.com/gahingwoo/maskrom-studio) 0.5.0 或更新版本
+  （高级模式，**WinPE 启动 U 盘**）做的 WinPE U 盘，另有一个 NTFS 或 exFAT 分区放 Windows 镜像。
 - 官方 Windows 11 ARM64 镜像：23H2（22631，已测 IoT 企业版）。24H2 及以后应该可以，
   没试过。23H2 上 USB-A 口需要 worproject 的
   usbehci_nointerlocked：用 `tools/woa-deploy/ehci-3rdparty.sh` 放到 U 盘上，

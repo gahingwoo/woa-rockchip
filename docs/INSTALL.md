@@ -4,7 +4,7 @@ English | [简体中文](INSTALL.zh-CN.md)
 
 The easy way is [Maskrom Studio](https://github.com/gahingwoo/maskrom-studio):
 it installs Windows from a PC over USB. This page is the other way, with a
-USB stick made from our WinPE image. Installing erases Windows' target disk.
+USB stick with WinPE. Installing erases Windows' target disk.
 
 ## Which Windows and firmware
 
@@ -23,17 +23,17 @@ the ROCK 4D. Windows' own Setup does not work: it does not see the eMMC.
 - The firmware on the board, written as the whole image:
   [how to flash](https://edk2-rk3576.gahingwoo.com/flash.html). On the
   TaishanPi 3M and the CM5-IO it has to be on the eMMC.
-- `woa-rockchip-winpe-<version>.img.xz` from the
-  [latest release](https://github.com/gahingwoo/woa-rockchip/releases/latest)
-  and a USB stick with room for it and for Windows.
-- `sources\install.wim` or `install.esd` from a Windows ARM64 ISO.
+- A Windows ARM64 ISO, and [Maskrom Studio](https://github.com/gahingwoo/maskrom-studio) 0.5.0 or
+  later: it makes WinPE from the ISO.
+- A USB stick with room for WinPE (700 MB) and for Windows.
 - A USB keyboard and a monitor.
 
 ## Steps
 
-1. Write the WinPE image to the stick (not with Ventoy).
+1. In Maskrom Studio, Advanced mode, choose the board and **WinPE USB stick**,
+   then the stick and the ISO.
 2. In the free space of the stick make an NTFS or exFAT partition and copy
-   `install.wim` onto it.
+   `sources\install.wim` (or `install.esd`) from the ISO onto it.
 3. Take any SD card out of the board. Plug the stick into a USB-A port.
 4. Power on, open the boot menu and start the stick.
 5. Wait for the drive letter to appear, then run, with that letter:

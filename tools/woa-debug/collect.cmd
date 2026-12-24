@@ -17,6 +17,9 @@ if "%STICK%"=="" set STICK=%~d0
 set OUT=%STICK%\woa-debug\out
 if not exist "%OUT%" mkdir "%OUT%" 2>nul
 
+rem The drivers that are not in the image, for the devices this board has.
+if exist "%STICK%\woa-debug\load-drivers.cmd" call "%STICK%\woa-debug\load-drivers.cmd" %STICK% > "%OUT%\05-load-drivers.txt" 2>&1
+
 rem A stick prepared for a keyboard-free install (woa-deploy\AUTODEPLOY.txt)
 rem installs first; the collection below then records the result.
 if exist "%STICK%\woa-deploy\AUTODEPLOY.txt" call "%STICK%\woa-deploy\autodeploy.cmd"
