@@ -227,6 +227,7 @@ jobs:
             --script tools/rk3576-drivers/verify-bound.ps1 \
             --script tools/rk3576-drivers/win10-nvme.cmd \
             --script drivers/net/bcmwlsdio/install-firmware.ps1 \
+            --script tools/wifi-fix/woa-wifi-fix.ps1 \
             --script tools/rk3576-drivers/install-gpu-firmware.ps1 \
             --script tools/rk3576-drivers/rk3588.ps1 \
             --script tools/rk3576-drivers/uninstall-online.ps1 \
@@ -339,6 +340,7 @@ jobs:
           # the Bluetooth patch loader: its own files and the patch fetcher, never Microsoft's BTHUSB.sys
           assert sorted(os.listdir('drivers/rtkbtusb')) == ['install-firmware.ps1', 'rtkbtusb.cat', 'rtkbtusb.inf', 'rtkbtusb.sys']
           assert sorted(os.listdir('drivers/rknpumcdm')) == ['rknpumcdm.cat', 'rknpumcdm.inf', 'rknpumcdm.sys']
+          assert os.path.isfile('woa-wifi-fix.ps1')
           assert 'worproject.cer' in os.listdir('certs') and os.path.isfile('install-gpu-firmware.ps1')
           m_mc = [d for d in m['drivers'] if d['dir'] == 'rknpumcdm'][0]
           assert m_mc['builds'] == [26100, 99999], m_mc
@@ -412,7 +414,7 @@ jobs:
         shell: powershell
         run: |
           Expand-Archive pkg\rk3576-drivers-arm64.zip -DestinationPath pkg
-          foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'install-firmware.ps1', 'install-gpu-firmware.ps1', 'rk3588.ps1', 'uninstall-online.ps1', 'drivers\rtw8852bewifi\install-firmware.ps1', 'drivers\rtkbtusb\install-firmware.ps1', 'drivers\rkvenc\encoder.ps1') {
+          foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'install-firmware.ps1', 'woa-wifi-fix.ps1', 'install-gpu-firmware.ps1', 'rk3588.ps1', 'uninstall-online.ps1', 'drivers\rtw8852bewifi\install-firmware.ps1', 'drivers\rtkbtusb\install-firmware.ps1', 'drivers\rkvenc\encoder.ps1') {
             $tok = $null; $err = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "pkg\rk3576-drivers\$f"), [ref]$tok, [ref]$err)
             if ($err) { $err | Out-Host; throw "$f does not parse" }

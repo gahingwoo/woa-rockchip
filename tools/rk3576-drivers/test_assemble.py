@@ -123,6 +123,7 @@ def run(top, woa, gpu, npu, table=TABLE, driver_files=('bcmwlwdi=' + FIRMWARE, '
            '--script', os.path.join(HERE, 'rk3588.ps1'),
            '--script', os.path.join(HERE, 'uninstall-online.ps1'),
            '--script', FIRMWARE,
+           '--script', os.path.join(HERE, '..', 'wifi-fix', 'woa-wifi-fix.ps1'),
            '--readme', os.path.join(HERE, 'README.md'),
            '--woa', woa, '--gpu', gpu, '--npu', npu,
            '--npumcdm', os.path.join(top, 'npumcdm'), '--wp', os.path.join(top, 'wp'),
@@ -178,7 +179,7 @@ class Assemble(unittest.TestCase):
             self.assertIn(['bcmwlwifi', '22000', '99999'], by)
             self.assertNotIn('rkcp0d20-ehci', lines(os.path.join(root, 'boards', 'tspi1m.txt')))
             self.assertTrue(os.path.isfile(os.path.join(root, 'drivers', 'rkcp0d20-ehci', 'rkcp0d20-ehci.inf')))
-            for f in ('install.cmd', 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'win10-nvme.cmd', 'install-firmware.ps1', 'install-gpu-firmware.ps1', 'rk3588.ps1', 'uninstall-online.ps1', 'VERSION.txt', 'SHA256SUMS.txt'):
+            for f in ('install.cmd', 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'win10-nvme.cmd', 'install-firmware.ps1', 'woa-wifi-fix.ps1', 'install-gpu-firmware.ps1', 'rk3588.ps1', 'uninstall-online.ps1', 'VERSION.txt', 'SHA256SUMS.txt'):
                 self.assertTrue(os.path.isfile(os.path.join(root, f)), f)
             for f in ('install.cmd', 'win10-nvme.cmd'):
                 with open(os.path.join(root, f), 'rb') as x:

@@ -23,6 +23,14 @@ Windows, [install 0.9.0 or later](update.md) and put the card back.
    downloads the firmware for the radio.
 3. Restart. Wi-Fi is in the taskbar, Bluetooth in Settings.
 
+## If Wi-Fi is missing or does not start
+
+Start *Fix Wi-Fi* in the *Rockchip Tools* folder on the desktop, or
+`woa-wifi-fix.ps1` in the driver package (right-click, *Run with PowerShell*).
+It downloads missing firmware files, also where GitHub is blocked, and
+restarts the Wi-Fi device. Without any network, it names the files: copy them
+from another computer to a USB stick, plug it in and run it again.
+
 ## If it does not connect
 
 - 5 GHz fails on one of our routers on channel 36 (CM5-IO and TaishanPi 3M).

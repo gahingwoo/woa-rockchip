@@ -109,7 +109,8 @@ DISM 把驱动包放进镜像的 DriverStore。它是否会把已有的 SD/eMMC 
 
 ## Wi-Fi 固件和蓝牙 patchram
 
-Broadcom 固件不允许再分发，所以不在驱动包里。`install-firmware.ps1` 从固定的提交下载它，校验 SHA-256，
+Broadcom 固件不允许再分发，所以不在驱动包里。`install-firmware.ps1` 先找 U 盘（根目录或 `brcm` 文件夹），
+没有再从固定的提交下载（GitHub，然后 jsDelivr），校验 SHA-256，
 写到 `System32\drivers\brcm`；已经在位的文件保持不动。它也下载蓝牙 patchram（`BCM4345C5.hcd`、`BCM4362A2.hcd`）；
 没有它，控制器跑 ROM 固件。`install.cmd` 安装 `bcmwlwdi`、`bcmwlwifi` 或 `bcm4345bt` 时会运行它：
 在线安装总会运行，离线安装要有 PowerShell 和网络（普通 WinPE 两样都没有）。否则在第一次启动后用管理员身份运行，然后重启：
@@ -117,6 +118,9 @@ Broadcom 固件不允许再分发，所以不在驱动包里。`install-firmware
     powershell -ExecutionPolicy Bypass -File install-firmware.ps1 -Chip 43456   （TaishanPi 3M）
     powershell -ExecutionPolicy Bypass -File install-firmware.ps1 -Chip 43752   （CM5-IO）
     powershell -ExecutionPolicy Bypass -File install-firmware.ps1 -Chip 43430   （TaishanPi 1M）
+
+`woa-wifi-fix.ps1` 查出 Wi-Fi 为什么不工作，补上缺少的文件，重启 Wi-Fi 设备并检查结果；参数和退出码写在脚本开头。
+右键点它，选“使用 PowerShell 运行”。
 
 TaishanPi 4M：`install.cmd` 还会运行 `install-gpu-firmware.ps1`（把 Mali-G610 的固件 `mali_csffw.bin` 放进
 `System32\drivers`）和 `drivers\rtw8852bewifi\install-firmware.ps1`（把 RTL8852B 的文件放进
