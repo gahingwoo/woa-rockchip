@@ -515,6 +515,9 @@ rtw_rx_data_native(const u8 *f, u32 len, int hw_dec, u8 *out, u32 cap)
         if (len < hdr || (f[24] & 0x80) != 0) {
             return 0;   /* A-MSDU */
         }
+        if (fc & 0x8000) {
+            hdr += 4;   /* HT Control follows QoS control when Order is set */
+        }
     }
     if (fc & 0x4000) {
         if (!hw_dec) {
@@ -1081,6 +1084,12 @@ rtw_rx_pn_ok(rtw_rxpn *r, const u8 *f, u32 len, u32 now_ms)
     }
     if (hdr == 26) {
         tid = f[24] & 15u;
+        if (fc & 0x8000) {
+            hdr += 4;           /* HT Control follows QoS control when Order is set */
+            if (len < hdr + 8) {
+                return 0;
+            }
+        }
     }
     c = f + hdr;
     pn = (u64)c[0] | (u64)c[1] << 8 | (u64)c[4] << 16 | (u64)c[5] << 24 | (u64)c[6] << 32 | (u64)c[7] << 40;
