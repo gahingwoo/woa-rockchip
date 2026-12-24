@@ -609,6 +609,7 @@ exit /b 0
 :blocked
 rem 2, not 1: Windows is on the disk, but it must not be started as it is.
 set RC=2
+if defined WOA_STATE_DIR call "%HERE%deploy-state.cmd" reason "the check blocked the first start, see Windows\Logs\woa-precheck.txt"
 echo.
 echo Windows is installed but was NOT made ready to start. Do not restart.
 echo The reasons are above and in W:\Windows\Logs\woa-precheck.txt.

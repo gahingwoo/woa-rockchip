@@ -37,6 +37,7 @@ rem Never erase a Windows that has reached the desktop.
 for %%d in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do (
   if exist "%%d:\Windows\woa-desktop-reached.txt" (
     echo %DATE% %TIME% desktop mark on %%d:, nothing to do >> "%LOG%"
+    del /q "%HERE%AUTODEPLOY.done" "%HERE%state-redeployed.txt" 2>nul
     ren "%FLAG%" AUTODEPLOY.done
     call "%HERE%deploy-state.cmd" reset
     call "%HERE%deploy-screen.cmd" kept
@@ -48,6 +49,9 @@ call "%HERE%deploy-state.cmd" load
 if %ST_FAR% GEQ 6 goto :firststart
 
 :install
+rem The second install uses the small driver set, also when it was cut and
+rem this WinPE started again.
+if exist "%HERE%state-redeployed.txt" set WOA_DEPLOY_MINDRIVERS=1
 call "%HERE%deploy-state.cmd" start
 if errorlevel 3 goto :stop
 set WOA_DEPLOY_CONFIRM=ERASE
@@ -62,6 +66,12 @@ if exist S:\ diskpart /s "%TEMP%\unl.txt" >nul 2>&1
 if exist W:\ diskpart /s "%TEMP%\unl.txt" >nul 2>&1
 echo %DATE% %TIME% run !ST_RUNS!, furthest step so far !ST_FAR! >> "%LOG%"
 call "%HERE%deploy-windows.cmd"
+if errorlevel 2 (
+  rem 2 = precheck.cmd blocked the first start. The same image would be
+  rem blocked again, so it is not installed again: stop and say why.
+  call "%HERE%deploy-state.cmd" load
+  goto :stopscreen
+)
 if errorlevel 1 (
   echo deploy-windows.cmd failed; AUTODEPLOY.txt kept. See the log.
   rem A failure that is not a power cut would fail the same way at once:
@@ -69,17 +79,9 @@ if errorlevel 1 (
   ping -n 11 127.0.0.1 >nul
   goto :install
 )
-rem Step 5: the checker of the installed Windows, when it is on the stick.
-rem Exit 0 good, 1 repaired, 2 cannot be repaired (install again).
+rem Step 5, the check of the installed Windows, already ran: it is the last
+rem thing deploy-windows.cmd does (precheck.cmd; exit 2 = blocked, above).
 call "%HERE%deploy-state.cmd" begin 5
-call "%HERE%deploy-screen.cmd" step 5 "About 1 minute."
-if exist "%HERE%deploy-check.cmd" (
-  call "%HERE%deploy-check.cmd" W: >> "%LOG%" 2>&1
-  if errorlevel 2 (
-    call "%HERE%deploy-state.cmd" reason "the check of the installed Windows failed"
-    goto :install
-  )
-)
 call "%HERE%deploy-state.cmd" done 5
 call "%HERE%deploy-state.cmd" begin 6
 

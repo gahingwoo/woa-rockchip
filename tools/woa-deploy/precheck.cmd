@@ -57,7 +57,9 @@ for /f "tokens=3" %%a in ('reg query HKLM\WOACHK\Select /v Current 2^>nul ^| fin
 set CC=HKLM\WOACHK\ControlSet00%CS%\Control\CrashControl
 reg add %CC% /v CrashDumpEnabled /t REG_DWORD /d 3 /f >> "%LOG%" 2>&1
 reg add %CC% /v MinidumpDir /t REG_EXPAND_SZ /d "%%SystemRoot%%\Minidump" /f >> "%LOG%" 2>&1
-reg add %CC% /v AutoReboot /t REG_DWORD /d 0 /f >> "%LOG%" 2>&1
+rem An unattended install (autodeploy.cmd) needs a Windows that crashed to
+rem restart, or the board never comes back to WinPE: the screen does not stay.
+if not defined WOA_STATE_DIR reg add %CC% /v AutoReboot /t REG_DWORD /d 0 /f >> "%LOG%" 2>&1
 reg add %CC% /v DisplayParameters /t REG_DWORD /d 1 /f >> "%LOG%" 2>&1
 reg unload HKLM\WOACHK >> "%LOG%" 2>&1
 if exist %BCD% (
