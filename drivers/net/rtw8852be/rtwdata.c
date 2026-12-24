@@ -182,7 +182,60 @@ rtw_ro_start(rtw_ro *ro, u8 tid, u16 ssn, rtw_ro_fn fn, void *ctx)
     ro->on = 1;
 }
 
-/* a unicast QoS data frame of this buffer's TID: the frame is given up now, kept, or dropped */
+/*
+ * The TID whose block ack session a received frame belongs to, or -1: the
+ * frame goes up as it came. As mac80211's ieee80211_rx_reorder_ampdu: QoS
+ * data to one station only, and not a QoS Null (it may carry any sequence
+ * number: one far ahead would move the window past the frames that
+ * follow), not a frame without acknowledgement or with one of its own
+ * kind, and not a fragment.
+ */
+int
+rtw_ro_tid(const u8 *f, u32 len)
+{
+    u32 fc, ack;
+
+    if (len < 26) {
+        return -1;
+    }
+    fc = rtw_get_le16(f);
+    if ((fc & 0x00CCu) != 0x0088u || (f[4] & 1u) != 0) {
+        return -1;              /* not QoS data with a body, or to a group */
+    }
+    ack = (f[24] >> 5) & 3u;
+    if (ack != 0 && ack != 3) {
+        return -1;              /* neither normal nor block ack */
+    }
+    if ((fc & 0x0400u) != 0 || (rtw_get_le16(f + 22) & 15u) != 0) {
+        return -1;              /* a fragment */
+    }
+    return (int)(f[24] & 15u);
+}
+
+/*
+ * A block ack request to Me from Bssid: 1 with its TID and starting
+ * sequence number. Only the compressed kind, which is what a sender of
+ * A-MPDUs uses; in a Multi-TID one the same bytes mean something else.
+ */
+int
+rtw_bar_parse(const u8 *f, u32 len, const u8 *me, const u8 *bssid, u8 *tid, u16 *ssn)
+{
+    u32 i;
+
+    if (len < 20 || f[0] != 0x84 || (f[16] & 0x1Eu) != 0x04u) {
+        return 0;
+    }
+    for (i = 0; i < 6; i++) {
+        if (f[4 + i] != me[i] || f[10 + i] != bssid[i]) {
+            return 0;
+        }
+    }
+    *tid = (u8)(f[17] >> 4);
+    *ssn = (u16)(rtw_get_le16(f + 18) >> 4);
+    return 1;
+}
+
+/* a frame rtw_ro_tid names this buffer's TID for: it is given up now, kept, or dropped */
 void
 rtw_ro_rx(rtw_ro *ro, const u8 *f, u32 len, u32 tag, u32 now_ms, rtw_ro_fn fn, void *ctx)
 {

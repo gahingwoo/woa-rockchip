@@ -2255,6 +2255,70 @@ test_reorder(void)
     }
 }
 
+/* which frames belong to a block ack session, and which block ack requests are read */
+static void
+test_ro_session(void)
+{
+    static const u8 me[6] = { 0x00, 0xE0, 0x4C, 0x88, 0x52, 0xBE }, ap[6] = { 0x02, 0x11, 0x22, 0x33, 0x44, 0x55 };
+    static rtw_ro ro;
+    static u8 mem[64 * RTW_FQ_SLOT];
+    static ro_out o;
+    u8 f[64], tid = 0;
+    u16 ssn = 0;
+
+    memset(f, 0, sizeof(f));
+    f[0] = 0x88; f[1] = 0x02; memcpy(f + 4, me, 6); memcpy(f + 10, ap, 6); f[24] = 5;
+    CHECK(rtw_ro_tid(f, 40) == 5, "session: QoS data");
+    f[24] = 5 | 3 << 5;
+    CHECK(rtw_ro_tid(f, 40) == 5, "session: block ack policy");
+    f[24] = 5 | 1 << 5;
+    CHECK(rtw_ro_tid(f, 40) == -1, "session: no ack");
+    f[24] = 5;
+    CHECK(rtw_ro_tid(f, 25) == -1, "session: no QoS control");
+    f[0] = 0xC8;
+    CHECK(rtw_ro_tid(f, 40) == -1, "session: a QoS Null");
+    f[0] = 0x08;
+    CHECK(rtw_ro_tid(f, 40) == -1, "session: not QoS");
+    f[0] = 0x88; f[4] = 0x01;
+    CHECK(rtw_ro_tid(f, 40) == -1, "session: a group frame");
+    f[4] = me[0]; f[1] = 0x06;
+    CHECK(rtw_ro_tid(f, 40) == -1, "session: more fragments");
+    f[1] = 0x02; f[22] = 0x21;
+    CHECK(rtw_ro_tid(f, 40) == -1, "session: a fragment");
+    f[22] = 0x20;
+    CHECK(rtw_ro_tid(f, 40) == 5, "session: sequence number 2");
+
+    /* what the classifier keeps out: a QoS Null numbered far ahead would move the window, and the
+     * data frames that follow would be 31 times too old */
+    ro.mem = mem;
+    rtw_ro_start(&ro, 0, 10, ro_got, &o);
+    o.n = 0;
+    ro_put(&ro, 10, 0, &o);
+    ro_put(&ro, 11, 0, &o);
+    CHECK(o.n == 2 && ro.head == 12 && ro.old == 0, "session: in order");
+    rtw_ro_stop(&ro, ro_got, &o);
+
+    /* a compressed block ack request for TID 5 from sequence number 0x123 */
+    memset(f, 0, sizeof(f));
+    f[0] = 0x84; memcpy(f + 4, me, 6); memcpy(f + 10, ap, 6); f[16] = 0x04; f[17] = 0x50;
+    rtw_put_le16(f + 18, 0x1230);
+    CHECK(rtw_bar_parse(f, 20, me, ap, &tid, &ssn) == 1 && tid == 5 && ssn == 0x123, "BAR: %u %u", tid, ssn);
+    f[16] = 0x05;
+    CHECK(rtw_bar_parse(f, 20, me, ap, &tid, &ssn) == 1, "BAR: its ack policy");
+    f[16] = 0x06;
+    CHECK(rtw_bar_parse(f, 20, me, ap, &tid, &ssn) == 0, "BAR: Multi-TID");
+    f[16] = 0x00;
+    CHECK(rtw_bar_parse(f, 20, me, ap, &tid, &ssn) == 0, "BAR: basic");
+    f[16] = 0x04;
+    CHECK(rtw_bar_parse(f, 19, me, ap, &tid, &ssn) == 0, "BAR: short");
+    f[9] ^= 1;
+    CHECK(rtw_bar_parse(f, 20, me, ap, &tid, &ssn) == 0, "BAR: to another station");
+    f[9] ^= 1; f[15] ^= 1;
+    CHECK(rtw_bar_parse(f, 20, me, ap, &tid, &ssn) == 0, "BAR: from another AP");
+    f[15] ^= 1; f[0] = 0x94;
+    CHECK(rtw_bar_parse(f, 20, me, ap, &tid, &ssn) == 0, "BAR: a block ack");
+}
+
 int
 main(int argc, char **argv)
 {
@@ -2321,6 +2385,8 @@ main(int argc, char **argv)
     test_copies();
     printf("data path: reordering, rates\n");
     test_reorder();
+    printf("data path: block ack sessions\n");
+    test_ro_session();
 
     free(buf);
     printf("%s (%d failures)\n", failures ? "FAIL" : "PASS", failures);

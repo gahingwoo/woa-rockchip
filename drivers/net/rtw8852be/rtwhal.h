@@ -838,6 +838,10 @@ typedef struct rtw_ro {
 typedef void (*rtw_ro_fn)(void *ctx, const u8 *f, u32 len, u32 tag);
 void rtw_ro_start(rtw_ro *ro, u8 tid, u16 ssn, rtw_ro_fn fn, void *ctx);
 void rtw_ro_stop(rtw_ro *ro, rtw_ro_fn fn, void *ctx);
+/* the TID of the session a received frame is reordered in, or -1: it goes up as it came */
+int rtw_ro_tid(const u8 *f, u32 len);
+/* a compressed block ack request to Me from Bssid: 1, with its TID and starting sequence number */
+int rtw_bar_parse(const u8 *f, u32 len, const u8 *me, const u8 *bssid, u8 *tid, u16 *ssn);
 void rtw_ro_rx(rtw_ro *ro, const u8 *f, u32 len, u32 tag, u32 now_ms, rtw_ro_fn fn, void *ctx);
 void rtw_ro_bar(rtw_ro *ro, u16 ssn, u32 now_ms, rtw_ro_fn fn, void *ctx);
 int rtw_ro_expire(rtw_ro *ro, u32 now_ms, u32 limit_ms, rtw_ro_fn fn, void *ctx);

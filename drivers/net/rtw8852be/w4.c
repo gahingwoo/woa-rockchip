@@ -312,15 +312,17 @@ RtwOnFrame(void *C, const rtw_rx_pkt *P)
     const u8 *f = P->data;
     u32 fc, type, sub;
 
-    if (ctx->ConnBssidSet != 0 && ctx->Linked && P->len >= 20 + RTW_FCS_LEN && f[0] == 0x84 &&
-        MacEq(f + 10, ctx->ConnBssid) && MacEq(f + 4, ctx->Core.mac_addr)) {
-        /* a block ack request: TID in the BAR control, then the starting sequence number */
-        ULONG i, tid = f[17] >> 4;
+    if (ctx->ConnBssidSet != 0 && ctx->Linked && P->len >= 20 + RTW_FCS_LEN && f[0] == 0x84) {
+        /* a block ack request: the sender gave up on what is before its sequence number */
+        ULONG i;
+        u16 ssn = 0;
+        u8 tid = 0;
 
-        for (i = 0; i < RTL_NUMBER_OF(ctx->Ro); i++) {
-            if (ctx->Ro[i].on && ctx->Ro[i].tid == tid) {
-                rtw_ro_bar(&ctx->Ro[i], (u16)(rtw_get_le16(f + 18) >> 4), (u32)(KeQueryInterruptTime() / 10000),
-                           PushRx, ctx);
+        if (rtw_bar_parse(f, P->len - RTW_FCS_LEN, ctx->Core.mac_addr, ctx->ConnBssid, &tid, &ssn)) {
+            for (i = 0; i < RTL_NUMBER_OF(ctx->Ro); i++) {
+                if (ctx->Ro[i].on && ctx->Ro[i].tid == tid) {
+                    rtw_ro_bar(&ctx->Ro[i], ssn, (u32)(KeQueryInterruptTime() / 10000), PushRx, ctx);
+                }
             }
         }
         return;
@@ -379,14 +381,16 @@ RtwOnFrame(void *C, const rtw_rx_pkt *P)
             return;     /* sent before: a replay */
         }
         if ((f[4] & 1u) == 0) {
+            int tid = rtw_ro_tid(f, P->len);
+
             rtw_perf_rx(&ctx->Perf, P);
-            if ((sub & 8u) != 0) {
+            if (tid >= 0) {
                 ULONG i;
 
                 for (i = 0; i < RTL_NUMBER_OF(ctx->Ro); i++) {
                     rtw_ro *ro = &ctx->Ro[i];
 
-                    if (!ro->on || ro->tid != (f[24] & 15u)) {
+                    if (!ro->on || ro->tid != (u8)tid) {
                         continue;
                     }
                     rtw_ro_rx(ro, f, P->len, (u32)P->hw_dec, (u32)(KeQueryInterruptTime() / 10000), PushRx, ctx);
