@@ -44,6 +44,7 @@ static unsigned long checks;
 
 int stub_irql, stub_locks;
 static uint32_t regs[0x1000 / 4];
+static int unmapped;                    /* the bus device is gone, and its mapping with it */
 static void (*meanwhile)(void);         /* another processor, at the next register read */
 
 uint32_t stub_read(const volatile void *addr)
@@ -51,6 +52,7 @@ uint32_t stub_read(const volatile void *addr)
     size_t off = (const volatile uint8_t *)addr - (const volatile uint8_t *)regs;
     uint32_t v = off == SAI_STATUS ? 0xF : regs[off / 4];
 
+    CHECK(!unmapped, "a read of register %zx after the bus device went", off);
     if (meanwhile && !stub_locks) {     /* it would wait for a lock */
         void (*f)(void) = meanwhile;
         meanwhile = NULL;
@@ -63,6 +65,7 @@ void stub_write(volatile void *addr, uint32_t v)
 {
     size_t off = (volatile uint8_t *)addr - (volatile uint8_t *)regs;
 
+    CHECK(!unmapped, "a write to register %zx after the bus device went", off);
     if (off == SAI_CLR) v = 0;          /* done at once */
     if (off == SAI_INTCR) v &= ~(SAI_INTCR_RXOIC | SAI_INTCR_TXUIC);
     regs[off / 4] = v;
@@ -153,9 +156,17 @@ static NTSTATUS bus_resources(PVOID, _PCI_BAR *bar, PTPLG_INFO t)
     t->rkTplg = &tplg; t->rkTplgSz = sizeof(tplg);
     return STATUS_SUCCESS;
 }
-static NTSTATUS bus_power(PVOID, DEVICE_POWER_STATE s) { powered += s == PowerDeviceD0 ? 1 : -1; return STATUS_SUCCESS; }
-static NTSTATUS bus_irq(PVOID, PADSP_INTERRUPT_CALLBACK, PADSP_DPC_CALLBACK, PVOID) { return STATUS_SUCCESS; }
-static NTSTATUS bus_noirq(PVOID) { return STATUS_SUCCESS; }
+static NTSTATUS bus_power(PVOID, DEVICE_POWER_STATE s) { CHECK(!unmapped, "power call to a bus device that is gone"); powered += s == PowerDeviceD0 ? 1 : -1; return STATUS_SUCCESS; }
+static int handler;
+#define ENABLES (SAI_INTCR_TXUIE | SAI_INTCR_RXOIE)
+static NTSTATUS bus_irq(PVOID, PADSP_INTERRUPT_CALLBACK, PADSP_DPC_CALLBACK, PVOID) { handler++; return STATUS_SUCCESS; }
+static NTSTATUS bus_noirq(PVOID)
+{
+    CHECK(!unmapped, "interrupt call to a bus device that is gone");
+    CHECK((regs[SAI_INTCR / 4] & ENABLES) == 0, "the handler goes with interrupts on: INTCR %x", regs[SAI_INTCR / 4]);
+    handler--;
+    return STATUS_SUCCESS;
+}
 
 /* csaudioapi.cpp */
 NTSTATUS CCsAudioRk3xHW::CSAudioAPIInit() { return STATUS_SUCCESS; }
@@ -378,6 +389,51 @@ static void test_dma_gone(void)
     dma_enable();
 }
 
+/*
+ * The devices go under open streams (surprise removal: a stream may close
+ * long after). idle: nothing played for 3 s, the device is in D3.
+ */
+static void test_remove(int playing, int idle)
+{
+    CCsAudioRk3xHW *hw = new_hw();
+    CMiniportWaveRT w = { hw, eOutputDevice }, r = { hw, eInputDevice };
+    CMiniportWaveRTStream *s = new_stream(&w), *t = new_stream(&r);
+
+    powered = 1;
+    if (playing) {
+        s->SetState(KSSTATE_RUN);
+        t->SetState(KSSTATE_RUN);
+        CHECK(chan[2].runs && chan[3].runs, "start");
+    }
+    if (idle) hw->rk3x_deinit();
+
+    hw->hw_quiesce();                   /* CAdapterCommon::Cleanup */
+    CHECK(!chan[2].runs && !chan[3].runs, "the DMA runs on");
+    CHECK(!chan[2].taken && !chan[3].taken, "channels kept");
+    CHECK((regs[SAI_INTCR / 4] & ENABLES) == 0 && (regs[SAI_DMACR / 4] & (SAI_DMACR_TDE | SAI_DMACR_RDE)) == 0,
+          "INTCR %x DMACR %x", regs[SAI_INTCR / 4], regs[SAI_DMACR / 4]);
+    CHECK(handler == 0, "%d handlers left", handler);
+    CHECK(powered == 0, "%d power references left", powered);
+    CHECK(targets == 0, "pl330dma still open");
+
+    /* now the parent has gone, and the program gets round to its stream */
+    unmapped = 1;
+    CHECK(dma_disable(), "pl330dma held");
+    (void)play(s);
+    s->SetState(KSSTATE_PAUSE);
+    CHECK(!NT_SUCCESS(s->SetState(KSSTATE_RUN)), "a run on nothing");
+    s->SetState(KSSTATE_STOP);
+    t->SetState(KSSTATE_STOP);
+    hw->rk3x_deinit();                  /* a late power change */
+    CHECK(!NT_SUCCESS(hw->rk3x_init()), "up again on nothing");
+    delete_stream(s);
+    delete_stream(t);
+    delete_hw(hw);
+    CHECK(handler == 0 && powered == 0, "given back twice: handler %d, power %d", handler, powered);
+    unmapped = 0;
+    dma_enable();
+}
+
 int main(void)
 {
     test_position(eOutputDevice);
@@ -386,6 +442,9 @@ int main(void)
     test_power();
     test_both(eOutputDevice);
     test_both(eInputDevice);
+    test_remove(0, 0);
+    test_remove(0, 1);
+    test_remove(1, 0);
     printf("audiotest: %lu checks, %d failed\n", checks, failures);
     return failures != 0;
 }

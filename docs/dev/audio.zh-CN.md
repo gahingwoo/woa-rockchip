@@ -49,7 +49,7 @@ I²S 的方式运行这个模块：作为位时钟和帧的 master，每帧两�
 32 位 FIFO 字。因此每个 SAI 端点都是 48 kHz 立体声，32 位容器里有 24 个有效位。sclk 和 LRCK 从启动一直运行到 D3，
 两个音频流之间也不停；开始和停止只是开关 TX 或 RX 以及对应的 DMA。
 
-暂停的流保留位置，继续时从原处接着放。每个流在开始时取一个 PL330 通道，暂停或停止时归还。有流占着通道时，`pl330dma` 不能被移除（在设备管理器里禁用或更新）；没有时可以，下一个流会找到新的实例。[`tools/drvtest`](../../tools/drvtest) 在主机上运行这部分代码。
+暂停的流保留位置，继续时从原处接着放。每个流在开始时取一个 PL330 通道，暂停或停止时归还。有流占着通道时，`pl330dma` 不能被移除（在设备管理器里禁用或更新）；没有时可以，下一个流会找到新的实例。音频设备被移除时，`hw_quiesce` 会在总线设备消失之前结束对寄存器、中断和 DMA 的一切使用，流还开着也一样。[`tools/drvtest`](../../tools/drvtest) 在主机上运行这部分代码。
 
 `rockchip,sai-tx-route` 和 `rockchip,sai-rx-route` 就是 mainline 的
 `rockchip,sai-tx-route`/`-rx-route`，每个 lane 打包成一个 nibble，lane 0 在 bit 15:12。TaishanPi 3M 的

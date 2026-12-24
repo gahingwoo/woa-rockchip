@@ -2076,6 +2076,12 @@ CAdapterCommon::Cleanup()
 {
     PAGED_CODE();
     DPF_ENTER(("[CAdapterCommon::Cleanup]"));
+    // From PnpHandler, before this device and then the bus device go:
+    // streams, ports and handles may outlive this, the registers do not.
+    if (m_pHW)
+    {
+        m_pHW->hw_quiesce();
+    }
     EmptySubdeviceCache();
 }
 
