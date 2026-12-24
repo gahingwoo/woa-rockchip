@@ -27,7 +27,6 @@ static EVT_WDF_INTERRUPT_ENABLE RtwEvtIntEnable;
 static EVT_WDF_INTERRUPT_DISABLE RtwEvtIntDisable;
 
 #pragma alloc_text(PAGE, RtwW2CreateInterrupt)
-#pragma alloc_text(PAGE, RtwW2Check)
 
 /* --------------------------------------------------------- interrupt */
 
@@ -185,8 +184,6 @@ RtwW2Check(_In_ PRTW_DEVICE_CONTEXT Ctx)
     ULONG before, i;
     int ret;
 
-    PAGED_CODE();
-
     if (Ctx->Interrupt == NULL || !Ctx->Core.powered || !Ctx->Core.fw_ready) {
         RtwRegString(Ctx, L"W2State", L"skipped: %s", Ctx->Interrupt == NULL ? L"no interrupt object"
                                                                             : L"W1 did not finish");
@@ -227,8 +224,6 @@ VOID
 RtwW2Run(_In_ PRTW_DEVICE_CONTEXT Ctx)
 {
     BOOLEAN ok;
-
-    PAGED_CODE();
 
     if (Ctx->Stage < RTW_STAGE_W2) {
         return;

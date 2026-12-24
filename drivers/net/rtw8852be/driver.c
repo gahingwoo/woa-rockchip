@@ -34,7 +34,6 @@ static EVT_WDF_OBJECT_CONTEXT_CLEANUP RtwEvtDeviceCleanup;
 #pragma alloc_text(PAGE, RtwEvtDeviceAdd)
 #pragma alloc_text(PAGE, RtwEvtPrepareHardware)
 #pragma alloc_text(PAGE, RtwEvtReleaseHardware)
-#pragma alloc_text(PAGE, RtwEvtD0EntryPostInterruptsEnabled)
 
 /* ------------------------------------------------------------- registry */
 
@@ -229,7 +228,6 @@ RtwEvtD0EntryPostInterruptsEnabled(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_
     PRTW_DEVICE_CONTEXT ctx = RtwGetContext(Device);
 
     UNREFERENCED_PARAMETER(PreviousState);
-    PAGED_CODE();
 
 #ifdef RTW_WIFICX
     if (ctx->WifiMode) {
