@@ -2263,8 +2263,9 @@ test_ro_session(void)
     static rtw_ro ro;
     static u8 mem[64 * RTW_FQ_SLOT];
     static ro_out o;
-    u8 f[64], tid = 0;
+    u8 f[160], tid = 0;
     u16 ssn = 0;
+    u32 i;
 
     memset(f, 0, sizeof(f));
     f[0] = 0x88; f[1] = 0x02; memcpy(f + 4, me, 6); memcpy(f + 10, ap, 6); f[24] = 5;
@@ -2296,6 +2297,30 @@ test_ro_session(void)
     ro_put(&ro, 10, 0, &o);
     ro_put(&ro, 11, 0, &o);
     CHECK(o.n == 2 && ro.head == 12 && ro.old == 0, "session: in order");
+    rtw_ro_stop(&ro, ro_got, &o);
+
+    /* our block ack was lost: the 64 frames before the window come again as retries. None goes
+     * up twice and the window stays; 32 first transmissions from behind still start it over */
+    rtw_ro_start(&ro, 0, 0, ro_got, &o);
+    o.n = 0;
+    for (i = 0; i < 100; i++) {
+        ro_put(&ro, i, 0, &o);
+    }
+    for (i = 36; i < 100; i++) {
+        memset(f, 0, sizeof(f));
+        f[0] = 0x88; f[1] = 0x0A;
+        rtw_put_le16(f + 22, (u16)(i << 4));
+        f[39] = (u8)i;
+        rtw_ro_rx(&ro, f, 40 + i % 100, 1, 1, ro_got, &o);
+    }
+    CHECK(o.n == 100 && ro.head == 100 && ro.old == 64 && ro.resync == 0 && ro.count == 0,
+          "retries: %u up, head %u, %u old, %u resync", o.n, ro.head, ro.old, ro.resync);
+    ro_put(&ro, 100, 2, &o);
+    CHECK(o.n == 101 && ro.head == 101, "retries: the next frame");
+    for (i = 0; i < 32; i++) {
+        ro_put(&ro, 3000 + i, 3, &o);
+    }
+    CHECK(o.n == 102 && ro.resync == 1 && ro.head == 3032, "resync after retries: %u up, head %u", o.n, ro.head);
     rtw_ro_stop(&ro, ro_got, &o);
 
     /* a compressed block ack request for TID 5 from sequence number 0x123 */

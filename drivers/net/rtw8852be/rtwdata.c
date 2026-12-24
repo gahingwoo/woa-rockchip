@@ -248,9 +248,15 @@ rtw_ro_rx(rtw_ro *ro, const u8 *f, u32 len, u32 tag, u32 now_ms, rtw_ro_fn fn, v
     seq = (u32)rtw_get_le16(f + 22) >> 4;
     d = SN(seq - ro->head);
     if (d >= 2048) {
-        /* given up long ago. Many in a row: the sender numbers from somewhere else */
+        /*
+         * Given up long ago. Many in a row: the sender numbers from
+         * somewhere else. Only first transmissions count for that: when our
+         * block ack is lost the sender repeats up to 64 frames that went up
+         * already, with the retry bit, and starting over at one of them
+         * would give the rest up a second time.
+         */
         ro->old++;
-        if (++ro->old_run < 32) {
+        if ((f[1] & 0x08u) != 0 || ++ro->old_run < 32) {
             return;
         }
         ro_move(ro, (u16)SN(ro->head + ro->count + 64u), fn, ctx);
