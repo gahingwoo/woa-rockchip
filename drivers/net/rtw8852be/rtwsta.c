@@ -1281,6 +1281,7 @@ rtw_parse_ra_rpt(const u8 *c2h, u32 len, rtw_ra_rpt *r)
     w2 = rtw_get_le32(c2h + 8);
     w3 = rtw_get_le32(c2h + 12);
     r->macid = (u16)(w2 & 0xFFFFu);
+    r->retry = (u8)((w2 >> 16) & 0xFFu);
     r->rate = (u8)(w3 & 0x7Fu);
     r->mode = (u8)((w3 >> 8) & 3u);
     r->giltf = (u8)((w3 >> 10) & 7u);
@@ -1294,9 +1295,11 @@ rtw_parse_ra_rpt(const u8 *c2h, u32 len, rtw_ra_rpt *r)
         if (mcs < 32) {
             r->kbps = ht20_kbps[r->giltf ? 1 : 0][mcs & 7u] * ((mcs >> 3) + 1u);
         }
-        if (r->bw == 1) {
-            r->kbps = r->kbps * 27u / 13u;   /* 40 MHz, not used here */
+        if (r->bw != 0) {
+            r->kbps = rtw_rate_kbps(1, (u8)(mcs & 7u), (u8)((mcs >> 3) + 1u), r->bw, r->giltf != 0);
         }
+    } else if (r->mode == 2) {
+        r->kbps = rtw_rate_kbps(2, r->rate & 15u, (u8)(((r->rate >> 4) & 7u) + 1u), r->bw, r->giltf != 0);
     }
     return RTW_OK;
 }

@@ -234,6 +234,8 @@ RtwNetTxPump(_In_ PRTW_DEVICE_CONTEXT Ctx)
             }
             if (ret == RTW_OK) {
                 Ctx->TxDataFrames++;
+                Ctx->TxBytes += n;
+                Ctx->TxQueued += Ctx->Core.wd[RTW89_TXCH_ACH0].busy;
                 Ctx->TxEapol += eapol ? 1u : 0u;
                 Ctx->TxEapolKeys += rtw_is_eapol_key(frame, len) ? 1u : 0u;
                 sent = TRUE;

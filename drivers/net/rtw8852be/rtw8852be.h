@@ -155,6 +155,15 @@ typedef struct _RTW_DEVICE_CONTEXT {
     volatile LONG BaTxState;        /* 0 none, 1 ADDBA sent, 2 aggregating, 3 given up */
     UCHAR BaTxAggNum, BaTxDensity;
     ULONG TxAggFrames;
+    /* RX reordering, one per BA CAM entry (the DPC's and the worker's, under
+     * the interrupt lock); RoArmed: the worker looks after an open gap */
+    rtw_ro Ro[2];
+    volatile LONG RoArmed;
+    ULONG RxReorderMs;              /* a gap waits this long; 0: no reordering */
+    rtw_perf Perf;                  /* the DPC's, under the interrupt lock */
+    ULONG64 DpcQpc, TxBytes;        /* time in the DPC's service routine; 802.11 bytes submitted */
+    ULONG DpcMaxUs, TxQueued;       /* the longest; the sum of ACH0's queue at each submit */
+    BOOLEAN TxLdpc, TxStbc;         /* what the AP receives, for the descriptors (the RA table says the same) */
     rtw_rxdup RxDup;                /* the DPC's, under the interrupt lock */
     rtw_rxpn RxPn;                  /* the same */
 #ifdef RTW_WIFICX
@@ -237,6 +246,10 @@ VOID RtwJoinWatch(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ BOOLEAN On, _In_ BOOLEAN Ke
 /* the last scan heard this BSSID; *ProbeResp: by a probe response */
 BOOLEAN RtwScanHeard(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_reads_(6) const UCHAR *Bssid, _Out_ BOOLEAN *ProbeResp);
 VOID RtwW4AfterDpc(_In_ PRTW_DEVICE_CONTEXT Ctx);
+/* the reorder buffer for BA CAM entry Slot: from Ssn on, or (On FALSE) emptied and off */
+VOID RtwRxReorder(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ ULONG Slot, _In_ BOOLEAN On, _In_ UCHAR Tid, _In_ USHORT Ssn);
+/* the worker: gaps that waited long enough; TRUE while one is open */
+BOOLEAN RtwRxExpire(_In_ PRTW_DEVICE_CONTEXT Ctx);
 VOID RtwW4AfterDpcRx(_In_ PRTW_DEVICE_CONTEXT Ctx);
 /* a link end or restart, kept in Device Parameters across restarts (W4Event*) */
 VOID RtwEvent(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ PCWSTR What);

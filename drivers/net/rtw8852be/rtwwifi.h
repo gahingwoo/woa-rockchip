@@ -111,4 +111,9 @@ typedef struct _RTW_WIFI {
     USHORT Trace[RTW_WIFI_TRACE];
     ULONG TraceCount;
     ULONG LastRecordMs;
+
+    /* PutSpeed: the counters at the last record */
+    rtw_perf SpeedPerf;
+    ULONG64 SpeedTxBytes, SpeedDpcQpc;
+    ULONG SpeedMs, SpeedTxFrames, SpeedTxQueued, SpeedDpcs, SpeedRxq, SpeedStatus[4];
 } RTW_WIFI, *PRTW_WIFI;

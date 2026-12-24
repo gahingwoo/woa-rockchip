@@ -1997,6 +1997,158 @@ test_copies(void)
     CHECK(rtw_rx_fetch((u8 *)cpu, (u8 *)dma, 3, me) == 3, "fetch: a tiny buffer");
 }
 
+/* the receive reorder buffer against a plain model, and the rates */
+typedef struct ro_out { u32 n; u16 sn[8192]; } ro_out;
+
+static void
+ro_got(void *c, const u8 *f, u32 len, u32 tag)
+{
+    ro_out *o = c;
+
+    CHECK(len == 40u + (rtw_get_le16(f + 22) >> 4) % 100 && tag == 1 && f[39] == (u8)(rtw_get_le16(f + 22) >> 4),
+          "reorder: a frame changed");
+    if (o->n < 8192) {
+        o->sn[o->n++] = (u16)(rtw_get_le16(f + 22) >> 4);
+    }
+}
+
+static void
+ro_put(rtw_ro *ro, u32 sn, u32 now, ro_out *o)
+{
+    u8 f[160];
+
+    memset(f, 0, sizeof(f));
+    f[0] = 0x88;
+    rtw_put_le16(f + 22, (u16)((sn & 0xFFF) << 4));
+    f[39] = (u8)sn;
+    rtw_ro_rx(ro, f, 40 + (sn & 0xFFF) % 100, 1, now, ro_got, o);
+}
+
+static void
+test_reorder(void)
+{
+    static u8 mem[64 * RTW_FQ_SLOT];
+    static ro_out o;
+    rtw_ro ro;
+    u32 i, k, bad = 0, x = 12345, order[64];
+
+    memset(&ro, 0, sizeof(ro));
+    memset(&o, 0, sizeof(o));
+    /* off, or without memory: frames pass */
+    ro_put(&ro, 7, 0, &o);
+    rtw_ro_start(&ro, 0, 0, ro_got, &o);
+    ro_put(&ro, 3, 0, &o);
+    CHECK(o.n == 2 && o.sn[0] == 7 && o.sn[1] == 3 && !ro.on, "reorder without memory");
+
+    /* blocks of 64 in any order, across the wrap of the sequence numbers: all of them, in order */
+    ro.mem = mem;
+    rtw_ro_start(&ro, 0, 4000, ro_got, &o);
+    o.n = 0;
+    for (k = 0; k < 8; k++) {
+        for (i = 0; i < 64; i++) {
+            order[i] = i;
+        }
+        for (i = 63; i > 0; i--) {
+            u32 j, t;
+
+            x = x * 1103515245u + 12345u;
+            j = (x >> 16) % (i + 1);
+            t = order[i]; order[i] = order[j]; order[j] = t;
+        }
+        for (i = 0; i < 64; i++) {
+            ro_put(&ro, 4000 + k * 64 + order[i], 0, &o);
+        }
+    }
+    for (i = 0; i < o.n; i++) {
+        bad += o.sn[i] != ((4000 + i) & 0xFFF);
+    }
+    CHECK(o.n == 512 && bad == 0 && ro.count == 0 && ro.old == 0 && ro.holes == 0, "reorder: %u frames, %u wrong", o.n, bad);
+
+    /* a loss: what follows waits, then goes up after the limit, once */
+    rtw_ro_start(&ro, 0, 10, ro_got, &o);
+    o.n = 0;
+    ro_put(&ro, 11, 100, &o);
+    ro_put(&ro, 12, 110, &o);
+    ro_put(&ro, 14, 120, &o);
+    ro_put(&ro, 12, 120, &o);           /* twice */
+    CHECK(o.n == 0 && ro.count == 3 && rtw_ro_expire(&ro, 150, 50, ro_got, &o) == 1 && o.n == 0, "reorder: gave up early");
+    CHECK(rtw_ro_expire(&ro, 151, 50, ro_got, &o) == 1 && o.n == 2 && o.sn[1] == 12 && ro.holes == 1, "reorder: timeout");
+    ro_put(&ro, 10, 152, &o);           /* too late: TCP has it again by now */
+    CHECK(o.n == 2, "reorder: an old frame passed");
+    CHECK(rtw_ro_expire(&ro, 90, 50, ro_got, &o) == 1, "reorder: crossed clocks");
+    CHECK(rtw_ro_expire(&ro, 202, 50, ro_got, &o) == 0 && o.n == 3 && o.sn[2] == 14 && ro.head == 15, "reorder: 2nd gap");
+
+    /* a block ack request, and a jump past the window */
+    ro_put(&ro, 17, 300, &o);
+    rtw_ro_bar(&ro, 16, 300, ro_got, &o);
+    CHECK(o.n == 3 && ro.head == 16, "BAR before the frame");
+    rtw_ro_bar(&ro, 17, 300, ro_got, &o);
+    CHECK(o.n == 4 && ro.head == 18 && ro.count == 0, "BAR");
+    rtw_ro_bar(&ro, 5, 300, ro_got, &o);
+    CHECK(ro.head == 18, "an old BAR moved the window");
+    ro_put(&ro, 20, 300, &o);
+    ro_put(&ro, 100, 300, &o);
+    CHECK(o.n == 5 && o.sn[4] == 20 && ro.count == 1 && ro.head == 37, "jump: %u up, head %u", o.n, ro.head);
+    rtw_ro_stop(&ro, ro_got, &o);
+    CHECK(o.n == 6 && o.sn[5] == 100 && !ro.on && ro.count == 0, "stop loses a frame");
+
+    /* the sender starts over somewhere behind: 31 lost, then it follows */
+    rtw_ro_start(&ro, 0, 2000, ro_got, &o);
+    o.n = 0;
+    ro_put(&ro, 2001, 0, &o);
+    for (i = 0; i < 40; i++) {
+        ro_put(&ro, 100 + i, 0, &o);
+    }
+    CHECK(o.n == 10 && o.sn[0] == 2001 && o.sn[1] == 131 && o.sn[9] == 139 && ro.resync == 1, "resync: %u", o.n);
+
+    /* any sequence of calls: every frame at most once, nothing left behind */
+    rtw_ro_start(&ro, 0, 0, ro_got, &o);
+    for (i = 0; i < 200000; i++) {
+        o.n = 0;
+        x = x * 1103515245u + 12345u;
+        if ((x >> 28) == 0) {
+            rtw_ro_bar(&ro, (u16)((x >> 8) & 0xFFF), i, ro_got, &o);
+        } else if ((x >> 28) == 1) {
+            (void)rtw_ro_expire(&ro, i, 20, ro_got, &o);
+        } else {
+            ro_put(&ro, ro.head + ((x >> 24) & 1 ? (x >> 8) % 90 : (x >> 8)), i, &o);
+        }
+        for (k = 0, bad = 0; k < 64; k++) {
+            bad += (u32)(ro.have >> k) & 1u;
+        }
+        if (bad != ro.count || o.n > 65 || (ro.count != 0 && (ro.have >> (ro.head & 63) & 1))) {
+            CHECK(0, "reorder state: %u bits, count %u, %u up", bad, ro.count, o.n);
+            break;
+        }
+    }
+
+    CHECK(rtw_rate_kbps(1, 7, 2, 0, 1) == 144400 && rtw_rate_kbps(1, 7, 2, 1, 1) == 300000 &&
+              rtw_rate_kbps(2, 9, 2, 2, 1) == 866600 && rtw_rate_kbps(2, 0, 1, 0, 0) == 6500 &&
+              rtw_rate_kbps(0, 11, 1, 0, 0) == 54000 && rtw_rate_kbps(3, 0, 1, 0, 0) == 0 &&
+              rtw_rate_kbps(0, 12, 1, 0, 0) == 0 && rtw_rate_kbps(2, 10, 1, 3, 0) == 0, "rates %u %u",
+          rtw_rate_kbps(1, 7, 2, 0, 1), rtw_rate_kbps(2, 9, 2, 2, 1));
+    {
+        static rtw_perf q;
+        rtw_rx_pkt p;
+        u8 f[40];
+
+        memset(&p, 0, sizeof(p));
+        memset(f, 0, sizeof(f));
+        p.data = f;
+        p.len = 40;
+        p.data_rate = 0x80 | 15;
+        p.gi_ltf = 1;
+        for (i = 0; i < 12; i++) {
+            p.ppdu_cnt = i < 8 ? 3 : 4;
+            f[1] = i == 5 ? 0x08 : 0;
+            rtw_perf_rx(&q, &p);
+        }
+        CHECK(q.rx_frames == 12 && q.rx_ppdus == 2 && q.rx_agg_max == 8 && q.rx_retry == 1 && q.rx_mcs == 7 &&
+                  q.rx_nss == 2 && q.rx_kbps_sum == 12ull * 144400, "rate counters: %u PPDUs, most %u", q.rx_ppdus,
+              q.rx_agg_max);
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -2061,6 +2213,8 @@ main(int argc, char **argv)
     test_w4c();
     printf("data path: copies\n");
     test_copies();
+    printf("data path: reordering, rates\n");
+    test_reorder();
 
     free(buf);
     printf("%s (%d failures)\n", failures ? "FAIL" : "PASS", failures);

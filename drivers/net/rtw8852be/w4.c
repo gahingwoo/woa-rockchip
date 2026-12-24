@@ -100,6 +100,8 @@ RtwEvent(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ PCWSTR What)
 #define RTW_W4_RXDATA_FQ    512     /* several full aggregates while NetAdapter's thread waits for a CPU */
 #define RTW_W4_RXMGMT_FQ    16
 #define RTW_W4_TXDATA_FQ    128
+#define RTW_W4_REORDER      128     /* two sessions of 64 */
+#define RTW_W4_FRAMES       (RTW_W4_RXDATA_FQ + RTW_W4_RXMGMT_FQ + RTW_W4_TXDATA_FQ + RTW_W4_REORDER)
 
 /* CH8 and ACH0 pages in one common buffer, and the frame FIFOs; kept until ReleaseHardware */
 static VOID
@@ -118,8 +120,7 @@ TxAlloc(_In_ PRTW_DEVICE_CONTEXT Ctx)
     }
     if (Ctx->FqMem == NULL) {
         Ctx->FqMem = (PUCHAR)ExAllocatePool2(POOL_FLAG_NON_PAGED,
-                                             (SIZE_T)(RTW_W4_RXDATA_FQ + RTW_W4_RXMGMT_FQ + RTW_W4_TXDATA_FQ) *
-                                                 RTW_FQ_SLOT, RTW_POOL_TAG);
+                                             (SIZE_T)RTW_W4_FRAMES * RTW_FQ_SLOT, RTW_POOL_TAG);
     }
     m = Ctx->FqMem;
     if (m != NULL) {
@@ -128,6 +129,9 @@ TxAlloc(_In_ PRTW_DEVICE_CONTEXT Ctx)
         rtw_fq_init(&Ctx->RxMgmt, m, RTW_W4_RXMGMT_FQ);
         m += RTW_W4_RXMGMT_FQ * RTW_FQ_SLOT;
         rtw_fq_init(&Ctx->TxData, m, RTW_W4_TXDATA_FQ);
+        m += RTW_W4_TXDATA_FQ * RTW_FQ_SLOT;
+        Ctx->Ro[0].mem = m;
+        Ctx->Ro[1].mem = m + (RTW_W4_REORDER / 2) * RTW_FQ_SLOT;
     }
 }
 
@@ -161,6 +165,7 @@ RtwTxFree(_In_ PRTW_DEVICE_CONTEXT Ctx)
         RtlZeroMemory(&Ctx->RxData, sizeof(Ctx->RxData));
         RtlZeroMemory(&Ctx->RxMgmt, sizeof(Ctx->RxMgmt));
         RtlZeroMemory(&Ctx->TxData, sizeof(Ctx->TxData));
+        RtlZeroMemory(Ctx->Ro, sizeof(Ctx->Ro));
         ExFreePoolWithTag(Ctx->FqMem, RTW_POOL_TAG);
         Ctx->FqMem = NULL;
     }
@@ -238,6 +243,63 @@ MacEq(_In_reads_(6) const u8 *A, _In_reads_(6) const u8 *B)
     return RtlEqualMemory(A, B, 6) ? TRUE : FALSE;
 }
 
+/* a data frame, in order, into NetAdapter's FIFO; the interrupt lock held */
+static void
+PushRx(void *C, const u8 *F, u32 Len, u32 Tag)
+{
+    PRTW_DEVICE_CONTEXT ctx = (PRTW_DEVICE_CONTEXT)C;
+
+    if (rtw_fq_push(&ctx->RxData, F, Len, Tag)) {
+        ctx->RxPending = 1;
+        ctx->RxDataFrames++;
+    } else {
+        ctx->RxDataDrops++;
+    }
+}
+
+VOID
+RtwRxReorder(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ ULONG Slot, _In_ BOOLEAN On, _In_ UCHAR Tid, _In_ USHORT Ssn)
+{
+    rtw_ro *ro = &Ctx->Ro[Slot & 1];
+
+    if (RtwInterruptConnected(Ctx)) {
+        WdfInterruptAcquireLock(Ctx->Interrupt);
+        if (On && Ctx->RxReorderMs != 0) {
+            rtw_ro_start(ro, Tid, Ssn, PushRx, Ctx);
+        } else {
+            rtw_ro_stop(ro, PushRx, Ctx);
+        }
+        WdfInterruptReleaseLock(Ctx->Interrupt);
+    } else {
+        rtw_ro_stop(ro, PushRx, Ctx);
+    }
+}
+
+BOOLEAN
+RtwRxExpire(_In_ PRTW_DEVICE_CONTEXT Ctx)
+{
+    ULONG now, i;
+    BOOLEAN wait = FALSE, up;
+
+    if (!Ctx->RoArmed || !RtwInterruptConnected(Ctx)) {
+        return FALSE;
+    }
+    WdfInterruptAcquireLock(Ctx->Interrupt);
+    now = (ULONG)(KeQueryInterruptTime() / 10000);
+    for (i = 0; i < RTL_NUMBER_OF(Ctx->Ro); i++) {
+        if (rtw_ro_expire(&Ctx->Ro[i], now, Ctx->RxReorderMs, PushRx, Ctx)) {
+            wait = TRUE;
+        }
+    }
+    Ctx->RoArmed = wait;        /* the DPC arms it again under this lock */
+    up = Ctx->RxPending != 0;
+    WdfInterruptReleaseLock(Ctx->Interrupt);
+    if (up) {
+        RtwW4AfterDpcRx(Ctx);
+    }
+    return wait;
+}
+
 /*
  * Every good 802.11 frame, from the DPC with the interrupt lock held
  * (DIRQL): beacons of our BSS mark it heard, the AP's management frames
@@ -250,6 +312,19 @@ RtwOnFrame(void *C, const rtw_rx_pkt *P)
     const u8 *f = P->data;
     u32 fc, type, sub;
 
+    if (ctx->ConnBssidSet != 0 && ctx->Linked && P->len >= 20 + RTW_FCS_LEN && f[0] == 0x84 &&
+        MacEq(f + 10, ctx->ConnBssid) && MacEq(f + 4, ctx->Core.mac_addr)) {
+        /* a block ack request: TID in the BAR control, then the starting sequence number */
+        ULONG i, tid = f[17] >> 4;
+
+        for (i = 0; i < RTL_NUMBER_OF(ctx->Ro); i++) {
+            if (ctx->Ro[i].on && ctx->Ro[i].tid == tid) {
+                rtw_ro_bar(&ctx->Ro[i], (u16)(rtw_get_le16(f + 18) >> 4), (u32)(KeQueryInterruptTime() / 10000),
+                           PushRx, ctx);
+            }
+        }
+        return;
+    }
     if (P->len < 24 + RTW_FCS_LEN || ctx->ConnBssidSet == 0) {
         return;
     }
@@ -303,12 +378,27 @@ RtwOnFrame(void *C, const rtw_rx_pkt *P)
             ctx->RxDataDrops++;
             return;     /* sent before: a replay */
         }
-        if (rtw_fq_push(&ctx->RxData, f, P->len, (u32)P->hw_dec)) {
-            ctx->RxPending = 1;
-            ctx->RxDataFrames++;
-        } else {
-            ctx->RxDataDrops++;
+        if ((f[4] & 1u) == 0) {
+            rtw_perf_rx(&ctx->Perf, P);
+            if ((sub & 8u) != 0) {
+                ULONG i;
+
+                for (i = 0; i < RTL_NUMBER_OF(ctx->Ro); i++) {
+                    rtw_ro *ro = &ctx->Ro[i];
+
+                    if (!ro->on || ro->tid != (f[24] & 15u)) {
+                        continue;
+                    }
+                    rtw_ro_rx(ro, f, P->len, (u32)P->hw_dec, (u32)(KeQueryInterruptTime() / 10000), PushRx, ctx);
+                    if (ro->count != 0 && !ctx->RoArmed) {
+                        ctx->RoArmed = 1;
+                        ctx->MgmtPending = 1;   /* wakes the worker: RtwRxExpire */
+                    }
+                    return;
+                }
+            }
         }
+        PushRx(ctx, f, P->len, (u32)P->hw_dec);
     }
 }
 

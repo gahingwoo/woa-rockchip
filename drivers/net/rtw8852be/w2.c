@@ -94,7 +94,22 @@ RtwEvtDpc(_In_ WDFINTERRUPT Interrupt, _In_ WDFOBJECT Device)
      * must not race EvtInterruptDisable. RX volume before W3 is small.
      */
     WdfInterruptAcquireLock(Interrupt);
+#ifdef RTW_WIFICX
+    {
+        LARGE_INTEGER f, t0 = KeQueryPerformanceCounter(&f), t1;
+        ULONG us;
+
+        (VOID)rtw_pci_service(&ctx->Core, RtwOnRx, ctx, 256);
+        t1 = KeQueryPerformanceCounter(NULL);
+        ctx->DpcQpc += (ULONG64)(t1.QuadPart - t0.QuadPart);
+        us = (ULONG)((t1.QuadPart - t0.QuadPart) * 1000000 / f.QuadPart);
+        if (us > ctx->DpcMaxUs) {
+            ctx->DpcMaxUs = us;
+        }
+    }
+#else
     (VOID)rtw_pci_service(&ctx->Core, RtwOnRx, ctx, 256);
+#endif
     WdfInterruptReleaseLock(Interrupt);
 #ifdef RTW_WIFICX
     if (ctx->WifiMode) {

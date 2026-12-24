@@ -467,7 +467,7 @@ u32 rtw_pci_service(rtw_dev *d, rtw_rx_fn fn, void *ctx, u32 budget);
 /* rtwrx.c: RX buffers, C2H, beacons */
 typedef struct rtw_rx_pkt {
     int ok, fs, ls, long_rxdesc, mac_info_valid, crc32_err, icv_err, hw_dec, a1_match;
-    u32 tag, pkt_size, drv_info_size, pkt_type, ppdu_type, ppdu_cnt, data_rate, bw, frame_type;
+    u32 tag, pkt_size, drv_info_size, pkt_type, ppdu_type, ppdu_cnt, data_rate, gi_ltf, bw, frame_type;
     u32 offset, len;
     u32 write_size;         /* what the chip wrote into the buffer, rxbd_info included */
     const u8 *data;         /* the packet (802.11 frame, C2H, PPDU status...) */
@@ -809,6 +809,35 @@ int rtw_fq_push(rtw_fq *q, const u8 *data, u32 len, u32 tag);
 const u8 *rtw_fq_peek(const rtw_fq *q, u32 *len, u32 *tag);
 void rtw_fq_pop(rtw_fq *q);
 
+/* rtwdata.c: received A-MPDU frames in order again, one buffer per block ack session */
+typedef struct rtw_ro {
+    u8 *mem;                /* 64 x RTW_FQ_SLOT bytes; NULL: frames pass as they come */
+    u8 on, tid;
+    u16 head;               /* the sequence number that goes up next */
+    u32 count, old_run, gap_ms;
+    u64 have;               /* bit (sequence number & 63) */
+    u16 len[64];
+    u8 tag[64];
+    u32 gaps, holes, timeouts, old, resync;     /* counters */
+} rtw_ro;
+
+typedef void (*rtw_ro_fn)(void *ctx, const u8 *f, u32 len, u32 tag);
+void rtw_ro_start(rtw_ro *ro, u8 tid, u16 ssn, rtw_ro_fn fn, void *ctx);
+void rtw_ro_stop(rtw_ro *ro, rtw_ro_fn fn, void *ctx);
+void rtw_ro_rx(rtw_ro *ro, const u8 *f, u32 len, u32 tag, u32 now_ms, rtw_ro_fn fn, void *ctx);
+void rtw_ro_bar(rtw_ro *ro, u16 ssn, u32 now_ms, rtw_ro_fn fn, void *ctx);
+int rtw_ro_expire(rtw_ro *ro, u32 now_ms, u32 limit_ms, rtw_ro_fn fn, void *ctx);
+
+/* rtwdata.c: at what rate and how aggregated the AP's data frames came */
+typedef struct rtw_perf {
+    u32 rx_frames, rx_ppdus, rx_retry, rx_agg, rx_agg_max, rx_ppdu;
+    u64 rx_bytes, rx_kbps_sum;
+    u8 rx_mode, rx_mcs, rx_nss, rx_bw, rx_sgi;  /* the last one's */
+} rtw_perf;
+
+u32 rtw_rate_kbps(u8 mode, u8 mcs, u8 nss, u8 bw, int sgi);
+void rtw_perf_rx(rtw_perf *q, const rtw_rx_pkt *p);
+
 /* W4c (rtwsta.c): firmware rate adaptation, block ack, duplicates */
 #define RTW_RA_MODE_CCK     BIT(0)
 #define RTW_RA_MODE_OFDM    BIT(1)
@@ -864,6 +893,7 @@ int rtw_rx_pn_ok(rtw_rxpn *r, const u8 *f, u32 len, u32 now_ms);
 typedef struct rtw_ra_rpt {
     u16 macid;
     u8 mode, rate, giltf, bw;
+    u8 retry;               /* RETRY_RATIO, as the firmware gives it */
     u32 kbps;               /* 0 when not a legacy or HT rate */
 } rtw_ra_rpt;
 

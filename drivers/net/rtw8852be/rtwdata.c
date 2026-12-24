@@ -108,3 +108,222 @@ rtw_rx_fetch(u8 *dst, const u8 *buf, u32 size, const u8 *mac)
     rtw_copy_in(dst + n, buf + n, total - n);
     return total;
 }
+
+/* ------------------------------------------------ receive reordering */
+
+/*
+ * A block ack session delivers up to 64 frames out of order: what is
+ * repeated comes after what followed it. mac80211 puts them in order again
+ * (rx.c, ieee80211_sta_manage_reorder_buf); without it TCP takes each gap
+ * for a loss and halves its rate. One buffer per TID; everything runs under
+ * the interrupt lock. Sequence numbers are 12 bits.
+ */
+#define SN(x)           ((x) & 0xFFFu)
+#define RO_SLOT(ro, s)  ((ro)->mem + ((s) & 63u) * RTW_FQ_SLOT)
+
+static u32
+ro_give(rtw_ro *ro, rtw_ro_fn fn, void *ctx)
+{
+    u32 s = ro->head & 63u;
+
+    if ((ro->have & (1ull << s)) == 0) {
+        ro->head = (u16)SN(ro->head + 1u);
+        return 0;
+    }
+    ro->have &= ~(1ull << s);
+    ro->count--;
+    ro->head = (u16)SN(ro->head + 1u);
+    fn(ctx, RO_SLOT(ro, s), ro->len[s], ro->tag[s]);
+    return 1;
+}
+
+static void
+ro_run(rtw_ro *ro, rtw_ro_fn fn, void *ctx)
+{
+    while (ro->count != 0 && (ro->have & (1ull << (ro->head & 63u))) != 0) {
+        (void)ro_give(ro, fn, ctx);
+    }
+}
+
+/* everything before Ssn up, gaps or not */
+static void
+ro_move(rtw_ro *ro, u16 ssn, rtw_ro_fn fn, void *ctx)
+{
+    while (ro->head != ssn && ro->count != 0) {
+        ro->holes += ro_give(ro, fn, ctx) ? 0u : 1u;
+    }
+    if (ro->head != ssn) {
+        ro->holes += SN(ssn - ro->head);
+        ro->head = ssn;
+    }
+}
+
+void
+rtw_ro_stop(rtw_ro *ro, rtw_ro_fn fn, void *ctx)
+{
+    while (ro->on && ro->count != 0) {
+        (void)ro_give(ro, fn, ctx);
+    }
+    ro->on = 0;
+    ro->have = 0;
+    ro->count = 0;
+}
+
+void
+rtw_ro_start(rtw_ro *ro, u8 tid, u16 ssn, rtw_ro_fn fn, void *ctx)
+{
+    rtw_ro_stop(ro, fn, ctx);
+    if (ro->mem == 0) {
+        return;
+    }
+    ro->tid = tid;
+    ro->head = (u16)SN(ssn);
+    ro->old_run = 0;
+    ro->on = 1;
+}
+
+/* a unicast QoS data frame of this buffer's TID: the frame is given up now, kept, or dropped */
+void
+rtw_ro_rx(rtw_ro *ro, const u8 *f, u32 len, u32 tag, u32 now_ms, rtw_ro_fn fn, void *ctx)
+{
+    u32 seq, d, s, before;
+
+    if (!ro->on || len < 26 || len > RTW_FQ_SLOT) {
+        fn(ctx, f, len, tag);
+        return;
+    }
+    seq = (u32)rtw_get_le16(f + 22) >> 4;
+    d = SN(seq - ro->head);
+    if (d >= 2048) {
+        /* given up long ago. Many in a row: the sender numbers from somewhere else */
+        ro->old++;
+        if (++ro->old_run < 32) {
+            return;
+        }
+        ro_move(ro, (u16)SN(ro->head + ro->count + 64u), fn, ctx);
+        ro->head = (u16)seq;
+        ro->resync++;
+        d = 0;
+    }
+    ro->old_run = 0;
+    if (d >= 64) {
+        ro_move(ro, (u16)SN(seq - 63u), fn, ctx);
+        ro_run(ro, fn, ctx);
+        d = SN(seq - ro->head);
+        if (ro->count != 0) {
+            ro->gap_ms = now_ms;
+        }
+    }
+    if (d == 0) {
+        before = ro->count;
+        ro->head = (u16)SN(ro->head + 1u);
+        fn(ctx, f, len, tag);
+        ro_run(ro, fn, ctx);
+        if (before != ro->count) {
+            ro->gap_ms = now_ms;        /* another gap from here */
+        }
+        return;
+    }
+    s = seq & 63u;
+    if ((ro->have & (1ull << s)) != 0) {
+        ro->old++;
+        return;
+    }
+    if (ro->count == 0) {
+        ro->gap_ms = now_ms;
+        ro->gaps++;
+    }
+    rtw_copy(RO_SLOT(ro, s), f, len);
+    ro->len[s] = (u16)len;
+    ro->tag[s] = (u8)tag;
+    ro->have |= 1ull << s;
+    ro->count++;
+}
+
+/* a block ack request: the sender has given up on what is before Ssn */
+void
+rtw_ro_bar(rtw_ro *ro, u16 ssn, u32 now_ms, rtw_ro_fn fn, void *ctx)
+{
+    if (!ro->on || SN(ssn - ro->head) >= 2048) {
+        return;
+    }
+    ro_move(ro, (u16)SN(ssn), fn, ctx);
+    ro_run(ro, fn, ctx);
+    ro->gap_ms = now_ms;
+}
+
+/* a gap open for Limit ms is given up. 1: frames still wait */
+int
+rtw_ro_expire(rtw_ro *ro, u32 now_ms, u32 limit_ms, rtw_ro_fn fn, void *ctx)
+{
+    /* the DPC may have opened the gap after the caller read the clock */
+    if (ro->count != 0 && rtw_link_lost(ro->gap_ms, now_ms, limit_ms)) {
+        ro->timeouts++;
+        while ((ro->have & (1ull << (ro->head & 63u))) == 0) {
+            (void)ro_give(ro, fn, ctx);
+            ro->holes++;
+        }
+        ro_run(ro, fn, ctx);
+        ro->gap_ms = now_ms;
+    }
+    return ro->count != 0;
+}
+
+/* ------------------------------------------------------ rate counters */
+
+/* an RX descriptor's rate, or an RA report's: kb/s; mode 0 legacy, 1 HT, 2 VHT, 3 HE (0: not computed) */
+u32
+rtw_rate_kbps(u8 mode, u8 mcs, u8 nss, u8 bw, int sgi)
+{
+    static const u16 legacy[12] = { 10, 20, 55, 110, 60, 90, 120, 180, 240, 360, 480, 540 };
+    static const u8 x6[10] = { 3, 6, 9, 12, 18, 24, 27, 30, 36, 40 };       /* bits per subcarrier times 6 */
+    static const u16 sc[3] = { 52, 108, 234 };
+    u32 k;
+
+    if (mode == 0) {
+        return mcs < 12 ? legacy[mcs] * 100u : 0u;
+    }
+    if (mode > 2 || mcs > 9 || bw > 2 || nss == 0 || nss > 4) {
+        return 0;
+    }
+    k = (u32)sc[bw] * x6[mcs] * nss * 250u / 6u;
+    if (sgi) {
+        k = k * 10u / 9u;
+    }
+    return k / 100u * 100u;
+}
+
+/* one data frame from the AP */
+void
+rtw_perf_rx(rtw_perf *q, const rtw_rx_pkt *p)
+{
+    u8 mode = (u8)((p->data_rate >> 7) & 3u), v = (u8)(p->data_rate & 0x7Fu), mcs = v, nss = 1;
+
+    if (mode == 1) {
+        mcs = v & 7u;
+        nss = (u8)((v >> 3) + 1u);
+    } else if (mode >= 2) {
+        mcs = v & 15u;
+        nss = (u8)((v >> 4) + 1u);
+    }
+    q->rx_frames++;
+    q->rx_bytes += p->len;
+    q->rx_retry += (rtw_get_le16(p->data) & 0x0800u) != 0;
+    q->rx_mode = mode;
+    q->rx_mcs = mcs;
+    q->rx_nss = nss;
+    q->rx_bw = (u8)p->bw;
+    q->rx_sgi = (u8)(p->gi_ltf != 0);
+    q->rx_kbps_sum += rtw_rate_kbps(mode, mcs, nss, (u8)p->bw, p->gi_ltf != 0);
+    /* the frames of one PPDU carry the same 3-bit number, one after the other */
+    if (q->rx_agg != 0 && p->ppdu_cnt == q->rx_ppdu) {
+        q->rx_agg++;
+    } else {
+        q->rx_ppdus++;
+        q->rx_agg = 1;
+        q->rx_ppdu = p->ppdu_cnt;
+    }
+    if (q->rx_agg > q->rx_agg_max) {
+        q->rx_agg_max = q->rx_agg;
+    }
+}
