@@ -51,9 +51,16 @@ hostcpp() { # as host, C++
 
 both() { python3 "$1" --selftest && python3 "$@"; }
 
+precheck() { # woa-precheck with the sanitizers, against the trees its test makes
+    gcc -std=c11 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror \
+        -o "$OUT/woa-precheck" tools/woa-deploy/precheck/woa-precheck.c &&
+    python3 tools/woa-deploy/precheck/test_precheck.py "$OUT/woa-precheck"
+}
+
 K="--known tools/checks/known.txt"
 # shellcheck disable=SC2086
 {
+run precheck      precheck
 run inf-files     both tools/checks/inf.py $K drivers
 run inf-boards    both tools/checks/inf.py --boards tools/rk3576-drivers/drivers.tsv tools/rk3576-drivers/board-ids.tsv drivers
 run scripts       both tools/checks/scripts.py $K tools drivers .github

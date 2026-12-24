@@ -397,6 +397,13 @@ rem it (autodeploy.cmd), and it is how WinPE knows the first start worked.
 reg add HKLM\WOAOFF\Microsoft\Windows\CurrentVersion\RunOnce /v WoaDesktopReached /t REG_SZ /d "cmd /c echo 1 > %%SystemRoot%%\woa-desktop-reached.txt" /f >> "%LOG%" 2>&1
 reg unload HKLM\WOAOFF >> "%LOG%" 2>&1
 
+echo Checking the new Windows before its first start.
+rem The last step: what would stop the first start is said now, while it can
+rem still be put right from here (precheck.cmd, precheck-services.tsv).
+call "%HERE%precheck.cmd" W: S: %SOC% "%LOG%"
+if errorlevel 2 goto :blocked
+if errorlevel 1 echo The check could not run; the installation itself is complete.
+
 call :st done 4
 echo.
 echo Done. Log: %LOG%
@@ -598,6 +605,14 @@ if not defined WOA_STATE_DIR exit /b 0
 call "%HERE%deploy-state.cmd" %1 %2
 if /i "%1"=="begin" call "%HERE%deploy-screen.cmd" step %2 "%~3"
 exit /b 0
+
+:blocked
+rem 2, not 1: Windows is on the disk, but it must not be started as it is.
+set RC=2
+echo.
+echo Windows is installed but was NOT made ready to start. Do not restart.
+echo The reasons are above and in W:\Windows\Logs\woa-precheck.txt.
+goto :end
 
 :faillog
 if defined WOA_STATE_DIR call "%HERE%deploy-state.cmd" reason "step !ST_STEP! failed, see deploy.log"
