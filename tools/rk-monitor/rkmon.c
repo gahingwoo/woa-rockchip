@@ -40,6 +40,7 @@
  * stays below every application and stays visible on Win+D. Semi-transparent
  * (a per-pixel alpha layered window), draggable, its position remembered,
  * optionally click-through; it is redrawn only when its text or graphs change.
+ * Its text and the tray icon's are drawn by textdraw.cpp (DirectWrite, grey).
  *
  *   rk-monitor.exe              tray icon; left click: the popup, right click:
  *                               the menu (desktop widget, start with Windows, exit)
@@ -90,6 +91,7 @@
 #include <stdarg.h>
 
 #include "audioswitch.h"
+#include "textdraw.h"
 
 #define APP_NAME        L"Rockchip Monitor"
 #define APP_CLASS       L"Rk3576MonitorPopup"
@@ -1272,23 +1274,22 @@ static HICON g_icon;
 static UINT g_msgTaskbarCreated;
 static BOOL g_trayAdded;
 
-/* The hottest temperature as text, drawn white on black, the brightness
- * then used as the alpha of the taskbar's text colour. */
+#define UI_FACE L"Segoe UI"
+
+/* The hottest temperature as text, in the taskbar's text colour. */
 static HICON MakeIcon(void)
 {
-    int sz = GetSystemMetrics(SM_CXSMICON), h, x;
+    int sz = GetSystemMetrics(SM_CXSMICON);
     BITMAPINFO bi;
     void *bits = NULL;
     HDC dc = CreateCompatibleDC(NULL);
-    HBITMAP dib, mask, old;
-    HFONT font = NULL, oldf;
+    HBITMAP dib, mask;
+    TextFont font = { UI_FACE, FW_BOLD, 0 };
     wchar_t txt[8];
-    SIZE ext;
     RECT rc;
     ICONINFO ii;
     HICON icon;
     COLORREF col;
-    DWORD *px;
 
     if (g_hottestOk)
         swprintf(txt, 8, L"%d", (int)(g_hottest + 0.5));
@@ -1310,38 +1311,14 @@ static HICON MakeIcon(void)
         DeleteDC(dc);
         return LoadIconW(NULL, IDI_APPLICATION);
     }
-    old = (HBITMAP)SelectObject(dc, dib);
     memset(bits, 0, (size_t)sz * sz * 4);
 
     /* the largest bold font whose text fits the icon */
-    for (h = sz + 2; h > 6; h--) {
-        if (font)
-            DeleteObject(font);
-        font = CreateFontW(-h, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                           CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-        oldf = (HFONT)SelectObject(dc, font);
-        GetTextExtentPoint32W(dc, txt, (int)wcslen(txt), &ext);
-        SelectObject(dc, oldf);
-        if (ext.cx <= sz + 1)
-            break;
-    }
-    oldf = (HFONT)SelectObject(dc, font);
-    SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, RGB(255, 255, 255));
-    SetRect(&rc, 0, 0, sz, sz);
-    DrawTextW(dc, txt, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-    SelectObject(dc, oldf);
-    DeleteObject(font);
-    GdiFlush();
-
-    px = (DWORD *)bits;
-    for (x = 0; x < sz * sz; x++) {
-        DWORD p = px[x];
-        DWORD a = ((p & 0xFF) + ((p >> 8) & 0xFF) + ((p >> 16) & 0xFF)) / 3;
-        DWORD r = GetRValue(col) * a / 255, g = GetGValue(col) * a / 255, b = GetBValue(col) * a / 255;
-        px[x] = (a << 24) | (r << 16) | (g << 8) | b;      /* premultiplied BGRA */
-    }
-    SelectObject(dc, old);
+    for (font.px = sz + 2; font.px > 7 && TextWidth(txt, &font) > sz + 1; font.px--)
+        ;
+    /* a pixel over on each side: a text just too wide is not cut to an ellipsis */
+    SetRect(&rc, -1, 0, sz + 1, sz);
+    TextDraw((DWORD *)bits, sz, sz, &rc, txt, &font, col, TRUE);
 
     mask = CreateBitmap(sz, sz, 1, 1, NULL);
     memset(&ii, 0, sizeof(ii));
@@ -1889,7 +1866,6 @@ static ULONGLONG g_hostWait;        /* since when the desktop window is waited f
 static BOOL g_autostart;            /* started at logon (--autostart) */
 static POINT g_dragOff;
 static UINT g_wdpi;
-static HFONT g_wfBody, g_wfHead, g_wfIcon;
 static ULONGLONG g_wsig;            /* what was last drawn */
 static int g_wlastw, g_wlasth;
 
@@ -1944,21 +1920,6 @@ static UINT DpiAt(POINT pt)
     if (FAILED(GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &dx, &dy)))
         return 96;
     return dx;
-}
-
-static void WidgetFonts(void)
-{
-    if (g_wfBody) DeleteObject(g_wfBody);
-    if (g_wfHead) DeleteObject(g_wfHead);
-    if (g_wfIcon) DeleteObject(g_wfIcon);
-    g_wfIcon = CreateFontW(-WS(11), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                           CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, IconFace());
-    /* grey-scale antialiasing: ClearType's coloured fringes do not survive
-     * being composited at a partial alpha */
-    g_wfBody = CreateFontW(-WS(13), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                           CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-    g_wfHead = CreateFontW(-WS(13), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                           CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
 }
 
 #define WPAD        10
@@ -2088,12 +2049,14 @@ static void WidgetPaint(BOOL force)
     COLORREF bgc, txt, dim, acc, warn, line;
     BYTE bgA;
     DWORD *px, bgpx;
+    TextFont body, head, icon;
     POINT pos, src = { 0, 0 };
     SIZE size;
     BLENDFUNCTION bf = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
     RECT rc;
     ULONGLONG sig;
     UINT dpi;
+    BOOL textOk;
 
     if (!g_widget)
         return;
@@ -2101,7 +2064,6 @@ static void WidgetPaint(BOOL force)
     dpi = DpiAt(pos);
     if (dpi != g_wdpi) {
         g_wdpi = dpi;
-        WidgetFonts();
         force = TRUE;
     }
     w = WS(WIDGET_W);
@@ -2145,59 +2107,38 @@ static void WidgetPaint(BOOL force)
         FillRect(dc, &rc, b);
         DeleteObject(b);
     }
-    SetBkMode(dc, TRANSPARENT);
-    y = WS(WPAD);
-    SelectObject(dc, g_wfHead);
-    SetTextColor(dc, txt);
-    SetRect(&rc, WS(WPAD), y, w - WS(WPAD), y + WS(WHEAD_H));
-    DrawTextW(dc, g_soc, -1, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-    SetRect(&g_wbtn, w - WS(WPAD) - WS(WHEAD_H), y - WS(4), w - WS(WPAD) + WS(4), y + WS(WHEAD_H));
-    SelectObject(dc, g_wfIcon);
-    SetTextColor(dc, dim);
-    DrawTextW(dc, GLYPH_EXPAND, -1, &g_wbtn, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-    y += WS(WHEAD_H);
-    for (i = 0; i < g_nwrows; i++) {
-        const Row *r = &g_wrows[i];
-        int right = w - WS(WPAD);
+    y = WS(WPAD) + WS(WHEAD_H);
+    for (i = 0; i < g_nwrows; i++, y += WS(WROW_H)) {
+        const Series *s = g_wrows[i].spark;
+        int right = w - WS(WPAD), x0 = right - WS(WSPARK_W), y0 = y + WS(3), y1 = y + WS(WROW_H) - WS(3);
+        HPEN base, pen, op;
+        POINT pt[HIST];
 
-        SelectObject(dc, g_wfHead);
-        SetTextColor(dc, dim);
-        SetRect(&rc, WS(WPAD), y, WS(WPAD) + WS(WLABEL_W), y + WS(WROW_H));
-        DrawTextW(dc, r->label, -1, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        if (r->spark) {
-            const Series *s = r->spark;
-            int x0 = right - WS(WSPARK_W), y0 = y + WS(3), y1 = y + WS(WROW_H) - WS(3);
-            HPEN base = CreatePen(PS_SOLID, 1, line), pen = CreatePen(PS_SOLID, WS(1), acc);
-            HPEN op = (HPEN)SelectObject(dc, base);
-            POINT pt[HIST];
-
-            MoveToEx(dc, x0, y1, NULL);
-            LineTo(dc, right, y1);
-            for (k = 0; k < s->n; k++) {
-                double v = s->v[(s->head - s->n + k + HIST) % HIST];
-                if (v < 0) v = 0;
-                if (v > 100) v = 100;
-                pt[k].x = x0 + MulDiv(HIST - s->n + k, WS(WSPARK_W), HIST - 1);
-                pt[k].y = y1 - (int)((y1 - y0) * v / 100.0 + 0.5);
-            }
-            SelectObject(dc, pen);
-            if (s->n > 1)
-                Polyline(dc, pt, s->n);
-            SelectObject(dc, op);
-            DeleteObject(base);
-            DeleteObject(pen);
-            right = x0 - WS(6);
+        if (!s)
+            continue;
+        base = CreatePen(PS_SOLID, 1, line);
+        pen = CreatePen(PS_SOLID, WS(1), acc);
+        op = (HPEN)SelectObject(dc, base);
+        MoveToEx(dc, x0, y1, NULL);
+        LineTo(dc, right, y1);
+        for (k = 0; k < s->n; k++) {
+            double v = s->v[(s->head - s->n + k + HIST) % HIST];
+            if (v < 0) v = 0;
+            if (v > 100) v = 100;
+            pt[k].x = x0 + MulDiv(HIST - s->n + k, WS(WSPARK_W), HIST - 1);
+            pt[k].y = y1 - (int)((y1 - y0) * v / 100.0 + 0.5);
         }
-        SelectObject(dc, g_wfBody);
-        SetTextColor(dc, r->warn ? warn : txt);
-        SetRect(&rc, WS(WPAD) + WS(WLABEL_W), y, right, y + WS(WROW_H));
-        DrawTextW(dc, r->value, -1, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
-        y += WS(WROW_H);
+        SelectObject(dc, pen);
+        if (s->n > 1)
+            Polyline(dc, pt, s->n);
+        SelectObject(dc, op);
+        DeleteObject(base);
+        DeleteObject(pen);
     }
     GdiFlush();
 
-    /* Alpha: the background at bgA, everything drawn on it opaque, the
-     * rounded corners cut out; premultiplied, as UpdateLayeredWindow wants. */
+    /* Alpha: the background at bgA, the graphs on it opaque, the rounded
+     * corners cut out; premultiplied, as UpdateLayeredWindow wants. */
     px = (DWORD *)bits;
     bgpx = ((DWORD)GetRValue(bgc) << 16) | ((DWORD)GetGValue(bgc) << 8) | GetBValue(bgc);
     radius = WS(8);
@@ -2214,6 +2155,31 @@ static void WidgetPaint(BOOL force)
                             ((p & 0xFF) * a / 255);
         }
     }
+
+    /* The text goes over that, its edges with their own alpha. */
+    body.face = head.face = UI_FACE;
+    body.weight = icon.weight = FW_NORMAL;
+    head.weight = FW_SEMIBOLD;
+    body.px = head.px = WS(13);
+    icon.face = IconFace();
+    icon.px = WS(11);
+    y = WS(WPAD);
+    SetRect(&rc, WS(WPAD), y, w - WS(WPAD) - WS(WHEAD_H), y + WS(WHEAD_H));
+    textOk = TextDraw(px, w, h, &rc, g_soc, &head, txt, FALSE);
+    SetRect(&g_wbtn, w - WS(WPAD) - WS(WHEAD_H), y - WS(4), w - WS(WPAD) + WS(4), y + WS(WHEAD_H));
+    TextDraw(px, w, h, &g_wbtn, GLYPH_EXPAND, &icon, dim, TRUE);
+    y += WS(WHEAD_H);
+    for (i = 0; i < g_nwrows; i++, y += WS(WROW_H)) {
+        const Row *r = &g_wrows[i];
+
+        SetRect(&rc, WS(WPAD), y, WS(WPAD) + WS(WLABEL_W), y + WS(WROW_H));
+        TextDraw(px, w, h, &rc, r->label, &head, dim, FALSE);
+        SetRect(&rc, WS(WPAD) + WS(WLABEL_W), y, w - WS(WPAD) - (r->spark ? WS(WSPARK_W) + WS(6) : 0), y + WS(WROW_H));
+        TextDraw(px, w, h, &rc, r->value, &body, r->warn ? warn : txt, FALSE);
+    }
+    if (!textOk)
+        Diag(L"widget: DirectWrite could not draw the text");
+
     size.cx = w;
     size.cy = h;
     UpdateLayeredWindow(g_widget, scr, NULL, &size, dc, &src, 0, &bf, ULW_ALPHA);
