@@ -972,6 +972,41 @@ rtw_width_from_body(const u8 *body, u32 len, u8 channel, u8 max)
 }
 
 /*
+ * What the link's mode still lacks (rtw89 names; nothing of it is here yet):
+ *
+ * HE. Not a longer rate table only: what rtw89_init_he_cap offers has to be
+ * there before the element may say so.
+ *   request   HE capabilities (extension element 35): MAC 6 bytes, PHY 11,
+ *             MCS map for 80 MHz 0xFFFA both ways (two streams, MCS 0..11),
+ *             behind the VHT element. Of rtw89's bits only what works here:
+ *             no HTC-HE, no BSR, no SU beamformee (rtw89_mac_bf_assoc), no
+ *             A-MSDU in an A-MPDU (rtw_rx_data_native drops an A-MSDU).
+ *   from AP   HE operation (extension element 36: BSS colour, RTS
+ *             threshold), MU EDCA (38).
+ *   chip      rtw89_phy_set_bss_color, rtw89_mac_set_he_tb,
+ *             rtw89_mac_set_he_obss_narrow_bw_ru, the UL trigger power
+ *             offset (cfg_txpwr_ul_tb_offset), ____rtw89_conf_tx_mu_edca;
+ *             the BSS colour in the BSSID CAM.
+ *   firmware  RA mode BIT(4) (RTW89_RA_MODE_HE) with get_he_ra_mask
+ *             (rx_mcs_80: MCS 0..7, 0..9, 0..11 a stream at bits 12 and 24),
+ *             LDPC and STBC from PHY capabilities 1 and 2, dcm_cap; CMAC
+ *             table: BSR_QUEUE_SIZE_FORMAT 1, nominal padding from the PPE
+ *             thresholds (__get_sta_he_pkt_padding).
+ *   receive   rates 0x180 + streams and MCS are decoded (rtw_perf_rx);
+ *             rtw_rate_kbps has no HE table (234, 468, 980 subcarriers;
+ *             the guard interval from gi_ltf as rtw89_rxdesc_to_nl_he_eht_gi).
+ *   A reply to a trigger frame goes out at the power the TSSI calibration
+ *   gives, so HE comes after that calibration.
+ *
+ * VHT narrower than the AP (ChannelWidth 20 or 40 on an 80 MHz AP): an
+ * Operating Mode Notification element (199: width, streams) in the request,
+ * for an AP whose extended capabilities have bit 62.
+ *
+ * 40 MHz on 2.4 GHz: rtw_chan_make_bw is 5 GHz only, and a station there
+ * owes the AP the overlapping BSS scan (element 74).
+ */
+
+/*
  * VHT for this link or not. At 80 MHz always (there is no HT at that width).
  * Below that only with Phy_mode 1 (registry PhyMode), on 5 GHz, and only
  * when the AP itself runs at this width (VHT operation says 20 or 40 MHz,
