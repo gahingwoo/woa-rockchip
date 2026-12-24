@@ -46,7 +46,7 @@ enum {
 #define RTW_W3_DWELL_DEFAULT    150     /* ms per channel; W3DwellMs overrides, 20..2000 */
 #define RTW_W3_CHANNELS_MAX     RTW_RX_CHANNELS_MAX
 
-#define RTW_W1_RXBD_DEFAULT 256 /* RX BDs on RXQ, as rtw89; RxBdNum overrides, 16..256 */
+#define RTW_W1_RXBD_DEFAULT 64  /* RX BDs on RXQ; RTW_W1_RXBD_MAX, as rtw89, with SpeedUp; RxBdNum overrides */
 #define RTW_W1_RXBD_MIN     16
 #define RTW_W1_RXBD_MAX     256
 #define RTW_W1_RPQ_BDS      64  /* at most, on RPQ: one buffer carries many release reports */
@@ -106,6 +106,7 @@ typedef struct _RTW_DEVICE_CONTEXT {
      * scan, and is the only thread that changes the radio's channel.
      */
     BOOLEAN WifiMode;
+    BOOLEAN SpeedUp;            /* registry SpeedUp: the default of every setting in README's speed table */
     volatile LONG RadioReady;   /* MAC on, PHY up, interrupt on: the worker may use the radio */
     PKTHREAD Worker;
     volatile LONG WorkerStop;

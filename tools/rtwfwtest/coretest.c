@@ -1596,6 +1596,31 @@ test_sta(const u8 *img, u32 len)
               rtw_get_le32(p + 36) == BIT(21) && rtw_get_le32(p + 60) == 0x0F0C0000u,
           "cmac: d6 %08x m6 %08x m5 %08x m7 %08x", rtw_get_le32(p + 24), rtw_get_le32(p + 56), rtw_get_le32(p + 52),
           rtw_get_le32(p + 60));
+    n = rtw_h2c_assoc_cmac(p, 1);
+    CHECK(n == 68 && rtw_get_le32(p) == 0x80u && rtw_get_le32(p + 4) == 0x06000000u &&
+              rtw_get_le32(p + 36) == 0x06000000u && rtw_get_le32(p + 8) == 0x40000000u &&
+              rtw_get_le32(p + 40) == 0xF0000800u && rtw_get_le32(p + 44) == 0x40u &&
+              rtw_get_le32(p + 28) == 0x00020000u && rtw_get_le32(p + 60) == 0xC0F20000u,
+          "assoc cmac: d1 %08x m2 %08x d7 %08x m7 %08x", rtw_get_le32(p + 4), rtw_get_le32(p + 40),
+          rtw_get_le32(p + 28), rtw_get_le32(p + 60));
+    {
+        /* an AP's WMM parameters, VO first; and nothing (802.11's defaults, long slots) */
+        static const u8 wmm[24] = { 0x00, 0x50, 0xF2, 0x02, 0x01, 0x01, 0x00, 0x00, 0x62, 0x32, 0x2F, 0x00,
+                                    0x03, 0xA4, 0x00, 0x00, 0x27, 0xA4, 0x00, 0x00, 0x42, 0x43, 0x5E, 0x00 };
+        u32 v[4] = { 0 };
+
+        memset(body, 0, 12);
+        n = rtw_ie_put(body, 12, sizeof(body), 1, wmm, 4);
+        n = rtw_ie_put(body, n, sizeof(body), 221, wmm, 24);
+        rtw_edca_from_body(body, n, 1, v);
+        CHECK(v[0] == 0x0000A42Bu && v[1] == 0x0000A44Fu && v[2] == 0x005E4322u && v[3] == 0x002F3222u,
+              "EDCA %08x %08x %08x %08x", v[0], v[1], v[2], v[3]);
+        rtw_edca_from_body(body, 12, 0, v);
+        CHECK(v[0] == 0x0000A446u && v[3] == 0x002F3232u, "EDCA defaults %08x %08x", v[0], v[3]);
+        body[11] = 0x04;                /* short slots */
+        rtw_edca_from_body(body, n - 1, 0, v);
+        CHECK(v[0] == 0x0000A425u, "EDCA of a cut element %08x", v[0]);
+    }
     n = rtw_h2c_sec_cam(p, 2, key);
     CHECK(n == 24 && rtw_get_le32(p) == (2u | 20u << 16) && rtw_get_le32(p + 4) == 6 && memcmp(p + 8, key, 16) == 0,
           "sec cam %08x %08x", rtw_get_le32(p), rtw_get_le32(p + 4));
@@ -1609,6 +1634,12 @@ test_sta(const u8 *img, u32 len)
     CHECK((mrd32(fx.s, R_AX_PORT_CFG_P0) & (B_AX_PORT_FUNC_EN | B_AX_NET_TYPE_MASK)) == B_AX_PORT_FUNC_EN,
           "port after create %08x", mrd32(fx.s, R_AX_PORT_CFG_P0));
     CHECK(rtw_sta_set_bssid(&fx.d, &st, ap) == RTW_OK && memcmp(st.bssid, ap, 6) == 0, "bssid");
+    cmds = fx.s->h2c_cmds;
+    memset(body, 0, 12);
+    CHECK(rtw_sta_link_params(&fx.d, &st, body, 12, 1, 1, 1) == RTW_OK && fx.s->h2c_cmds == cmds + 5 &&
+              st.edca_be == 0x0000A42Bu, "link params: %u commands, BE %08x", fx.s->h2c_cmds - cmds, st.edca_be);
+    CHECK(rtw_sta_link_params(&fx.d, &st, body, 12, 1, 0, 0) == RTW_OK && fx.s->h2c_cmds == cmds + 5,
+          "link params: sent although off");
     CHECK(rtw_sta_assoc(&fx.d, &st, 3, 100) == RTW_OK && st.assoc &&
               FIELD_GET32(B_AX_NET_TYPE_MASK, mrd32(fx.s, R_AX_PORT_CFG_P0)) == 2 &&
               (mrd32(fx.s, R_AX_PORT_CFG_P0) & B_AX_RX_BSSID_FIT_EN) != 0 &&

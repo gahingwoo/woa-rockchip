@@ -590,7 +590,9 @@ RtwWorkerMain(_In_ PVOID Context)
 
     /* every sent frame passes through here: ahead of the programs that make
      * them (a budget per round keeps the pump from holding the CPU) */
-    (VOID)KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY);
+    if (ctx->SpeedUp) {
+        (VOID)KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY);
+    }
     (VOID)ExSetTimerResolution(10000, TRUE);    /* 1 ms waits while a scan steps */
     RtwWifiRun(ctx);
     (VOID)ExSetTimerResolution(0, FALSE);

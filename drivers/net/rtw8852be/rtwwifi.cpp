@@ -971,6 +971,10 @@ IndicateAssociation(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ BOO
 
 static VOID
 IndicateLinkState(_In_ PRTW_WIFI W)
+    ret = rtw_sta_link_params(d, &ctx->Sta, Body, BodyLen, Channel > 14, W->AssocTable != 0, W->Edca != 0);
+    if (ret != RTW_OK) {
+        return ret;
+    }
 {
     PRTW_DEVICE_CONTEXT ctx = W->Ctx;
     WDI_INDICATION_LINK_STATE_CHANGE_PARAMETERS P;
@@ -989,6 +993,8 @@ IndicateLinkState(_In_ PRTW_WIFI W)
             best = W->Ra.ss_num ? (W->Ra.sgi ? 144400 : 130000) : (W->Ra.sgi ? 72200 : 65000);
         } else if (ctx->RaOn) {
             best = 54000;
+        ctx->TxLdpc = W->TxLdpc && W->Ra.ldpc;
+        ctx->TxStbc = W->TxLdpc && W->Ra.stbc;
         }
         P.LinkStateChangeParameters.TxLinkSpeed = best;
         P.LinkStateChangeParameters.RxLinkSpeed = best;
@@ -1723,6 +1729,9 @@ RtwWifiRun(_In_ PRTW_DEVICE_CONTEXT Ctx)
     W->RateAdaptation = Knob(Ctx, L"RateAdaptation", 1, 0, 1);
     W->AmpduRx = Knob(Ctx, L"AmpduRx", 1, 0, 1);
     W->AmpduTx = Knob(Ctx, L"AmpduTx", 1, 0, 1);
+    W->TxLdpc = Knob(Ctx, L"TxLdpc", Ctx->SpeedUp, 0, 1);
+    W->AssocTable = Knob(Ctx, L"AssocTable", Ctx->SpeedUp, 0, 1);
+    W->Edca = Knob(Ctx, L"Edca", Ctx->SpeedUp, 0, 1);
     RtwRegString(Ctx, L"W4Worker", L"running");
     while (!Ctx->WorkerStop) {
         WIFIREQUEST r = Pop(W);
@@ -1741,7 +1750,7 @@ RtwWifiRun(_In_ PRTW_DEVICE_CONTEXT Ctx)
 
             /* the pump stopped at its budget: go on at once. Without free
              * pages the DPC wakes us, and 5 ms is for a lost wake */
-            if (rtw_fq_count(&Ctx->TxData) != 0 && Ctx->Linked && Ctx->RadioReady && !Ctx->TxWaitingPages) {
+            if (Ctx->SpeedUp && rtw_fq_count(&Ctx->TxData) != 0 && Ctx->Linked && Ctx->RadioReady && !Ctx->TxWaitingPages) {
                 t.QuadPart = 0;
             } else {
                 t.QuadPart = -10000LL * (LONGLONG)ScanWaitMs(W, rtw_fq_count(&Ctx->TxData) != 0 ? 5 : 1000);

@@ -32,8 +32,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *in, size_t size)
     u32 n, len = 0;
     rtw_addba a;
     u16 status, w[64];
+    u32 edca[4];
     rtw_ra ra;
     rtw_bss b;
+    static u8 fetched[4096];
 
     if (size < 1)
         return 0;
@@ -43,6 +45,17 @@ int LLVMFuzzerTestOneInput(const uint8_t *in, size_t size)
         if (st.bss.count >= RTW_BSS_MAX) {
             memset(&st, 0, sizeof(st));
             rtw_scan_store_reset(&store);
+        }
+        /* as the DPC does: out of DMA memory first */
+        if (n >= 4 && n <= sizeof(fetched)) {
+            u8 *dma = malloc(n);        /* exactly n bytes, for ASan */
+
+            if (dma != NULL) {
+                memcpy(dma, f, n);
+                FUZZ_CHECK(rtw_rx_fetch(fetched, dma, n, (in[0] & 0x80) ? f : NULL) <= n);
+                free(dma);
+                f = fetched;
+            }
         }
         st.scan = &store;
         st.frame_fn = on_frame;
@@ -66,6 +79,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *in, size_t size)
             FUZZ_CHECK(len <= 200);
         (void)rtw_body_has_wmm(f, n);
         (void)rtw_body_ampdu_density(f, n);
+        rtw_edca_from_body(f, n, in[0] >> 7, edca);
         rtw_ra_from_body(f, n, in[0] >> 7, -50, &ra);
         break;
     case 3:

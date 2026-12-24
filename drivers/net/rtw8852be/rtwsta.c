@@ -36,6 +36,7 @@
 #define H2C_FUNC_MAC_JOININFO           0x0
 #define H2C_FUNC_MAC_FWROLE_MAINTAIN    0x4
 #define H2C_CL_MAC_SEC_CAM              0xa
+#define H2C_FUNC_USR_EDCA               0xf     /* in H2C_CL_MAC_FW_OFLD */
 #define H2C_FUNC_MAC_SEC_UPD            0x1
 
 /* enum rtw89_upd_mode, rtw89_net_type, rtw89_wifi_role, rtw89_self_role */
@@ -198,6 +199,71 @@ rtw_h2c_default_cmac(u8 *t)
     return RTW_H2C_CMC_LEN;
 }
 
+/*
+ * rtw89_fw_h2c_assoc_cmac_tbl for an AP without HE: no rate fallback in the
+ * hardware (the firmware's rate adaptation decides after a retry), the
+ * lowest rate an RTS may be repeated at, the firmware's own retry limits.
+ */
+u32
+rtw_h2c_assoc_cmac(u8 *t, int band_5g)
+{
+    u32 i;
+
+    for (i = 0; i < RTW_H2C_CMC_LEN; i++) {
+        t[i] = 0;
+    }
+    rtw_put_le32(t, FIELD_PREP32(GENMASK(6, 0), 0) | BIT(7));
+    cmc_set(t, 1, BIT(25), 1);              /* DISRTSFB */
+    cmc_set(t, 1, BIT(26), 1);              /* DISDATAFB */
+    cmc_set(t, 2, GENMASK(31, 28), band_5g ? RTW89_HW_RATE_OFDM6 : RTW89_HW_RATE_CCK1);    /* RTS_RTY_LOWEST_RATE */
+    cmc_set(t, 2, BIT(11), 0);              /* RTS_TXCNT_LMT_SEL */
+    cmc_set(t, 3, BIT(6), 0);               /* DATA_TXCNT_LMT_SEL */
+    cmc_set(t, 7, BIT(17), 1);              /* ULDL: a station */
+    cmc_set(t, 5, GENMASK(2, 0), 0);        /* MULTI_PORT_ID */
+    cmc_set(t, 7, GENMASK(21, 20), 0);      /* NOMINAL_PKT_PADDING, 40, 80 */
+    cmc_set(t, 7, GENMASK(23, 22), 0);
+    cmc_set(t, 7, GENMASK(31, 30), 0);
+    cmc_set(t, 6, BIT(13), 0);              /* BSR_QUEUE_SIZE_FORMAT */
+    return RTW_H2C_CMC_LEN;
+}
+
+/*
+ * ____rtw89_conf_tx_edca for each access category (0 BE, 1 BK, 2 VI, 3 VO,
+ * 802.11's ACI and the firmware's number alike): the AP's WMM parameter
+ * element, or 802.11's defaults for a station without one.
+ */
+void
+rtw_edca_from_body(const u8 *body, u32 len, int band_5g, u32 val[4])
+{
+    /* AIFSN, ECWmin | ECWmax << 4, TXOP limit in 32 us (802.11 table 9-155) */
+    static const u16 def[4][3] = { { 3, 0xA4, 0 }, { 7, 0xA4, 0 }, { 2, 0x43, 94 }, { 2, 0x32, 47 } };
+    u32 slot = band_5g || (len >= 12 && (rtw_get_le16(body + 10) & 0x0400u) != 0) ? 9u : 20u;
+    u32 sifs = band_5g ? 16u : 10u, i = 12, k;
+    const u8 *w = 0;
+
+    for (; w == 0 && i + 2 <= len && i + 2u + body[i + 1] <= len; i += 2u + body[i + 1]) {
+        if (body[i] == 221 && body[i + 1] >= 24 && body[i + 2] == 0x00 && body[i + 3] == 0x50 &&
+            body[i + 4] == 0xF2 && body[i + 5] == 0x02 && body[i + 6] == 0x01) {
+            w = body + i + 10;      /* the four AC records */
+        }
+    }
+    for (k = 0; k < 4; k++) {
+        u32 aifsn = def[k][0], cw = def[k][1], txop = def[k][2], ac = k;
+
+        if (w != 0) {
+            ac = (w[4 * k] >> 5) & 3u;
+            aifsn = w[4 * k] & 15u;
+            cw = w[4 * k + 1];
+            txop = rtw_get_le16(w + 4 * k + 2);
+        }
+        if (aifsn < 2) {
+            aifsn = 2;              /* less is an AP's alone */
+        }
+        val[ac] = FIELD_PREP32(GENMASK(26, 16), txop & 0x7FFu) | FIELD_PREP32(GENMASK(15, 12), cw >> 4) |
+                  FIELD_PREP32(GENMASK(11, 8), cw & 15u) | FIELD_PREP32(GENMASK(7, 0), aifsn * slot + sifs);
+    }
+}
+
 /* rtw89_cam_get_sec_key_cmd for a 128-bit key */
 u32
 rtw_h2c_sec_cam(u8 *p, u8 idx, const u8 *key)
@@ -318,6 +384,37 @@ rtw_sta_assoc(rtw_dev *d, rtw_sta *s, u16 aid, u16 beacon_int)
     ret = h2c(d, s, H2C_CL_MAC_MEDIA_RPT, H2C_FUNC_MAC_JOININFO, p, rtw_h2c_join_info(p, 1), 1);
     if (ret == RTW_OK) {
         ret = send_cam(d, s);
+    }
+    return ret;
+}
+
+/* what rtw89 sends besides at an association: the CMAC table entry and the EDCA parameters */
+int
+rtw_sta_link_params(rtw_dev *d, rtw_sta *s, const u8 *body, u32 len, int band_5g, int cmac, int edca)
+{
+    u8 p[RTW_H2C_CMC_LEN];
+    u32 val[4], ac;
+    int ret = RTW_OK;
+
+    if (cmac) {
+        (void)rtw_h2c_assoc_cmac(p, band_5g);
+        ret = h2c(d, s, H2C_CL_MAC_FR_EXCHG, H2C_FUNC_MAC_CCTLINFO_UD, p, RTW_H2C_CMC_LEN, 1);
+    }
+    if (edca) {
+        for (ac = 0; ac < 4; ac++) {
+            val[ac] = 0;
+        }
+        rtw_edca_from_body(body, len, band_5g, val);
+        for (ac = 0; ac < 4 && ret == RTW_OK; ac++) {
+            if (val[ac] == 0) {
+                continue;           /* the AP named this category twice and another never */
+            }
+            rtw_put_le32(p, ac << 5);       /* EDCA, band 0, WMM 0 */
+            rtw_put_le32(p + 4, val[ac]);
+            rtw_put_le32(p + 8, 0);
+            ret = h2c(d, s, RTW_H2C_CL_MAC_FW_OFLD, H2C_FUNC_USR_EDCA, p, 12, 1);
+        }
+        s->edca_be = val[0];
     }
     return ret;
 }

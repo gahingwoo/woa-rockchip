@@ -95,6 +95,7 @@ typedef struct _RTW_WIFI {
     ULONG   Keys, KeyErrors, LastKeyStatus, BeaconLosses, PeerDeauths;
     /* W4c */
     ULONG   RateAdaptation, AmpduRx;    /* knobs */
+    ULONG   TxLdpc, AssocTable, Edca;   /* knobs: 0 leaves out what rtw89 sets and this driver did not */
     rtw_ra  Ra;
     ULONG   RaStatus;
     UCHAR   BaTid[2];                   /* BA CAM entries: TID + 1, 0 free */

@@ -392,6 +392,11 @@ RtwEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit)
     ctx->Device = device;
     ctx->DmaStatus = STATUS_PENDING;
     ctx->WifiMode = wifi;
+    {
+        ULONG speed = 0;
+
+        ctx->SpeedUp = NT_SUCCESS(RtwRegQueryULong(ctx, L"SpeedUp", &speed)) && speed == 1;
+    }
     KeInitializeEvent(&ctx->WakeEvent, SynchronizationEvent, FALSE);
 #ifdef RTW_WIFICX
     KeInitializeSpinLock(&ctx->DataLock);

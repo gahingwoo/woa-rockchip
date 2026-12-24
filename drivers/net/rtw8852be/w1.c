@@ -392,7 +392,7 @@ RtwW1Run(_In_ PRTW_DEVICE_CONTEXT Ctx)
     RtwRegString(Ctx, L"W1Error", L"");
 
     if (!NT_SUCCESS(RtwRegQueryULong(Ctx, L"RxBdNum", &n)) || n < RTW_W1_RXBD_MIN || n > RTW_W1_RXBD_MAX) {
-        n = RTW_W1_RXBD_DEFAULT;
+        n = Ctx->SpeedUp ? RTW_W1_RXBD_MAX : RTW_W1_RXBD_DEFAULT;
     }
     Ctx->RxBdNum = n;
 

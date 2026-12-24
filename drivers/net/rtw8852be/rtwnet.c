@@ -190,6 +190,10 @@ RtwNetTxPump(_In_ PRTW_DEVICE_CONTEXT Ctx)
                 t.use_rate = 1;
                 t.dis_data_fb = 1;
                 t.data_rate = RTW89_HW_RATE_OFDM6;
+            } else {
+                /* rtw89_core_tx_update_data_info: the coding the RA table assumes */
+                t.ldpc = Ctx->TxLdpc;
+                t.stbc = Ctx->TxStbc;
             }
             /* else the firmware's rate adaptation picks the rate (use_rate 0) */
             if (eapol) {

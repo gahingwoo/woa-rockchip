@@ -760,17 +760,21 @@ typedef struct rtw_sta {
     u64 tx_pn;              /* the next CCMP packet number we send */
     u16 tx_seq;
     u32 h2c_sent, h2c_errors;
+    u32 edca_be;            /* the best effort EDCA parameters sent (0: the firmware's own) */
 } rtw_sta;
 
 u32 rtw_h2c_role_maintain(u8 *p, u8 upd_mode);
 u32 rtw_h2c_join_info(u8 *p, int connected);
 u32 rtw_h2c_addr_cam(u8 *p, const rtw_sta *s);
 u32 rtw_h2c_default_cmac(u8 *t);
+u32 rtw_h2c_assoc_cmac(u8 *t, int band_5g);
+void rtw_edca_from_body(const u8 *body, u32 len, int band_5g, u32 val[4]);
 u32 rtw_h2c_sec_cam(u8 *p, u8 idx, const u8 *key);
 /* each sends its H2C commands in rtw89's order; RTW_OK or the first error */
 int rtw_sta_create(rtw_dev *d, rtw_sta *s, const u8 *mac);
 int rtw_sta_set_bssid(rtw_dev *d, rtw_sta *s, const u8 *bssid);
 int rtw_sta_assoc(rtw_dev *d, rtw_sta *s, u16 aid, u16 beacon_int);
+int rtw_sta_link_params(rtw_dev *d, rtw_sta *s, const u8 *body, u32 len, int band_5g, int cmac, int edca);
 int rtw_sta_disconnect(rtw_dev *d, rtw_sta *s);
 int rtw_sta_set_key(rtw_dev *d, rtw_sta *s, int pairwise, u8 keyid, const u8 *key);
 
