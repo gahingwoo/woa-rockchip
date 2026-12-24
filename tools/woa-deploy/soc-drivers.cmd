@@ -29,16 +29,37 @@ rem (HARDWARE\DESCRIPTION\System\CentralProcessor\0 ProcessorNameString:
 rem "Rockchip RK3576", "Rockchip RK3588", "Rockchip RK3588S").
 rem On any other SoC this is one DISM call over the whole folder, as before.
 rem
-rem /plan takes the processor name from WOA_PLAN_CPU, prints "add <dir>" or
-rem "skip <dir>" for each driver folder, then "soc=<SoC>", and changes
-rem nothing. CI runs it (tests/soc-drivers.ps1).
+rem Only the boot set goes into the offline Windows: the packages that
+rem boot-set.tsv (beside this script) marks "offline" for this SoC. Every
+rem other package is copied to <Windows root>woa-late\drivers\<dir> and is
+rem installed after the first sign-in by late-drivers.ps1, one after the
+rem other, the GPU last, so that a faulty driver can neither stop the first
+rem start nor block the setup pages. SetupComplete.cmd of that Windows gets
+rem a line that makes the task woa-late-drivers (SYSTEM, at sign-in).
+rem
+rem The old behaviour, every package offline: "soc-drivers.cmd /all ...",
+rem WOA_ALL_DRIVERS=1, or a file all-drivers.txt beside this script. It is
+rem also what happens on a SoC boot-set.tsv has no rows for, and when
+rem boot-set.tsv is missing.
+rem
+rem /plan takes the processor name from WOA_PLAN_CPU, prints "add <dir>",
+rem "late <dir>" or "skip <dir>" for each driver folder, then "soc=<SoC>" and
+rem "set=boot" or "set=all", and changes nothing. CI runs it
+rem (tests/soc-drivers.ps1).
 rem ---------------------------------------------------------------------------
 setlocal enabledelayedexpansion
 set SKIP3588=dwcmshc rk3xspi csaudiork3x
+set "HERE=%~dp0"
+set "TSV=%HERE%boot-set.tsv"
+set ALL=
+if defined WOA_ALL_DRIVERS set ALL=1
+if exist "%HERE%all-drivers.txt" set ALL=1
+if /i "%~1"=="/all" set ALL=1
+if /i "%~1"=="/all" shift
 set PLAN=
 set CPU=
-if /i "%~1"=="/plan" (
-  set PLAN=1
+if /i "%~1"=="/plan" set PLAN=1
+if defined PLAN (
   set "DRV=%~2"
   set "CPU=!WOA_PLAN_CPU!"
 ) else (
@@ -50,35 +71,82 @@ if not defined PLAN for /f "tokens=2,*" %%a in ('reg query "HKLM\HARDWARE\DESCRI
 
 set SOC=other
 if defined CPU if not "!CPU:RK3588=!"=="!CPU!" set SOC=RK3588
+rem FAM: the SoC as boot-set.tsv names it.
+set FAM=
+if defined CPU if not "!CPU:RK3576=!"=="!CPU!" set FAM=RK3576
+if defined CPU if not "!CPU:RK3566=!"=="!CPU!" set FAM=RK3566
+if "%SOC%"=="RK3588" set FAM=RK3588
+if not defined FAM set ALL=1
+if not exist "%TSV%" set ALL=1
+set SET=boot
+if defined ALL set SET=all
 
 if defined PLAN goto :plan
 
-echo cpu=!CPU! soc=%SOC% >> "%LOG%"
-if not "%SOC%"=="RK3588" (
+echo cpu=!CPU! soc=%SOC% set=%SET% >> "%LOG%"
+if defined ALL if not "%SOC%"=="RK3588" (
   dism /English /Image:%IMG% /Add-Driver /Driver:"%DRV%" /Recurse /ForceUnsigned >> "%LOG%" 2>&1 || exit /b 1
   exit /b 0
 )
-echo RK3588: leaving out %SKIP3588%, worproject's drivers serve their IDs here.
+if "%SOC%"=="RK3588" echo RK3588: leaving out %SKIP3588%, worproject's drivers serve their IDs here.
+set "LATE=%IMG%"
+if not "!LATE:~-1!"=="\" set "LATE=!LATE!\"
+set "WINROOT=!LATE!"
+set "LATE=!LATE!woa-late"
+set ANYLATE=
 for /d %%d in ("%DRV%\*") do (
-  set SKIPPED=
-  for %%s in (%SKIP3588%) do if /i "%%~nxd"=="%%s" set SKIPPED=1
-  if defined SKIPPED (
-    echo skip %%~nxd >> "%LOG%"
-  ) else (
+  call :class "%%~nxd"
+  if "!CLASS!"=="skip" echo skip %%~nxd >> "%LOG%"
+  if "!CLASS!"=="add" (
+    echo add %%~nxd >> "%LOG%"
     dism /English /Image:%IMG% /Add-Driver /Driver:"%%~fd" /Recurse /ForceUnsigned >> "%LOG%" 2>&1 || exit /b 1
   )
+  if "!CLASS!"=="late" (
+    echo late %%~nxd >> "%LOG%"
+    if not defined ANYLATE (
+      if exist "!LATE!\drivers" rmdir /s /q "!LATE!\drivers" >> "%LOG%" 2>&1
+      mkdir "!LATE!\drivers" >> "%LOG%" 2>&1
+      type nul > "!LATE!\order.txt"
+    )
+    set ANYLATE=1
+    xcopy /e /i /q /y /h "%%~fd" "!LATE!\drivers\%%~nxd\" >> "%LOG%" 2>&1 || exit /b 1
+    >> "!LATE!\order.txt" echo %%~nxd
+  )
 )
+if not defined ANYLATE exit /b 0
+echo The other drivers are installed after the first sign-in ^(C:\woa-late^).
+copy /y "%HERE%late-drivers.ps1" "!LATE!\" >> "%LOG%" 2>&1 || exit /b 1
+rem The task that runs it. SetupComplete.cmd runs as SYSTEM at the end of
+rem Windows' own setup, before the first setup page.
+set "SC=!WINROOT!Windows\Setup\Scripts"
+if not exist "!SC!" mkdir "!SC!" >> "%LOG%" 2>&1
+findstr /c:"woa-late-drivers" "!SC!\SetupComplete.cmd" >nul 2>&1 && exit /b 0
+>> "!SC!\SetupComplete.cmd" echo schtasks /create /f /tn woa-late-drivers /sc onlogon /ru SYSTEM /rl highest /tr "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\woa-late\late-drivers.ps1"
 exit /b 0
 
 :plan
 for /d %%d in ("%DRV%\*") do (
-  set SKIPPED=
-  if "%SOC%"=="RK3588" for %%s in (%SKIP3588%) do if /i "%%~nxd"=="%%s" set SKIPPED=1
-  if defined SKIPPED (
-    echo skip %%~nxd
-  ) else (
-    echo add %%~nxd
-  )
+  call :class "%%~nxd"
+  echo !CLASS! %%~nxd
 )
 echo soc=%SOC%
+echo set=%SET%
+exit /b 0
+
+:class
+rem In: a driver folder's name. Out: CLASS = skip, add or late.
+set CLASS=late
+if "%SOC%"=="RK3588" for %%s in (%SKIP3588%) do if /i "%~1"=="%%s" set CLASS=skip
+if "!CLASS!"=="skip" exit /b 0
+if defined ALL (
+  set CLASS=add
+  exit /b 0
+)
+for /f "usebackq eol=# tokens=1-5" %%a in ("%TSV%") do if /i "%%c"=="%~1" (
+  set "W=%%e"
+  set HIT=
+  if /i "%%a"=="all" set HIT=1
+  if /i "%%a"=="%FAM%" set HIT=1
+  if defined HIT if not "!W:offline=!"=="!W!" set CLASS=add
+)
 exit /b 0

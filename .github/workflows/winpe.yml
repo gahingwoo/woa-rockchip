@@ -502,6 +502,8 @@ jobs:
           Copy-Item LICENSE, LICENSES.txt, THIRD_PARTY.md "$m\woa-licenses\" -Force
           Copy-Item C:\rk-tools\* "$m\woa-tools\" -Force
           Copy-Item tools\woa-deploy\*.cmd "$m\woa-deploy\" -Force
+          # The boot set and what installs the other drivers after the first sign-in.
+          Copy-Item tools\woa-deploy\boot-set.tsv, tools\woa-deploy\late-drivers.ps1 "$m\woa-deploy\" -Force
           Copy-Item $env:DRIVER_STAGE "$m\woa-drivers" -Recurse -Force
           Copy-Item C:\rk-rk3566 "$m\woa-drivers-rk3566" -Recurse -Force
           foreach ($x in @('C:\rk-ehci24h2', 'woa-drivers-24h2'), @('C:\rk-branch', 'woa-drivers-branch')) {
@@ -709,6 +711,7 @@ jobs:
           # packages this image carries, as files it can inject offline.
           New-Item -ItemType Directory -Force -Path "$env:PE_ROOT\media\woa-deploy" | Out-Null
           Copy-Item tools\woa-deploy\*.cmd "$env:PE_ROOT\media\woa-deploy\" -Force
+          Copy-Item tools\woa-deploy\boot-set.tsv, tools\woa-deploy\late-drivers.ps1 "$env:PE_ROOT\media\woa-deploy\" -Force
           if (Test-Path $env:DRIVER_STAGE) {
             Copy-Item $env:DRIVER_STAGE "$env:PE_ROOT\media\woa-drivers" -Recurse -Force
             Get-ChildItem "$env:PE_ROOT\media\woa-drivers" -Recurse -Filter *.inf |

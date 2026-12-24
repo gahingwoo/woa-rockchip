@@ -20,6 +20,11 @@ rem
 rem On RK3588 (TaishanPi 4M) soc-drivers.cmd leaves out dwcmshc and rk3xspi,
 rem whose IDs worproject's drivers serve there.
 rem
+rem Only the boot set (boot-set.tsv) is added; soc-drivers.cmd copies the other
+rem packages to <Windows>\woa-late for late-drivers.ps1, which installs them
+rem after the first sign-in. A file all-drivers.txt beside this script brings
+rem back the old way, every package at once.
+rem
 rem Usage: add-drivers.cmd [/branch-drivers]
 rem ---------------------------------------------------------------------------
 setlocal enabledelayedexpansion

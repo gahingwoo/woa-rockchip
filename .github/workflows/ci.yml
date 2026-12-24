@@ -1505,11 +1505,16 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File tools\woa-deploy\tests\extras3566.ps1
           if ($LASTEXITCODE -ne 0) { throw 'extras3566.ps1 failed' }
 
-      - name: RK3588 rule of soc-drivers.cmd (Windows PowerShell 5.1)
+      - name: Boot set and RK3588 rule of soc-drivers.cmd (Windows PowerShell 5.1)
         shell: powershell
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File tools\woa-deploy\tests\soc-drivers.ps1
           if ($LASTEXITCODE -ne 0) { throw 'soc-drivers.ps1 failed' }
+      - name: Drivers after the first sign-in, late-drivers.ps1 (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\woa-deploy\tests\late-drivers.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'late-drivers.ps1 failed' }
 
   deploy-firmware-43430:
     name: firmware-43430.sh (shellcheck, pins match install-firmware.ps1, a real fetch)
