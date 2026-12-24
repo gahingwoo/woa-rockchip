@@ -14,3 +14,4 @@
 # soc	service	inf	start	minbuild	maxbuild	note
 *	sdstor	-	0	-	-	SD/eMMC disk; the image has it demand-start and DISM leaves it so
 *	sdbus	-	4	-	-	must stay off the eMMC controller
+*	dwcsdhc	dwcsdhc.inf	0	-	-	eMMC host; its INF asks for boot start, and DISM has left it otherwise once

@@ -995,6 +995,23 @@ int main(int argc, char **argv)
 	if (tsv)
 		check_boot_set(tsv);
 
+	/*
+	 * The inbox NVMe driver hangs Windows on the RK3588; rk3xnvme takes
+	 * its place. Not every deployment path turns stornvme off yet, so
+	 * this warns.
+	 */
+	if (!strcasecmp(g_soc, "RK3588") &&
+	    open_key(&g_sys, g_cs, "Services\\rk3xnvme") != NOCELL) {
+		uint32_t st = 99;
+
+		k = open_key(&g_sys, g_cs, "Services\\stornvme");
+		if (k != NOCELL && !get_dword(&g_sys, k, "Start", &st) && st != 4)
+			finding(0, "STORNVME-ON-RK3588", "stornvme",
+				"The NVMe driver of Windows (stornvme, Start=%u) is still on beside rk3xnvme. On the RK3588 it can hang Windows when an NVMe drive is fitted; run win10-nvme.cmd on this Windows, or take the drive out for the first start.",
+				"Windows 自带的 NVMe 驱动（stornvme，Start=%u）还开着，和 rk3xnvme 并存。在 RK3588 上装着 NVMe 盘时它可能让 Windows 卡死；请对这份 Windows 运行 win10-nvme.cmd，或者第一次启动时先拔掉 NVMe 盘。",
+				st);
+	}
+
 	k = open_key(&g_sys, g_cs, "Services");
 	if (k != NOCELL)
 		each_subkey(&g_sys, k, bootstart_cb, NULL);

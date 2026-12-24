@@ -304,8 +304,16 @@ def two_packages_one_acpi_id(t):
     t.acpi['RKCP0D40'][0]['oem7.inf'] = b'\x01\xff\0\0'
 
 
+@case('warn', 'STORNVME-ON-RK3588', 'stornvme', soc='RK3588')
+def stornvme_beside_rk3xnvme(t):
+    t.tsv = t.tsv.replace('RK3588\tstornvme\t-\t4', 'RK3588\tsdbus\t-\t4')    # no line for it: the warning alone
+    t.services['stornvme'] = svc(0, r'System32\drivers\disk.sys')
+    t.services['rk3xnvme'] = svc(0, r'System32\drivers\disk.sys')
+    t.packages['rk3xnvme.inf_arm64_0123456789abcdef'] = ({}, {})
+
+
 @case('block', 'START-TYPE', 'stornvme', soc='RK3588')
-def stornvme_on_rk3588(t):
+def stornvme_rule_of_the_service_list(t):
     t.services['stornvme'] = svc(0, r'System32\drivers\disk.sys')
     t.packages['rk3xnvme.inf_arm64_0123456789abcdef'] = ({}, {})
 

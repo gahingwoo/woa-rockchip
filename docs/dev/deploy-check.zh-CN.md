@@ -29,6 +29,7 @@
 | `BOOTSTART-FILE-MISSING`、`ELAM-THIRD-PARTY` | 别家的启动驱动 |
 | `ACPI-ID-TWICE` | 一个设备有两个驱动包 |
 | `BOOT-SET-NOT-STAGED` | `boot-set.tsv` 里的包没有装进这份 Windows |
+| `STORNVME-ON-RK3588` | RK3588 上装着 NVMe 盘时 Windows 可能卡死 |
 | `PENDING-ACTIONS`、`VOLUME-DIRTY` | 第一次启动很久或反复 |
 
 哪些服务必须开机加载、必须关闭、适用哪些版本，写在

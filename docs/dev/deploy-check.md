@@ -30,6 +30,7 @@ Exit code 0: restart. 2: blocked. 1: the check could not run.
 | `BOOTSTART-FILE-MISSING`, `ELAM-THIRD-PARTY` | a boot driver of somebody else |
 | `ACPI-ID-TWICE` | two packages for one device |
 | `BOOT-SET-NOT-STAGED` | a package of `boot-set.tsv` is not in this Windows |
+| `STORNVME-ON-RK3588` | Windows can hang with an NVMe drive on the RK3588 |
 | `PENDING-ACTIONS`, `VOLUME-DIRTY` | a long or repeated first start |
 
 Which services must be boot-start, off, or of which build is in
