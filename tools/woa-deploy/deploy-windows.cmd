@@ -279,6 +279,19 @@ if %NPART% LSS 1 (
   echo diskpart listed no partitions on disk %DISK%. Stopping.
   goto :faillog
 )
+rem WOA_DEPLOY_ARMBIAN_GB=8..64 keeps that many GB free at the end of the
+rem disk for a later Armbian (Maskrom Studio writes it there). The fresh,
+rem empty NTFS volume is shrunk right after the format, which cannot fail on
+rem unmovable files. Anything else than a number in that range is ignored.
+set ARMMB=
+if defined WOA_DEPLOY_ARMBIAN_GB (
+  echo !WOA_DEPLOY_ARMBIAN_GB!| findstr /r /x "[0-9] [1-6][0-9]" >nul && set /a ARMMB=WOA_DEPLOY_ARMBIAN_GB*1024
+)
+if defined ARMMB if !ARMMB! LSS 8192 set ARMMB=
+if defined ARMMB if !ARMMB! GTR 65536 set ARMMB=
+if defined WOA_DEPLOY_ARMBIAN_GB if not defined ARMMB echo WOA_DEPLOY_ARMBIAN_GB=!WOA_DEPLOY_ARMBIAN_GB! is not 8..64, ignored.
+if defined ARMMB echo Keeping !ARMMB! MB free at the end of the disk for Armbian.
+echo armbian reserve MB: !ARMMB! >> "%LOG%"
 > "%TEMP%\dp.txt" echo select disk %DISK%
 for /l %%i in (%NPART%,-1,%FIRSTDEL%) do (
   >> "%TEMP%\dp.txt" echo select partition %%i
@@ -291,6 +304,7 @@ for /l %%i in (%NPART%,-1,%FIRSTDEL%) do (
   echo create partition msr size=16
   echo create partition primary
   echo format quick fs=ntfs label=Windows
+  if defined ARMMB echo shrink desired=!ARMMB! minimum=!ARMMB!
   echo assign letter=W
   echo list partition
 )
