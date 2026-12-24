@@ -30,7 +30,7 @@ env:
   # main: the tools tested with the drivers of the same commit), built with
   # the same llvm-mingw pin as that repository's CI.
   NPU_REPO: 'gahingwoo/woa-rockchip-npu'
-  NPU_REF: '2d14358fa983bd25753c525e872ef38e9a2153bc'
+  NPU_REF: 'ac2932224141215099d75bb5de9d673f9d9ec9f5'
   LLVM_MINGW_TAG: '20261020'
   LLVM_MINGW_SHA256: '55064b60b991a1e1e8090b8c2f84e82b22cfe5903d12c159d65064cf5e8ae335'
 

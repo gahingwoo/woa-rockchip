@@ -142,13 +142,17 @@ jobs:
           for v in gpu_run npu_run; do
             [ -n "${!v}" ] || { echo "::error::no successful run for $v"; exit 1; }
           done
-          # The kernel memory fixes of 0.8.1 (wddm-mali 17a2502 and e58347a)
-          # are in the GPU driver of every later package.
-          for fix in 17a250224fa697709979957d16c34565fb6f82ef e58347a3bebe17b94ac3b545e1e257d016e0ee46; do
+          # In the GPU driver of every package: the kernel memory fixes of
+          # 0.8.1 (17a2502, e58347a), the white page in the first setup
+          # (ea2d01f), no WDDM 1.3 on the RK3588 (2cf0db1), only display
+          # modes that work (772fbf5).
+          for fix in 17a250224fa697709979957d16c34565fb6f82ef e58347a3bebe17b94ac3b545e1e257d016e0ee46 \
+                     ea2d01f4710546965e95de9c5310405d4bab9bac 2cf0db14e838b3ec7bae1c7a3d0eaebd30d11e57 \
+                     772fbf5ec68307e0dd2d3dde7ef6381aeefcb1ea; do
             s=$(gh api "repos/gahingwoo/wddm-mali/compare/$fix...$gpu_sha" -q .status)
             case $s in
               ahead|identical) echo "wddm-mali $gpu_sha has the fix $fix" ;;
-              *) echo "::error::wddm-mali $gpu_sha does not have the security fix $fix ($s)"; exit 1 ;;
+              *) echo "::error::wddm-mali $gpu_sha does not have the fix $fix ($s)"; exit 1 ;;
             esac
           done
           {
