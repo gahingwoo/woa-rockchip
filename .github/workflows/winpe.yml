@@ -250,7 +250,7 @@ jobs:
           $cert = New-SelfSignedCertificate -Type CodeSigningCert `
                     -Subject 'CN=woa-rk3576 test signing' `
                     -CertStoreLocation Cert:\CurrentUser\My `
-                    -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)
+                    -HashAlgorithm SHA256 -NotBefore (Get-Date '2026-01-01') -NotAfter (Get-Date).AddYears(5)
           $pfx = 'C:\rk-test.pfx'
           Export-PfxCertificate -Cert $cert -FilePath $pfx `
             -Password (ConvertTo-SecureString $pfxPw -Force -AsPlainText) | Out-Null

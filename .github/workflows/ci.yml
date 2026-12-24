@@ -46,6 +46,8 @@ jobs:
         run: bash .github/scripts/check-links.sh
       - name: dwcmshc sdport miniport (IRQL, request ownership)
         run: python3 .github/scripts/check-sdport-miniport.py
+      - name: test certificates carry -NotBefore (board clock at the firmware build date)
+        run: python3 .github/scripts/check-cert-notbefore.py
       - name: Release scripts (shellcheck, made-up files)
         run: |
           shellcheck -S warning tools/boot-measure/boot-measure.sh .github/scripts/make-release.sh .github/scripts/find-run.sh .github/scripts/test-make-release.sh
@@ -1423,7 +1425,7 @@ jobs:
           $global:LASTEXITCODE = 0
           $pw = [guid]::NewGuid().ToString()
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=woa-rk3576 null-devices test signing' `
-                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)
+                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotBefore (Get-Date '2026-01-01') -NotAfter (Get-Date).AddYears(5)
           $pfx = Join-Path $env:RUNNER_TEMP 'n.pfx'
           Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString $pw -Force -AsPlainText) | Out-Null
           Export-Certificate -Cert $cert -FilePath (Join-Path $pkg 'rk3576-null-test.cer') | Out-Null
@@ -1475,7 +1477,7 @@ jobs:
           if ($LASTEXITCODE) { throw "infverif /v failed: $LASTEXITCODE" }
           $pw = [guid]::NewGuid().ToString()
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=woa-rk3576 rkcp0d20-ehci test signing' `
-                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)
+                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotBefore (Get-Date '2026-01-01') -NotAfter (Get-Date).AddYears(5)
           $pfx = Join-Path $env:RUNNER_TEMP 'e.pfx'
           Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString $pw -Force -AsPlainText) | Out-Null
           Export-Certificate -Cert $cert -FilePath (Join-Path $pkg 'rkcp0d20-ehci-test.cer') | Out-Null
@@ -1811,7 +1813,7 @@ jobs:
           $i2c  = Join-Path $kits "bin\$env:WDK_VERSION\x86\inf2cat.exe"
           $pw = 'rk3576-test'
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=woa-rk3576 test signing' `
-                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)
+                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotBefore (Get-Date '2026-01-01') -NotAfter (Get-Date).AddYears(5)
           $pfx = 'C:\wifi-test.pfx'
           Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString $pw -Force -AsPlainText) | Out-Null
           Export-Certificate -Cert $cert -FilePath "$pkg\signer.cer" | Out-Null
@@ -1894,7 +1896,7 @@ jobs:
           $i2c  = Join-Path $kits "bin\$env:WDK_VERSION\x86\inf2cat.exe"
           $pw = [guid]::NewGuid().ToString()
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=woa-rk3576 gt9271 test signing' `
-                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)
+                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotBefore (Get-Date '2026-01-01') -NotAfter (Get-Date).AddYears(5)
           $pfx = Join-Path $env:RUNNER_TEMP 'gt9271.pfx'
           Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString $pw -Force -AsPlainText) | Out-Null
           Export-Certificate -Cert $cert -FilePath "$pkg\signer.cer" | Out-Null
@@ -1947,7 +1949,7 @@ jobs:
           $i2c  = Join-Path $kits "bin\$env:WDK_VERSION\x86\inf2cat.exe"
           $pw = [guid]::NewGuid().ToString()
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=woa-rockchip rk3xhdmirx test signing' `
-                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)
+                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotBefore (Get-Date '2026-01-01') -NotAfter (Get-Date).AddYears(5)
           $pfx = Join-Path $env:RUNNER_TEMP 'rk3xhdmirx.pfx'
           Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString $pw -Force -AsPlainText) | Out-Null
           Export-Certificate -Cert $cert -FilePath "$pkg\signer.cer" | Out-Null
@@ -2010,7 +2012,7 @@ jobs:
           $i2c  = Join-Path $kits "bin\$env:WDK_VERSION\x86\inf2cat.exe"
           $pw = [guid]::NewGuid().ToString()
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=woa-rockchip rkvenc test signing' `
-                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)
+                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotBefore (Get-Date '2026-01-01') -NotAfter (Get-Date).AddYears(5)
           $pfx = Join-Path $env:RUNNER_TEMP 'rkvenc.pfx'
           Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString $pw -Force -AsPlainText) | Out-Null
           Export-Certificate -Cert $cert -FilePath "$pkg\signer.cer" | Out-Null
@@ -2067,7 +2069,7 @@ jobs:
           $i2c  = Join-Path $kits "bin\$env:WDK_VERSION\x86\inf2cat.exe"
           $pw = [guid]::NewGuid().ToString()
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=woa-rockchip rkusbcpd test signing' `
-                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)
+                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotBefore (Get-Date '2026-01-01') -NotAfter (Get-Date).AddYears(5)
           $pfx = Join-Path $env:RUNNER_TEMP 'rkusbcpd.pfx'
           Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString $pw -Force -AsPlainText) | Out-Null
           Export-Certificate -Cert $cert -FilePath "$pkg\signer.cer" | Out-Null
@@ -2142,7 +2144,7 @@ jobs:
           $i2c  = Join-Path $kits "bin\$env:WDK_VERSION\x86\inf2cat.exe"
           $pw = [guid]::NewGuid().ToString()
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=woa-rk3576 rkohci test signing' `
-                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)
+                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotBefore (Get-Date '2026-01-01') -NotAfter (Get-Date).AddYears(5)
           $pfx = Join-Path $env:RUNNER_TEMP 'rkohci.pfx'
           Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString $pw -Force -AsPlainText) | Out-Null
           Export-Certificate -Cert $cert -FilePath "$pkg\signer.cer" | Out-Null
@@ -2223,7 +2225,7 @@ jobs:
           $i2c  = Join-Path $kits "bin\$env:WDK_VERSION\x86\inf2cat.exe"
           $pw = 'rtw-test'
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=woa-rk3576 test signing' `
-                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)
+                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotBefore (Get-Date '2026-01-01') -NotAfter (Get-Date).AddYears(5)
           $pfx = 'C:\rtw-test.pfx'
           Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString $pw -Force -AsPlainText) | Out-Null
           Export-Certificate -Cert $cert -FilePath "$pkg\signer.cer" | Out-Null
@@ -2288,7 +2290,7 @@ jobs:
           $i2c  = Join-Path $kits "bin\$env:WDK_VERSION\x86\inf2cat.exe"
           $pw = 'rtkbt-test'
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=woa-rk3576 test signing' `
-                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)
+                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotBefore (Get-Date '2026-01-01') -NotAfter (Get-Date).AddYears(5)
           $pfx = 'C:\rtkbt-test.pfx'
           Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString $pw -Force -AsPlainText) | Out-Null
           Export-Certificate -Cert $cert -FilePath "$pkg\signer.cer" | Out-Null
@@ -2373,7 +2375,7 @@ jobs:
           $i2c  = Join-Path $kits "bin\$env:WDK_VERSION\x86\inf2cat.exe"
           $pw = 'rk3576-test'
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=woa-rk3576 test signing' `
-                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)
+                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotBefore (Get-Date '2026-01-01') -NotAfter (Get-Date).AddYears(5)
           $pfx = 'C:\wifi10-test.pfx'
           Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString $pw -Force -AsPlainText) | Out-Null
           Export-Certificate -Cert $cert -FilePath "$pkg\signer.cer" | Out-Null
