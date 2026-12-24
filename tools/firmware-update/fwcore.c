@@ -401,9 +401,10 @@ void fw_make_plan(const fw_board *b, const uint8_t *cur, const uint8_t *img, con
     uint32_t n = next->idb_count;
     memset(p, 0, sizeof *p);
     if (memcmp(cur + (size_t)IDB_LBA * SEC, idb, (size_t)n * SEC)) {
-        /* The second place: an idblock, free, or our own torn copy (its first sector is zero).
-         * Anything else that lies there stays. */
-        if (IDB2_LBA + n <= b->fit_lba && (!memcmp(two, "RKNS", 4) || fw_is_empty(two, SEC))) {
+        /* The second place, for an idblock that ends before the 4M's FIT at 2048
+         * (one limit for all boards), and when an idblock, nothing, or our own torn
+         * copy (its first sector is zero) lies there. Anything else stays. */
+        if (n <= 960 && (!memcmp(two, "RKNS", 4) || fw_is_empty(two, SEC))) {
             p->second_place = 1;
             add(p, "idblock 2", IDB2_LBA, n, idb, cur, b);
         }
