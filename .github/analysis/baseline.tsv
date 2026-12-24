@@ -190,7 +190,6 @@ prefast	C6011	1	drivers/sd/dwcsdhc/dwcsdhc.cpp	noise	every element has at least 
 prefast	C6031	1	drivers/audio/codecs/es8323/es8388_diag.c	accepted	diagnostics in the registry; a failed write changes nothing	WdfRegistryAssignULong(key, &us, value);
 prefast	C6031	1	drivers/audio/codecs/es8323/es8388_diag.c	accepted	diagnostics in the registry; a failed write changes nothing	WdfRegistryAssignValue(key, &name, REG_BINARY, sizeof(regs), regs);
 prefast	C6031	1	drivers/audio/codecs/es8323/es8388_jack.c	accepted	diagnostics in the registry; a failed write changes nothing	WdfRegistryAssignULong(key, &us, value);
-prefast	C6031	1	drivers/audio/rk3xi2sbus/fdo.cpp	accepted	the driver runs without idle power management	WdfDeviceAssignS0IdleSettings(wdfDevice, &IdleSettings);
 prefast	C6031	1	drivers/net/dwc_eqos/device.cpp	accepted	fallback address of a board with no MAC; the rest of it is still valid	BCryptGenRandom(
 prefast	C6054	1	drivers/net/rtw8852be/driver.c	noise	the buffer was zeroed and the query stops one character short	RtlInitUnicodeString(&got, buf);
 prefast	C6054	1	drivers/shared/acpiutil.cpp	accepted	the caller gets the length and has to use it	AcpiArgumentParseString(
