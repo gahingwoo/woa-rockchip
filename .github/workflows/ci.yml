@@ -848,6 +848,18 @@ jobs:
           cp "$pk/charsiu_serve.exe" "$pk/charsiu_check.exe" "$pk/charsiu.ps1" "$pk/config.ini" \
              "$pk/zoo.txt" "$pk/VERSION" "$out/charsiu/"
           cp "$pk/bin/charsiu.cmd" "$out/charsiu/bin/"
+          # int4 needs these two: the list of published step tables, and the
+          # program that makes one for a model that has none. Then everything
+          # charsiu.ps1 uses has to be here, by that repository's own check.
+          # An NPU_REF from before int4-calibrate has neither, nor the check.
+          for f in aclip.txt charsiu_calibrate.exe; do
+            if [ -f "$pk/$f" ]; then cp "$pk/$f" "$out/charsiu/"; fi
+          done
+          if [ -f win/test/package.sh ]; then
+            cp -r "$out/charsiu" "$RUNNER_TEMP/npu-check"
+            cp "$out/charsiu_run.exe" win/charsiu-install.ps1 "$RUNNER_TEMP/npu-check/"
+            sh win/test/package.sh "$RUNNER_TEMP/npu-check"
+          fi
           cp external/charsiu/LICENSE "$out/licenses/charsiu-LICENSE.txt"
           cp port/libm/LICENSE.optimized-routines "$out/licenses/optimized-routines-LICENSE.txt"
           cp LICENSE "$out/licenses/woa-rockchip-npu-LICENSE.txt"
