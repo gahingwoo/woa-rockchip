@@ -22,7 +22,7 @@
  * the type is spelled out.
  *
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
- * SPDX-License-Identifier: GPL-2.0-only
+ * SPDX-License-Identifier: GPL-2.0-or-later OR MS-PL
  */
 
 #ifndef RK_SOC_H

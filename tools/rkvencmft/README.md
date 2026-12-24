@@ -51,4 +51,4 @@ what it asks for, `log show` prints it, `log off` ends it.
   sets the GOP size.
 - After an encoder error the picture is encoded once more as a key picture.
 
-MIT licensed. `simdevice.cpp` stands in for the hardware in CI.
+GPL-2.0-or-later. `simdevice.cpp` stands in for the hardware in CI.

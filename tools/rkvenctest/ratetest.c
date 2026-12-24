@@ -4,7 +4,7 @@
  * exponent of its own and noise, and the rows move the QP by up to 2.
  *
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
- * SPDX-License-Identifier: MIT
+ * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
 #include <math.h>

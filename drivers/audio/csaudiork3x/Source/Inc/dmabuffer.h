@@ -6,7 +6,7 @@
  * fit the program's 8-bit jumps.
  *
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
- * SPDX-License-Identifier: GPL-2.0-only OR MIT
+ * SPDX-License-Identifier: GPL-2.0-or-later OR MS-PL
  */
 #ifndef CSAUDIORK3X_DMABUFFER_H
 #define CSAUDIORK3X_DMABUFFER_H

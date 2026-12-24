@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Host tests of driver code that decides what the DMA may do: make run
 CC = gcc
 CXX = g++

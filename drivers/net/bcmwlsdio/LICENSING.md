@@ -34,7 +34,8 @@ network adapter (this repository, GPL-2.0-only) on top of this core; the
 Nothing from Microsoft's driver samples is used. The driver links against
 the WDK's `sdbus.lib`, `ntstrsafe.lib` and `WificxTLVGenParse.lib` (the WDI
 TLV library), as the other drivers here link
-the WDK's libraries.
+the WDK's libraries. The exception for them is in
+[THIRD_PARTY.md](../../../THIRD_PARTY.md).
 
 The firmware files the driver loads are not part of this repository; see
 [docs/dev/wifi.md](../../../docs/dev/wifi.md#firmware-files).

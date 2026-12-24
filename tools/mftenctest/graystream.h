@@ -7,7 +7,7 @@
  * macroblock. Written from ITU-T H.264; plain C, no C library.
  *
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
- * SPDX-License-Identifier: MIT
+ * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
 #ifndef GRAYSTREAM_H
