@@ -444,7 +444,7 @@ static int run(int argc, char **argv)
     if (!file) return usage();
 
     /* 2. the new firmware */
-    size_t len, alen;
+    size_t len, alen = 0;
     uint8_t *img = load(file, &len, 64u << 20), hash[32], *whole;
     if (!img) { say("%s: %s", file, err); return stop("The firmware file could not be read.", "读不出固件文件。"); }
     if (!asset) asset = file;
