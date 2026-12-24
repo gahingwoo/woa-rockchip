@@ -742,7 +742,7 @@ static void check_boot_set(const char *tsv)
 static int bootstart_cb(const struct buf *h, uint32_t key, const char *name,
 			void *ctx)
 {
-	uint32_t start = 99, type = 0;
+	uint32_t start = 99, type = 0, errctl = 1;
 	char rel[400], path[900], group[64];
 	struct pe pe;
 	int rc;
@@ -759,10 +759,12 @@ static int bootstart_cb(const struct buf *h, uint32_t key, const char *name,
 	image_rel(key, name, rel, sizeof(rel));
 	win_path(path, sizeof(path), rel);
 	rc = pe_open(path, &pe);
+	/* the loader gives up only for ErrorControl 3 (critical) */
+	get_dword(h, key, "ErrorControl", &errctl);
 	if (rc == -1)
-		finding(1, "BOOTSTART-FILE-MISSING", name,
-			"Boot-start driver %s points to %s, which does not exist. Windows stops at the first start (0xc000000e or 0xc0000098).",
-			"开机即加载的驱动 %s 指向 %s，但该文件不存在。Windows 第一次启动就会停住（0xc000000e 或 0xc0000098）。",
+		finding(errctl >= 3, "BOOTSTART-FILE-MISSING", name,
+			"Boot-start driver %s points to %s, which does not exist. If Windows needs it to start, the first start stops (0xc000000e or 0xc0000098).",
+			"开机即加载的驱动 %s 指向 %s，但该文件不存在。如果启动离不开它，第一次启动就会停住（0xc000000e 或 0xc0000098）。",
 			name, rel);
 	else if (rc || pe.machine != 0xaa64)
 		finding(1, "BOOTSTART-WRONG-ARCH", name,

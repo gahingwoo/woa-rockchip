@@ -276,7 +276,13 @@ def build_too_new(t):
 
 
 @case('block', 'BOOTSTART-FILE-MISSING', 'othervendor')
-def foreign_boot_start_without_file(t):
+def critical_boot_start_without_file(t):
+    t.services['othervendor'] = svc(0, r'System32\drivers\othervendor.sys')
+    t.services['othervendor'][0]['ErrorControl'] = 3
+
+
+@case('warn', 'BOOTSTART-FILE-MISSING', 'othervendor')
+def boot_start_without_file(t):
     t.services['othervendor'] = svc(0, r'System32\drivers\othervendor.sys')
 
 

@@ -19,6 +19,7 @@ Tests without a board: [tools/checks](../../tools/checks/README.md).
 | [Install details](INSTALL.md) | the deploy script, disk layout, notes per board |
 | [Troubleshooting](troubleshooting.md) | causes of the known failures |
 | [Debugging](debugging.md), [crash dumps](crashdump.md) | getting data out of Windows |
+| [The check before the first start](deploy-check.md) | what stops a new Windows from starting, said before the restart |
 | [Hardware](features.md) | driver, firmware option and limits per feature |
 | [TaishanPi 1M](boards/tspi1m-windows.md), [TaishanPi 4M](boards/tspi4m-windows.md) | board details, preparing an image on Linux |
 | [Display](display.md) | the display blocks; the driver is in wddm-mali |
