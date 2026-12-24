@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # tools/armbian/windows-gpu-update.sh on NTFS images with a made-up Windows and
 # made-up driver packages. Needs root, loop devices, ntfs-3g and zip.
 set -euo pipefail
