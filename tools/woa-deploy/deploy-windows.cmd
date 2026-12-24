@@ -378,6 +378,13 @@ reg load HKLM\WOAOFF W:\Windows\System32\config\SOFTWARE >> "%LOG%" 2>&1 || goto
 reg add HKLM\WOAOFF\Microsoft\Windows\CurrentVersion\OOBE /v BypassNRO /t REG_DWORD /d 1 /f >> "%LOG%" 2>&1
 reg unload HKLM\WOAOFF >> "%LOG%" 2>&1
 
+echo Checking the new Windows before its first start.
+rem The last step: what would stop the first start is said now, while it can
+rem still be put right from here (precheck.cmd, boot-set.tsv).
+call "%HERE%precheck.cmd" W: S: %SOC% "%LOG%"
+if errorlevel 2 goto :blocked
+if errorlevel 1 echo The check could not run; the installation itself is complete.
+
 echo.
 echo Done. Log: %LOG%
 echo Take the stick out and the SD card out, then reboot. The firmware's boot
@@ -570,6 +577,14 @@ for /d %%d in ("%BR%\*") do (
   dism /English /Image:%TGT%\ /Add-Driver /Driver:"%%~d" /Recurse /ForceUnsigned >> "%LOG%" 2>&1 || exit /b 1
 )
 exit /b 0
+
+:blocked
+rem 2, not 1: Windows is on the disk, but it must not be started as it is.
+set RC=2
+echo.
+echo Windows is installed but was NOT made ready to start. Do not restart.
+echo The reasons are above and in W:\Windows\Logs\woa-precheck.txt.
+goto :end
 
 :faillog
 echo Something failed. Full log follows; it is also in %LOG%.

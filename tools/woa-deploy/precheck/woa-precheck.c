@@ -9,11 +9,18 @@
  *
  *   woa-precheck --windows W:\Windows --bcd S:\EFI\Microsoft\Boot\BCD
  *                --soc RK3576 --boot-set boot-set.tsv [--out report.txt]
+ *                [--system FILE] [--software FILE]
+ *
+ * --system and --software name hive files to read in place of the ones
+ * under System32\config (a running WinPE: reg save them first).
  *
  * Output, one line per finding:
  *   block|warn <TAB> ID <TAB> subject <TAB> English <TAB> Chinese
  * Exit code: 0 nothing blocks, 2 at least one block, 1 could not run.
  */
+#ifndef _WIN32
+#define _DEFAULT_SOURCE
+#endif
 #include <ctype.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -857,13 +864,14 @@ static void check_bcd(const char *path)
 static void usage(void)
 {
 	fprintf(stderr,
-		"usage: woa-precheck --windows DIR --bcd FILE --boot-set TSV [--soc RK3576] [--out FILE]\n");
+		"usage: woa-precheck --windows DIR --bcd FILE --boot-set TSV [--soc RK3576] [--out FILE] [--system HIVE] [--software HIVE]\n");
 	exit(1);
 }
 
 int main(int argc, char **argv)
 {
 	const char *bcd = NULL, *tsv = NULL, *out = NULL;
+	const char *sysf = NULL, *swf = NULL;
 	char path[900], s[64];
 	uint32_t sel, cur = 1, k;
 	struct pe pe;
@@ -880,6 +888,10 @@ int main(int argc, char **argv)
 			g_soc = argv[i + 1];
 		else if (!strcmp(argv[i], "--out"))
 			out = argv[i + 1];
+		else if (!strcmp(argv[i], "--system"))
+			sysf = argv[i + 1];
+		else if (!strcmp(argv[i], "--software"))
+			swf = argv[i + 1];
 		else
 			usage();
 	}
@@ -889,6 +901,8 @@ int main(int argc, char **argv)
 		g_out = fopen(out, "wb");
 
 	win_path(path, sizeof(path), "System32\\config\\SYSTEM");
+	if (sysf)
+		snprintf(path, sizeof(path), "%s", sysf);
 	if (slurp(path, &g_sys) || hive_root(&g_sys) == NOCELL) {
 		finding(1, "SYSTEM-HIVE", "SYSTEM",
 			"The SYSTEM registry of the new Windows cannot be read (%s). The image was not applied completely; deploy again.",
@@ -909,6 +923,8 @@ int main(int argc, char **argv)
 	}
 
 	win_path(path, sizeof(path), "System32\\config\\SOFTWARE");
+	if (swf)
+		snprintf(path, sizeof(path), "%s", swf);
 	if (!slurp(path, &g_sw) && hive_root(&g_sw) != NOCELL) {
 		k = open_key(&g_sw, hive_root(&g_sw),
 			     "Microsoft\\Windows NT\\CurrentVersion");
@@ -946,6 +962,11 @@ int main(int argc, char **argv)
 			"镜像里有未完成的组件维护操作；第一次启动会更久，也可能回滚。期间不要断电。");
 
 done:
+	if (n_block) {
+		emit_line("");
+		emit_line("DO NOT RESTART YET. This Windows would not start: see the lines marked \"block\" above, do what they say, then run the check again.");
+		emit_line("先不要重启。这份 Windows 现在启动不了：请看上面标着 block 的几行，按说明处理后再检查一次。");
+	}
 	if (g_out)
 		fclose(g_out);
 	fprintf(stderr, "woa-precheck: %d block, %d warn\n", n_block, n_warn);

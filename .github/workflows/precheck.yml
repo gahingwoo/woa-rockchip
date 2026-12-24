@@ -1,0 +1,45 @@
+name: Deployment check (woa-precheck)
+
+# tools/woa-deploy/precheck: the program that looks at a new Windows before
+# its first start. Linux runs its tests in the quick checks; this builds it
+# for Windows: x64 to run the same tests there, ARM64 for the WinPE medium.
+
+on:
+  push:
+    paths:
+      - 'tools/woa-deploy/precheck/**'
+      - '.github/workflows/precheck.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: precheck-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Build for ARM64, test as x64
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build both
+        shell: cmd
+        run: |
+          set VC="C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsall.bat"
+          set CF=/nologo /utf-8 /W3 /O2 /MT /D_CRT_SECURE_NO_WARNINGS
+          mkdir out\x64 out\arm64
+          call %VC% amd64 || exit /b 1
+          cl %CF% /Fo:out\x64\ /Fe:out\x64\woa-precheck.exe tools\woa-deploy\precheck\woa-precheck.c || exit /b 1
+          call %VC% amd64_arm64 || exit /b 1
+          cl %CF% /Fo:out\arm64\ /Fe:out\arm64\woa-precheck.exe tools\woa-deploy\precheck\woa-precheck.c || exit /b 1
+      - name: The same tests as on Linux
+        shell: cmd
+        run: python tools\woa-deploy\precheck\test_precheck.py out\x64\woa-precheck.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: woa-precheck-arm64
+          path: out/arm64/woa-precheck.exe
+          retention-days: 14

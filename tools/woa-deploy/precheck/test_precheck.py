@@ -171,7 +171,7 @@ class Tree:
                                                          'Elements': ({}, elements)}),
         })})
         open(os.path.join(root, 'BCD'), 'wb').write(hive(bcd))
-        open(os.path.join(root, 'boot-set.tsv'), 'w').write(self.tsv)
+        open(os.path.join(root, 'boot-set.tsv'), 'w', newline='\n').write(self.tsv)
 
 
 def run(exe, t, soc='RK3576'):
@@ -180,9 +180,11 @@ def run(exe, t, soc='RK3576'):
         t.write(root)
         r = subprocess.run([exe, '--windows', os.path.join(root, 'Windows'), '--bcd', os.path.join(root, 'BCD'),
                             '--boot-set', os.path.join(root, 'boot-set.tsv'), '--soc', soc,
-                            '--out', os.path.join(root, 'report.txt')], capture_output=True, text=True)
-        assert open(os.path.join(root, 'report.txt')).read() == r.stdout
-        return r.returncode, [tuple(line.split('\t')) for line in r.stdout.splitlines()]
+                            '--out', os.path.join(root, 'report.txt')], capture_output=True, text=True, encoding='utf-8')
+        assert open(os.path.join(root, 'report.txt'), encoding='utf-8').read() == r.stdout
+        lines = [line for line in r.stdout.splitlines() if '\t' in line]
+        assert (len(lines) != len(r.stdout.splitlines())) == (r.returncode == 2), r.stdout
+        return r.returncode, [tuple(line.split('\t')) for line in lines]
     finally:
         shutil.rmtree(root)
 
