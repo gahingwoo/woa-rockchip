@@ -85,29 +85,10 @@ try {
         Check ((Table $n) -eq $t0) "$($c[0]): table untouched"
     }
 
-    # 4. Full volume: refused with 11.
-    $free = (Get-Volume -DriveLetter $L).SizeRemaining
-    $fill = [int64]($free - 6 * $GiB)
-    & fsutil.exe file createnew "${L}:\fill.bin" $fill | Out-Null
-    $rc = Tool @('-SizeGB', '8', '-Yes', '-DriveLetter', $L)
-    Check ($rc -eq 11) "full volume is refused with 11 (got $rc)"
-    Check ((Table $n) -eq $t0) 'full volume: table untouched'
-    Remove-Item -LiteralPath "${L}:\fill.bin" -Force
-
-    # 5. Recovery partition behind Windows: refused with 20 without -MoveRecovery.
+    # 4. The shrink itself, first: the later cases leave files that Windows
+    # cannot move near the end of the volume (seen in CI: 16.7 GB shrinkable
+    # before them, 2.8 GB after), and the script then rightly refuses with 16.
     $o0 = Others $n $wp
-    $size0 = (Get-Partition -DiskNumber $n -PartitionNumber $wp).Size
-    Resize-Partition -DiskNumber $n -PartitionNumber $wp -Size ($size0 - 600 * $MiB)
-    $rec = New-Partition -DiskNumber $n -UseMaximumSize -GptType '{de94bba4-06d1-4d40-a16a-bfd50179d6ac}'
-    $t1 = Table $n
-    $rc = Tool @('-SizeGB', '8', '-Yes', '-DriveLetter', $L)
-    Check ($rc -eq 20) "Recovery partition last is refused with 20 (got $rc)"
-    Check ((Table $n) -eq $t1) 'Recovery last: table untouched'
-    Remove-Partition -DiskNumber $n -PartitionNumber $rec.PartitionNumber -Confirm:$false
-    Resize-Partition -DiskNumber $n -PartitionNumber $wp -Size $size0
-    Check ((Others $n $wp) -eq $o0) 'test put the layout back'
-
-    # 6. The shrink itself.
     $rc = Tool @('-SizeGB', '8', '-Yes', '-DriveLetter', $L)
     Check ($rc -eq 0) "shrink by 8 GB exits 0 (got $rc)"
     Check ((Others $n $wp) -eq $o0) 'firmware, EFI and MSR partitions are byte for byte where they were'
@@ -121,18 +102,41 @@ try {
     $v = Get-Volume -DriveLetter $L
     Check ([math]::Abs($v.Size - $p.Size) -lt 16 * $MiB) 'file system size follows the partition'
 
-    # 7. Again: nothing to do, nothing changed.
+    # 5. Again: nothing to do, nothing changed.
     $t2 = Table $n
     $rc = Tool @('-SizeGB', '8', '-Yes', '-DriveLetter', $L)
     Check ($rc -eq 0) "second run exits 0 (got $rc)"
     Check ((Table $n) -eq $t2) 'second run changed nothing'
 
-    # 8. Asking for more grows the free space to that amount.
+    # 6. Asking for more grows the free space to that amount.
     $rc = Tool @('-SizeGB', '10', '-Yes', '-DriveLetter', $L)
     Check ($rc -eq 0) "10 GB after 8 GB exits 0 (got $rc)"
     $p = Get-Partition -DiskNumber $n -PartitionNumber $wp
     Check (((Get-Disk -Number $n).Size - ($p.Offset + $p.Size)) -ge 10 * $GiB) '10 GB free at the end'
     Check ((Get-FileHash -LiteralPath $probe -Algorithm SHA256).Hash -eq $h0) 'file content survived the second shrink'
+    # 7. Full volume: refused with 11, also when part of the space is there already.
+    $tf = Table $n
+    $free = (Get-Volume -DriveLetter $L).SizeRemaining
+    $fill = [int64]($free - 6 * $GiB)
+    & fsutil.exe file createnew "${L}:\fill.bin" $fill | Out-Null
+    $rc = Tool @('-SizeGB', '16', '-Yes', '-DriveLetter', $L)
+    Check ($rc -eq 11) "full volume is refused with 11 (got $rc)"
+    Check ((Table $n) -eq $tf) 'full volume: table untouched'
+    Remove-Item -LiteralPath "${L}:\fill.bin" -Force
+
+    # 8. Recovery partition behind Windows: refused with 20 without -MoveRecovery.
+    $o0 = Others $n $wp   # the volume is smaller now
+    $size0 = (Get-Partition -DiskNumber $n -PartitionNumber $wp).Size
+    Resize-Partition -DiskNumber $n -PartitionNumber $wp -Size ($size0 - 600 * $MiB)
+    $rec = New-Partition -DiskNumber $n -UseMaximumSize -GptType '{de94bba4-06d1-4d40-a16a-bfd50179d6ac}'
+    $t1 = Table $n
+    $rc = Tool @('-SizeGB', '8', '-Yes', '-DriveLetter', $L)
+    Check ($rc -eq 20) "Recovery partition last is refused with 20 (got $rc)"
+    Check ((Table $n) -eq $t1) 'Recovery last: table untouched'
+    Remove-Partition -DiskNumber $n -PartitionNumber $rec.PartitionNumber -Confirm:$false
+    Resize-Partition -DiskNumber $n -PartitionNumber $wp -Size $size0
+    Check ((Others $n $wp) -eq $o0) 'test put the layout back'
+
 } catch {
     $script:fail++
     Write-Host ('FAIL test aborted: ' + $_.Exception.Message)
