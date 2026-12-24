@@ -180,7 +180,16 @@ void rk3x_i2c_adapt_div(PRK3XI2C_CONTEXT pDevice, unsigned long clk_rate)
 		Rk3xI2CPrint(DEBUG_LEVEL_ERROR, DBG_PNP, "Could not reach SCL freq %u", t->bus_freq_hz);
 	}
 
-	WdfInterruptDisable(pDevice->Interrupt);
+	/*
+	 * Under the interrupt's lock, as the other writers of REG_CON. Not
+	 * WdfInterruptDisable and WdfInterruptEnable: this runs in an SpbCx
+	 * request handler (IRQL <= DISPATCH_LEVEL), and Microsoft allows both
+	 * at PASSIVE_LEVEL only and not "from an arbitrary thread context,
+	 * such as a request handler". A request that arrives while the device
+	 * leaves D0 would also enable the interrupt again after the framework
+	 * disabled it.
+	 */
+	WdfInterruptAcquireLock(pDevice->Interrupt);
 
 	val = read32(pDevice, REG_CON);
 	val &= ~REG_CON_TUNING_MASK;
@@ -189,7 +198,7 @@ void rk3x_i2c_adapt_div(PRK3XI2C_CONTEXT pDevice, unsigned long clk_rate)
 	write32(pDevice, REG_CLKDIV,
 		(calc.div_high << 16) | (calc.div_low & 0xffff));
 
-	WdfInterruptEnable(pDevice->Interrupt);
+	WdfInterruptReleaseLock(pDevice->Interrupt);
 
 	t_low_ns = (((UINT64)calc.div_low + 1) * 8 * 1000000000) / clk_rate;
 	t_high_ns = (((UINT64)calc.div_high + 1) * 8 * 1000000000) /

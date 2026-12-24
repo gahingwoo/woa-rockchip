@@ -58,7 +58,7 @@ run inf-files     both tools/checks/inf.py $K drivers
 run inf-boards    both tools/checks/inf.py --boards tools/rk3576-drivers/drivers.tsv tools/rk3576-drivers/board-ids.tsv drivers
 run scripts       both tools/checks/scripts.py $K tools drivers .github
 run interrupts    both tools/checks/isr.py $K drivers
-run paged-code    both tools/checks/pagedcode.py $K drivers/audio/csaudiork3x
+run paged-code    both tools/checks/pagedcode.py $K --each drivers
 run wificx-sizes  both tools/checks/cxstruct.py $K drivers
 }
 run structure     bash .github/scripts/check-structure.sh
