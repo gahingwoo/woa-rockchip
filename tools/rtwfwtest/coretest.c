@@ -2753,9 +2753,12 @@ test_rfk89(const u8 *file, u32 file_len, const u8 *img, u32 len)
             CHECK(rtw_set_channel_bw(&f.d, chans[c].ch == 6 ? 36 : 6, RTW_BW_20, &cfg) == RTW_OK, "the other band");
             k = a->n;
             rtw_rfk89_band(&f.d);
+            i = a->n;
+            rtw_rfk89_scan_end(&f.d);
             f.d.ops = &sim_ops;
             rec = NULL;
-            CHECK(a->n > k + 50 && f.d.phy.rfk89_bands == 1 && a->over == 0, "band change with TSSI: %u writes", a->n - k);
+            CHECK(i > k + 50 && a->n >= i + 6 && f.d.phy.rfk89_bands == 1 && a->over == 0,
+                  "band change and scan end with TSSI: %u and %u writes", i - k, a->n - i);
         }
     }
     /* nothing calibrated: tracking does nothing, and no bit does nothing */
@@ -2770,6 +2773,7 @@ test_rfk89(const u8 *file, u32 file_len, const u8 *img, u32 len)
     a->n = 0;
     f.d.ops = &rec_ops;
     rtw_rfk89_band(&f.d);       /* no TSSI: no write */
+    rtw_rfk89_scan_end(&f.d);
     f.d.ops = &sim_ops;
     rec = NULL;
     CHECK(f.d.phy.rfk89_tracks == 0 && f.d.phy.rfk89_bands == 0 && a->n == 0, "off is off");

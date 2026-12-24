@@ -196,6 +196,20 @@ rtw_rfk89_band(rtw_dev *d)
     d->phy.rfk89_bands++;
 }
 
+/* a scan ended: TSSI, if it runs, takes up its tracking again */
+void
+rtw_rfk89_scan_end(rtw_dev *d)
+{
+    rtw89b_chan c;
+
+    if (!d->phy.rfk89_ready || d->phy.chan.channel == 0 ||
+        (d->phy.rfk89_res.tssi_mode[0] == 0 && d->phy.rfk89_res.tssi_mode[1] == 0)) {
+        return;
+    }
+    rfk89_chan(d, &c);
+    rtw89b_scan_end(d->phy.rfk89, &c);
+}
+
 void
 rtw_rfk89_track(rtw_dev *d)
 {

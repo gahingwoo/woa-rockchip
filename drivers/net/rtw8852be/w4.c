@@ -788,6 +788,7 @@ RtwScanEnd(_In_ PRTW_DEVICE_CONTEXT Ctx)
     WdfInterruptReleaseLock(Ctx->Interrupt);
     if (Ctx->RadioReady) {
         rtw_scan_rx_filter(&Ctx->Core, 0, 0);
+        rtw_rfk89_scan_end(&Ctx->Core);     /* rtw8852b_rfk_scan; nothing unless Rfk89's TSSI runs */
     }
 }
 

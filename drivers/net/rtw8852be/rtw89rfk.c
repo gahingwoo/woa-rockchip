@@ -234,9 +234,7 @@ rtw89b_track(void *state, const rtw89b_chan *chan, unsigned char *thermal)
     set_chan(rtwdev, chan);
     for (i = 0; i < RF_PATH_NUM_8852B; i++) {
         th = rtw89b_get_thermal(rtwdev, (enum rtw89_rf_path)i);
-        if (th != 0) {
-            ewma_thermal_add(&rtwdev->phystat.avg_thermal[i], th);
-        }
+        ewma_thermal_add(&rtwdev->phystat.avg_thermal[i], th);
         thermal[i] = (u8)ewma_thermal_read(&rtwdev->phystat.avg_thermal[i]);
     }
     rtw8852b_dpk_track(rtwdev);
@@ -253,6 +251,23 @@ rtw89b_band(void *state, const rtw89b_chan *chan)
     }
     set_chan(rtwdev, chan);
     rtw8852b_tssi_scan(rtwdev, RTW89_PHY_0, &rtwdev->chan);
+}
+
+/*
+ * rtw8852b_rfk_scan, the end of a scan. Its start (rtw8852b_wifi_scan_notify
+ * with scan_start) only turns TSSI on when it is off, with the alignment
+ * that is not here, so there is nothing to do for it.
+ */
+void
+rtw89b_scan_end(void *state, const rtw89b_chan *chan)
+{
+    struct rtw89_dev *rtwdev = (struct rtw89_dev *)state;
+
+    if (!rtwdev->is_tssi_mode[RF_PATH_A] && !rtwdev->is_tssi_mode[RF_PATH_B]) {
+        return;
+    }
+    set_chan(rtwdev, chan);
+    rtw8852b_wifi_scan_notify(rtwdev, false, RTW89_PHY_0, RTW89_CHANCTX_0);
 }
 
 void

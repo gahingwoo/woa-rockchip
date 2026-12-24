@@ -691,6 +691,7 @@ void rtw_rfk89_setup(rtw_dev *d);
 void rtw_rfk89_reset(rtw_dev *d);
 void rtw_rfk89_run(rtw_dev *d, u32 what);
 void rtw_rfk89_band(rtw_dev *d);
+void rtw_rfk89_scan_end(rtw_dev *d);
 void rtw_rfk89_track(rtw_dev *d);
 u32 rtw_rfk_iqk(rtw_dev *d);    /* rtwiqk.c: TX and RX IQ calibration; 0, or what failed (iqk_fail) */
 

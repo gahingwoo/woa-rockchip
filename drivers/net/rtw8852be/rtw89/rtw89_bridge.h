@@ -57,6 +57,8 @@ void rtw89b_run(void *state, unsigned int what, const rtw89b_chan *chan);
 void rtw89b_track(void *state, const rtw89b_chan *chan, unsigned char *thermal);
 /* rtw8852b_rfk_band_changed: a scan went to another band with TSSI running */
 void rtw89b_band(void *state, const rtw89b_chan *chan);
+/* rtw8852b_rfk_scan at the end of a scan, with TSSI running */
+void rtw89b_scan_end(void *state, const rtw89b_chan *chan);
 void rtw89b_result_get(void *state, rtw89b_result *r);
 
 /* rtwrfk89.c: Dev is what rtw89b_init got */
