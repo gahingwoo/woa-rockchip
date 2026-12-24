@@ -1,7 +1,14 @@
 # install-firmware.ps1 - fetch the Wi-Fi firmware for bcmwlsdio and put it
 # where the driver looks for it: the BCM43456 (TaishanPi 3M, default),
 # with -Chip 43752 the BCM43752 (ArmSoM CM5 on the CM5-IO), with -Chip 43430
-# the BCM43430 (AP6212, TaishanPi 1M).
+# the BCM43430 (AP6212, TaishanPi 1M), with -Chip 8852b the RTL8852B
+# (TaishanPi 4M; System32\drivers\rtw89, the files of
+# drivers/net/rtw8852be/install-firmware.ps1).
+#
+# Where a file comes from, in this order, always with the SHA-256 written
+# here: the root or the folder "brcm" ("rtw89") of a USB stick or another
+# drive, GitHub, jsDelivr (the same commit; for networks that block GitHub).
+# The RTL8852B's: a stick, gitlab.com, git.kernel.org.
 #
 # It also fetches the Bluetooth patchram of the same module for bcm4345bt:
 # BCM4345C5.hcd (-Chip 43456), BCM4362A2.hcd (-Chip 43752) or
@@ -26,6 +33,11 @@
 #                    redistribution in object code, for use with Synaptics
 #                    chips), with Armbian's AP6256 NVRAM. Raspberry Pi's own
 #                    NVRAM is for the Pi 400's RF layout and is not used.
+#   -LocalDir PATH   look in PATH and PATH\brcm instead of on the drives, the
+#                    SHA-256 checked; "none": downloads only
+#   -List            change nothing, print one JSON object: the folder and the
+#                    files of the chip, and which are in place
+#                    (tools/wifi-fix/woa-wifi-fix.ps1 reads it)
 #   -Dir PATH        use brcmfmac<chip>-sdio.bin/.txt/.clm_blob you already
 #                    have (not hash-checked here; the driver checks their form)
 #   -WindowsDir W:\Windows
@@ -35,7 +47,8 @@
 # Files already in place with the pinned SHA-256 are kept, nothing is
 # downloaded for them: a second run (install.cmd, Maskrom Studio's first
 # boot) is quick and works offline. It exits 0 when all four (the three
-# Wi-Fi files and the patchram) are in place.
+# Wi-Fi files and the patchram) are in place, 1 when one is not, with the
+# names and the folder.
 #
 #   -Chip 43752      the CM5-IO's files, all three from armbian/firmware at
 #                    the same commit: AMPAK's AP6275S (BCM43752 rev 2) build,
@@ -71,19 +84,117 @@
 
 param(
     [ValidateSet('armbian', 'rpi')] [string] $Source = 'armbian',
-    [ValidateSet('43456', '43752', '43430')] [string] $Chip = '43456',
+    [ValidateSet('43456', '43752', '43430', '8852b')] [string] $Chip = '43456',
     [string] $Dir = '',
+    [string] $LocalDir = '',
+    [switch] $List,
     [string] $WindowsDir = '',
     # Where to look for the board's module; only CI passes another place.
-    [string] $EnumRoot = ''
+    [string] $EnumRoot = '',
+    # Other servers in place of GitHub and jsDelivr; only the tests pass them.
+    [string] $GitHub = 'https://raw.githubusercontent.com',
+    [string] $Mirror = 'https://cdn.jsdelivr.net/gh'
 )
 
 $ErrorActionPreference = 'Stop'
-# Windows PowerShell 5.1 draws a progress bar per chunk: much slower downloads.
-$ProgressPreference = 'SilentlyContinue'
 
-$armbian = 'https://raw.githubusercontent.com/armbian/firmware/db8cc456dad5ad511b04f8a5130acda392cad20b/brcm'
-$rpi = 'https://raw.githubusercontent.com/RPi-Distro/firmware-nonfree/b1833f18a816cf8fd73ca86e27f9eecea11bf991/debian/added-firmware/brcm'
+# >>> firmware sources: the same lines in drivers/net/bcmwlsdio and
+# drivers/net/rtw8852be install-firmware.ps1 (each is copied alone onto a
+# board); tools/wifi-fix/test_wifi_fix.ps1 fails when they differ.
+#
+# A file comes from the first place that has it with the pinned SHA-256: a
+# folder (-LocalDir) or a stick, then each address in turn. Short timeouts,
+# because a blocked server (GitHub in China) often takes the connection and
+# never answers; a server that did not answer is not asked again in this run.
+$DeadHosts = @{}
+
+# The drives' roots and the folder $Sub on them; not the drive Windows is on.
+function Get-LocalFolders([string] $LocalDir, [string] $Sub) {
+    if ($LocalDir -eq 'none') { return }
+    $roots = if ($LocalDir) { @($LocalDir) } else {
+        @([IO.DriveInfo]::GetDrives() | Where-Object {
+            ($_.DriveType -eq 'Removable' -or $_.DriveType -eq 'Fixed') -and $_.IsReady -and
+            $_.Name -ne [IO.Path]::GetPathRoot([Environment]::SystemDirectory) } | ForEach-Object { $_.Name })
+    }
+    foreach ($r in $roots) { $r; Join-Path $r $Sub }
+}
+
+function Get-Download([string] $Url, [string] $Path, [int] $Seconds) {
+    $req = [Net.HttpWebRequest][Net.WebRequest]::Create($Url)
+    $req.Timeout = 10000
+    $req.ReadWriteTimeout = 10000
+    $req.UserAgent = 'install-firmware'
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $res = $req.GetResponse()
+    try {
+        $in = $res.GetResponseStream()
+        $out = [IO.File]::Create($Path)
+        try {
+            $buf = New-Object byte[] 65536
+            while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) {
+                $out.Write($buf, 0, $n)
+                if ($out.Length -gt 16MB) { throw 'the answer is too large' }
+                if ($clock.Elapsed.TotalSeconds -gt $Seconds) { throw "not finished after $Seconds s" }
+            }
+        } finally { $out.Close() }
+    } finally { $res.Close() }
+}
+
+# $true when the file is in $Folder afterwards. It is checked where it will
+# stay, under another name, and only then takes its place.
+function Install-FirmwareFile($File, [string] $Folder, [string] $LocalDir, [string] $Sub) {
+    $target = Join-Path $Folder $File.Name
+    $part = "$target.part"
+    $take = {
+        $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $part).Hash
+        if ($got -eq $File.Sha256) { Move-Item -LiteralPath $part -Destination $target -Force; return $true }
+        Write-Host "$($File.Name) from $from does not match: SHA-256 $got; not used"
+        return $false
+    }
+    try {
+        foreach ($d in @(Get-LocalFolders $LocalDir $Sub)) {
+            $from = Join-Path $d $File.Name
+            if (-not (Test-Path -LiteralPath $from -PathType Leaf)) { continue }
+            try {
+                Copy-Item -LiteralPath $from -Destination $part -Force
+                if (& $take) { Write-Host "Installed $($File.Name) from $d (SHA-256 ok)"; return $true }
+            } catch { Write-Host "$from could not be copied: $($_.Exception.Message)" }
+        }
+        for ($i = 0; $i -lt $File.Urls.Count; $i++) {
+            $from = $File.Urls[$i]
+            $server = ([uri]$from).Authority
+            if ($DeadHosts[$server]) { continue }
+            Write-Host "Downloading $from"
+            try {
+                Get-Download $from $part $(if ($i -lt $File.Urls.Count - 1) { 45 } else { 120 })
+                if (& $take) { Write-Host "Installed $($File.Name) (SHA-256 ok)"; return $true }
+            } catch {
+                $e = $_.Exception
+                while ($e.InnerException) { if ($e -is [Net.WebException]) { break }; $e = $e.InnerException }
+                Write-Host "Not from ${server}: $($e.Message)"
+                # An answer (404) says the server is there; anything else, that it is out of reach.
+                if (-not ($e -is [Net.WebException] -and $e.Response)) { $DeadHosts[$server] = $true }
+            }
+        }
+        return $false
+    } finally { Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue }
+}
+
+# The real System32. An x86 PowerShell (what Windows 10 on Arm starts by
+# default, over SSH too) sees SysWOW64 there: the files would land where the
+# ARM64 driver never looks (bcmwlwdi on the CM5-IO, 2026-11-29: open failed
+# 0xC000003A). Sysnative is the real one for a 32-bit process. No redirection
+# applies to another Windows (-WindowsDir).
+function Get-RealSystem32([string] $WindowsDir) {
+    if ($WindowsDir) { return (Join-Path $WindowsDir 'System32') }
+    $native = Join-Path $env:SystemRoot 'Sysnative'
+    if (-not [Environment]::Is64BitProcess -and (Test-Path -LiteralPath $native)) { return $native }
+    return (Join-Path $env:SystemRoot 'System32')
+}
+# <<< firmware sources
+
+$armbian = "$GitHub/armbian/firmware/db8cc456dad5ad511b04f8a5130acda392cad20b/brcm"
+$rpi = "$GitHub/RPi-Distro/firmware-nonfree/b1833f18a816cf8fd73ca86e27f9eecea11bf991/debian/added-firmware/brcm"
 
 $files = @{
     armbian = @(
@@ -123,29 +234,41 @@ $files = @{
 # The module's Bluetooth patchram, whatever -Source says for Wi-Fi.
 $patchram = @{
     '43456' = @{ Name = 'BCM4345C5.hcd'; Size = 45667
-                 Url = 'https://raw.githubusercontent.com/armbian/firmware/6b6f053f6089e08dd2a675cda1ec813de2e842e2/brcm/BCM4345C5.hcd'
+                 Url = "$GitHub/armbian/firmware/6b6f053f6089e08dd2a675cda1ec813de2e842e2/brcm/BCM4345C5.hcd"
                  Sha256 = 'F67164F0EDA8D4CA96305E177A61542BF8B470F2F1C456B66FE8C660650F1C7A' }
     '43752' = @{ Name = 'BCM4362A2.hcd'; Size = 80602
-                 Url = 'https://raw.githubusercontent.com/armbian/firmware/db8cc456dad5ad511b04f8a5130acda392cad20b/brcm/BCM4362A2.hcd'
+                 Url = "$GitHub/armbian/firmware/db8cc456dad5ad511b04f8a5130acda392cad20b/brcm/BCM4362A2.hcd"
                  Sha256 = '18901A5BEF1D418B6895E92D0AFAE36234F4160B237465DFCA3D75E9844E93EF' }
     # brcm/BCM43430A1.hcd in armbian/firmware is a symbolic link to this file
     '43430' = @{ Name = 'BCM43430A1.hcd'; Size = 33376
-                 Url = 'https://raw.githubusercontent.com/armbian/firmware/db8cc456dad5ad511b04f8a5130acda392cad20b/ap6212/bcm43438a1.hcd'
+                 Url = "$GitHub/armbian/firmware/db8cc456dad5ad511b04f8a5130acda392cad20b/ap6212/bcm43438a1.hcd"
                  Sha256 = 'D396912AA4EFA7E0EA93DC6B63B1088619B59676AB53404D14FE79F5C71A5DA0' }
 }
 
+# The RTL8852B's, as in drivers/net/rtw8852be/install-firmware.ps1.
+$lf = 'e19d3541fba68f468f3de861fe10ab191c730e88'
+$realtek = foreach ($x in @(
+        @('rtw8852b_fw-2.bin', 1594394, '0B8B054E2E4AC0A5643BB13AD4618D0F1F369A02720602AFB9FF0C8EC987AABA'),
+        @('rtw8852b_fw-1.bin', 1245944, '5B68415E3BFE72715D63A70703D4471B04B5475B8FF69CFDC8CDF48233CD5D3A'))) {
+    @{ Name = $x[0]; Size = $x[1]; Sha256 = $x[2]
+       Urls = @("https://gitlab.com/kernel-firmware/linux-firmware/-/raw/$lf/rtw89/$($x[0])",
+                "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/rtw89/$($x[0])?id=$lf") }
+}
+
+if ($Chip -ne '43456' -and $Source -ne 'armbian') { throw "-Source $Source has no files for this chip; use armbian" }
 if ($Chip -eq '43752' -or $Chip -eq '43430') {
-    if ($Source -ne 'armbian') { throw "-Source $Source has no files for the BCM$Chip; use armbian" }
     $set = "armbian$Chip"
 } else {
     $set = $Source
 }
-$want = @($files[$set]) + $patchram[$Chip]
+$rtl = $Chip -eq '8852b'
+$want = if ($rtl) { @($realtek) } else { @($files[$set]) + $patchram[$Chip] }
+$module = if ($rtl) { 'RTL8852B' } else { "BCM$Chip" }
 
 # In the running Windows, the module this board has. Maskrom Studio up to
 # 0.4.1 asks for 43456 on a TaishanPi 1M too: its own files come as well then.
 if ($EnumRoot -eq '' -and $WindowsDir -eq '') { $EnumRoot = 'HKLM:\SYSTEM\CurrentControlSet\Enum' }
-if ($EnumRoot -ne '' -and $Dir -eq '') {
+if ($EnumRoot -ne '' -and $Dir -eq '' -and -not $rtl) {
     $modules = [ordered]@{
         '43430' = 'ACPI\RKCP4343', 'SD\VID_02D0&PID_A9A6&FN_1'
         '43752' = 'ACPI\RKCP4362', 'SD\VID_02D0&PID_AAE8&FN_1'
@@ -154,28 +277,42 @@ if ($EnumRoot -ne '' -and $Dir -eq '') {
     foreach ($m in $modules.Keys) {
         if ($m -eq $Chip) { continue }
         if (-not ($modules[$m] | Where-Object { Test-Path -LiteralPath (Join-Path $EnumRoot $_) })) { continue }
-        Write-Host "This board has the BCM$m module, not the BCM${Chip}: its files too."
+        if (-not $List) { Write-Host "This board has the BCM$m module, not the BCM${Chip}: its files too." }
         $own = if ($m -eq '43456') { 'armbian' } else { "armbian$m" }
         $want += @($files[$own]) + $patchram[$m]
     }
 }
 
-# An x86 PowerShell (what Windows 10 on Arm starts by default, over SSH
-# too) sees System32 redirected to SysWOW64: the files would land where the
-# ARM64 driver never looks (bcmwlwdi on the CM5-IO, 2026-11-29: open failed
-# 0xC000003A). Sysnative is the real System32 for a 32-bit process.
-$sys32 = Join-Path $env:SystemRoot 'System32'
-if ($WindowsDir -ne '') {
-    # Another Windows: no redirection applies to its System32.
-    $sys32 = Join-Path $WindowsDir 'System32'
-    if (-not (Test-Path -LiteralPath (Join-Path $sys32 'config\SYSTEM'))) { throw "no Windows at $WindowsDir" }
-} elseif (-not [Environment]::Is64BitProcess) {
-    $native = Join-Path $env:SystemRoot 'Sysnative'
-    if (Test-Path -LiteralPath $native) { $sys32 = $native }
+# jsDelivr has the same commits: github "/owner/repo/commit/file" is "/owner/repo@commit/file" there.
+foreach ($f in $want) {
+    if ($f.Urls) { continue }
+    $f.Urls = @($f.Url, ($f.Url -replace ('^' + [regex]::Escape($GitHub) + '/([^/]+/[^/]+)/([0-9a-f]{40})/'), "$Mirror/`$1@`$2/"))
 }
-$destDir = Join-Path $sys32 'drivers\brcm'
+
+$sys32 = Get-RealSystem32 $WindowsDir
+if ($WindowsDir -ne '' -and -not (Test-Path -LiteralPath (Join-Path $sys32 'config\SYSTEM'))) { throw "no Windows at $WindowsDir" }
+$sub = if ($rtl) { 'rtw89' } else { 'brcm' }
+$destDir = Join-Path $sys32 "drivers\$sub"
+
+function Test-InPlace($File) {
+    $have = Join-Path $destDir $File.Name
+    return (Test-Path -LiteralPath $have) -and (Get-Item -LiteralPath $have).Length -eq $File.Size -and
+        (Get-FileHash -Algorithm SHA256 -LiteralPath $have).Hash -eq $File.Sha256
+}
+
+if ($List) {
+    # System32 for the user to read, whatever this process sees it as.
+    $shown = Join-Path $(if ($WindowsDir) { $WindowsDir } else { $env:SystemRoot }) "System32\drivers\$sub"
+    $out = @($want | ForEach-Object {
+        # Wi-Fi starts without the Bluetooth patchram and without the RTL8852B's older file.
+        [ordered]@{ name = $_.Name; size = $_.Size; sha256 = $_.Sha256; urls = @($_.Urls)
+                    required = ($_.Name -notlike '*.hcd' -and $_.Name -ne 'rtw8852b_fw-1.bin'); ok = [bool](Test-InPlace $_) } })
+    [ordered]@{ module = $module; folder = $shown; stickFolder = $sub; files = $out } | ConvertTo-Json -Depth 4 -Compress
+    exit 0
+}
 New-Item -ItemType Directory -Force -Path $destDir | Out-Null
 
+if ($Dir -ne '' -and $rtl) { throw 'the RTL8852B files are always checked: use -LocalDir' }
 if ($Dir -ne '') {
     foreach ($n in "brcmfmac$Chip-sdio.bin", "brcmfmac$Chip-sdio.clm_blob", "brcmfmac$Chip-sdio.txt") {
         $src = Join-Path $Dir $n
@@ -191,31 +328,17 @@ if ($Dir -ne '') {
 } else {
     $need = @()
     foreach ($f in $want) {
-        $have = Join-Path $destDir $f.Name
-        if ((Test-Path -LiteralPath $have) -and (Get-Item -LiteralPath $have).Length -eq $f.Size -and
-            (Get-FileHash -Algorithm SHA256 -LiteralPath $have).Hash -eq $f.Sha256) {
-            Write-Host "$($f.Name) is already in place (SHA-256 ok)"
-        } else {
-            $need += $f
-        }
+        if (Test-InPlace $f) { Write-Host "$($f.Name) is already in place (SHA-256 ok)" } else { $need += $f }
     }
     if (-not $need) {
-        Write-Host "The BCM$Chip Wi-Fi firmware and Bluetooth patchram are installed in $destDir."
+        Write-Host "The $module files are installed in $destDir."
         exit 0
     }
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    foreach ($f in $need) {
-        $tmp = Join-Path $env:TEMP "$($f.Name).download"
-        Write-Host "Downloading $($f.Url)"
-        Invoke-WebRequest -UseBasicParsing -Uri $f.Url -OutFile $tmp
-        $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $tmp).Hash
-        $size = (Get-Item -LiteralPath $tmp).Length
-        if ($hash -ne $f.Sha256 -or $size -ne $f.Size) {
-            Remove-Item -LiteralPath $tmp -Force
-            throw "$($f.Name) does not match: SHA-256 $hash, $size bytes"
-        }
-        Move-Item -LiteralPath $tmp -Destination (Join-Path $destDir $f.Name) -Force
-        Write-Host "Installed $($f.Name) (SHA-256 ok)"
+    $missing = @($need | Where-Object { -not (Install-FirmwareFile $_ $destDir $LocalDir $sub) } | ForEach-Object { $_.Name })
+    if ($missing) {
+        Write-Host "Not installed: $($missing -join ', '). Put them on a USB stick (its root or a folder `"$sub`") and run this again, or into $destDir."
+        exit 1
     }
 }
 
