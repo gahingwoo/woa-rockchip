@@ -308,12 +308,13 @@ jobs:
           # Wi-Fi, the G610 (maliwddm), the video decoders (vdpu383), the USB-C
           # port (rkusbcpd), the USB 2.0 hosts (rkcp0d20-ehci), the NPU (rknpu or rknpumcdm by build) and worproject's SD
           # and audio drivers; none of ours that clash with those (dwcmshc,
-          # rk3xspi, rk3xi2sbus, csaudiork3x, es8323) and no RK3576-only one.
+          # rk3xspi, rk3xi2sbus, csaudiork3x, es8323) and no RK3576-only one;
+          # rk3576-null names the debug UART, PCIe registers, pin controller.
           t4 = sorted(d['dir'] for d in m['drivers'] if 'tspi4m' in d['default'])
           assert t4 == sorted(['dwcsdhc', 'wp-dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', 'gt9271',
                                'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323', 'rkohci', 'rtw8852bewifi', 'rtkbtusb',
                                'maliwddm', 'rknpumcdm', 'rknpu-kmdf', 'rk3xsaradc', 'rkled', 'rk3xhdmirx',
-                               'vdpu383', 'rkusbcpd', 'rkcp0d20-ehci', 'rk3xnvme11']), t4
+                               'vdpu383', 'rkusbcpd', 'rkcp0d20-ehci', 'rk3xnvme11', 'rk3576-null']), t4
           # the experimental video encoder comes only with /optional
           assert [d['dir'] for d in m['drivers'] if 'tspi4m' in d['optional']] == ['rkvenc']
           # The NVMe driver cleans crash dump data out of the CPU caches: the
@@ -522,10 +523,11 @@ jobs:
                              @('rtw8852bewifi', 'PCI\VEN_10EC&DEV_B852'), @('dwcsdhc', 'ACPI\RKCP0D40'), @('dwc_eqos', 'ACPI\RKCP6543'),
                              @('rk3xsaradc', 'ACPI\RKCP0ADC'), @('rkled', 'ACPI\RKCP1ED0'), @('rk3xhdmirx', 'ACPI\RKCPDEE0'),
                              @('rtkbtusb', 'USB\VID_0BDA&PID_B85B'), @('vdpu383', 'ACPI\RKCP0381'), @('vdpu383', 'ACPI\RKCP0981'),
-                             @('rkusbcpd', 'ACPI\RKCP0302'), @('rk3xnvme11', 'PCI\CC_010802'))) {
+                             @('rkusbcpd', 'ACPI\RKCP0302'), @('rk3xnvme11', 'PCI\CC_010802'),
+                             @('rk3576-null', 'ACPI\HISI0031'), @('rk3576-null', 'ACPI\AMZN0001'), @('rk3576-null', 'ACPI\RKCP3005'))) {
               if (-not ($o | Where-Object { $_ -like "$($d[0]): would stage *$($d[1])*" })) { $o | Out-Host; throw "tspi4m $($case[0]): $($d[0]) not planned for $($d[1])" }
             }
-            foreach ($d in 'dwcmshc', 'rk3xspi', 'rk3xi2sbus', 'csaudiork3x', 'es8323', 'rknpu', 'malivop', 'rk3576-null') {
+            foreach ($d in 'dwcmshc', 'rk3xspi', 'rk3xi2sbus', 'csaudiork3x', 'es8323', 'rknpu', 'malivop') {
               if ($o | Where-Object { $_ -like "${d}: would stage *" }) { $o | Out-Host; throw "tspi4m $($case[0]): $d planned" }
             }
             # NVMe: rk3xnvme11 only, stornvme off the ID and disabled

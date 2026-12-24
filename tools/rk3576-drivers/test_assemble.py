@@ -40,7 +40,8 @@ TSPI1M = ('dwcsdhc', 'dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', '
 # audio drivers in place of ours that share their IDs with the RK3576.
 TSPI4M = ('dwcsdhc', 'wp-dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', 'gt9271',
           'wp-rk3xi2sbus', 'wp-csaudiork3x', 'wp-es8323', 'rkohci', 'rtw8852bewifi', 'rtkbtusb', 'maliwddm', 'rknpumcdm',
-          'rknpu-kmdf', 'rk3xsaradc', 'rkled', 'rk3xhdmirx', 'vdpu383', 'rkusbcpd', 'rkcp0d20-ehci', 'rk3xnvme11')
+          'rknpu-kmdf', 'rk3xsaradc', 'rkled', 'rk3xhdmirx', 'vdpu383', 'rkusbcpd', 'rkcp0d20-ehci', 'rk3xnvme11',
+          'rk3576-null')
 # Any other RK3588 board: the SoC's own blocks only, none of worproject's
 # drivers. install-online.ps1 leaves rkcp0d20-ehci out next to theirs.
 RK3588 = ('maliwddm', 'vdpu383', 'rknpumcdm', 'rknpu-kmdf', 'rkcp0d20-ehci', 'rkohci')
@@ -501,6 +502,10 @@ class Assemble(unittest.TestCase):
             inf = f.read()
         for hid in ('ACPI\\HYMB0001', 'ACPI\\RKCP0806', 'ACPI\\RKCP3005', 'ACPI\\HISI0031', 'ACPI\\AMZN0001'):
             self.assertIn('= Null_Inst, ' + hid + '\n', inf)
+        # The names are for three SoCs, not only the RK3576.
+        self.assertNotIn('"RK3576 ', inf)
+        # Never the SDIO functions 2 and 3 of the Wi-Fi chip: README.md.
+        self.assertNotIn('Null_Inst, SD', inf)
 
     def test_offline_scripts_run_in_winpe(self):
         # WinPE has find.exe but no findstr.exe: install.cmd W:\\ <board> there

@@ -39,7 +39,7 @@ board-tested: seen working on that board, each time on one board. not tried: not
 | ADC keys | rk3xsaradc | board-tested | board-tested | board-tested | not tried | board-tested |
 | Board LEDs | rkled | not tried | board-tested | board-tested | not tried | board-tested |
 | Hardware watchdog | inbox firmware WDAT | board-tested | board-tested | board-tested | not tried | board-tested |
-| RTC, PMIC, pin controller | rk3576-null | board-tested | board-tested | board-tested | not tried | - |
+| RTC, PMIC, pin controller | rk3576-null | board-tested | board-tested | board-tested | not tried | not tried |
 | EEPROM | rkeeprom | - | - | board-tested | - | - |
 
 ## Details

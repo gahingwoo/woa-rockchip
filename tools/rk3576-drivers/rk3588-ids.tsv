@@ -44,5 +44,5 @@ ACPI\RKCP9271   tspi4m  tspi-4m Touch screen (GT9271)
 ACPI\RKCP0302   tspi4m  tspi-4m USB-C port controller (FUSB302)
 ACPI\RKCPDEE0   tspi4m  tspi-4m HDMI input
 ACPI\AMZN0001   none    all     PCIe root port registers
-ACPI\HISI0031   none    all     Debug UART
-ACPI\PRP0001    none    all     Pin controller
+ACPI\HISI0031   none    all     Debug UART; named by rk3576-null on the TaishanPi 4M, like the PCIe registers and the pin controller
+ACPI\RKCP3005   none    all     Pin controller; ACPI\PRP0001 in older firmware
