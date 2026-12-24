@@ -1,0 +1,92 @@
+name: Firmware update tool
+
+# tools/firmware-update: the tests with the power cuts and the Linux archive
+# on Linux; the ARM64 program for Windows, and its x64 build with the script
+# around it on a made-up eMMC file.
+
+on:
+  push:
+    paths:
+      - 'tools/firmware-update/**'
+      - 'tools/armbian/rockchip-firmware-update.sh'
+      - '.github/workflows/firmware-update.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firmware-update-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Tests, Linux archive
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -B tools/firmware-update/tests/test_update.py
+      - name: Archive
+        run: |
+          d=rockchip-firmware-update
+          mkdir $d
+          gcc -std=gnu11 -O2 -Wall -Wextra -Werror -static -s -o $d/rockchip-firmware-update tools/firmware-update/fwcore.c tools/firmware-update/main.c
+          cp tools/armbian/rockchip-firmware-update.sh tools/firmware-update/README*.md LICENSE $d/
+          shellcheck -S warning $d/rockchip-firmware-update.sh
+          tar czf rockchip-firmware-update-linux-arm64.tar.gz $d
+          python3 -B tools/firmware-update/tests/make_files.py tspi4m made
+          tar czf made.tar.gz made
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rockchip-firmware-update-linux-arm64
+          path: rockchip-firmware-update-linux-arm64.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-update-made-up-files
+          path: made.tar.gz
+          retention-days: 1
+
+  windows:
+    name: Windows program
+    needs: linux
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: x64
+      - name: Build
+        shell: pwsh
+        run: |
+          foreach ($plat in 'ARM64', 'x64') {
+            msbuild tools\firmware-update\firmware-update.vcxproj /p:Configuration=Release /p:Platform=$plat /m /nologo /v:minimal
+            if ($LASTEXITCODE -ne 0) { throw $plat }
+            $out = if ($plat -eq 'ARM64') { 'stage\firmware-update' } else { 'x64\firmware-update' }
+            New-Item -ItemType Directory -Force $out | Out-Null
+            Copy-Item "tools\firmware-update\$plat\Release\rockchip-firmware-update.exe", tools\firmware-update\*.ps1, tools\firmware-update\*.cmd, tools\firmware-update\README*.md $out
+          }
+      - uses: actions/download-artifact@v4
+        with:
+          name: firmware-update-made-up-files
+      - name: Update an eMMC file
+        shell: powershell
+        run: |
+          tar xzf made.tar.gz
+          $exe = (Resolve-Path x64\firmware-update\rockchip-firmware-update.exe).Path
+          $a = '--board', 'tspi4m', '--file', 'made\new.img', '--sums', 'made\SHA256SUMS.txt', '--disk', 'made\emmc', '--backup', 'made\old copy.img', '--lang', 'zh', '--other-firmware'
+          & $exe @a --check; if ($LASTEXITCODE -ne 0) { throw "check: $LASTEXITCODE" }
+          & $exe @a --yes; if ($LASTEXITCODE -ne 0) { throw "update: $LASTEXITCODE" }
+          if ((Get-FileHash made\emmc).Hash -ne (Get-FileHash made\emmc.want).Hash) { throw 'the eMMC file is not what it should be' }
+          & $exe @a --yes; if ($LASTEXITCODE -ne 0) { throw "again: $LASTEXITCODE" }
+          & $exe --identify; if ($LASTEXITCODE -ne 1) { throw "this machine is no board: $LASTEXITCODE" }
+          # an unknown computer: the script refuses, with Windows PowerShell 5.1
+          $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File x64\firmware-update\rockchip-firmware-update.ps1 -Lang en 2>&1 | Out-String
+          Write-Host $o
+          if ($LASTEXITCODE -ne 1 -or $o -notmatch 'none of the boards') { throw "script: $LASTEXITCODE" }
+          exit 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rockchip-firmware-update-windows-arm64
+          path: stage

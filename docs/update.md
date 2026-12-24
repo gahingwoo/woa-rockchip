@@ -48,3 +48,9 @@ the `ci` pre-release there has the newest build; as a whole it is untested.
 Remove it in Settings, Apps.
 
 One driver only, or without starting Windows: [drivers](dev/drivers.md).
+
+## UEFI firmware
+
+`firmware-update\rockchip-firmware-update.cmd` in the tools package updates the
+board's UEFI firmware from Windows:
+[how, and what to know first](../tools/firmware-update/README.md).

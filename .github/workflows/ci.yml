@@ -1115,6 +1115,8 @@ jobs:
           foreach ($plat in 'ARM64', 'x64') {
             msbuild tools/rk-monitor/rk-monitor.vcxproj /p:Configuration=Release /p:Platform=$plat /m /nologo /v:minimal
             if ($LASTEXITCODE -ne 0) { throw "rk-monitor $plat" }
+            msbuild tools/firmware-update/firmware-update.vcxproj /p:Configuration=Release /p:Platform=$plat /m /nologo /v:minimal
+            if ($LASTEXITCODE -ne 0) { throw "firmware-update $plat" }
           }
           msbuild npu/tools/rknputest/rknputest.vcxproj /p:Configuration=Release /p:Platform=ARM64 `
                   /p:WindowsTargetPlatformVersion=$env:WDK_VERSION /m /nologo /v:minimal
@@ -1133,6 +1135,9 @@ jobs:
             Copy-Item tools\rk3576-tools\setup\* "$p\setup"
             Copy-Item tools\rk3576-tools\README.md, tools\rk3576-tools\BROWSER-GPU.md $p
             Copy-Item tools\rk3576-tools\README.md, tools\rk3576-tools\*.cmd $out
+            # The firmware update runs from the unpacked folder; it is not installed.
+            New-Item -ItemType Directory -Force -Path "$out\firmware-update" | Out-Null
+            Copy-Item "tools\firmware-update\$plat\Release\rockchip-firmware-update.exe", tools\firmware-update\*.ps1, tools\firmware-update\*.cmd, tools\firmware-update\README*.md "$out\firmware-update"
             Copy-Item LICENSE "$p\LICENSE.txt"
             Copy-Item LICENSES.txt, THIRD_PARTY.md $p
             # A release tag's name (0.6.1) on a tag run, else 0.1.0+<commit>.

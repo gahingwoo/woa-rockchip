@@ -35,3 +35,7 @@
 同一个版本里的 `rockchip-tools-arm64-<版本>.zip` 带有 rk-monitor（在托盘和桌面上显示温度和负载）和用 NPU 的 [`charsiu`](npu.zh-CN.md)。解压，运行 `install.cmd`，重启。在“设置 > 应用”里可以卸载。
 
 只装一个驱动，或在不启动 Windows 的情况下安装：[驱动](dev/drivers.zh-CN.md)。
+
+## UEFI 固件
+
+工具包里的 `firmware-update\rockchip-firmware-update.cmd` 可以在 Windows 里更新板子的 UEFI 固件：[用法和注意事项](../tools/firmware-update/README.zh-CN.md)。
