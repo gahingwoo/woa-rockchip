@@ -19,6 +19,7 @@ on:
     paths:
       - 'tools/woa-debug/**'
       - 'tools/woa-deploy/**'
+      - 'tools/sha256range/**'
       - 'tools/rk3576-drivers/drivers.tsv'
       - '.github/workflows/winpe.yml'
       # every driver on the media and in the image is built from these
@@ -212,6 +213,12 @@ jobs:
                   /p:WindowsTargetPlatformVersion=$env:WDK_VERSION /m /nologo /v:minimal
           if ($LASTEXITCODE -ne 0) { throw "msbuild failed for eeprom" }
           Copy-Item tools\eeprom\ARM64\Release\eeprom.exe C:\rk-tools\ -Force
+          # Maskrom Studio's install checks what was written beside Windows
+          # with this one; it looks for the file on the media.
+          msbuild tools\sha256range\sha256range.vcxproj /p:Configuration=Release /p:Platform=ARM64 `
+                  /p:WindowsTargetPlatformVersion=$env:WDK_VERSION /m /nologo /v:minimal
+          if ($LASTEXITCODE -ne 0) { throw "msbuild failed for sha256range" }
+          Copy-Item tools\sha256range\ARM64\Release\sha256range.exe C:\rk-tools\ -Force
           msbuild tools\wdthang\wdthang.vcxproj /p:Configuration=Release /p:Platform=ARM64 `
                   /p:WindowsTargetPlatformVersion=$env:WDK_VERSION /p:SignMode=Off /m /nologo /v:minimal
           if ($LASTEXITCODE -ne 0) { throw "msbuild failed for wdthang" }

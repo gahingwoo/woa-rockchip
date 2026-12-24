@@ -2304,6 +2304,25 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+  sha256range:
+    # The check of Maskrom Studio's staged install, on a file and a raw virtual disk: as it was written, a bit
+    # flipped, empty, past the end. x64 for the test; the ARM64 one of the WinPE media is built here too.
+    name: sha256range, on a virtual disk
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: x64
+      - shell: pwsh
+        run: |
+          foreach ($p in 'x64', 'ARM64') {
+            msbuild tools\sha256range\sha256range.vcxproj /p:Configuration=Release /p:Platform=$p /nologo /v:minimal
+            if ($LASTEXITCODE) { throw "msbuild failed for sha256range $p" }
+          }
+          & tools\sha256range\test.ps1 (Resolve-Path tools\sha256range\x64\Release\sha256range.exe).Path
+          exit $LASTEXITCODE
+
   build:
     name: WDK build (${{ matrix.name }})
     runs-on: windows-2022
