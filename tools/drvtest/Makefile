@@ -7,11 +7,12 @@ CFLAGS = -std=gnu11 $(SAN)
 D = ../../drivers
 A = $(D)/audio/csaudiork3x/Source
 
-run: pl330test dmactest policytest audiotest gpiotest uarttest
+run: pl330test dmactest policytest audiotest gpiotest uarttest bustest
 	./pl330test
 	./dmactest
 	./policytest
 	./audiotest
+	./bustest
 	./gpiotest
 	./uarttest
 
@@ -29,8 +30,12 @@ policytest: policytest.c $(D)/video/vdpu383/vdpu383_policy.h $(D)/video/rk3xhdmi
 # csaudiork3x's own files without portcls (audiostub/); the warnings that are
 # off are Microsoft's sample code and pragmas
 audiotest: audiotest.cpp $(wildcard audiostub/*.h) $(wildcard $(A)/Utilities/*) $(A)/Main/minwavertstream.cpp $(A)/Main/minwavertstream.h $(A)/Inc/dmabuffer.h $(D)/include/pl330dma.h
-	$(CXX) -std=gnu++17 $(SAN) -fshort-wchar -Wno-multichar -Wno-unknown-pragmas -Wno-unused-parameter -Wno-cast-function-type -Wno-missing-field-initializers \
+	$(CXX) -std=gnu++17 $(SAN) -fshort-wchar -Wno-multichar -Wno-unknown-pragmas -Wno-unused-parameter -Wno-cast-function-type -Wno-missing-field-initializers -Wno-unused-but-set-variable \
 		-Iaudiostub -I$(A)/Utilities -I$(A)/Main -I$(A)/Inc -I$(D)/include -o $@ audiotest.cpp
+
+bustest: bustest.cpp $(wildcard audiostub/*.h) $(wildcard $(D)/audio/rk3xi2sbus/*)
+	$(CXX) -std=gnu++17 $(SAN) -fshort-wchar -Wno-multichar -Wno-unknown-pragmas -Wno-unused-parameter -Wno-cast-function-type -Wno-missing-field-initializers -Wno-unused-but-set-variable \
+		-Iaudiostub -I$(D)/audio/rk3xi2sbus -o $@ bustest.cpp
 
 gpiotest: gpiotest.c $(wildcard gpiostub/*.h) $(D)/gpio/rk3xgpio/rk3xgpio.c
 	$(CC) $(CFLAGS) -Wno-unknown-pragmas -Wno-unused-function -Wno-switch -Wno-unused-but-set-variable -Igpiostub -o $@ gpiotest.c
@@ -39,5 +44,5 @@ uarttest: uarttest.c $(wildcard uartstub/*.h) $(wildcard $(D)/serial/rk3xuart/*.
 	$(CC) $(CFLAGS) -Wno-unknown-pragmas -Wno-multichar -Iuartstub -I$(D)/serial/rk3xuart -o $@ uarttest.c
 
 clean:
-	rm -f uarttest gpiotest pl330test dmactest policytest audiotest
+	rm -f bustest uarttest gpiotest pl330test dmactest policytest audiotest
 .PHONY: run clean

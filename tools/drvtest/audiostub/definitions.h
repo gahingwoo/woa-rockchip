@@ -111,6 +111,13 @@ static inline void stub_unlock(int *held) { if (!*held) abort(); *held = 0; stub
 #define KeAcquireGuardedMutex(l) stub_lock(&(l)->held)
 #define KeReleaseGuardedMutex(l) stub_unlock(&(l)->held)
 
+/* rundown protection: a wait with somebody inside would hang here */
+typedef struct { int users, down; } EX_RUNDOWN_REF;
+#define ExInitializeRundownProtection(r) ((r)->users = (r)->down = 0)
+static inline BOOLEAN ExAcquireRundownProtection(EX_RUNDOWN_REF *r) { if (r->down) return FALSE; r->users++; return TRUE; }
+static inline void ExReleaseRundownProtection(EX_RUNDOWN_REF *r) { if (r->users-- == 0) abort(); }
+static inline void ExWaitForRundownProtectionRelease(EX_RUNDOWN_REF *r) { if (r->users) abort(); r->down = 1; }
+
 #define KeInitializeMutex(m, l) ((m)->held = 0)
 #define KeWaitForSingleObject(m, r, mode, a, t) ((m)->held ? abort() : (void)((m)->held = 1))
 #define KeReleaseMutex(m, w) ((m)->held = 0)

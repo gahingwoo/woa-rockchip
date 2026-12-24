@@ -57,7 +57,9 @@ between streams; start and stop gate TX or RX and its DMA.
 A paused stream keeps its position and goes on there. Each stream takes its
 PL330 channel at start and gives it back at pause or stop. `pl330dma` cannot
 be removed (disabled, updated in Device Manager) while a stream has one;
-otherwise it can, and the next stream finds the new instance.
+otherwise it can, and the next stream finds the new instance. When the audio
+device is removed, `hw_quiesce` ends all use of the registers, the interrupt
+and the DMA before the bus device goes, also under a stream that is still open.
 [`tools/drvtest`](../../tools/drvtest) runs this code on the host.
 
 `rockchip,sai-tx-route` and `rockchip,sai-rx-route` are mainline's

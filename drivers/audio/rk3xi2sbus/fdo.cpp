@@ -5,6 +5,7 @@ EVT_WDF_DEVICE_PREPARE_HARDWARE Fdo_EvtDevicePrepareHardware;
 EVT_WDF_DEVICE_RELEASE_HARDWARE Fdo_EvtDeviceReleaseHardware;
 EVT_WDF_DEVICE_D0_ENTRY Fdo_EvtDeviceD0Entry;
 EVT_WDF_DEVICE_D0_EXIT Fdo_EvtDeviceD0Exit;
+EVT_WDF_DEVICE_D0_EXIT_PRE_INTERRUPTS_DISABLED Fdo_EvtDeviceD0ExitPreInterruptsDisabled;
 EVT_WDF_DEVICE_SELF_MANAGED_IO_INIT Fdo_EvtDeviceSelfManagedIoInit;
 
 NTSTATUS
@@ -32,6 +33,7 @@ Fdo_Create(
     pnpPowerCallbacks.EvtDeviceReleaseHardware = Fdo_EvtDeviceReleaseHardware;
     pnpPowerCallbacks.EvtDeviceD0Entry = Fdo_EvtDeviceD0Entry;
     pnpPowerCallbacks.EvtDeviceD0Exit = Fdo_EvtDeviceD0Exit;
+    pnpPowerCallbacks.EvtDeviceD0ExitPreInterruptsDisabled = Fdo_EvtDeviceD0ExitPreInterruptsDisabled;
     pnpPowerCallbacks.EvtDeviceSelfManagedIoInit = Fdo_EvtDeviceSelfManagedIoInit;
     WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &pnpPowerCallbacks);
 
@@ -94,16 +96,12 @@ Fdo_Create(
         goto Exit;
     }
 
-    {
-        WDF_DEVICE_POWER_POLICY_IDLE_SETTINGS IdleSettings;
-
-        WDF_DEVICE_POWER_POLICY_IDLE_SETTINGS_INIT(&IdleSettings, IdleCannotWakeFromS0);
-        IdleSettings.IdleTimeoutType = SystemManagedIdleTimeoutWithHint;
-        IdleSettings.IdleTimeout = 1000;
-        IdleSettings.UserControlOfIdleSettings = IdleDoNotAllowUserControl;
-
-        WdfDeviceAssignS0IdleSettings(wdfDevice, &IdleSettings);
-    }
+    //
+    // No idle power management in S0. D3 did nothing here: Windows has no
+    // clock or power domain driver for this chip, and the block stays as it
+    // is. All it did was to disconnect the interrupt and to have the device
+    // in Dx, or on its way, whenever it was removed with no sound playing.
+    //
 
     {
         WDF_DEVICE_STATE deviceState;
@@ -126,6 +124,23 @@ Exit:
     return status;
 }
 
+//
+// No interrupt from the block: the enables off, what is pending cleared.
+// csaudiork3x switches on what it needs with each stream. INTCR of the RK3576
+// SAI is at 0x28 (enables 17 and 1, clears 18 and 2), that of the I2S/TDM
+// block at 0x14 (enables 17 and 1, clears 18 and 2, FIFO levels 24:20).
+//
+static void Fdo_MaskInterrupts(PFDO_CONTEXT fdoCtx) {
+    BOOLEAN sai;
+
+    if (fdoCtx->m_MMIO.Base.Base == NULL || fdoCtx->rkTplg == NULL) {
+        return;
+    }
+    sai = ((PRK_TPLG)fdoCtx->rkTplg)->sai != 0;
+    WRITE_REGISTER_ULONG((volatile ULONG *)(fdoCtx->m_MMIO.Base.baseptr + (sai ? 0x28 : 0x14)),
+        (1ul << 18) | (1ul << 2) | (sai ? 0 : 0x01f00000ul));
+}
+
 BOOLEAN dsp_interrupt(
     WDFINTERRUPT Interrupt,
     ULONG MessageID) {
@@ -141,6 +156,12 @@ BOOLEAN dsp_interrupt(
     PADSP_INTERRUPT_CALLBACK callback = *(PADSP_INTERRUPT_CALLBACK volatile *)&fdoCtx->dspInterruptCallback;
     if (callback) {
         handled = (BOOLEAN)callback(fdoCtx->dspInterruptContext);
+    }
+    else {
+        // Nobody would clear it, and the line is level triggered: it would
+        // come back for ever.
+        Fdo_MaskInterrupts(fdoCtx);
+        handled = TRUE;
     }
 
     return handled;
@@ -326,6 +347,20 @@ Fdo_EvtDeviceD0Entry(
     }
 
     return status;
+}
+
+// On every way out of D0, removal included, before the interrupt is
+// disconnected and long before the registers are unmapped.
+NTSTATUS
+Fdo_EvtDeviceD0ExitPreInterruptsDisabled(
+    _In_ WDFDEVICE Device,
+    _In_ WDF_POWER_DEVICE_STATE TargetState
+)
+{
+    UNREFERENCED_PARAMETER(TargetState);
+
+    Fdo_MaskInterrupts(Fdo_GetContext(Device));
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS

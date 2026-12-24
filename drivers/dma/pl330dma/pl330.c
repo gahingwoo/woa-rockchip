@@ -316,6 +316,23 @@ Status
 	return STATUS_SUCCESS;
 }
 
+/*
+ * On the way out of D0, removal included, while the interrupts are still
+ * connected: no channel runs and no event is left to signal. A client that
+ * holds a channel starts it again after the next D0 entry.
+ */
+NTSTATUS
+OnD0ExitPreInterruptsDisabled(
+_In_  WDFDEVICE               FxDevice,
+_In_  WDF_POWER_DEVICE_STATE  FxTargetState
+)
+{
+	UNREFERENCED_PARAMETER(FxTargetState);
+
+	(void)StopAllThreads(GetDeviceContext(FxDevice));
+	return STATUS_SUCCESS;
+}
+
 NTSTATUS
 Pl330DmaEvtDeviceAdd(
 IN WDFDRIVER       Driver,
@@ -344,6 +361,7 @@ IN PWDFDEVICE_INIT DeviceInit
 		pnpCallbacks.EvtDeviceReleaseHardware = OnReleaseHardware;
 		pnpCallbacks.EvtDeviceD0Entry = OnD0Entry;
 		pnpCallbacks.EvtDeviceD0Exit = OnD0Exit;
+		pnpCallbacks.EvtDeviceD0ExitPreInterruptsDisabled = OnD0ExitPreInterruptsDisabled;
 
 		WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &pnpCallbacks);
 	}

@@ -68,6 +68,8 @@ Return Value:
     this->diagPdo = NULL;
 
     KeInitializeSpinLock(&this->regLock);
+    ExInitializeRundownProtection(&this->hwRundown);
+    this->interruptRegistered = FALSE;
     this->busPowered = FALSE;
     this->dmaTarget = NULL;
     this->dmaReady = FALSE;
@@ -86,7 +88,6 @@ Return Value:
     m_rkdspInterface = *RKdspInterface;
     m_wdfDevice = wdfDevice;
 
-    this->m_rkdspInterface.RegisterInterrupt(this->m_rkdspInterface.Context, &I2SInterrupt, NULL, this);
 
     if (tplgInfo.rkTplg && tplgInfo.rkTplgSz > offsetof(RK_TPLG, length)) {
         PRK_TPLG rawSofTplg = (PRK_TPLG)tplgInfo.rkTplg;
@@ -98,6 +99,10 @@ Return Value:
     }
 
     this->isSai = (this->rkTPLG.sai != 0);
+
+    // Last: the handler needs the mapping and has to know which block it is.
+    this->m_rkdspInterface.RegisterInterrupt(this->m_rkdspInterface.Context, &I2SInterrupt, NULL, this);
+    this->interruptRegistered = TRUE;
 #endif
     
     MixerReset();
@@ -122,11 +127,76 @@ bool CCsAudioRk3xHW::ResourcesValidated() {
 }
 
 CCsAudioRk3xHW::~CCsAudioRk3xHW() {
-    this->m_rkdspInterface.UnregisterInterrupt(this->m_rkdspInterface.Context);
+    hw_quiesce();
+}
+
+//
+// The end of the hardware, from CAdapterCommon::Cleanup (stop, surprise
+// removal, removal) while the bus device and pl330dma are still there, and
+// once more from the destructor. PASSIVE_LEVEL. In this order: nobody is in
+// a register access any more and nobody gets in; the DMA stops, so that a
+// buffer may be freed; the interrupt sources are masked, and only then the
+// handler goes; then the references to the other drivers.
+//
+void CCsAudioRk3xHW::hw_quiesce() {
+    ExWaitForRundownProtectionRelease(&this->hwRundown);
+
+    stop_hw(eOutputDevice);
+    stop_hw(eInputDevice);
+    deinit_hw();
+
+    if (this->interruptRegistered) {
+        this->m_rkdspInterface.UnregisterInterrupt(this->m_rkdspInterface.Context);
+        this->interruptRegistered = FALSE;
+    }
 
     this->CSAudioAPIDeinit();
-
     disconnectDMA();
+}
+
+NTSTATUS CCsAudioRk3xHW::rk3x_init() {
+    if (!hw_enter()) {
+        return STATUS_DEVICE_NOT_CONNECTED;
+    }
+    NTSTATUS status = init_hw();
+    hw_leave();
+    return status;
+}
+
+NTSTATUS CCsAudioRk3xHW::rk3x_deinit() {
+    if (!hw_enter()) {
+        return STATUS_SUCCESS;      // hw_quiesce did it
+    }
+    NTSTATUS status = deinit_hw();
+    hw_leave();
+    return status;
+}
+
+NTSTATUS CCsAudioRk3xHW::rk3x_play(eDeviceType deviceType) {
+    if (!hw_enter()) {
+        return STATUS_DEVICE_NOT_CONNECTED;
+    }
+    NTSTATUS status = play_hw(deviceType);
+    hw_leave();
+    return status;
+}
+
+NTSTATUS CCsAudioRk3xHW::rk3x_stop(eDeviceType deviceType) {
+    if (!hw_enter()) {
+        return STATUS_SUCCESS;      // hw_quiesce did it
+    }
+    NTSTATUS status = stop_hw(deviceType);
+    hw_leave();
+    return status;
+}
+
+NTSTATUS CCsAudioRk3xHW::rk3x_current_position(eDeviceType deviceType, UINT32 *linkPos, UINT64 *linearPos) {
+    if (!hw_enter()) {
+        return STATUS_DEVICE_NOT_CONNECTED;
+    }
+    NTSTATUS status = position_hw(deviceType, linkPos, linearPos);
+    hw_leave();
+    return status;
 }
 
 #if USERKHW
@@ -187,7 +257,7 @@ struct rk_stream* CCsAudioRk3xHW::rk_get_stream(eDeviceType deviceType) {
     }
 }
 
-NTSTATUS CCsAudioRk3xHW::rk3x_init() {
+NTSTATUS CCsAudioRk3xHW::init_hw() {
 #if USERKHW
     this->initCalls++;
 
@@ -283,7 +353,7 @@ NTSTATUS CCsAudioRk3xHW::rk3x_init() {
 #endif
 }
 
-NTSTATUS CCsAudioRk3xHW::rk3x_deinit() {
+NTSTATUS CCsAudioRk3xHW::deinit_hw() {
 #if USERKHW
     // Already in D3 (3 s without sound), or never up: the destructor of the
     // adapter calls here in every case.
@@ -293,6 +363,10 @@ NTSTATUS CCsAudioRk3xHW::rk3x_deinit() {
 
     if (this->isSai) {
         sai_deinit();
+    } else {
+        // No requests, no interrupts (the values init writes).
+        i2s_write32(I2S_DMACR, 0x001f0000);
+        i2s_write32(I2S_INTCR, 0x01f00000);
     }
 
     NTSTATUS status = this->m_rkdspInterface.SetDSPPowerState(this->m_rkdspInterface.Context, PowerDeviceD3);
@@ -343,11 +417,15 @@ NTSTATUS CCsAudioRk3xHW::rk3x_program_dma(eDeviceType deviceType, PMDL mdl, IPor
     }
 
     struct rk_diag* diag = (deviceType == eInputDevice) ? &this->inputDiag : &this->outputDiag;
+    if (!hw_enter()) {
+        return STATUS_DEVICE_NOT_CONNECTED;
+    }
     diag->programCalls++;
 
     NTSTATUS status = rk3x_program_dma_inner(deviceType, mdl, stream, byteCount, startOffset, diag);
     diag->programStatus = (ULONG)status;
     diag_save();
+    hw_leave();
     return status;
 #else
     return STATUS_SUCCESS;
@@ -484,7 +562,7 @@ NTSTATUS CCsAudioRk3xHW::rk3x_program_dma_inner(eDeviceType deviceType, PMDL mdl
 #endif
 }
 
-NTSTATUS CCsAudioRk3xHW::rk3x_play(eDeviceType deviceType) {
+NTSTATUS CCsAudioRk3xHW::play_hw(eDeviceType deviceType) {
 #if USERKHW
     struct rk_stream* i2sStream = rk_get_stream(deviceType);
     if (!i2sStream) {
@@ -561,7 +639,7 @@ NTSTATUS CCsAudioRk3xHW::rk3x_play(eDeviceType deviceType) {
     return STATUS_SUCCESS;
 }
 
-NTSTATUS CCsAudioRk3xHW::rk3x_stop(eDeviceType deviceType) {
+NTSTATUS CCsAudioRk3xHW::stop_hw(eDeviceType deviceType) {
 #if USERKHW
     struct rk_stream* i2sStream = rk_get_stream(deviceType);
     if (!i2sStream) {
@@ -815,6 +893,7 @@ NTSTATUS CCsAudioRk3xHW::sai_init() {
 }
 
 void CCsAudioRk3xHW::sai_deinit() {
+    i2s_write32(SAI_INTCR, SAI_INTCR_TXUIC | SAI_INTCR_RXOIC);     // both enables off
     i2s_write32(SAI_DMACR, SAI_DMACR_TDL(SAI_TX_DMA_LEVEL));
     i2s_write32(SAI_XFER, 0);
     sai_poll(SAI_STATUS, SAI_STATUS_FS_IDLE, SAI_STATUS_FS_IDLE);
@@ -980,12 +1059,15 @@ void CCsAudioRk3xHW::diag_event(BOOLEAN capture, ULONG id, ULONG value) {
     this->evCount[dir][id]++;
     this->evLast[dir][id] = value;
     if (id != DIAG_EV_GETPOSITION) {
-        diag_save();        // written at once; skipped above PASSIVE_LEVEL
+        if (hw_enter()) {
+            diag_save();    // written at once; skipped above PASSIVE_LEVEL
+            hw_leave();
+        }
     }
 }
 #endif
 
-NTSTATUS CCsAudioRk3xHW::rk3x_current_position(eDeviceType deviceType, UINT32 *linkPos, UINT64 *linearPos) {
+NTSTATUS CCsAudioRk3xHW::position_hw(eDeviceType deviceType, UINT32 *linkPos, UINT64 *linearPos) {
 #if USERKHW
     struct rk_stream* i2sStream = rk_get_stream(deviceType);
     if (!i2sStream) {

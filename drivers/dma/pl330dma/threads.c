@@ -80,14 +80,32 @@ NTSTATUS AllocResources(PPL330DMA_CONTEXT pDevice) {
 	return STATUS_SUCCESS;
 }
 
+/* Every channel stopped, every event masked and cleared. FALSE when one of
+ * the channels would not stop. */
+BOOLEAN StopAllThreads(PPL330DMA_CONTEXT pDevice) {
+	BOOLEAN stopped = TRUE;
+	KIRQL irql;
+
+	if (!pDevice->Channels || !pDevice->MMIOAddress)
+		return TRUE;
+
+	for (UINT32 i = 0; i < pDevice->Config.NumChan; i++) {
+		_stop(&pDevice->Channels[i]);
+		if (pDevice->Channels[i].ReqRunning)
+			stopped = FALSE;
+	}
+
+	KeAcquireSpinLock(&pDevice->DmaLock, &irql);
+	write32(pDevice, INTEN, 0);
+	write32(pDevice, INTCLR, 0xFFFFFFFF);
+	KeReleaseSpinLock(&pDevice->DmaLock, irql);
+	return stopped;
+}
+
 void FreeResources(PPL330DMA_CONTEXT pDevice) {
+	BOOLEAN stopped = StopAllThreads(pDevice);
+
 	if (pDevice->Channels) {
-		//TODO: Release Channel Threads
-
-		for (UINT32 i = 0; i < pDevice->Config.NumChan; i++) {
-			_stop(&pDevice->Channels[i]);
-		}
-
 		//Free Channel Memory
 		ExFreePoolWithTag(pDevice->Channels, PL330DMA_POOL_TAG);
 		pDevice->Channels = NULL;
@@ -96,7 +114,10 @@ void FreeResources(PPL330DMA_CONTEXT pDevice) {
 
 	//Free MCode
 	if (pDevice->MCodeCPU) {
-		MmFreeContiguousMemory(pDevice->MCodeCPU);
+		/* 4 KB lost are better than a channel that goes on in memory
+		 * somebody else has by now. */
+		if (stopped)
+			MmFreeContiguousMemory(pDevice->MCodeCPU);
 		pDevice->MCodeCPU = NULL;
 	}
 }

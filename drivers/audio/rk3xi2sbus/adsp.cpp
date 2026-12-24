@@ -52,9 +52,10 @@ NTSTATUS ADSPRegisterInterrupt(_In_ PVOID _context, _In_ PADSP_INTERRUPT_CALLBAC
 		return STATUS_NO_SUCH_DEVICE;
 	}
 
-	devData->FdoContext->dspInterruptCallback = callback;
-	devData->FdoContext->dspDPCCallback = dpcCallback;
+	// The interrupt is connected already: the context before the callbacks.
 	devData->FdoContext->dspInterruptContext = callbackContext;
+	InterlockedExchangePointer((PVOID volatile *)&devData->FdoContext->dspDPCCallback, (PVOID)dpcCallback);
+	InterlockedExchangePointer((PVOID volatile *)&devData->FdoContext->dspInterruptCallback, (PVOID)callback);
 
 	return STATUS_SUCCESS;
 }

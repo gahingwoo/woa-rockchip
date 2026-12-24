@@ -1264,17 +1264,10 @@ Note:
 {
     DPF_ENTER(("[CAdapterCommon::PowerChangeState]"));
 
-    // Notify all registered miniports of a power state change
-    PLIST_ENTRY le = NULL;
-    for (le = m_SubdeviceCache.Flink; le != &m_SubdeviceCache; le = le->Flink)
-    {
-        MINIPAIR_UNKNOWN *pRecord = CONTAINING_RECORD(le, MINIPAIR_UNKNOWN, ListEntry);
-
-        if (pRecord->PowerInterface)
-        {
-            pRecord->PowerInterface->PowerChangeState(NewState);
-        }
-    }
+    // Not the list of subdevices, as in Microsoft's sample: none of our
+    // miniports has a power interface, and the removal frees the list on
+    // another thread while PortCls may still be in here (this device goes to
+    // D3 by itself 3 s after the last sound).
 
     // is this actually a state change??
     //
@@ -1366,18 +1359,8 @@ Return Value:
 
     DPF_ENTER(("[CAdapterCommon::QueryPowerChangeState]"));
 
-    // query each miniport for it's power state, we're finished if even one indicates
-    // it cannot go to this power state.
-    PLIST_ENTRY le = NULL;
-    for (le = m_SubdeviceCache.Flink; le != &m_SubdeviceCache && NT_SUCCESS(status); le = le->Flink)
-    {
-        MINIPAIR_UNKNOWN *pRecord = CONTAINING_RECORD(le, MINIPAIR_UNKNOWN, ListEntry);
-
-        if (pRecord->PowerInterface)
-        {
-            status = pRecord->PowerInterface->QueryPowerChangeState(NewStateQuery);
-        }
-    }
+    // As in PowerChangeState: the list of subdevices is not touched here.
+    UNREFERENCED_PARAMETER(NewStateQuery);
 
     return status;
 } // QueryPowerChangeState
@@ -2076,6 +2059,12 @@ CAdapterCommon::Cleanup()
 {
     PAGED_CODE();
     DPF_ENTER(("[CAdapterCommon::Cleanup]"));
+    // From PnpHandler, before this device and then the bus device go:
+    // streams, ports and handles may outlive this, the registers do not.
+    if (m_pHW)
+    {
+        m_pHW->hw_quiesce();
+    }
     EmptySubdeviceCache();
 }
 

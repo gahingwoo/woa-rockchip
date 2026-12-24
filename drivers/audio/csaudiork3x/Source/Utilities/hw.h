@@ -222,6 +222,22 @@ protected:
     // WdfDeviceStopIdle, WdfDeviceResumeIdle): taken once, given back once.
     BOOLEAN busPowered;
 
+    //
+    // The registers, the interrupt and the DMA belong to the bus device and
+    // to pl330dma, and are gone when this device has been removed; this
+    // object lives on while a stream or a handle holds it. Whatever touches
+    // the hardware is between hw_enter and hw_leave, which hw_quiesce ends.
+    //
+    EX_RUNDOWN_REF hwRundown;
+    BOOLEAN interruptRegistered;
+    BOOLEAN hw_enter() { return ExAcquireRundownProtection(&this->hwRundown); }
+    void hw_leave() { ExReleaseRundownProtection(&this->hwRundown); }
+    NTSTATUS init_hw();
+    NTSTATUS deinit_hw();
+    NTSTATUS play_hw(eDeviceType deviceType);
+    NTSTATUS stop_hw(eDeviceType deviceType);
+    NTSTATUS position_hw(eDeviceType deviceType, UINT32* linkPos, UINT64* linearPos);
+
     // SAI (RK3576), hw.cpp
     BOOLEAN sai_poll(UINT32 reg, UINT32 mask, UINT32 want);
     NTSTATUS sai_init();
@@ -237,6 +253,8 @@ public:
     ~CCsAudioRk3xHW();
 
     bool                        ResourcesValidated();
+
+    void hw_quiesce();
 
     NTSTATUS rk3x_init();
     NTSTATUS rk3x_deinit();
