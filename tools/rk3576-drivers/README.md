@@ -107,8 +107,9 @@ The board is `tspi3m`, `cm5io`, `rock4d`, `tspi1m` or `tspi4m`.
 ## Wi-Fi firmware and Bluetooth patchram
 
 The Broadcom firmware may not be redistributed, so it is not in the
-package. `install-firmware.ps1` downloads it from pinned commits, checks its
-SHA-256 and writes it to `System32\drivers\brcm`; files already there are
+package. `install-firmware.ps1` takes it from a USB stick (its top folder or a
+folder `brcm`), else downloads it from pinned commits (GitHub, then jsDelivr),
+checks its SHA-256 and writes it to `System32\drivers\brcm`; files already there are
 kept. It also fetches the Bluetooth patchram (`BCM4345C5.hcd`,
 `BCM4362A2.hcd`); without it the controller runs its ROM firmware.
 `install.cmd` runs it when it installs `bcmwlwdi`, `bcmwlwifi` or `bcm4345bt`: online always,
@@ -117,6 +118,10 @@ Otherwise run it after the first boot, as administrator, then restart:
 
     powershell -ExecutionPolicy Bypass -File install-firmware.ps1 -Chip 43456   (TaishanPi 3M)
     powershell -ExecutionPolicy Bypass -File install-firmware.ps1 -Chip 43752   (CM5-IO)
+
+`woa-wifi-fix.ps1` finds out why Wi-Fi does not work, fetches what is missing,
+restarts the Wi-Fi device and checks the result; its parameters and exit codes
+are at its top. Right-click it and choose *Run with PowerShell*.
 
 TaishanPi 4M: `install.cmd` also runs `install-gpu-firmware.ps1`
 (`mali_csffw.bin`, the Mali-G610's firmware, into `System32\drivers`) and

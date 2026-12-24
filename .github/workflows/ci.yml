@@ -1133,6 +1133,53 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File tools\woa-deploy\tests\soc-drivers.ps1
           if ($LASTEXITCODE -ne 0) { throw 'soc-drivers.ps1 failed' }
 
+  wifi-fix:
+    name: Fix Wi-Fi (install-firmware.ps1's sources, woa-wifi-fix.ps1; Windows PowerShell 5.1)
+    # The boards' Windows: an ARM64 client, with the WLAN API.
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            tools/wifi-fix
+            drivers/net
+      - name: Parse, and the WLAN calls against the real wlanapi.dll
+        shell: powershell
+        run: |
+          foreach ($f in 'tools\wifi-fix\woa-wifi-fix.ps1', 'drivers\net\bcmwlsdio\install-firmware.ps1', 'drivers\net\rtw8852be\install-firmware.ps1') {
+            $tok = $null; $err = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$tok, [ref]$err)
+            if ($err) { $err | Out-Host; throw "$f does not parse" }
+          }
+          Set-Content wlan.ps1 @'
+          $ErrorActionPreference = 'Stop'
+          Add-Type -TypeDefinition $WlanSource
+          $g = [guid]::NewGuid()
+          "has $([WoaWlan]::Has($g)), radio $([WoaWlan]::Radio($g, $false)), scan $([WoaWlan]::Scan($g)), count $([WoaWlan]::Count($g))"
+          if ([WoaWlan]::Has($g) -or [WoaWlan]::Radio($g, $false) -ne -1 -or [WoaWlan]::Count($g) -ge 0) { throw 'an interface that does not exist' }
+          exit 77
+          '@
+          & powershell -NoProfile -ExecutionPolicy Bypass -File tools\wifi-fix\woa-wifi-fix.ps1 -TestHooks (Resolve-Path wlan.ps1)
+          if ($LASTEXITCODE -ne 77) { throw "exit $LASTEXITCODE" }
+          # This machine as it is: no Wi-Fi chip of ours.
+          $o = & powershell -NoProfile -ExecutionPolicy Bypass -File tools\wifi-fix\woa-wifi-fix.ps1 -Check -Json
+          $rc = $LASTEXITCODE
+          $o
+          if ($rc -ne 4 -or ($o | ConvertFrom-Json).status -ne 'no-chip') { throw "exit $rc" }
+          # The real addresses, GitHub out of reach: jsDelivr has the same files.
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\w\Windows\System32\config" | Out-Null
+          Set-Content "$env:RUNNER_TEMP\w\Windows\System32\config\SYSTEM" 'x'
+          foreach ($chip in '43456', '43752', '43430', '8852b') {
+            & powershell -NoProfile -ExecutionPolicy Bypass -File drivers\net\bcmwlsdio\install-firmware.ps1 -Chip $chip -WindowsDir "$env:RUNNER_TEMP\w\Windows" -GitHub http://127.0.0.1:9
+            if ($LASTEXITCODE -ne 0) { throw "${chip}: exit $LASTEXITCODE" }
+          }
+          $global:LASTEXITCODE = 0
+      - name: Made-up servers, sticks and devices
+        shell: powershell
+        run: |
+          python tools\wifi-fix\test_wifi_fix.py
+          if ($LASTEXITCODE -ne 0) { throw 'test_wifi_fix.py failed' }
+
   deploy-firmware-43430:
     name: firmware-43430.sh (shellcheck, pins match install-firmware.ps1, a real fetch)
     runs-on: ubuntu-latest
