@@ -30,6 +30,7 @@ $cases = @(
     @('Some other processor',         '',     'other',  'all',  @(),     $all),
     @('Rockchip RK3576',              'env',  'other',  'all',  @(),     $all),
     @('Rockchip RK3576',              '/all', 'other',  'all',  @(),     $all),
+    @('Rockchip RK3576',              'min',  'other',  'boot', @(),     $boot76),
     @('Rockchip RK3588',              '/all', 'RK3588', 'all',  $skip88, @($all | Where-Object { $skip88 -notcontains $_ }))
 )
 $fail = 0
@@ -39,7 +40,11 @@ try {
         $env:WOA_PLAN_CPU = $c[0]
         $env:WOA_ALL_DRIVERS = $null
         $sw = ''
-        if ($c[1] -eq 'env') { $env:WOA_ALL_DRIVERS = '1' } elseif ($c[1]) { $sw = $c[1] + ' ' }
+        $env:WOA_DEPLOY_MINDRIVERS = $null
+        # min: the old way asked for, and WOA_DEPLOY_MINDRIVERS over it.
+        if ($c[1] -eq 'env') { $env:WOA_ALL_DRIVERS = '1' }
+        elseif ($c[1] -eq 'min') { $env:WOA_ALL_DRIVERS = '1'; $env:WOA_DEPLOY_MINDRIVERS = '1' }
+        elseif ($c[1]) { $sw = $c[1] + ' ' }
         $out = & cmd.exe /d /c "`"$script`" $sw/plan $drv" 2>&1
         $rc = $LASTEXITCODE
         $soc = ($out | Where-Object { $_ -match '^soc=' }) -replace '^soc=', ''
@@ -61,6 +66,7 @@ try {
     }
 } finally {
     $env:WOA_ALL_DRIVERS = $null
+    $env:WOA_DEPLOY_MINDRIVERS = $null
     Remove-Item -Recurse -Force $drv
 }
 if ($fail) { Write-Host "$fail case(s) failed"; exit 1 }

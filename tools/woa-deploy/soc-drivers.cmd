@@ -41,6 +41,8 @@ rem The old behaviour, every package offline: "soc-drivers.cmd /all ...",
 rem WOA_ALL_DRIVERS=1, or a file all-drivers.txt beside this script. It is
 rem also what happens on a SoC boot-set.tsv has no rows for, and when
 rem boot-set.tsv is missing.
+rem WOA_DEPLOY_MINDRIVERS=1 (autodeploy.cmd, the install after three starts
+rem without a desktop) wins over these three: the boot set only.
 rem
 rem /plan takes the processor name from WOA_PLAN_CPU, prints "add <dir>",
 rem "late <dir>" or "skip <dir>" for each driver folder, then "soc=<SoC>" and
@@ -56,6 +58,9 @@ if defined WOA_ALL_DRIVERS set ALL=1
 if exist "%HERE%all-drivers.txt" set ALL=1
 if /i "%~1"=="/all" set ALL=1
 if /i "%~1"=="/all" shift
+rem autodeploy.cmd sets this for the install after three starts without a
+rem desktop: the boot set, whatever the switches above say.
+if defined WOA_DEPLOY_MINDRIVERS set ALL=
 set PLAN=
 set CPU=
 if /i "%~1"=="/plan" set PLAN=1
