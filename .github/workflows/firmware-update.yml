@@ -26,7 +26,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -B tools/firmware-update/tests/test_update.py
+      - name: Tests (in memory, each of the 800 cuts writes and flushes a file of 64 MiB)
+        run: TMPDIR=/dev/shm python3 -u -B tools/firmware-update/tests/test_update.py
       - name: Archive
         run: |
           d=rockchip-firmware-update
