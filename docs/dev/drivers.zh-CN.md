@@ -61,7 +61,7 @@ RK3588 板子（TaishanPi 4M）上不要在 worproject 的 [Rockchip-Windows-Dri
 
 ## 替换已经绑定并在运行的驱动
 
-对已经有驱动的设备，`pnputil /add-driver` 之后重启，Windows 仍会保留旧驱动；而对正在运行的音频、DMA、显示或蓝牙驱动用 `/install`，曾让 TaishanPi 3M 蓝屏。正确做法：
+对已经有驱动的设备，`pnputil /add-driver` 之后重启，Windows 仍会保留旧驱动；而对正在运行的音频、DMA、显示或蓝牙驱动用 `/install`，曾让 TaishanPi 3M 蓝屏；换显示驱动还可能让下一次关机卡住。正确做法：
 
 1. 只暂存驱动包：`pnputil /add-driver <名字>.inf`。
 2. 以 SYSTEM 身份，在设备的 `HKLM\SYSTEM\CurrentControlSet\Enum\<实例>` 键下，把 `ConfigFlags` 的 0x20 位（`CONFIGFLAG_REINSTALL`）置 1。

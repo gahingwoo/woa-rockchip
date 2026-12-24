@@ -1109,5 +1109,6 @@ if ($failed) {
     Write-Host "$failed step(s) failed (log: $work\install-online.log)."
     exit 1
 }
+if ($mark.Count) { Write-Host 'Until that restart do not disable, enable or restart a device, the graphics adapter above all: Windows would swap its driver under the running desktop, and the shutdown can hang.' }
 Write-Host "RK3576 drivers $pkgVer staged. Restart Windows (shutdown /r /t 0): the marked devices install at the next boot$(if ($repoint.Count) { ', the storage hosts load their new image' })$(if ($mark.Count -or $repoint.Count -or $audioCleanup) { ", and $VerifyTask checks two minutes later that they took the new driver" })."
 exit 0

@@ -24,7 +24,9 @@ drivers included. Installing and updating are the same steps.
 | Radxa ROCK 4D | `rock4d` |
 | any other RK3588 board | `rk3588`, after reading [this](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.md) |
 
-Nothing changes until the restart. Two minutes after it the package checks
+Nothing changes until the restart. Restart soon, and until then do not disable
+or enable the graphics adapter in Device Manager: Windows would change its
+driver at once, and the shutdown can hang. Two minutes after it the package checks
 itself; if a driver needs one more restart, a message says so.
 
 Windows needs test signing for these drivers. Our installers turn it on. If

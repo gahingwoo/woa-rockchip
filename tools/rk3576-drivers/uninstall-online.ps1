@@ -43,7 +43,7 @@ if (-not (Test-R88State) -or -not (Test-Path -LiteralPath $R88File)) {
     exit 2
 }
 $rec = Read-R88Record
-Write-Host "Removing the RK3588 drivers $($rec.package). The screen may go dark or flicker when the GPU driver stops; if it stays dark for two minutes, restart the board."
+Write-Host "Removing the RK3588 drivers $($rec.package). The screen may go dark or flicker when the GPU driver stops; if it stays dark for two minutes, restart the board. Save your work first and restart as soon as this is done."
 if (@($rec.packages | Where-Object { $_.dir -eq 'rkcp0d20-ehci' -or $_.dir -eq 'rkohci' }).Count) {
     Write-Host 'The USB 2.0 ports stop working with their drivers: keep the keyboard, the mouse and the network adapter on a USB 3 port.'
 }
@@ -129,6 +129,7 @@ if ($left) { Write-Host "$left step(s) failed. Run install.cmd /uninstall rk3588
 Remove-Item -LiteralPath $R88State -Recurse -Force
 $top = Split-Path -Parent $R88State
 if (-not (Get-ChildItem -LiteralPath $top -Force)) { Remove-Item -LiteralPath $top -Force }
-Write-Host 'Everything install.cmd /online rk3588 installed is removed. Restart Windows (shutdown /r /t 0): the firmware''s picture comes back through Basic Display.'
+Write-Host 'Everything install.cmd /online rk3588 installed is removed. Restart Windows now (shutdown /r /t 0): the firmware''s picture comes back through Basic Display.'
+Write-Host 'The graphics driver went away under the running desktop, so that shutdown can hang: if "Restarting" stays for more than ten minutes, press RESET or switch the power off and on.'
 Write-Host 'Test signing is still on. Other test-signed drivers (worproject''s, for example) need it; without any: bcdedit /set testsigning off'
 exit 0

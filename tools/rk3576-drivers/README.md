@@ -77,6 +77,10 @@ Into a running Windows, from an administrator prompt, then restart:
     install.cmd /online rock4d
     shutdown /r /t 0
 
+Restart soon, and until then do not disable, enable or restart a device, the
+graphics adapter above all: Windows would swap its driver under the running
+desktop, and the shutdown can hang.
+
 This stages the drivers (`pnputil /add-driver`, never `/install`: nothing
 starts now) and marks the devices with no driver or an older one for
 reinstall at the next boot, including devices that are not present now
@@ -143,6 +147,10 @@ installed, and only that, use the same package:
 
     install.cmd /uninstall rk3588
     shutdown /r /t 0
+
+Save your work first and restart at once. The graphics driver goes away under
+the running desktop, so this shutdown can hang: if "Restarting" stays for more
+than ten minutes, press RESET or switch the power off and on.
 
 | Installed | Device | Needs |
 |---|---|---|
