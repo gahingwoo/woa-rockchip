@@ -27,6 +27,8 @@ tspi3m,cm5io,rock4d         ACPI\ARMH0330             RK3576  pl330dma
 tspi3m,cm5io,rock4d         ACPI\RKCP6543             RK3576  dwc_eqos,dwc_eqos10
 tspi3m,cm5io,rock4d         ACPI\RKCP3003             RK3576  rk3xspi
 tspi3m,cm5io,rock4d         ACPI\RKCP0383             RK3576  vdpu383
+# On by default there; CM5-IO and ROCK 4D have it as a firmware option.
+tspi3m                      ACPI\RKCP0510             RK3576  rkvenc
 tspi3m,cm5io,rock4d         ACPI\RKCP0ADC             RK3576  rk3xsaradc
 tspi3m,cm5io,rock4d         ACPI\RKCP3006             RK3576  rk3xuart
 cm5io,rock4d                ACPI\RKCP806B             RK3576  rk806pwrkey
