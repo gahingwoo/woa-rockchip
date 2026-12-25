@@ -2052,6 +2052,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $pkg | Out-Null
           Get-ChildItem drivers\video\rkvenc\ARM64\Release\rkvenc -Include *.sys,*.inf -Recurse |
             Copy-Item -Destination $pkg -Force
+          Copy-Item tools\rkvencmft\ARM64\Release\rkvencmft.dll $pkg      # the INF installs it
           $inf = Get-Content "$pkg\rkvenc.inf" -Raw
           if ($inf -notmatch 'ACPI\\RKCP0580') { throw 'rkvenc.inf does not bind ACPI\RKCP0580' }
 

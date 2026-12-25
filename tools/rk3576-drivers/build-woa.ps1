@@ -179,6 +179,10 @@ foreach ($d in @($dirs | Where-Object { $Extra.ContainsKey($_) })) {
         $n = @(Get-ChildItem $o -File | Where-Object { $_.BaseName -eq [IO.Path]::GetFileNameWithoutExtension($v) -and $_.Extension -in '.dll', '.exe' })
         if ($n.Count -ne 1) { throw "${v}: $($n.Count) programs in $o, want 1" }
         Copy-Item $n[0].FullName -Destination $to -Force
+        # What the INF installs belongs under its catalog.
+        if (Select-String -LiteralPath (Join-Path $stage "$d\$d.inf") -SimpleMatch "$($n[0].Name) = 1" -Quiet) {
+            Copy-Item $n[0].FullName -Destination (Join-Path $stage $d) -Force
+        }
     }
 }
 

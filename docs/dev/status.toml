@@ -52,6 +52,7 @@ two3 = ["Off by default, never tried on this board.", "默认关闭，没在这�
 dp4m = ["Off by default: [USB-C monitors](display.md#usb-c-monitors).", "默认关闭：[USB-C 显示器](display.zh-CN.md#usb-c-显示器)。"]
 vdec4m = ["Turn on *Video decoder (experimental)* in the firmware setup.", "在固件设置里打开 *Video decoder (experimental)*。"]
 venc4m = ["Experimental, off by default: [video encoder](video-encoder.md).", "实验性，默认关闭：[视频编码器](video-encoder.zh-CN.md)。"]
+venc3m = ["H.264, on by default with firmware newer than 0.7.0: [video encoder](video-encoder.md).", "H.264，固件比 0.7.0 新就默认打开：[视频编码器](video-encoder.zh-CN.md)。"]
 hdmiin = ["1080p60 and 4K30 as a camera in OBS, ffmpeg and Edge. Not in the Camera app, no sound. Connect only a source you trust: [known limit](../drivers/video/rk3xhdmirx/README.md#known-limit-a-source-that-changes-to-a-larger-picture).", "在 OBS、ffmpeg 和 Edge 里作为摄像头，1080p60 和 4K30。相机应用里用不了，没有声音。只接信任的信号源：[已知限制](../drivers/video/rk3xhdmirx/README.zh-CN.md#已知限制信号源切换到更大的画面)。"]
 npu5 = ["Tested on Windows 10.", "在 Windows 10 上测试。"]
 pwropt = ["First turn on *Power button (experimental)* in the firmware setup.", "先在固件设置里打开 *Power button (experimental)*。"]
@@ -147,8 +148,8 @@ dev = "With wddm-mali: H.264, HEVC, VP9 and AV1 in Edge, Chrome and mpv (4M: Edg
 [[features]]
 name = ["Hardware video encoding", "硬件视频编码"]
 drivers = ["rkvenc"]
-cells = { all = "no", tspi4m = "part venc4m v09" }
-dev = "4M: H.264 and HEVC; the chip encodes 260 pictures of 1080p a second and 66 of 2160p (HEVC). Installed with `/optional`, off until `encoder.ps1 -On`."
+cells = { all = "no", tspi3m = "yes venc3m v09", tspi4m = "part venc4m v09" }
+dev = "4M: H.264 and HEVC; the chip encodes 260 pictures of 1080p a second and 66 of 2160p (HEVC). Installed with `/optional`; HEVC after `encoder.ps1 -On`. 3M: H.264, about 11000 pictures up to 2160p without a failure, 42 pictures a second at 1080p with the drawing of the test pictures."
 [[features]]
 name = ["HDMI input", "HDMI 输入"]
 drivers = ["rk3xhdmirx"]

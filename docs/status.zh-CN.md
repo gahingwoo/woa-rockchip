@@ -26,15 +26,15 @@ TaishanPi 4M 的 GPU 和 NPU 驱动仍在开发中。
 | USB-C 接显示器 | 没试过 | 没试过 | - | 不能 | 能用 <sup>15, 5</sup> |
 | 3D：Direct3D、OpenGL | 能用 | 能用 | 能用 | 能用 | 开发中 |
 | 硬件视频解码 | 能用 | 能用 | 能用 | 不能 | 能用 <sup>16, 5</sup> |
-| 硬件视频编码 | 不能 | 不能 | 不能 | 不能 | 部分 <sup>17, 5</sup> |
-| HDMI 输入 | - | - | - | - | 部分 <sup>18</sup> |
+| 硬件视频编码 | 不能 | 能用 <sup>17, 5</sup> | 不能 | 不能 | 部分 <sup>18, 5</sup> |
+| HDMI 输入 | - | - | - | - | 部分 <sup>19</sup> |
 | HDMI 声音 | 能用 | 能用 | 能用 | 不能 | 能用 |
 | 耳机孔或扬声器 | - | 能用 | 能用 | 能用 | 能用 |
 | 耳机孔麦克风 | - | 能用 | 能用 | - | 没试过 |
-| NPU | 能用 <sup>19</sup> | 能用 | 能用 | 不能 | 开发中 |
-| 电源键 | 能用 <sup>20</sup> | 能用 <sup>21</sup> | 能用 <sup>20</sup> | 能用 | 能用 <sup>21</sup> |
-| 程序使用 40 针排针 | 能用 <sup>22</sup> | 能用 <sup>22</sup> | 能用 <sup>22</sup> | 不能 | 不能 |
-| 休眠、快速启动 | 不能 <sup>23</sup> | 不能 <sup>23</sup> | 不能 <sup>23</sup> | 不能 <sup>23</sup> | 不能 <sup>23</sup> |
+| NPU | 能用 <sup>20</sup> | 能用 | 能用 | 不能 | 开发中 |
+| 电源键 | 能用 <sup>21</sup> | 能用 <sup>22</sup> | 能用 <sup>21</sup> | 能用 | 能用 <sup>22</sup> |
+| 程序使用 40 针排针 | 能用 <sup>23</sup> | 能用 <sup>23</sup> | 能用 <sup>23</sup> | 不能 | 不能 |
+| 休眠、快速启动 | 不能 <sup>24</sup> | 不能 <sup>24</sup> | 不能 <sup>24</sup> | 不能 <sup>24</sup> | 不能 <sup>24</sup> |
 
 1. 能安装，但驱动是在 26H2 上测试的。在 23H2 上，键盘和鼠标只能插下面那个蓝色 USB 口。
 2. RK3576 跑不了 Windows 11 24H2 及以后的版本：CPU 缺少它们需要的指令。
@@ -52,12 +52,13 @@ TaishanPi 4M 的 GPU 和 NPU 驱动仍在开发中。
 14. 默认关闭，没在这块板上试过。
 15. 默认关闭：[USB-C 显示器](display.zh-CN.md#usb-c-显示器)。
 16. 在固件设置里打开 *Video decoder (experimental)*。
-17. 实验性，默认关闭：[视频编码器](video-encoder.zh-CN.md)。
-18. 在 OBS、ffmpeg 和 Edge 里作为摄像头，1080p60 和 4K30。相机应用里用不了，没有声音。只接信任的信号源：[已知限制](../drivers/video/rk3xhdmirx/README.zh-CN.md#已知限制信号源切换到更大的画面)。
-19. 在 Windows 10 上测试。
-20. 先在固件设置里打开 *Power button (experimental)*。
-21. RECOVERY 键就是电源键。
-22. 默认关闭：[40 针排针](dev/pin40.zh-CN.md)。
-23. 请保持休眠和快速启动关闭（`powercfg /h off`）。
+17. H.264，固件比 0.7.0 新就默认打开：[视频编码器](video-encoder.zh-CN.md)。
+18. 实验性，默认关闭：[视频编码器](video-encoder.zh-CN.md)。
+19. 在 OBS、ffmpeg 和 Edge 里作为摄像头，1080p60 和 4K30。相机应用里用不了，没有声音。只接信任的信号源：[已知限制](../drivers/video/rk3xhdmirx/README.zh-CN.md#已知限制信号源切换到更大的画面)。
+20. 在 Windows 10 上测试。
+21. 先在固件设置里打开 *Power button (experimental)*。
+22. RECOVERY 键就是电源键。
+23. 默认关闭：[40 针排针](dev/pin40.zh-CN.md)。
+24. 请保持休眠和快速启动关闭（`powercfg /h off`）。
 
 固件要求和驱动名称见[开发者的表](dev/status.md)（英文）。

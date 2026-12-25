@@ -2,7 +2,7 @@
 
 Experimental. To use it from Windows programs:
 [video-encoder.md](../../../docs/video-encoder.md). Encodes H.264 and HEVC I and P pictures on the first encoder core
-(VEPU580) for [rkvencmft](../../../tools/rkvencmft) and
+for [rkvencmft](../../../tools/rkvencmft) and
 [rkvencrun](../../../tools/rkvencrun). In the driver package it is optional
 (`install.cmd /online tspi4m /optional`). The design is in
 [VIDEO-ENCODE.md](../../../docs/dev/VIDEO-ENCODE.md).
@@ -24,25 +24,14 @@ To remove it: `encoder.ps1 -Remove`, and turn the option off.
 
 ## RK3576
 
-`ACPI\RKCP0510`, the first of its two VEPU510 cores, H.264 only. Not run on a
-board: no firmware publishes the device yet. It has to power PD_VEPU0, set the
-clocks and reset the core as for the RK3588 (`CRST`), and give one memory
-range (0x27A00000, 64 KiB) and two interrupts (342 the core, 343 its IOMMU).
+`ACPI\RKCP0510`, the first of its two VEPU510 cores, H.264 only. The
+TaishanPi 3M's firmware publishes it by default, that of the CM5-IO and the
+ROCK 4D with "Video encoder (experimental)" on.
 
-What is known: the registers of an I and two P pictures equal, all 621 of
-each, what Rockchip's own library writes on that chip
-(`tools/rkvenctest/vepu510test.c`). A Linux driver with the same values
-([RFC](https://lore.kernel.org/all/20260722073417.2064667-1-gahing@gahingwoo.com/))
-encoded I pictures on a ROCK 4D, and every P picture stopped the core. Three
-things that Rockchip's kernel does and that driver did not are done here;
-none is known to be the cause:
-
-- the IOMMU's cache is emptied before every picture (the RFC's attempt had no
-  effect: the mainline IOMMU driver has no such operation)
-- IO address 0 leads to a page nobody reads, because the core writes there
-  and the first picture after a page fault runs into the watchdog
-- after an error the next picture runs without the watchdog interrupt; the
-  driver's own time limit stays
+TaishanPi 3M, Windows 11 23H2: 6277 pictures on 2026-12-24 and about 5100 on
+2026-12-26, I and P, 640x360 to 3840x2160, none failed. 1280x720 decodes to
+44 dB PSNR. With the drawing of the test pictures 1280x720 runs at 159
+pictures a second, 1920x1080 at 42 and 3840x2160 at 11.
 
 `Hold` = 0 (REG_DWORD, `Device Parameters`, read when the device starts)
 leaves out Rockchip's hold at the end of a picture. The stream says level 2.1
@@ -50,8 +39,9 @@ or higher.
 
 ## Who may use it
 
-Only administrators and SYSTEM, until `UserAccess` is set in the device's
-registry key. `encoder.ps1 -On` sets it (`-On -Store`: 2), `-Off` removes it.
+Every desktop program: the INF sets `UserAccess` 1 in the device's registry
+key and registers the H.264 encoder. `encoder.ps1 -Off` sets 0 and takes the
+encoder out, `-On -Store` sets 2.
 By hand:
 
     reg add "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP0580\0\Device Parameters" /v UserAccess /t REG_DWORD /d 1 /f

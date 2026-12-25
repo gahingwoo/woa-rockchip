@@ -47,6 +47,12 @@
 
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
 
+  <!-- The INF also installs rkvencmft.dll, which another project builds:
+       whoever puts the package together makes the catalog. -->
+  <PropertyGroup>
+    <EnableInf2cat>false</EnableInf2cat>
+  </PropertyGroup>
+
 
   <ItemDefinitionGroup>
     <ClCompile>

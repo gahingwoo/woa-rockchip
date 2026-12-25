@@ -2,11 +2,16 @@
 
 English | [简体中文](video-encoder.zh-CN.md)
 
-TaishanPi 4M only, driver package 0.9.0, off by default. ffmpeg can record
-H.264 and HEVC with the chip. OBS cannot use it, Edge and Chrome do not take
-it, and other programs usually choose Microsoft's software encoder.
+Driver package 0.9.0. ffmpeg can record with the chip. OBS cannot use it,
+Edge and Chrome do not take it, and other programs usually choose Microsoft's
+software encoder.
 
-## Turn it on
+| Board | Formats | |
+| --- | --- | --- |
+| TaishanPi 3M | H.264 | on by default, with firmware newer than 0.7.0 |
+| TaishanPi 4M | H.264, HEVC | off by default |
+
+## Turn it on (TaishanPi 4M)
 
 1. Firmware setup, *Device Manager > Rockchip Platform Configuration > ACPI /
    Device Tree*: *Video encoder (experimental)*. Needs firmware newer than
@@ -16,7 +21,7 @@ it, and other programs usually choose Microsoft's software encoder.
 
        install.cmd /online tspi4m /optional
 
-3. After the restart, in the same folder:
+3. H.264 is on after the restart. For HEVC, in the same folder:
 
        powershell -ExecutionPolicy Bypass -File drivers\rkvenc\encoder.ps1 -On
 
@@ -25,11 +30,11 @@ it, and other programs usually choose Microsoft's software encoder.
     ffmpeg -i in.mp4 -c:v h264_mf -hw_encoding 1 -profile:v 100 -b:v 6M out.mp4
     ffmpeg -i in.mp4 -c:v hevc_mf -hw_encoding 1 -b:v 4M out.mp4
 
-The encoder does about 260 pictures a second at 1080p.
+HEVC is for the TaishanPi 4M only. It does about 260 pictures a second at 1080p.
 
 ## Turn it off
 
-The same command with `-Off`, or `-Remove` to remove the driver too. If
+`encoder.ps1 -Off`, or `-Remove` to remove the driver too. If
 Windows hangs with it, turn the firmware option off.
 
 Quality, other programs, browsers: [details](dev/video-encoder.md).

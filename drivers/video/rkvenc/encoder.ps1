@@ -1,5 +1,6 @@
-# encoder.ps1 - lets Windows programs use the video encoder of the RK3588 or
-# the RK3576, and takes that back. Experimental and off until you turn it on here. Run as
+# encoder.ps1 - the video encoder of the RK3588 or the RK3576 for Windows
+# programs. H.264 is on once the driver is installed; here it is turned off
+# and on again, and HEVC (RK3588) and Store apps are added. Run as
 # administrator, with rkvencmft.dll and rkvencmft-tool.exe next to it.
 #
 #   encoder.ps1             what is installed and on. Changes nothing
@@ -53,7 +54,8 @@ function Undo-Encoder {
     $ok = (Invoke-Tool @('unregister')) -eq 0
     $changed = $false
     foreach ($k in Get-Keys) {
-        if (Get-Access $k) { Remove-ItemProperty -LiteralPath $k -Name UserAccess; $changed = $true }
+        # 0, not gone: the next driver update would turn it on again.
+        if (Get-Access $k) { Set-ItemProperty -LiteralPath $k -Name UserAccess -Value 0 -Type DWord; $changed = $true }
     }
     if ($changed -and -not (Restart-Encoder)) { Write-Host 'The driver did not restart. Restart Windows to close it to programs.'; $ok = $false }
     return $ok
@@ -124,5 +126,5 @@ Write-Host "device:          $(if ($dev) { "$($dev.InstanceId), $($dev.Status)" 
 $acc = 0
 foreach ($k in Get-Keys) { $acc = [Math]::Max($acc, (Get-Access $k)) }
 Write-Host "open to:         $(@('administrators only', 'desktop programs', 'desktop programs and Store apps')[[Math]::Min($acc, 2)])"
-Write-Host "Media Foundation: $(if (Test-Path -LiteralPath $dll) { 'registered' } else { 'not registered' })"
+Write-Host "Media Foundation: $(if (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Classes\CLSID\{FF41F06F-51EC-49A6-AEA7-8B8142A3A809}') { 'registered' } else { 'not registered' })"
 exit 0

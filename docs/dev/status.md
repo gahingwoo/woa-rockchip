@@ -26,7 +26,7 @@ board-tested: seen working on that board, each time on one board. not tried: not
 | Monitor on USB-C | maliwddm, rkusbcpd | not tried | not tried | - | no | board-tested |
 | 3D: Direct3D, OpenGL | maliwddm | board-tested | board-tested | board-tested | board-tested | board-tested, work in progress |
 | Hardware video decoding | vdpu383 | board-tested | board-tested | board-tested | no | board-tested |
-| Hardware video encoding | rkvenc | no | no | no | no | board-tested, with limits |
+| Hardware video encoding | rkvenc | no | board-tested | no | no | board-tested, with limits |
 | HDMI input | rk3xhdmirx | - | - | - | - | board-tested, with limits |
 | HDMI sound | rk3xi2sbus, csaudiork3x, wp-rk3xi2sbus, wp-csaudiork3x | board-tested | board-tested | board-tested | no | board-tested |
 | Headphone jack or speaker | es8323, rk809codec, wp-es8323 | - | board-tested | board-tested | board-tested | board-tested |
@@ -60,7 +60,7 @@ board-tested: seen working on that board, each time on one board. not tried: not
 - **Monitor on USB-C.** wddm-mali `UsbcDp`: 1 for an adapter plugged in before power-on, 2 for hot-plug with [rkusbcpd](usbc-pd.md) and firmware newer than v1.1-tspi4m.1. TaishanPi 4M: Off by default: [USB-C monitors](../display.md#usb-c-monitors). TaishanPi 4M: Needs driver package 0.9.0 or later.
 - **3D: Direct3D, OpenGL.** [wddm-mali](https://github.com/gahingwoo/wddm-mali): Mali-G52 on the RK3576 and RK3566, Mali-G610 on the RK3588.
 - **Hardware video decoding.** With wddm-mali: H.264, HEVC, VP9 and AV1 in Edge, Chrome and mpv (4M: Edge, Chrome, ffmpeg; HEVC Main and VP9 profile 0; AV1 needs firmware newer than v1.1-tspi4m.1; 10-bit needs `UmdVideo10Bit` 1; VP9 under 32x32 pixels decodes in software). On the RK3576 the firmware option is on by default since 0.5.0. TaishanPi 4M: Turn on *Video decoder (experimental)* in the firmware setup. TaishanPi 4M: Needs driver package 0.9.0 or later.
-- **Hardware video encoding.** 4M: H.264 and HEVC; the chip encodes 260 pictures of 1080p a second and 66 of 2160p (HEVC). Installed with `/optional`, off until `encoder.ps1 -On`. TaishanPi 4M: Experimental, off by default: [video encoder](../video-encoder.md). TaishanPi 4M: Needs driver package 0.9.0 or later.
+- **Hardware video encoding.** 4M: H.264 and HEVC; the chip encodes 260 pictures of 1080p a second and 66 of 2160p (HEVC). Installed with `/optional`; HEVC after `encoder.ps1 -On`. 3M: H.264, about 11000 pictures up to 2160p without a failure, 42 pictures a second at 1080p with the drawing of the test pictures. TaishanPi 3M: H.264, on by default with firmware newer than 0.7.0: [video encoder](../video-encoder.md). TaishanPi 3M, TaishanPi 4M: Needs driver package 0.9.0 or later. TaishanPi 4M: Experimental, off by default: [video encoder](../video-encoder.md).
 - **HDMI input.** 1080p60 and 2160p30, 60 s each with no lost frame. No 4K60, no interlaced sources. The Camera app needs D3D11 video in the GPU driver. TaishanPi 4M: 1080p60 and 4K30 as a camera in OBS, ffmpeg and Edge. Not in the Camera app, no sound. Connect only a source you trust: [known limit](../../drivers/video/rk3xhdmirx/README.md#known-limit-a-source-that-changes-to-a-larger-picture).
 - **HDMI sound.** With wddm-mali driving HDMI. 4M: worproject's RK3588 builds.
 - **Headphone jack or speaker.** 1M: the speaker (rk809codec). ROCK 4D: jack detection (rk3xsaradc) not tried. CM5-IO: only a header, CI only ([audio](audio.md)).

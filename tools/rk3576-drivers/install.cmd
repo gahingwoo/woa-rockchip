@@ -39,9 +39,9 @@ rem first boot. Either way the drivers are installed. The same run fetches
 rem the module's Bluetooth patchram for bcm4345bt, so it also runs when only
 rem bcm4345bt is in the selection (Windows 11).
 rem
-rem /optional: rkvenc, the experimental video encoder (TaishanPi 4M; on the
-rem RK3576 boards untested and without firmware for it yet). It stays
-rem off until drivers\rkvenc\encoder.ps1 -On; encoder.ps1 -Remove removes it.
+rem /optional: rkvenc, the experimental video encoder, where it is not in the
+rem selection already (TaishanPi 3M). drivers\rkvenc\encoder.ps1 -Off turns it
+rem off, encoder.ps1 -Remove removes it.
 rem
 rem TaishanPi 4M (RK3588): maliwddm needs the G610's firmware
 rem (install-gpu-firmware.ps1: mali_csffw.bin into System32\drivers) and

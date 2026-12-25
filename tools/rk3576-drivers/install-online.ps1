@@ -926,8 +926,8 @@ if ($BoardFirmware.ContainsKey($Board)) {
     }
 }
 
-# rkvenc (-Optional): the encoder for Media Foundation stays off until
-# encoder.ps1 -On. One that is on is brought to this package's version.
+# rkvenc: the INF registers the H.264 encoder for Media Foundation. One that
+# encoder.ps1 -On registered in Program Files is brought to this version.
 if ($dirs -contains 'rkvenc') {
     $enc = Join-Path $here 'drivers\rkvenc'
     if (Test-Path -LiteralPath (Join-Path $env:ProgramFiles 'rkvencmft\rkvencmft.dll')) {
@@ -939,7 +939,7 @@ if ($dirs -contains 'rkvenc') {
             if ($rc -ne 0) { Say "rkvenc: the Media Foundation encoder was not updated (exit $rc)."; $failed++ }
         }
     }
-    Say "rkvenc: experimental. It needs `"Video encoder (experimental)`" on in the firmware setup. After the restart, to let programs use it: powershell -ExecutionPolicy Bypass -File `"$(Join-Path $enc 'encoder.ps1')`" -On"
+    Say "rkvenc: experimental. H.264 encoding is on after the restart if the firmware shows the encoder (`"Video encoder (experimental)`" in its setup). To turn it off: powershell -ExecutionPolicy Bypass -File `"$(Join-Path $enc 'encoder.ps1')`" -Off"
 }
 
 $unmap = @()

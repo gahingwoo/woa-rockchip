@@ -236,7 +236,6 @@ jobs:
             --driver-file gp7101=tools/gp7101/brightness.ps1 \
             --driver-file rtw8852bewifi=drivers/net/rtw8852be/install-firmware.ps1 \
             --driver-file rkvenc=drivers/video/rkvenc/encoder.ps1 \
-            --driver-file rkvenc=in/woa/woa-extra/rkvenc/rkvencmft.dll \
             --driver-file rkvenc=in/woa/woa-extra/rkvenc/rkvencmft-tool.exe \
             --driver-file rtkbtusb=drivers/bluetooth/rtkbtusb/install-firmware.ps1 \
             --readme tools/rk3576-drivers/README.md \

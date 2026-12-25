@@ -26,15 +26,15 @@ does not have it. The GPU and NPU drivers of the TaishanPi 4M are work in progre
 | Monitor on USB-C | not tried | not tried | - | no | yes <sup>15, 5</sup> |
 | 3D: Direct3D, OpenGL | yes | yes | yes | yes | work in progress |
 | Hardware video decoding | yes | yes | yes | no | yes <sup>16, 5</sup> |
-| Hardware video encoding | no | no | no | no | partly <sup>17, 5</sup> |
-| HDMI input | - | - | - | - | partly <sup>18</sup> |
+| Hardware video encoding | no | yes <sup>17, 5</sup> | no | no | partly <sup>18, 5</sup> |
+| HDMI input | - | - | - | - | partly <sup>19</sup> |
 | HDMI sound | yes | yes | yes | no | yes |
 | Headphone jack or speaker | - | yes | yes | yes | yes |
 | Jack microphone | - | yes | yes | - | not tried |
-| NPU | yes <sup>19</sup> | yes | yes | no | work in progress |
-| Power button | yes <sup>20</sup> | yes <sup>21</sup> | yes <sup>20</sup> | yes | yes <sup>21</sup> |
-| 40-pin header for programs | yes <sup>22</sup> | yes <sup>22</sup> | yes <sup>22</sup> | no | no |
-| Hibernation, Fast Startup | no <sup>23</sup> | no <sup>23</sup> | no <sup>23</sup> | no <sup>23</sup> | no <sup>23</sup> |
+| NPU | yes <sup>20</sup> | yes | yes | no | work in progress |
+| Power button | yes <sup>21</sup> | yes <sup>22</sup> | yes <sup>21</sup> | yes | yes <sup>22</sup> |
+| 40-pin header for programs | yes <sup>23</sup> | yes <sup>23</sup> | yes <sup>23</sup> | no | no |
+| Hibernation, Fast Startup | no <sup>24</sup> | no <sup>24</sup> | no <sup>24</sup> | no <sup>24</sup> | no <sup>24</sup> |
 
 1. Installs, but the drivers were tested on 26H2. On 23H2 a keyboard or mouse works only in the lower blue USB port.
 2. RK3576 cannot run Windows 11 24H2 or later: its CPU lacks instructions they need.
@@ -52,12 +52,13 @@ does not have it. The GPU and NPU drivers of the TaishanPi 4M are work in progre
 14. Off by default, never tried on this board.
 15. Off by default: [USB-C monitors](display.md#usb-c-monitors).
 16. Turn on *Video decoder (experimental)* in the firmware setup.
-17. Experimental, off by default: [video encoder](video-encoder.md).
-18. 1080p60 and 4K30 as a camera in OBS, ffmpeg and Edge. Not in the Camera app, no sound. Connect only a source you trust: [known limit](../drivers/video/rk3xhdmirx/README.md#known-limit-a-source-that-changes-to-a-larger-picture).
-19. Tested on Windows 10.
-20. First turn on *Power button (experimental)* in the firmware setup.
-21. The RECOVERY key is the power button.
-22. Off by default: [40-pin header](dev/pin40.md).
-23. Keep hibernation and Fast Startup off (`powercfg /h off`).
+17. H.264, on by default with firmware newer than 0.7.0: [video encoder](video-encoder.md).
+18. Experimental, off by default: [video encoder](video-encoder.md).
+19. 1080p60 and 4K30 as a camera in OBS, ffmpeg and Edge. Not in the Camera app, no sound. Connect only a source you trust: [known limit](../drivers/video/rk3xhdmirx/README.md#known-limit-a-source-that-changes-to-a-larger-picture).
+20. Tested on Windows 10.
+21. First turn on *Power button (experimental)* in the firmware setup.
+22. The RECOVERY key is the power button.
+23. Off by default: [40-pin header](dev/pin40.md).
+24. Keep hibernation and Fast Startup off (`powercfg /h off`).
 
 Driver names and measured details: [the developers' table](dev/status.md).

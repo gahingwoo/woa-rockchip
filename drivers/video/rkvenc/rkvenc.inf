@@ -4,8 +4,10 @@
 ;
 ; Target: Windows on ARM64. Binds ACPI\RKCP0580, which edk2-rk3588 publishes
 ; only when "Video encoder (experimental)" is on in setup, and ACPI\RKCP0510,
-; the RK3576's, which no firmware publishes yet.
-; \\.\RKVENC is for administrators only unless UserAccess is set (README.md).
+; the RK3576's, which edk2-rk3576 publishes by default on the TaishanPi 3M.
+; The device comes with the H.264 encoder for Media Foundation
+; (tools/rkvencmft) registered and open to desktop programs. encoder.ps1 -Off
+; takes both back; HEVC on the RK3588 needs encoder.ps1 -On.
 ;
 ; Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
 ; SPDX-License-Identifier: GPL-2.0-only
@@ -28,6 +30,7 @@ DefaultDestDir = 13
 
 [SourceDisksFiles]
 rkvenc.sys = 1
+rkvencmft.dll = 1
 
 [Manufacturer]
 %ProviderName% = Standard,NTARM64.10.0...16299
@@ -38,9 +41,52 @@ rkvenc.sys = 1
 
 [RKVENC_Inst.NT]
 CopyFiles = RKVENC_CopyFiles
+AddReg    = RKVENC_Mft
 
 [RKVENC_CopyFiles]
 rkvenc.sys
+rkvencmft.dll
+
+; UserAccess 1: \\.\RKVENC is open to desktop programs. Kept as it is when the
+; value is there already, so encoder.ps1 -Off (0) lasts over updates.
+[RKVENC_Inst.NT.HW]
+AddReg = RKVENC_Hw
+
+[RKVENC_Hw]
+HKR,,UserAccess,0x00010003,1
+
+; What rkvencmft.dll's DllRegisterServer writes for H.264 (MFTRegister): the
+; class, and the hardware encoder with its input types (NV12, IYUV, I420,
+; YV12), its output type and its two attributes.
+[RKVENC_Mft]
+HKLM,%MFT.Class%,,,%MFT.Name%
+HKLM,%MFT.Class%\InprocServer32,,,"%13%\rkvencmft.dll"
+HKLM,%MFT.Class%\InprocServer32,ThreadingModel,,"Both"
+HKLM,%MFT.Category%,,0x00000010
+HKLM,%MFT.Key%,,,%MFT.Name%
+HKLM,%MFT.Key%,MFTFlags,0x00010001,4
+HKLM,%MFT.Key%,InputTypes,0x00000001,\
+  76,69,64,73,00,00,10,00,80,00,00,AA,00,38,9B,71,\
+  4E,56,31,32,00,00,10,00,80,00,00,AA,00,38,9B,71,\
+  76,69,64,73,00,00,10,00,80,00,00,AA,00,38,9B,71,\
+  49,59,55,56,00,00,10,00,80,00,00,AA,00,38,9B,71,\
+  76,69,64,73,00,00,10,00,80,00,00,AA,00,38,9B,71,\
+  49,34,32,30,00,00,10,00,80,00,00,AA,00,38,9B,71,\
+  76,69,64,73,00,00,10,00,80,00,00,AA,00,38,9B,71,\
+  59,56,31,32,00,00,10,00,80,00,00,AA,00,38,9B,71
+HKLM,%MFT.Key%,OutputTypes,0x00000001,\
+  76,69,64,73,00,00,10,00,80,00,00,AA,00,38,9B,71,\
+  48,32,36,34,00,00,10,00,80,00,00,AA,00,38,9B,71
+HKLM,%MFT.Key%,Attributes,0x00000001,\
+  41,46,4D,49,02,00,00,00,AC,66,B8,2F,78,B0,42,49,\
+  AB,6C,00,3D,05,CD,A6,74,1F,00,00,00,00,00,00,00,\
+  28,00,00,00,48,00,00,00,CC,B0,EC,3A,5B,03,CC,4B,\
+  81,85,2B,8D,55,1E,F3,AF,1F,00,00,00,00,00,00,00,\
+  1A,00,00,00,70,00,00,00,72,00,6B,00,76,00,65,00,\
+  6E,00,63,00,2D,00,68,00,32,00,36,00,34,00,2D,00,\
+  65,00,6E,00,63,00,6F,00,64,00,65,00,72,00,00,00,\
+  56,00,45,00,4E,00,5F,00,35,00,30,00,34,00,33,00,\
+  34,00,42,00,35,00,32,00,00,00
 
 [RKVENC_Inst.NT.Services]
 AddService = rkvenc,0x00000002,RKVENC_Service
@@ -64,3 +110,7 @@ DiskName          = "Rockchip Video Encoder Installation Disk"
 RKVENC.DeviceDesc = "Rockchip RK3588 Video Encoder (experimental)"
 RKVENC76.DeviceDesc = "Rockchip RK3576 Video Encoder (experimental)"
 RKVENC.SvcDesc    = "Rockchip Video Encoder"
+MFT.Name          = "Rockchip H.264 Encoder MFT"
+MFT.Class         = "SOFTWARE\Classes\CLSID\{FF41F06F-51EC-49A6-AEA7-8B8142A3A809}"
+MFT.Key           = "SOFTWARE\Classes\MediaFoundation\Transforms\ff41f06f-51ec-49a6-aea7-8b8142a3a809"
+MFT.Category      = "SOFTWARE\Classes\MediaFoundation\Transforms\Categories\f79eac7d-e545-4387-bdee-d647d7bde42a\ff41f06f-51ec-49a6-aea7-8b8142a3a809"
