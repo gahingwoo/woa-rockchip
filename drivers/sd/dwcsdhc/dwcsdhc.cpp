@@ -69,6 +69,15 @@ static BOOLEAN s_Hs200Parameter;
 //
 static BOOLEAN s_Hs200Failed;
 
+//
+// After a bus error in HS200 the sampling point is looked for again, this
+// often in one boot, before the card goes back to 52 MHz. sdport does not do
+// that by itself: it tunes once, when the card is powered up.
+//
+#define HS200_MAX_RETUNES   8
+static ULONG s_Hs200Retunes;
+static BOOLEAN s_Hs200Retuning;
+
 INIT_SEGMENT_BEGIN; //======================================================
 
 static
@@ -1988,9 +1997,10 @@ Return value:
 
         //
         // sdport resets the command line (and the data lines) after a
-        // request failed or timed out. sdport never tunes again, so the
-        // first error in HS200 ends HS200 for this boot. The failed request
-        // is still completed with its error; whatever follows runs at 52 MHz.
+        // request failed or timed out. sdport never tunes again, so that is
+        // done here; when it does not help, whatever follows runs at 52 MHz.
+        // The failed request is still completed with its error, and the disk
+        // class driver sends it again.
         //
 
         if (Aborted) {
@@ -1998,7 +2008,12 @@ Return value:
         }
 
         if (SdhcExtension->Hs200Error &&
+            !s_Hs200Retuning &&
             (KeGetCurrentIrql() == PASSIVE_LEVEL)) {
+
+            if (SdhcHs200Retune(SdhcExtension)) {
+                return STATUS_SUCCESS;
+            }
 
             return SdhcHs200Fallback(SdhcExtension, L"bus error");
         }
@@ -2678,6 +2693,86 @@ Return value:
 
     SdhcPolledEnd(SdhcExtension, &State);
     return Status;
+}
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+BOOLEAN
+SdhcHs200Retune(
+    _In_ PSDHC_EXTENSION SdhcExtension
+    )
+
+/*++
+
+Routine Description:
+
+    After a bus error in HS200: stop whatever the card is doing at 400 kHz,
+    where the sampling point does not matter, and set 200 MHz up and tune
+    again, as sdport does when the card is powered up. The card stays in
+    HS200 timing all the time.
+
+Return value:
+
+    TRUE - The card runs in HS200 again.
+
+    FALSE - It does not, or it was tried too often in this boot. The caller
+    goes back to 52 MHz.
+
+--*/
+
+{
+    ULONG CardStatus;
+    PSDPORT_SLOT_EXTENSION Slot;
+    SDHC_EVENT_STATE State;
+    NTSTATUS Status;
+    WCHAR Text[96];
+
+    if (s_Hs200Failed || (s_Hs200Retunes >= HS200_MAX_RETUNES)) {
+        return FALSE;
+    }
+
+    s_Hs200Retunes += 1;
+    s_Hs200Retuning = TRUE;
+    SdhcHs200Leave(SdhcExtension);
+    (VOID)SdhcResetHost(SdhcExtension, SdResetTypeCmd);
+    (VOID)SdhcResetHost(SdhcExtension, SdResetTypeDat);
+    Status = SdhcSetClock(SdhcExtension, 400);
+    if (NT_SUCCESS(Status)) {
+        SdhcPolledBegin(SdhcExtension, &State);
+        Status = SdhcPolledWaitTransfer(SdhcExtension, &CardStatus);
+        SdhcPolledEnd(SdhcExtension, &State);
+    }
+
+    if (NT_SUCCESS(Status)) {
+        Status = SdhcHs200Start(SdhcExtension, 200000);
+        if (NT_SUCCESS(Status) && !SdhcExtension->Hs200Active) {
+            Status = STATUS_IO_DEVICE_ERROR;
+        }
+    }
+
+    if (NT_SUCCESS(Status)) {
+        Status = SdhcHs200Tune(SdhcExtension);
+    }
+
+    SdhcExtension->Hs200Error = FALSE;
+    s_Hs200Retuning = FALSE;
+    if (!NT_SUCCESS(Status)) {
+        return FALSE;
+    }
+
+    Slot = CONTAINING_RECORD(SdhcExtension,
+                             SDPORT_SLOT_EXTENSION,
+                             PrivateExtension);
+
+    (VOID)RtlStringCchPrintfW(Text, ARRAYSIZE(Text),
+        L"dwcsdhc: HS200 tuned again after a bus error, %u of %u",
+        s_Hs200Retunes, HS200_MAX_RETUNES);
+
+    RkSocLogRefusal((Slot->Miniport != NULL) ?
+                        Slot->Miniport->ConfigurationInfo.DeviceObject : NULL,
+                    STATUS_SUCCESS,
+                    Text);
+
+    return TRUE;
 }
 
 _IRQL_requires_max_(PASSIVE_LEVEL)
