@@ -99,6 +99,7 @@ static BOOLEAN s_NoHs400;
 //
 static BOOLEAN s_Hs400AtStart;
 static BOOLEAN s_Hs400Late;
+static BOOLEAN s_Hs200Cal;
 static BOOLEAN s_Hs400LateDone;
 static ULONG s_Hs400Errors;
 static ULONG s_TraceLeft = 90;
@@ -305,6 +306,9 @@ Return Value:
 
         s_Hs400AtStart =
             SdhcReadParameter((PUNICODE_STRING)RegistryPath, L"Hs400");
+
+        s_Hs200Cal =
+            SdhcReadParameter((PUNICODE_STRING)RegistryPath, L"Hs200Cal");
 
         s_Hs400Late =
             SdhcReadParameter((PUNICODE_STRING)RegistryPath, L"Hs400Late");
@@ -2739,7 +2743,12 @@ Return value:
 --*/
 
 {
+    ULONG CmdOut;
+    ULONG Locked;
     ULONG Loop;
+    ULONG RxClk;
+    ULONG StrbIn;
+    ULONG TxClk;
     ULONG Value;
 
     SdhcWriteRegisterUlong(SdhcExtension,
@@ -2780,25 +2789,39 @@ Return value:
                            DWCMSHC_EMMC_ATCTRL,
                            DWCMSHC_ATCTRL_TUNING);
 
-    SdhcWriteRegisterUlong(SdhcExtension,
-                           DWCMSHC_EMMC_DLL_TXCLK,
-                           DWCMSHC_DLL_DLYENA |
-                           DWCMSHC_DLL_TAPNUM_FROM_SW |
-                           DWCMSHC_DLL_TXCLK_NO_INVERTER |
-                           (SdhcExtension->Hs400Card ?
-                                DWCMSHC_DLL_TXCLK_TAPNUM_90 :
-                                DWCMSHC_DLL_TXCLK_TAPNUM));
+    RxClk = DWCMSHC_DLL_DLYENA;
+    TxClk = DWCMSHC_DLL_DLYENA |
+            DWCMSHC_DLL_TAPNUM_FROM_SW |
+            DWCMSHC_DLL_TXCLK_NO_INVERTER;
 
-    SdhcWriteRegisterUlong(SdhcExtension,
-                           DWCMSHC_EMMC_DLL_CMDOUT,
-                           SdhcExtension->Hs400Card ?
-                               DWCMSHC_DLL_CMDOUT_HS400 : 0);
+    StrbIn = DWCMSHC_DLL_DLYENA | DWCMSHC_DLL_TAPNUM_FROM_SW;
+    CmdOut = 0;
+    Locked = 0;
+    if ((SdhcExtension->RkEmmc->Soc == RkSocRk3576) &&
+        (SdhcExtension->Hs400Card || s_Hs200Cal)) {
+        Locked = DWCMSHC_DLL_TAP_VALUE_SEL | DWCMSHC_DLL_TAP_VALUE(Value);
+    }
 
-    SdhcWriteRegisterUlong(SdhcExtension,
-                           DWCMSHC_EMMC_DLL_STRBIN,
-                           DWCMSHC_DLL_DLYENA |
-                           DWCMSHC_DLL_TAPNUM_FROM_SW |
-                           DWCMSHC_DLL_STRBIN_TAPNUM);
+    if (!SdhcExtension->Hs400Card) {
+        TxClk |= DWCMSHC_DLL_TXCLK_TAPNUM;
+        StrbIn |= DWCMSHC_DLL_STRBIN_TAPNUM;
+
+    } else if (SdhcExtension->RkEmmc->Soc == RkSocRk3576) {
+        TxClk |= DWCMSHC_DLL_TXCLK_TAPNUM_HS400_RK3576;
+        StrbIn |= DWCMSHC_DLL_STRBIN_TAPNUM_HS400_RK3576;
+        CmdOut = DWCMSHC_DLL_CMDOUT_HS400_RK3576 | Locked;
+
+    } else {
+        TxClk |= DWCMSHC_DLL_TXCLK_TAPNUM_HS400;
+        StrbIn |= DWCMSHC_DLL_STRBIN_TAPNUM;
+        CmdOut = DWCMSHC_DLL_CMDOUT_HS400;
+    }
+
+    SdhcWriteRegisterUlong(SdhcExtension, DWCMSHC_EMMC_DLL_RXCLK, RxClk | Locked);
+    SdhcWriteRegisterUlong(SdhcExtension, DWCMSHC_EMMC_DLL_CMDOUT, CmdOut);
+    SdhcWriteRegisterUlong(SdhcExtension, DWCMSHC_EMMC_DLL_TXCLK, TxClk | Locked);
+    SdhcWriteRegisterUlong(SdhcExtension, DWCMSHC_EMMC_DLL_STRBIN, StrbIn | Locked);
+    SdhcTrace(L"dll", TxClk | Locked, CmdOut, StrbIn | Locked);
 
     return TRUE;
 }

@@ -155,10 +155,24 @@ Environment:
 // 90 degrees, and the command output on the inverted clock
 //
 #define DWCMSHC_ENHANCED_STROBE                      (1 << 8)
-#define DWCMSHC_DLL_TXCLK_TAPNUM_90                  0xA
+#define DWCMSHC_DLL_TXCLK_TAPNUM_HS400               0x9
 #define DWCMSHC_DLL_CMDOUT_HS400                     ((1 << 29) | (1 << 28) | \
                                                       DWCMSHC_DLL_DLYENA | \
                                                       DWCMSHC_DLL_TAPNUM_FROM_SW | 0x8)
+
+//
+// The RK3576 needs other taps for HS400, and the locked value of the DLL
+// (twice the low byte of STATUS0) in every delay line. With the values above
+// its reads work and its writes fail. Armbian's Linux runs the TaishanPi 3M
+// with these.
+//
+#define DWCMSHC_DLL_TAP_VALUE_SEL                    (1 << 25)
+#define DWCMSHC_DLL_TAP_VALUE(Status0)               ((((Status0) & 0x7F) << 1) << 8)
+#define DWCMSHC_DLL_TXCLK_TAPNUM_HS400_RK3576        0x7
+#define DWCMSHC_DLL_CMDOUT_HS400_RK3576              ((1 << 30) | (1 << 28) | \
+                                                      DWCMSHC_DLL_DLYENA | \
+                                                      DWCMSHC_DLL_TAPNUM_FROM_SW | 0x7)
+#define DWCMSHC_DLL_STRBIN_TAPNUM_HS400_RK3576       0x5
 
 // Below this the delay lines are off and the mode is not HS200.
 #define SDHC_HS200_MIN_KHZ                           100000
