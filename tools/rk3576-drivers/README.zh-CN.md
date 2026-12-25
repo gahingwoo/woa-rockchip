@@ -50,6 +50,8 @@ Windows 10（19041 到 19045）和 Windows 11 各装适合自己版本号的驱�
     install.cmd /online rock4d
     shutdown /r /t 0
 
+装完尽快重启。重启之前不要停用、启用或重启任何设备，尤其是显卡：Windows 会在桌面运行时换掉它的驱动，关机可能卡住。
+
 它只暂存驱动（`pnputil /add-driver`，从不加 `/install`：现在什么都不会启动），
 并把没有驱动或驱动比包里旧的设备标记为下次启动时重装，现在不在线的设备也标记（回来时重装）。它从不标记 SD/eMMC 主控（dwcsdhc、dwcmshc），
 因为 Windows 可能正从它们启动；以太网卡只有在没有驱动时才标记。对 SD/eMMC 主控，它改为把服务的 ImagePath
@@ -89,6 +91,8 @@ DISM 把驱动包放进镜像的 DriverStore。它是否会把已有的 SD/eMMC 
 
     install.cmd /uninstall rk3588
     shutdown /r /t 0
+
+先保存好工作，卸载后马上重启。显卡驱动是在桌面运行时卸掉的，这次关机可能卡住：如果“正在重新启动”超过十分钟，就按 RESET 或断电再上电。
 
 | 安装的驱动 | 设备 | 需要 |
 |---|---|---|

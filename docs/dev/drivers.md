@@ -84,7 +84,8 @@ runs from them. Update them offline from WinPE.
 
 For a device that already has a driver, `pnputil /add-driver` followed by a
 restart keeps the old driver, and `/install` on a running audio, DMA,
-display or Bluetooth driver has bugchecked the TaishanPi 3M. Instead:
+display or Bluetooth driver has bugchecked the TaishanPi 3M. With the display
+driver the next shutdown can hang as well. Instead:
 
 1. Stage the package only: `pnputil /add-driver <name>.inf`.
 2. As SYSTEM, set bit 0x20 (`CONFIGFLAG_REINSTALL`) in `ConfigFlags` under

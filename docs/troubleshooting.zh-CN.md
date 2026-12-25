@@ -39,6 +39,8 @@ Windows 启动之前的问题、刷写、固件设置：[固件帮助](https://e
        pnputil /enable-device "ACPI\RKCP7402\0"
        shutdown /r /t 0
 
+先保存好工作，最后一行要马上运行。在 Windows 运行时停用或启用显卡，下一次关机可能卡住：如果“正在重新启动”超过十分钟，就按 RESET。
+
 `RKCP7402` 是 CM5-IO、TaishanPi 3M 和 ROCK 4D 的 GPU。
 
 如果板上还有 Armbian，就更简单。启动 Armbian，运行：

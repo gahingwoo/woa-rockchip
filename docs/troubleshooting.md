@@ -45,6 +45,10 @@ Seen on the TaishanPi 3M with driver packages 0.8.0 and 0.8.1; 0.8.3 fixes it.
        pnputil /enable-device "ACPI\RKCP7402\0"
        shutdown /r /t 0
 
+Run the last line at once, with everything saved. Switching the graphics off
+or on while Windows runs can make the next shutdown hang: if "Restarting"
+stays for more than ten minutes, press RESET.
+
 `RKCP7402` is the GPU of the CM5-IO, the TaishanPi 3M and the ROCK 4D.
 
 If the board also has Armbian, that is easier. Start Armbian and run:

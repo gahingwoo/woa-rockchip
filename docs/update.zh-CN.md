@@ -20,7 +20,7 @@
 | Radxa ROCK 4D | `rock4d` |
 | 其他 RK3588 板子 | `rk3588`，先读[这一页](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.zh-CN.md) |
 
-重启之前什么都不会变。重启两分钟后驱动包会自己检查一遍；如果还要再重启一次，会有提示。
+重启之前什么都不会变。请尽快重启，重启之前不要在设备管理器里停用或启用显卡：Windows 会当场换掉驱动，关机可能卡住。重启两分钟后驱动包会自己检查一遍；如果还要再重启一次，会有提示。
 
 这些驱动需要 Windows 的测试签名模式，我们的安装方式会自动打开。没打开的话：运行 `bcdedit /set testsigning on`，然后重启。安全启动必须关闭。
 
