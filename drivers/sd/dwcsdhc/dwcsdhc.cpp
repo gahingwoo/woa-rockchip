@@ -179,6 +179,15 @@ static BOOLEAN s_Hs400Failed;
 //
 static BOOLEAN s_Hs400Error;
 
+//
+// The command and address of the last request that failed in HS400. The same
+// one failing again is no passing disturbance: the disk driver gives a
+// request up after a few tries, so HS400 has to go before that.
+//
+static ULONG s_Hs400LastIndex;
+static ULONG s_Hs400LastArgument;
+static BOOLEAN s_Hs400Again;
+
 INIT_SEGMENT_BEGIN; //======================================================
 
 static
@@ -1766,6 +1775,15 @@ Return value:
         if (SdhcExtension->Hs200Active) {
             SdhcExtension->Hs200Error = TRUE;
             if (SdhcExtension->Hs400Card) {
+                if (s_Hs400Error &&
+                    (s_Hs400LastIndex == Request->Command.Index) &&
+                    (s_Hs400LastArgument == Request->Command.Argument)) {
+
+                    s_Hs400Again = TRUE;
+                }
+
+                s_Hs400LastIndex = Request->Command.Index;
+                s_Hs400LastArgument = Request->Command.Argument;
                 s_Hs400Error = TRUE;
             }
         }
@@ -2671,6 +2689,50 @@ Routine Description:
 }
 
 static
+NTSTATUS
+SdhcHs200StopCard(
+    _In_ PSDHC_EXTENSION SdhcExtension
+    )
+
+/*++
+
+Routine Description:
+
+    400 kHz with the controller in its plain mode, where the timing the card
+    is in does not matter for commands, and the card in its transfer state.
+
+    After a failed transfer the card may still be sending or receiving. The
+    controller takes that for a transfer of its own as soon as the clock
+    runs, and the next command with data then never starts: so its data line
+    is reset once more after the card has been stopped.
+
+--*/
+
+{
+    ULONG CardStatus;
+    SDHC_EVENT_STATE State;
+    NTSTATUS Status;
+
+    SdhcHs200Leave(SdhcExtension);
+    (VOID)SdhcResetHost(SdhcExtension, SdResetTypeCmd);
+    (VOID)SdhcResetHost(SdhcExtension, SdResetTypeDat);
+    Status = SdhcSetClock(SdhcExtension, 400);
+    if (!NT_SUCCESS(Status)) {
+        return Status;
+    }
+
+    SdhcPolledBegin(SdhcExtension, &State);
+    Status = SdhcPolledWaitTransfer(SdhcExtension, &CardStatus);
+    SdhcPolledEnd(SdhcExtension, &State);
+    SdhcTrace(L"stopped", Status, CardStatus,
+              SdhcReadRegisterUlong(SdhcExtension, SDHC_PRESENT_STATE));
+
+    (VOID)SdhcResetHost(SdhcExtension, SdResetTypeCmd);
+    (VOID)SdhcResetHost(SdhcExtension, SdResetTypeDat);
+    return Status;
+}
+
+static
 VOID
 SdhcHs200SetHostMode(
     _In_ PSDHC_EXTENSION SdhcExtension,
@@ -3111,28 +3173,6 @@ Routine Description:
 
 static
 NTSTATUS
-SdhcHs400SlowClock(
-    _In_ PSDHC_EXTENSION SdhcExtension
-    )
-
-/*++
-
-Routine Description:
-
-    400 kHz with the controller in its plain mode, where the timing the card
-    is in does not matter for commands.
-
---*/
-
-{
-    SdhcHs200Leave(SdhcExtension);
-    (VOID)SdhcResetHost(SdhcExtension, SdResetTypeCmd);
-    (VOID)SdhcResetHost(SdhcExtension, SdResetTypeDat);
-    return SdhcSetClock(SdhcExtension, 400);
-}
-
-static
-NTSTATUS
 SdhcHs400Back(
     _In_ PSDHC_EXTENSION SdhcExtension,
     _In_ NTSTATUS Status
@@ -3156,7 +3196,7 @@ Routine Description:
         L"dwcsdhc: HS400 did not work (0x%08X), back to HS200", Status);
 
     SdhcHs400Log(SdhcExtension, Status, Text);
-    Status = SdhcHs400SlowClock(SdhcExtension);
+    Status = SdhcHs200StopCard(SdhcExtension);
     if (NT_SUCCESS(Status)) {
         SdhcPolledBegin(SdhcExtension, &State);
         Status = SdhcPolledSwitch(SdhcExtension, SDHC_SWITCH_HIGH_SPEED);
@@ -3252,7 +3292,7 @@ Return value:
     }
 
     s_Hs200Retuning = TRUE;
-    Status = SdhcHs400SlowClock(SdhcExtension);
+    Status = SdhcHs200StopCard(SdhcExtension);
     if (NT_SUCCESS(Status)) {
         SdhcPolledBegin(SdhcExtension, &State);
         Status = SdhcPolledSwitch(SdhcExtension, SDHC_SWITCH_HIGH_SPEED);
@@ -3327,9 +3367,7 @@ Return value:
 --*/
 
 {
-    ULONG CardStatus;
     PSDPORT_SLOT_EXTENSION Slot;
-    SDHC_EVENT_STATE State;
     NTSTATUS Status;
     WCHAR Text[96];
     ULONG Try;
@@ -3341,7 +3379,7 @@ Return value:
     s_Hs200Retunes += 1;
     if (SdhcExtension->Hs400Card) {
         s_Hs400Errors += 1;
-        if (s_Hs400Errors > 5) {
+        if (s_Hs400Again || (s_Hs400Errors > 5)) {
             return NT_SUCCESS(SdhcHs400Back(SdhcExtension, STATUS_IO_DEVICE_ERROR));
         }
     }
@@ -3349,16 +3387,7 @@ Return value:
     s_Hs200Retuning = TRUE;
     Status = STATUS_IO_DEVICE_ERROR;
     for (Try = 0; Try < HS200_RETUNE_TRIES; Try++) {
-        SdhcHs200Leave(SdhcExtension);
-        (VOID)SdhcResetHost(SdhcExtension, SdResetTypeCmd);
-        (VOID)SdhcResetHost(SdhcExtension, SdResetTypeDat);
-        Status = SdhcSetClock(SdhcExtension, 400);
-        if (NT_SUCCESS(Status)) {
-            SdhcPolledBegin(SdhcExtension, &State);
-            Status = SdhcPolledWaitTransfer(SdhcExtension, &CardStatus);
-            SdhcPolledEnd(SdhcExtension, &State);
-        }
-
+        Status = SdhcHs200StopCard(SdhcExtension);
         if (NT_SUCCESS(Status)) {
             Status = SdhcHs200Start(SdhcExtension, 200000);
 
@@ -3467,13 +3496,9 @@ Return value:
     ULONG Try;
 
     s_Hs200Failed = TRUE;
-    SdhcHs200Leave(SdhcExtension);
     SdhcExtension->Hs200Requested = FALSE;
     SdhcExtension->Hs200Error = FALSE;
-
-    (VOID)SdhcResetHost(SdhcExtension, SdResetTypeCmd);
-    (VOID)SdhcResetHost(SdhcExtension, SdResetTypeDat);
-    Status = SdhcSetClock(SdhcExtension, 400);
+    Status = SdhcHs200StopCard(SdhcExtension);
     if (NT_SUCCESS(Status)) {
         SdhcPolledBegin(SdhcExtension, &State);
         Deadline = KeQueryInterruptTime() + SDHC_FALLBACK_100NS;
@@ -3517,6 +3542,9 @@ Return value:
 
         (VOID)SdhcSetClock(SdhcExtension, SDHC_FALLBACK_FAILED_KHZ);
     }
+
+    SdhcTrace(L"FALLBACK 52 MHz", Status, SdhcExtension->Hs400Card,
+              SdhcReadRegisterUlong(SdhcExtension, SDHC_PRESENT_STATE));
 
     if (Reason != NULL) {
         Slot = CONTAINING_RECORD(SdhcExtension,
