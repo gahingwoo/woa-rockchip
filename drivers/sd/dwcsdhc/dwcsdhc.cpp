@@ -108,6 +108,58 @@ SdhcHs200Now(
     return (ULONG)(KeQueryInterruptTime() / 10000);
 }
 
+//
+// Test build: every line also goes to the RK3576's debug UART (0x2AD40000,
+// left running by the firmware), so that a start without a disk can be read.
+//
+static volatile ULONG *s_Uart;
+static HS200_TRACE s_Hs200Commands[HS200_TRACE_SIZE];
+static ULONG s_Hs200CommandNext;
+
+static
+VOID
+SdhcSerial(
+    _In_z_ PCWSTR Text
+    )
+{
+    ULONG Index;
+    ULONG Wait;
+    WCHAR Char;
+
+    if (s_Uart == NULL) {
+        return;
+    }
+
+    for (Index = 0; Index < 120; Index++) {
+        Char = Text[Index];
+        if (Char == L'\0') {
+            break;
+        }
+
+        for (Wait = 0; Wait < 200; Wait++) {
+            if ((READ_REGISTER_ULONG(&s_Uart[5]) & 0x20) != 0) {
+                break;
+            }
+
+            KeStallExecutionProcessor(1);
+        }
+
+        WRITE_REGISTER_ULONG(&s_Uart[0], (ULONG)Char & 0x7F);
+    }
+
+    for (Index = 0; Index < 2; Index++) {
+        for (Wait = 0; Wait < 200; Wait++) {
+            if ((READ_REGISTER_ULONG(&s_Uart[5]) & 0x20) != 0) {
+                break;
+            }
+
+            KeStallExecutionProcessor(1);
+        }
+
+        WRITE_REGISTER_ULONG(&s_Uart[0], (Index == 0) ? 13 : 10);
+    }
+}
+
 static
 VOID
 SdhcHs200Trace(
@@ -122,6 +174,13 @@ SdhcHs200Trace(
     Entry->Time = SdhcHs200Now();
     Entry->Argument = Argument;
     Entry->Operation = Operation;
+    if (s_Hs200TraceNext < 400) {
+        WCHAR Text[64];
+
+        (VOID)RtlStringCchPrintfW(Text, ARRAYSIZE(Text), L"mmc op %C %u t=%u",
+                                  Operation, Argument, Entry->Time);
+        SdhcSerial(Text);
+    }
 }
 
 static
@@ -134,6 +193,7 @@ SdhcHs200Log(
 {
     PSDPORT_SLOT_EXTENSION Slot;
 
+    SdhcSerial(Text);
     Slot = CONTAINING_RECORD(SdhcExtension,
                              SDPORT_SLOT_EXTENSION,
                              PrivateExtension);
@@ -966,6 +1026,27 @@ Return value:
         }
     }
 
+    if (!CrashdumpMode && (s_Uart == NULL) &&
+        (SdhcExtension->RkEmmc->Soc == RkSocRk3576)) {
+
+        PHYSICAL_ADDRESS Uart;
+        WCHAR Text[96];
+
+        Uart.QuadPart = 0x2AD40000;
+        s_Uart = (volatile ULONG *)MmMapIoSpaceEx(Uart, 0x100,
+                                                  PAGE_READWRITE | PAGE_NOCACHE);
+
+        (VOID)RtlStringCchPrintfW(Text, ARRAYSIZE(Text),
+            L"mmc start t=%u clksel=%08X ps=%08X clk=%04X hc=%02X hc2=%04X",
+            SdhcHs200Now(), READ_REGISTER_ULONG(s_CruClkSel),
+            SdhcReadRegisterUlong(SdhcExtension, SDHC_PRESENT_STATE),
+            SdhcReadRegisterUshort(SdhcExtension, SDHC_CLOCK_CONTROL),
+            SdhcReadRegisterUchar(SdhcExtension, SDHC_HOST_CONTROL),
+            SdhcReadRegisterUshort(SdhcExtension, SDHC_HOST_CONTROL2));
+
+        SdhcSerial(Text);
+    }
+
     if (!CrashdumpMode) {
         SdhcExtension->CruClkSel = s_CruClkSel;
         SdhcCrashdumpPublish(PrivateExtension);
@@ -1576,6 +1657,24 @@ Return value:
     //
 
     InterlockedIncrement(&s_Hs200Requests);
+    if (Request->Type != SdRequestTypeStartTransfer) {
+        HS200_TRACE *Entry;
+
+        Entry = &s_Hs200Commands[s_Hs200CommandNext % HS200_TRACE_SIZE];
+        s_Hs200CommandNext += 1;
+        Entry->Time = SdhcHs200Now();
+        Entry->Argument = Request->Command.Argument;
+        Entry->Operation = (CHAR)Request->Command.Index;
+        if (s_Hs200CommandNext < 80) {
+            WCHAR Text[64];
+
+            (VOID)RtlStringCchPrintfW(Text, ARRAYSIZE(Text),
+                                      L"mmc CMD%u %08X t=%u",
+                                      Request->Command.Index,
+                                      Request->Command.Argument, Entry->Time);
+            SdhcSerial(Text);
+        }
+    }
 
     switch (Request->Type) {
     case SdRequestTypeCommandNoTransfer:
@@ -1700,6 +1799,14 @@ Return value:
     // 
 
     if (Errors) {
+        WCHAR Text[96];
+
+        (VOID)RtlStringCchPrintfW(Text, ARRAYSIZE(Text),
+            L"mmc error %04X ev=%04X CMD%u %08X t=%u hs200=%u",
+            Errors, Events, Request->Command.Index, Request->Command.Argument,
+            SdhcHs200Now(), SdhcExtension->Hs200Active);
+
+        SdhcSerial(Text);
         if (SdhcExtension->Hs200Active) {
             SdhcExtension->Hs200Error = TRUE;
             s_Hs200ErrorBits = (USHORT)Errors;
@@ -2846,31 +2953,77 @@ Return value:
         s_Hs200ErrorBits = 0;
     }
 
-    s_Hs200Stage = 1;
+    {
+        ULONG Index;
+        HS200_TRACE *Entry[4];
+
+        for (Index = 0; Index < 4; Index++) {
+            Entry[Index] = &s_Hs200Commands[(s_Hs200CommandNext - 4 + Index) %
+                                            HS200_TRACE_SIZE];
+        }
+
+        (VOID)RtlStringCchPrintfW(Text, ARRAYSIZE(Text),
+            L"dwcsdhc: cmds %u:%X@%u %u:%X@%u %u:%X@%u %u:%X@%u",
+            (ULONG)(UCHAR)Entry[0]->Operation, Entry[0]->Argument, Entry[0]->Time,
+            (ULONG)(UCHAR)Entry[1]->Operation, Entry[1]->Argument, Entry[1]->Time,
+            (ULONG)(UCHAR)Entry[2]->Operation, Entry[2]->Argument, Entry[2]->Time,
+            (ULONG)(UCHAR)Entry[3]->Operation, Entry[3]->Argument, Entry[3]->Time);
+
+        SdhcHs200Log(SdhcExtension, STATUS_SUCCESS, Text);
+    }
+
     s_Hs200Retunes += 1;
     s_Hs200Retuning = TRUE;
-    SdhcHs200Leave(SdhcExtension);
-    (VOID)SdhcResetHost(SdhcExtension, SdResetTypeCmd);
-    (VOID)SdhcResetHost(SdhcExtension, SdResetTypeDat);
-    Status = SdhcSetClock(SdhcExtension, 400);
-    if (NT_SUCCESS(Status)) {
-        s_Hs200Stage = 2;
-        SdhcPolledBegin(SdhcExtension, &State);
-        Status = SdhcPolledWaitTransfer(SdhcExtension, &CardStatus);
-        SdhcPolledEnd(SdhcExtension, &State);
-    }
 
-    if (NT_SUCCESS(Status)) {
-        s_Hs200Stage = 3;
-        Status = SdhcHs200Start(SdhcExtension, 200000);
-        if (NT_SUCCESS(Status) && !SdhcExtension->Hs200Active) {
-            Status = STATUS_IO_DEVICE_ERROR;
+    //
+    // Test build: try the other PLL too, and wait longer and longer, to tell
+    // a short disturbance from a setting that never works.
+    //
+
+    Status = STATUS_IO_DEVICE_ERROR;
+    for (ULONG Try = 0; Try < 6; Try++) {
+        static const USHORT Delay[6] = { 0, 0, 20, 100, 400, 1000 };
+
+        if (Delay[Try] != 0) {
+            SdPortWait((ULONG)Delay[Try] * 1000);
         }
-    }
 
-    if (NT_SUCCESS(Status)) {
-        s_Hs200Stage = 4;
-        Status = SdhcHs200Tune(SdhcExtension);
+        s_Hs200Stage = 1;
+        SdhcHs200Leave(SdhcExtension);
+        (VOID)SdhcResetHost(SdhcExtension, SdResetTypeCmd);
+        (VOID)SdhcResetHost(SdhcExtension, SdResetTypeDat);
+        Status = SdhcSetClock(SdhcExtension, 400);
+        if (NT_SUCCESS(Status)) {
+            s_Hs200Stage = 2;
+            SdhcPolledBegin(SdhcExtension, &State);
+            Status = SdhcPolledWaitTransfer(SdhcExtension, &CardStatus);
+            SdhcPolledEnd(SdhcExtension, &State);
+        }
+
+        if (NT_SUCCESS(Status)) {
+            s_Hs200Stage = 3;
+            Status = SdhcHs200Start(SdhcExtension, (Try & 1) ? 198000 : 200000);
+            if (NT_SUCCESS(Status) && !SdhcExtension->Hs200Active) {
+                Status = STATUS_IO_DEVICE_ERROR;
+            }
+        }
+
+        if (NT_SUCCESS(Status)) {
+            s_Hs200Stage = 4;
+            Status = SdhcHs200Tune(SdhcExtension);
+        }
+
+        (VOID)RtlStringCchPrintfW(Text, ARRAYSIZE(Text),
+            L"dwcsdhc: try %u stage %u %08X clksel=%08X ps=%08X t=%u",
+            Try, s_Hs200Stage, Status,
+            READ_REGISTER_ULONG(SdhcExtension->CruClkSel),
+            SdhcReadRegisterUlong(SdhcExtension, SDHC_PRESENT_STATE),
+            SdhcHs200Now());
+
+        SdhcHs200Log(SdhcExtension, Status, Text);
+        if (NT_SUCCESS(Status) || s_Hs200Failed) {
+            break;
+        }
     }
 
     SdhcExtension->Hs200Error = FALSE;
@@ -2996,6 +3149,8 @@ Return value:
         (VOID)RtlStringCchPrintfW(Text, ARRAYSIZE(Text),
             L"dwcsdhc: HS200 off, %ws; back to 52 MHz: 0x%08X",
             Reason, Status);
+
+        SdhcSerial(Text);
 
         RkSocLogRefusal((Slot->Miniport != NULL) ?
                             Slot->Miniport->ConfigurationInfo.DeviceObject : NULL,
