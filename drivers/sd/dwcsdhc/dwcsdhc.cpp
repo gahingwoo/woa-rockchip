@@ -74,7 +74,7 @@ static BOOLEAN s_Hs200Failed;
 // often in one boot, before the card goes back to 52 MHz. sdport does not do
 // that by itself: it tunes once, when the card is powered up.
 //
-#define HS200_MAX_RETUNES   8
+#define HS200_MAX_RETUNES   32
 static ULONG s_Hs200Retunes;
 static BOOLEAN s_Hs200Retuning;
 
@@ -1802,8 +1802,10 @@ Return value:
         WCHAR Text[96];
 
         (VOID)RtlStringCchPrintfW(Text, ARRAYSIZE(Text),
-            L"mmc error %04X ev=%04X CMD%u %08X t=%u hs200=%u",
-            Errors, Events, Request->Command.Index, Request->Command.Argument,
+            L"mmc error %04X ac=%04X ev=%04X CMD%u %08X t=%u hs200=%u",
+            Errors,
+            SdhcReadRegisterUshort(SdhcExtension, SDHC_AUTO_CMD12_ERROR_STATUS),
+            Events, Request->Command.Index, Request->Command.Argument,
             SdhcHs200Now(), SdhcExtension->Hs200Active);
 
         SdhcSerial(Text);
@@ -4643,7 +4645,23 @@ Return value:
     if (BlockCount > 1) {
         TransferMode |= SDHC_TM_MULTIBLOCK;
         TransferMode |= SDHC_TM_BLKCNT_ENABLE;
-        TransferMode |= SDHC_TM_AUTO_CMD12_ENABLE;
+
+        //
+        // In HS200 tell the card the length first (CMD23), as Linux does for
+        // every eMMC, so that no transfer has to be stopped: the stop command
+        // the controller sends on its own (Auto CMD12) failed about once in
+        // 20000 commands on the RK3576. The count goes into Argument 2, the
+        // register at offset 0, below.
+        //
+
+        if (SdhcExtension->Hs200Active &&
+            ((Request->Command.Index == 18) || (Request->Command.Index == 25))) {
+
+            TransferMode |= SDHC_TM_AUTO_CMD23_ENABLE;
+
+        } else {
+            TransferMode |= SDHC_TM_AUTO_CMD12_ENABLE;
+        }
     }
 
     if (Request->Command.TransferMethod == SdTransferMethodSgDma) {
