@@ -3189,9 +3189,10 @@ Return value:
     if (NT_SUCCESS(Status)) {
         s_Hs200Retuning = FALSE;
         SdhcExtension->Hs200Error = FALSE;
-        SdhcHs400Log(SdhcExtension,
-                     STATUS_SUCCESS,
-                     L"dwcsdhc: HS400 with enhanced strobe, 200 MHz");
+
+        //
+        // Nothing in the event log: its entries are errors to the reader.
+        //
 
         return STATUS_SUCCESS;
     }
