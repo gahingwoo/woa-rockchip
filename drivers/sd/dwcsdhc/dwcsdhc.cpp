@@ -94,9 +94,27 @@ static BOOLEAN s_Hs200Retuning;
 static BOOLEAN s_NoHs400;
 
 //
+// Errors in HS400 in this start; after the last one HS200 takes over.
+//
+#define HS400_MAX_ERRORS    5
+static ULONG s_Hs400Errors;
+
+//
+// Parameters\NoFastEmmc = 1 leaves the eMMC at 52 MHz on a chip where the
+// driver goes on to HS400 by itself (RK_EMMC_SOC FastDefault).
+//
+static BOOLEAN s_NoFastEmmc;
+
+//
 // HS400 was tried and did not work in this boot: HS200 it is until the next.
 //
 static BOOLEAN s_Hs400Failed;
+
+//
+// A request failed in HS400. When sdport then identifies the card again, it
+// could not get along with HS400, and HS200 it is for the rest of this start.
+//
+static BOOLEAN s_Hs400Error;
 
 INIT_SEGMENT_BEGIN; //======================================================
 
@@ -229,6 +247,9 @@ Return Value:
 
         s_NoHs400 =
             SdhcReadParameter((PUNICODE_STRING)RegistryPath, L"NoHs400");
+
+        s_NoFastEmmc =
+            SdhcReadParameter((PUNICODE_STRING)RegistryPath, L"NoFastEmmc");
     }
 
     SDPORT_INITIALIZATION_DATA InitializationData;
@@ -1063,7 +1084,8 @@ Return value:
         SdhcExtension->RkEmmc->Hs200 &&
         Capabilities->Supported.BusWidth8Bit &&
         !s_Hs200Failed &&
-        (s_Hs200Parameter || SdhcHs200Enabled(PrivateExtension))) {
+        ((SdhcExtension->RkEmmc->FastDefault && !s_NoFastEmmc) ||
+         s_Hs200Parameter || SdhcHs200Enabled(PrivateExtension))) {
 
         SdhcExtension->Hs200Allowed = TRUE;
         Capabilities->Supported.HS200 = 1;
@@ -1640,6 +1662,9 @@ Return value:
     if (Errors) {
         if (SdhcExtension->Hs200Active) {
             SdhcExtension->Hs200Error = TRUE;
+            if (SdhcExtension->Hs400Card) {
+                s_Hs400Error = TRUE;
+            }
         }
 
         Request->RequiredEvents = 0;
@@ -2018,6 +2043,9 @@ Return value:
         SdhcExtension->Hs200Requested = FALSE;
         SdhcExtension->Hs200Error = FALSE;
         SdhcExtension->Hs400Card = FALSE;
+        if (s_Hs400Error) {
+            s_Hs400Failed = TRUE;
+        }
 
     } else if (SdhcExtension->Hs200Active) {
 
@@ -2031,6 +2059,9 @@ Return value:
 
         if (Aborted) {
             SdhcExtension->Hs200Error = TRUE;
+            if (SdhcExtension->Hs400Card) {
+                s_Hs400Error = TRUE;
+            }
         }
 
         if (SdhcExtension->Hs200Error &&
@@ -2628,7 +2659,12 @@ Return value:
 --*/
 
 {
+    ULONG CmdOut;
+    ULONG Locked;
     ULONG Loop;
+    ULONG RxClk;
+    ULONG StrbIn;
+    ULONG TxClk;
     ULONG Value;
 
     SdhcWriteRegisterUlong(SdhcExtension,
@@ -2669,25 +2705,39 @@ Return value:
                            DWCMSHC_EMMC_ATCTRL,
                            DWCMSHC_ATCTRL_TUNING);
 
-    SdhcWriteRegisterUlong(SdhcExtension,
-                           DWCMSHC_EMMC_DLL_TXCLK,
-                           DWCMSHC_DLL_DLYENA |
-                           DWCMSHC_DLL_TAPNUM_FROM_SW |
-                           DWCMSHC_DLL_TXCLK_NO_INVERTER |
-                           (SdhcExtension->Hs400Card ?
-                                DWCMSHC_DLL_TXCLK_TAPNUM_90 :
-                                DWCMSHC_DLL_TXCLK_TAPNUM));
+    RxClk = DWCMSHC_DLL_DLYENA;
+    TxClk = DWCMSHC_DLL_DLYENA |
+            DWCMSHC_DLL_TAPNUM_FROM_SW |
+            DWCMSHC_DLL_TXCLK_NO_INVERTER;
 
-    SdhcWriteRegisterUlong(SdhcExtension,
-                           DWCMSHC_EMMC_DLL_CMDOUT,
-                           SdhcExtension->Hs400Card ?
-                               DWCMSHC_DLL_CMDOUT_HS400 : 0);
+    StrbIn = DWCMSHC_DLL_DLYENA | DWCMSHC_DLL_TAPNUM_FROM_SW;
+    CmdOut = 0;
+    Locked = 0;
+    if ((SdhcExtension->RkEmmc->Soc == RkSocRk3576) &&
+        SdhcExtension->Hs400Card) {
 
-    SdhcWriteRegisterUlong(SdhcExtension,
-                           DWCMSHC_EMMC_DLL_STRBIN,
-                           DWCMSHC_DLL_DLYENA |
-                           DWCMSHC_DLL_TAPNUM_FROM_SW |
-                           DWCMSHC_DLL_STRBIN_TAPNUM);
+        Locked = DWCMSHC_DLL_TAP_VALUE_SEL | DWCMSHC_DLL_TAP_VALUE(Value);
+    }
+
+    if (!SdhcExtension->Hs400Card) {
+        TxClk |= DWCMSHC_DLL_TXCLK_TAPNUM;
+        StrbIn |= DWCMSHC_DLL_STRBIN_TAPNUM;
+
+    } else if (SdhcExtension->RkEmmc->Soc == RkSocRk3576) {
+        TxClk |= DWCMSHC_DLL_TXCLK_TAPNUM_HS400_RK3576;
+        StrbIn |= DWCMSHC_DLL_STRBIN_TAPNUM_HS400_RK3576;
+        CmdOut = DWCMSHC_DLL_CMDOUT_HS400_RK3576 | Locked;
+
+    } else {
+        TxClk |= DWCMSHC_DLL_TXCLK_TAPNUM_HS400;
+        StrbIn |= DWCMSHC_DLL_STRBIN_TAPNUM;
+        CmdOut = DWCMSHC_DLL_CMDOUT_HS400;
+    }
+
+    SdhcWriteRegisterUlong(SdhcExtension, DWCMSHC_EMMC_DLL_RXCLK, RxClk | Locked);
+    SdhcWriteRegisterUlong(SdhcExtension, DWCMSHC_EMMC_DLL_CMDOUT, CmdOut);
+    SdhcWriteRegisterUlong(SdhcExtension, DWCMSHC_EMMC_DLL_TXCLK, TxClk | Locked);
+    SdhcWriteRegisterUlong(SdhcExtension, DWCMSHC_EMMC_DLL_STRBIN, StrbIn | Locked);
 
     return TRUE;
 }
@@ -2880,6 +2930,25 @@ Return value:
 }
 
 static
+BOOLEAN
+SdhcFastByDefault(
+    _In_ PSDHC_EXTENSION SdhcExtension
+    )
+
+/*++
+
+Routine Description:
+
+    Nobody asked for HS200: the driver went there on its own, on the way to
+    HS400. Without HS400 the card then runs at 52 MHz, not in HS200.
+
+--*/
+
+{
+    return (BOOLEAN)(SdhcExtension->RkEmmc->FastDefault && !s_Hs200Parameter);
+}
+
+static
 VOID
 SdhcHs400Log(
     _In_ PSDHC_EXTENSION SdhcExtension,
@@ -2944,6 +3013,7 @@ Routine Description:
     }
 
     SdhcPolledEnd(SdhcExtension, &State);
+
     return Status;
 }
 
@@ -2967,6 +3037,72 @@ Routine Description:
     (VOID)SdhcResetHost(SdhcExtension, SdResetTypeCmd);
     (VOID)SdhcResetHost(SdhcExtension, SdResetTypeDat);
     return SdhcSetClock(SdhcExtension, 400);
+}
+
+static
+NTSTATUS
+SdhcHs400Back(
+    _In_ PSDHC_EXTENSION SdhcExtension,
+    _In_ NTSTATUS Status
+    )
+
+/*++
+
+Routine Description:
+
+    Back to HS200, and tuned again; no HS400 until the next start.
+
+--*/
+
+{
+    SDHC_EVENT_STATE State;
+    WCHAR Text[96];
+
+    s_Hs200Retuning = TRUE;
+    s_Hs400Failed = TRUE;
+    (VOID)RtlStringCchPrintfW(Text, ARRAYSIZE(Text),
+        L"dwcsdhc: HS400 did not work (0x%08X), back to HS200", Status);
+
+    SdhcHs400Log(SdhcExtension, Status, Text);
+    Status = SdhcHs400SlowClock(SdhcExtension);
+    if (NT_SUCCESS(Status)) {
+        SdhcPolledBegin(SdhcExtension, &State);
+        Status = SdhcPolledSwitch(SdhcExtension, SDHC_SWITCH_HIGH_SPEED);
+        if (NT_SUCCESS(Status)) {
+            Status = SdhcPolledSwitch(SdhcExtension, SDHC_SWITCH_8BIT);
+        }
+
+        if (NT_SUCCESS(Status)) {
+            SdhcExtension->Hs400Card = FALSE;
+            Status = SdhcPolledSwitch(SdhcExtension, SDHC_SWITCH_HS200);
+        }
+
+        SdhcPolledEnd(SdhcExtension, &State);
+    }
+
+    if (NT_SUCCESS(Status)) {
+        Status = SdhcHs200Start(SdhcExtension, 200000);
+        if (s_Hs200Failed) {
+            s_Hs200Retuning = FALSE;
+            return Status;
+        }
+    }
+
+    if (NT_SUCCESS(Status)) {
+        Status = SdhcHs200Tune(SdhcExtension);
+    }
+
+    s_Hs200Retuning = FALSE;
+    SdhcExtension->Hs200Error = FALSE;
+    if (!NT_SUCCESS(Status)) {
+        return SdhcHs200Fallback(SdhcExtension, L"HS400 and HS200 failed");
+    }
+
+    if (SdhcFastByDefault(SdhcExtension)) {
+        return SdhcHs200Fallback(SdhcExtension, L"no HS400");
+    }
+
+    return STATUS_SUCCESS;
 }
 
 _IRQL_requires_max_(PASSIVE_LEVEL)
@@ -2998,7 +3134,6 @@ Return value:
 {
     SDHC_EVENT_STATE State;
     NTSTATUS Status;
-    WCHAR Text[96];
 
     if (s_NoHs400 || s_Hs400Failed || SdhcExtension->CrashdumpMode ||
         ((SdhcReadRegisterUchar(SdhcExtension, SDHC_HOST_CONTROL) &
@@ -3061,50 +3196,7 @@ Return value:
         return STATUS_SUCCESS;
     }
 
-    //
-    // Back to HS200, and tuned again.
-    //
-
-    s_Hs400Failed = TRUE;
-    (VOID)RtlStringCchPrintfW(Text, ARRAYSIZE(Text),
-        L"dwcsdhc: HS400 did not work (0x%08X), back to HS200", Status);
-
-    SdhcHs400Log(SdhcExtension, Status, Text);
-    Status = SdhcHs400SlowClock(SdhcExtension);
-    if (NT_SUCCESS(Status)) {
-        SdhcPolledBegin(SdhcExtension, &State);
-        Status = SdhcPolledSwitch(SdhcExtension, SDHC_SWITCH_HIGH_SPEED);
-        if (NT_SUCCESS(Status)) {
-            Status = SdhcPolledSwitch(SdhcExtension, SDHC_SWITCH_8BIT);
-        }
-
-        if (NT_SUCCESS(Status)) {
-            SdhcExtension->Hs400Card = FALSE;
-            Status = SdhcPolledSwitch(SdhcExtension, SDHC_SWITCH_HS200);
-        }
-
-        SdhcPolledEnd(SdhcExtension, &State);
-    }
-
-    if (NT_SUCCESS(Status)) {
-        Status = SdhcHs200Start(SdhcExtension, 200000);
-        if (s_Hs200Failed) {
-            s_Hs200Retuning = FALSE;
-            return Status;
-        }
-    }
-
-    if (NT_SUCCESS(Status)) {
-        Status = SdhcHs200Tune(SdhcExtension);
-    }
-
-    s_Hs200Retuning = FALSE;
-    SdhcExtension->Hs200Error = FALSE;
-    if (!NT_SUCCESS(Status)) {
-        return SdhcHs200Fallback(SdhcExtension, L"HS400 and HS200 failed");
-    }
-
-    return STATUS_SUCCESS;
+    return SdhcHs400Back(SdhcExtension, Status);
 }
 
 _IRQL_requires_max_(PASSIVE_LEVEL)
@@ -3145,6 +3237,13 @@ Return value:
     }
 
     s_Hs200Retunes += 1;
+    if (SdhcExtension->Hs400Card) {
+        s_Hs400Errors += 1;
+        if (s_Hs400Errors > HS400_MAX_ERRORS) {
+            return NT_SUCCESS(SdhcHs400Back(SdhcExtension, STATUS_IO_DEVICE_ERROR));
+        }
+    }
+
     s_Hs200Retuning = TRUE;
     Status = STATUS_IO_DEVICE_ERROR;
     for (Try = 0; Try < HS200_RETUNE_TRIES; Try++) {
@@ -3938,7 +4037,15 @@ Return value:
         }
 
         if (NT_SUCCESS(SdhcHs200Tune(SdhcExtension))) {
-            return SdhcHs400Enter(SdhcExtension);
+            NTSTATUS Status = SdhcHs400Enter(SdhcExtension);
+
+            if (NT_SUCCESS(Status) && SdhcExtension->Hs200Active &&
+                !SdhcExtension->Hs400Card && SdhcFastByDefault(SdhcExtension)) {
+
+                return SdhcHs200Fallback(SdhcExtension, L"no HS400");
+            }
+
+            return Status;
         }
 
         return SdhcHs200Fallback(SdhcExtension, L"tuning failed");
@@ -4551,8 +4658,10 @@ Return value:
 {
 
     PSDPORT_COMMAND Command;
+    ULONG Argument;
     USHORT CommandType;
     USHORT CommandReg;
+    UCHAR Index;
     NTSTATUS Status;
     USHORT TransferMode;
 
@@ -4583,9 +4692,25 @@ Return value:
     // Set the response parameters based off the given response type.
     //
 
-    SdhcWriteRegisterUlong(SdhcExtension, SDHC_ARGUMENT, Command->Argument);
+    Argument = Command->Argument;
+    Index = (UCHAR)Command->Index;
 
-    CommandReg = Command->Index << 8;
+    //
+    // sdport sets the block length (CMD16, 512 bytes) once the card is up.
+    // On a DDR bus that command is illegal: the length is fixed at 512 and
+    // the card does not answer, and sdport powers it up again until it gives
+    // the disk up. Ask for the card's status (CMD13) instead, which is
+    // answered with the same R1.
+    //
+
+    if (SdhcExtension->Hs400Card && (Index == 16) && (Argument == 512)) {
+        Index = 13;
+        Argument = (ULONG)SdhcExtension->Rca << 16;
+    }
+
+    SdhcWriteRegisterUlong(SdhcExtension, SDHC_ARGUMENT, Argument);
+
+    CommandReg = (USHORT)(Index << 8);
     switch (Command->ResponseType) {
     case SdResponseTypeNone:
         break;
