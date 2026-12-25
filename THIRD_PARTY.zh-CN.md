@@ -91,6 +91,8 @@ GPL 部分的源代码在这些仓库中，对应的 commit 由 `manifest.json` 
 WinPE 映像是 Microsoft 的 Windows PE（来自 Windows ADK 加载项，适用 ADK 的许可条款），加入了本仓库的驱动、脚本和工具。
 介质上的 `woa-licenses` 里有这些许可证文件。
 
+`drivers/video/rkvdisplay` 是在这里根据微软的 Indirect Display Driver 文档写的，GPL-2.0-only。微软的 IndirectDisplay 示例是 MS-PL，不能和 GPL-2.0 合并：没有使用它的代码。INF 里有这类驱动都必须写的名字（`IndirectKmd`、`IddCx0102`）。
+
 ## 未附带的固件
 
 `drivers/bluetooth/bcm4345bt` 需要 Broadcom 的 BCM4345C5 patchram，它不在本仓库中，也不在本仓库构建的任何包中。

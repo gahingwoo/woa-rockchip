@@ -1,0 +1,202 @@
+name: Virtual display
+
+# drivers/video/rkvdisplay, an Indirect Display Driver, and its tool: host
+# test of the modes, the EDID and the policy, a test-signed package, and that
+# package installed, used and removed on a Windows on ARM runner. The
+# runner's Windows is in test signing mode, as the boards are. It has no GPU:
+# what is drawn there is drawn by WARP.
+#
+# Not part of the driver package: install.cmd does not know this driver.
+
+on:
+  push:
+    paths:
+      - 'drivers/video/rkvdisplay/**'
+      - 'tools/rkvdisplay/**'
+      - '.github/workflows/virtual-display.yml'
+  pull_request:
+    paths:
+      - 'drivers/video/rkvdisplay/**'
+      - 'tools/rkvdisplay/**'
+      - '.github/workflows/virtual-display.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: virtual-display-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  WDK_VERSION: '10.0.26100.0'
+
+jobs:
+  host:
+    name: Modes, EDID, policy (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq edid-decode
+          tools/rkvdisplay/tests/run.sh
+          shellcheck tools/rkvdisplay/tests/run.sh
+
+  package:
+    name: rkvdisplay package, test-signed (ARM64)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: x64
+      - name: Build, catalog and sign
+        shell: pwsh
+        run: |
+          $kits = 'C:\Program Files (x86)\Windows Kits\10'
+          Get-ChildItem "$kits\Include\$env:WDK_VERSION\um\iddcx" -ErrorAction SilentlyContinue | ForEach-Object { "IddCx $($_.Name)" }
+          foreach ($p in 'drivers\video\rkvdisplay', 'tools\rkvdisplay') {
+            msbuild "$p\rkvdisplay.vcxproj" /p:Configuration=Release /p:Platform=ARM64 `
+                    /p:WindowsTargetPlatformVersion=$env:WDK_VERSION /p:SignMode=Off /m /nologo /v:minimal
+            if ($LASTEXITCODE -ne 0) { throw "msbuild failed for $p" }
+          }
+
+          $pkg = 'C:\rkvdisplay-pkg'
+          New-Item -ItemType Directory -Force -Path $pkg | Out-Null
+          Get-ChildItem drivers\video\rkvdisplay\ARM64\Release\rkvdisplay -Include *.dll, *.inf -Recurse |
+            Copy-Item -Destination $pkg -Force
+          foreach ($f in 'rkvdisplay.inf', 'rkvdisplay.dll') {
+            if (-not (Test-Path "$pkg\$f")) { throw "$f missing" }
+          }
+          # only what every Windows has: no Visual C++ runtime
+          $db = Get-ChildItem "${env:ProgramFiles}\Microsoft Visual Studio\2022\*\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
+          $deps = & $db.FullName /nologo /dependents "$pkg\rkvdisplay.dll" | Where-Object { $_ -match '^\s+\S+\.dll\s*$' } | ForEach-Object { $_.Trim() }
+          "imports: $($deps -join ' ')"
+          if (-not $deps -or ($deps -match 'vcruntime|msvcp|ucrtbased')) { throw 'rkvdisplay.dll needs the Visual C++ runtime' }
+
+          # not /h and /w: 2084, the reflector named here (see infverif.tsv)
+          foreach ($m in 'k', 'u') {
+            & "$kits\Tools\$env:WDK_VERSION\x64\infverif.exe" "/$m" /v "$pkg\rkvdisplay.inf"
+            if ($LASTEXITCODE) { throw "InfVerif /$m failed" }
+          }
+
+          $st   = Join-Path $kits "bin\$env:WDK_VERSION\x86\signtool.exe"
+          $i2c  = Join-Path $kits "bin\$env:WDK_VERSION\x86\inf2cat.exe"
+          $pw = [guid]::NewGuid().ToString()
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=woa-rockchip rkvdisplay test signing' `
+                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)
+          $pfx = Join-Path $env:RUNNER_TEMP 'rkvdisplay.pfx'
+          Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString $pw -Force -AsPlainText) | Out-Null
+          Export-Certificate -Cert $cert -FilePath "$pkg\signer.cer" | Out-Null
+          & $i2c /driver:"$pkg" /os:10_VB_ARM64,10_CO_ARM64,10_NI_ARM64,10_GE_ARM64 /verbose
+          if ($LASTEXITCODE) { throw "inf2cat failed: $LASTEXITCODE" }
+          $files = "$pkg\rkvdisplay.dll", "$pkg\rkvdisplay.cat"
+          & $st sign /fd sha256 /f $pfx /p $pw $files
+          if ($LASTEXITCODE) { throw "signtool failed: $LASTEXITCODE" }
+          Remove-Item $pfx
+          foreach ($sig in Get-AuthenticodeSignature $files) {
+            if ($sig.Status -eq 'NotSigned') { throw "$($sig.Path) came out unsigned" }
+          }
+          # after signing: the catalog covers the driver only
+          Copy-Item tools\rkvdisplay\ARM64\Release\rkvdisplay.exe, tools\rkvdisplay\test.ps1, `
+            drivers\video\rkvdisplay\README.md, drivers\video\rkvdisplay\README.zh-CN.md, LICENSE $pkg
+          $global:LASTEXITCODE = 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rkvdisplay-signed-arm64
+          path: C:\rkvdisplay-pkg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rkvdisplay-symbols-arm64
+          path: drivers/video/rkvdisplay/ARM64/Release/**/*.pdb
+
+  run:
+    name: Install, use, remove (Windows on ARM)
+    needs: package
+    runs-on: windows-11-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rkvdisplay-signed-arm64
+          path: C:\rkvdisplay
+      - name: Install
+        shell: powershell
+        working-directory: C:\rkvdisplay
+        run: |
+          (Get-CimInstance Win32_OperatingSystem | Select-Object -ExpandProperty Version)
+          "session $((Get-Process -Id $PID).SessionId), console user $((Get-CimInstance Win32_ComputerSystem).UserName)"
+          foreach ($s in 'Root', 'TrustedPublisher') { Import-Certificate signer.cer -CertStoreLocation "Cert:\LocalMachine\$s" | Out-Null }
+          & .\rkvdisplay.exe modes
+          & .\rkvdisplay.exe status
+          if ($LASTEXITCODE -ne 2) { throw 'status without a driver has to say so' }
+          & .\rkvdisplay.exe install
+          if ($LASTEXITCODE) { throw 'install failed' }
+          Start-Sleep 3
+          $s = & .\rkvdisplay.exe status | Out-String
+          $s
+          if ($s -notmatch 'Setting: off' -or $s -notmatch 'Virtual monitor: not connected') { throw 'not off after the installation' }
+          $global:LASTEXITCODE = 0
+      - name: Clear the desktop
+        # A new user's first sign-in puts a full screen page over the main
+        # display and black over the others: nothing would move there.
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type -Namespace W -Name U -MemberDefinition @'
+          [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(System.Drawing.Point p);
+          [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+          [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassNameW(IntPtr h, System.Text.StringBuilder b, int n);
+          '@ -ReferencedAssemblies System.Drawing
+          New-Item -ItemType Directory -Force C:\rkvdisplay-out | Out-Null
+          function Shot($name) {
+            $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $m = New-Object Drawing.Bitmap $s.Width, $s.Height
+            [Drawing.Graphics]::FromImage($m).CopyFromScreen(0, 0, 0, 0, $s.Size)
+            $m.Save("C:\rkvdisplay-out\$name.png")
+          }
+          Shot 'before'
+          for ($i = 0; $i -lt 6; $i++) {
+            $h = [W.U]::WindowFromPoint((New-Object Drawing.Point 500, 400)); $id = 0; $b = New-Object Text.StringBuilder 256
+            [void][W.U]::GetWindowThreadProcessId($h, [ref]$id); [void][W.U]::GetClassNameW($h, $b, 256)
+            $p = Get-Process -Id $id -ErrorAction SilentlyContinue
+            "on top: $b, $($p.ProcessName) $id"
+            if ($p.ProcessName -ne 'WWAHost') { break }     # only that page, nothing of the runner's
+            Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
+            Start-Sleep 2
+          }
+          Shot 'after'
+      - name: Test
+        shell: powershell
+        working-directory: C:\rkvdisplay
+        run: |
+          & powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -Rounds 10 -FakeHeadless -Out C:\rkvdisplay-out
+          exit $LASTEXITCODE
+      - name: What Windows says about it
+        if: always()
+        shell: powershell
+        run: |
+          Get-PnpDevice -Class Display, Monitor | Format-List FriendlyName, InstanceId, Status, Problem | Out-Host
+          Get-WinEvent -FilterHashtable @{ LogName = 'System'; Level = 1, 2, 3; StartTime = (Get-Date).AddMinutes(-6) } -MaxEvents 30 -ErrorAction SilentlyContinue | Format-Table TimeCreated, ProviderName, Id, Message -Wrap | Out-Host
+          Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-DriverFrameworks-UserMode/Operational' } -MaxEvents 30 -ErrorAction SilentlyContinue | Format-Table TimeCreated, Id, Message -Wrap | Out-Host
+          Get-Content C:\Windows\INF\setupapi.dev.log -Tail 120 | Out-Host
+          $global:LASTEXITCODE = 0
+      - name: Remove
+        if: always()
+        shell: powershell
+        working-directory: C:\rkvdisplay
+        run: |
+          & .\rkvdisplay.exe remove
+          if ($LASTEXITCODE) { throw 'remove failed' }
+          if (Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object { $_.HardwareID -contains 'ROOT\RKVDISPLAY' }) { throw 'the device is still there' }
+          if (pnputil /enum-drivers | Select-String 'rkvdisplay.inf') { throw 'the driver package is still there' }
+          $global:LASTEXITCODE = 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rkvdisplay-runner-out
+          path: C:\rkvdisplay-out
+          if-no-files-found: warn
+          retention-days: 7

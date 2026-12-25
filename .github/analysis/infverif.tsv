@@ -32,6 +32,7 @@ rkeeprom.inf	v k u h w
 rkled.inf	v k u h w
 rkohci.inf	v k u h w
 rkusbcpd.inf	v k u h w
+rkvdisplay.inf	v k u	names WUDFRd.sys itself (2084): Windows 10 has no wudfrd.inf to include
 rkvenc.inf	v k u h w
 rtkbtusb.inf	v k u h w
 rtw8852be.inf	v k u h w
