@@ -126,6 +126,7 @@ SdhcHs200Now(
 static volatile ULONG *s_Uart;
 static HS200_TRACE s_Hs200Commands[HS200_TRACE_SIZE];
 static ULONG s_Hs200CommandNext;
+static ULONG s_Hs200BusyCount;
 
 static
 VOID
@@ -4651,6 +4652,54 @@ Return value:
     //
 
     Command = &Request->Command;
+
+    //
+    // The controller may still be finishing the previous command when its
+    // interrupt has been served. Nothing below, the transfer registers
+    // included, may be written before it is idle (SD Host Controller
+    // specification 3.7.1; Linux sdhci_send_command). CMD12 is let through
+    // while the data lines are busy.
+    //
+
+    {
+        ULONG Loop;
+        ULONG Mask;
+        ULONG Present;
+
+        Mask = SDHC_PS_CMD_INHIBIT;
+        if ((Command->Index != 12) && (Command->Index != 0) && (Command->Index != 13) &&
+            ((Command->TransferType != SdTransferTypeNone) ||
+             (Command->ResponseType == SdResponseTypeR1B))) {
+
+            Mask |= SDHC_PS_DAT_INHIBIT;
+        }
+
+        Present = SdhcReadRegisterUlong(SdhcExtension, SDHC_PRESENT_STATE);
+        if ((Present & Mask) != 0) {
+            for (Loop = 0; Loop < 10000; Loop++) {
+                if ((SdhcReadRegisterUlong(SdhcExtension, SDHC_PRESENT_STATE) &
+                     Mask) == 0) {
+
+                    break;
+                }
+
+                KeStallExecutionProcessor(1);
+            }
+
+            s_Hs200BusyCount += 1;
+            if ((s_Hs200BusyCount <= 20) || (Loop >= 1000) ||
+                ((s_Hs200BusyCount % 1000) == 0)) {
+
+                WCHAR Text[96];
+
+                (VOID)RtlStringCchPrintfW(Text, ARRAYSIZE(Text),
+                    L"mmc busy %u CMD%u ps=%08X waited %u us t=%u",
+                    s_Hs200BusyCount, Command->Index, Present, Loop,
+                    SdhcHs200Now());
+                SdhcSerial(Text);
+            }
+        }
+    }
 
     //
     // SdhcHs200Fallback talks to the card itself and needs its address.
