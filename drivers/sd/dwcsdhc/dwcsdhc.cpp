@@ -2827,7 +2827,7 @@ Return value:
 
     } else if ((SdhcExtension->RkEmmc->Soc == RkSocRk3576) && s_Hs400Bad) {
         Locked = 0;
-        TxClk |= 0xA;
+        TxClk |= 0x12;
         StrbIn |= DWCMSHC_DLL_STRBIN_TAPNUM;
         CmdOut = DWCMSHC_DLL_CMDOUT_HS400;
 
