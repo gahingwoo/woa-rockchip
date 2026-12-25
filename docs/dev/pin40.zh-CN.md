@@ -179,3 +179,5 @@ powershell -ExecutionPolicy Bypass -File i2c-scan.ps1 -Bus I2C7
 4. 两个都开：GPIO 列表里没有 8、10、37、40 脚，UART 正常。
 5. 然后测 CM5-IO（在它的分支上）和 ROCK 4D，步骤相同；在 CM5-IO 上确认两个选项都打开时 8/10 脚上的调试串口
    照常工作。
+
+泰山派 4M 没有 40 针排针。PWM（3M 的 22、36 脚，驱动 rk3xpwm）正在做：[pin40-pwm](pin40-pwm.zh-CN.md)；用带 PWM 的固件时，6 号以后的 Windows 引脚号会前移，见 `tools/pin40/pins/tspi3m.json`。

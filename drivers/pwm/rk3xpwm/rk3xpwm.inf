@@ -1,0 +1,63 @@
+; rk3xpwm.inf - Rockchip PWMv4 channel (ACPI\RKCP3007), one PWM controller per channel
+; Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+; SPDX-License-Identifier: GPL-2.0-only
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider    = %ProviderName%
+DriverVer   = ; set by stampinf during build
+CatalogFile = rk3xpwm.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+rk3xpwm.sys = 1
+
+[Manufacturer]
+%ProviderName% = Standard,NTARM64.10.0...16299
+
+[Standard.NTARM64.10.0...16299]
+%RKPWM.DeviceDesc% = RKPWM_Inst,ACPI\RKCP3007
+
+[RKPWM_Inst.NT]
+CopyFiles = RKPWM_CopyFiles
+
+[RKPWM_CopyFiles]
+rk3xpwm.sys
+
+[RKPWM_Inst.NT.HW]
+AddReg = RKPWM_Inst.NT.HW.AddReg
+
+[RKPWM_Inst.NT.HW.AddReg]
+; vhf.sys under this driver, as the VHF documentation requires.
+; SYSTEM, Administrators full; Users read and write (to check: what Windows.Devices.Pwm callers need).
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;BU)"
+
+[RKPWM_Inst.NT.Services]
+AddService = rk3xpwm,0x00000002,RKPWM_Service
+
+[RKPWM_Service]
+DisplayName   = %RKPWM.SvcDesc%
+ServiceType   = 1 ; SERVICE_KERNEL_DRIVER
+StartType     = 3 ; SERVICE_DEMAND_START
+ErrorControl  = 1 ; SERVICE_ERROR_NORMAL
+ServiceBinary = %13%\rk3xpwm.sys
+
+[RKPWM_Inst.NT.Wdf]
+KmdfService = rk3xpwm, RKPWM_wdfsect
+
+[RKPWM_wdfsect]
+KmdfLibraryVersion = 1.31
+
+[Strings]
+ProviderName       = "woa-rk3576"
+DiskName           = "Rockchip PWM Installation Disk"
+RKPWM.DeviceDesc   = "Rockchip PWM channel"
+RKPWM.SvcDesc      = "Rockchip PWM Driver"
