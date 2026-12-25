@@ -87,6 +87,17 @@ static BOOLEAN s_Hs200Failed;
 static ULONG s_Hs200Retunes;
 static BOOLEAN s_Hs200Retuning;
 
+//
+// Parameters\NoHs400 = 1 keeps HS200 as it is and never goes on to HS400,
+// to compare the two.
+//
+static BOOLEAN s_NoHs400;
+
+//
+// HS400 was tried and did not work in this boot: HS200 it is until the next.
+//
+static BOOLEAN s_Hs400Failed;
+
 INIT_SEGMENT_BEGIN; //======================================================
 
 static
@@ -215,6 +226,9 @@ Return Value:
 
         s_Hs200Parameter =
             SdhcReadParameter((PUNICODE_STRING)RegistryPath, L"Hs200");
+
+        s_NoHs400 =
+            SdhcReadParameter((PUNICODE_STRING)RegistryPath, L"NoHs400");
     }
 
     SDPORT_INITIALIZATION_DATA InitializationData;
@@ -874,6 +888,7 @@ Return value:
 
     SdhcExtension->CrashdumpMode = CrashdumpMode;
     SdhcExtension->Hs200Allowed = FALSE;
+    SdhcExtension->Hs400Card = FALSE;
     SdhcExtension->Hs200Requested = FALSE;
     SdhcExtension->Hs200Active = FALSE;
     SdhcExtension->Hs200Error = FALSE;
@@ -1955,7 +1970,8 @@ Return value:
         EmmcControl = SdhcReadRegisterUlong(SdhcExtension, DWCMSHC_EMMC_CONTROL);
         SdhcWriteRegisterUlong(SdhcExtension,
                                DWCMSHC_EMMC_CONTROL,
-                               EmmcControl | DWCMSHC_CARD_IS_EMMC);
+                               (EmmcControl & ~DWCMSHC_ENHANCED_STROBE) |
+                               DWCMSHC_CARD_IS_EMMC);
     }
 
     //
@@ -2001,6 +2017,7 @@ Return value:
         SdhcHs200Leave(SdhcExtension);
         SdhcExtension->Hs200Requested = FALSE;
         SdhcExtension->Hs200Error = FALSE;
+        SdhcExtension->Hs400Card = FALSE;
 
     } else if (SdhcExtension->Hs200Active) {
 
@@ -2387,6 +2404,138 @@ Routine Description:
     return Status;
 }
 
+// CMD6 arguments: write one byte of the extended CSD (JESD84-B51 6.6.1)
+#define SDHC_SWITCH(Index, Value)   (0x03000000 | ((Index) << 16) | ((Value) << 8))
+#define SDHC_SWITCH_8BIT            SDHC_SWITCH(183, 0x02)
+#define SDHC_SWITCH_8BIT_DDR_STROBE SDHC_SWITCH(183, 0x86)
+#define SDHC_SWITCH_HIGH_SPEED      SDHC_SWITCH(185, 1)
+#define SDHC_SWITCH_HS200           SDHC_SWITCH(185, 2)
+#define SDHC_SWITCH_HS400           SDHC_SWITCH(185, 3)
+
+// Bytes of the extended CSD
+#define SDHC_EXT_CSD_BYTES          512
+#define SDHC_EXT_CSD_STROBE         184     // bit 0: enhanced strobe
+#define SDHC_EXT_CSD_HS_TIMING      185
+#define SDHC_EXT_CSD_CARD_TYPE      196     // bit 6: HS400 at 1.8 V
+
+static
+NTSTATUS
+SdhcPolledSwitch(
+    _In_ PSDHC_EXTENSION SdhcExtension,
+    _In_ ULONG Argument
+    )
+
+/*++
+
+Routine Description:
+
+    One CMD6, between SdhcPolledBegin and SdhcPolledEnd: wait until the card
+    can take it, send it, wait until it is done and look at its verdict.
+
+--*/
+
+{
+    ULONG CardStatus;
+    NTSTATUS Status;
+
+    Status = SdhcPolledWaitTransfer(SdhcExtension, &CardStatus);
+    if (!NT_SUCCESS(Status)) {
+        return Status;
+    }
+
+    Status = SdhcPolledCommand(SdhcExtension,
+                               (6 << 8) | SDHC_POLLED_R1B,
+                               Argument,
+                               SDHC_PS_CMD_INHIBIT | SDHC_PS_DAT_INHIBIT,
+                               NULL);
+
+    if (!NT_SUCCESS(Status)) {
+        return Status;
+    }
+
+    Status = SdhcPolledWaitTransfer(SdhcExtension, &CardStatus);
+    if (NT_SUCCESS(Status) && ((CardStatus & SDHC_CARD_SWITCH_ERROR) != 0)) {
+        Status = STATUS_IO_DEVICE_ERROR;
+    }
+
+    return Status;
+}
+
+static
+NTSTATUS
+SdhcPolledReadExtCsd(
+    _In_ PSDHC_EXTENSION SdhcExtension,
+    _Out_writes_(SDHC_EXT_CSD_BYTES / sizeof(ULONG)) PULONG Data
+    )
+
+/*++
+
+Routine Description:
+
+    CMD8, between SdhcPolledBegin and SdhcPolledEnd: the 512 bytes of the
+    extended CSD through the data port. The controller checks the CRC.
+
+--*/
+
+{
+    USHORT Error;
+    USHORT Events;
+    ULONG Index;
+    ULONG Loop;
+    USHORT Wanted;
+
+    RtlZeroMemory(Data, SDHC_EXT_CSD_BYTES);
+    if (!SdhcPolledWaitIdle(SdhcExtension,
+                            SDHC_PS_CMD_INHIBIT | SDHC_PS_DAT_INHIBIT)) {
+
+        return STATUS_IO_TIMEOUT;
+    }
+
+    SdhcPolledClearStatus(SdhcExtension);
+    SdhcWriteRegisterUshort(SdhcExtension, SDHC_BLOCK_SIZE, SDHC_EXT_CSD_BYTES);
+    SdhcWriteRegisterUshort(SdhcExtension, SDHC_BLOCK_COUNT, 1);
+    SdhcWriteRegisterUlong(SdhcExtension, SDHC_ARGUMENT, 0);
+    SdhcWriteRegisterUshort(SdhcExtension,
+                            SDHC_TRANSFER_MODE,
+                            SDHC_TM_TRANSFER_READ);
+
+    SdhcWriteRegisterUshort(SdhcExtension,
+                            SDHC_COMMAND,
+                            (8 << 8) | SDHC_CMD_DATA_PRESENT | SDHC_POLLED_R1);
+
+    //
+    // First the data in the buffer, then the end of the transfer.
+    //
+
+    Wanted = SDHC_IS_BUFFER_READ_READY;
+    for (Loop = 0; Loop < 10000; Loop++) {
+        Events = SdhcReadRegisterUshort(SdhcExtension, SDHC_INTERRUPT_STATUS);
+        if ((Events & SDHC_IS_ERROR_INTERRUPT) != 0) {
+            Error = SdhcReadRegisterUshort(SdhcExtension, SDHC_ERROR_STATUS);
+            SdhcPolledClearStatus(SdhcExtension);
+            return (Error != 0) ?
+                SdhcConvertErrorToStatus(Error) : STATUS_IO_DEVICE_ERROR;
+        }
+
+        if ((Events & Wanted) != 0) {
+            if (Wanted == SDHC_IS_TRANSFER_COMPLETE) {
+                return STATUS_SUCCESS;
+            }
+
+            for (Index = 0; Index < SDHC_EXT_CSD_BYTES / sizeof(ULONG); Index++) {
+                Data[Index] = SdhcReadRegisterUlong(SdhcExtension, SDHC_DATA_PORT);
+            }
+
+            Wanted = SDHC_IS_TRANSFER_COMPLETE;
+            continue;
+        }
+
+        KeStallExecutionProcessor(10);
+    }
+
+    return STATUS_IO_TIMEOUT;
+}
+
 static
 VOID
 SdhcHs200SetHostMode(
@@ -2444,6 +2593,12 @@ Routine Description:
     ClockControl &= ~SDHC_CC_CLOCK_ENABLE;
     SdhcWriteRegisterUshort(SdhcExtension, SDHC_CLOCK_CONTROL, ClockControl);
     SdhcHs200SetHostMode(SdhcExtension, 0);
+    SdhcWriteRegisterUlong(SdhcExtension,
+                           DWCMSHC_EMMC_CONTROL,
+                           SdhcReadRegisterUlong(SdhcExtension,
+                                                 DWCMSHC_EMMC_CONTROL) &
+                           ~DWCMSHC_ENHANCED_STROBE);
+
     SdhcWriteRegisterUlong(SdhcExtension,
                            DWCMSHC_HOST_CTRL3,
                            SdhcExtension->Hs200SavedHostCtrl3);
@@ -2519,7 +2674,14 @@ Return value:
                            DWCMSHC_DLL_DLYENA |
                            DWCMSHC_DLL_TAPNUM_FROM_SW |
                            DWCMSHC_DLL_TXCLK_NO_INVERTER |
-                           DWCMSHC_DLL_TXCLK_TAPNUM);
+                           (SdhcExtension->Hs400Card ?
+                                DWCMSHC_DLL_TXCLK_TAPNUM_90 :
+                                DWCMSHC_DLL_TXCLK_TAPNUM));
+
+    SdhcWriteRegisterUlong(SdhcExtension,
+                           DWCMSHC_EMMC_DLL_CMDOUT,
+                           SdhcExtension->Hs400Card ?
+                               DWCMSHC_DLL_CMDOUT_HS400 : 0);
 
     SdhcWriteRegisterUlong(SdhcExtension,
                            DWCMSHC_EMMC_DLL_STRBIN,
@@ -2577,11 +2739,24 @@ Routine Description:
                                            FrequencyKhz * 1000));
 
     //
-    // This controller takes HS200 as the SDR104 mode.
+    // This controller takes HS200 as the SDR104 mode, and has a mode of its
+    // own for HS400. With enhanced strobe the card sends a clock along with
+    // its responses and its data, and nothing has to be tuned.
     //
 
     SdhcHs200SetHostMode(SdhcExtension,
-                         SDHC_HC2_SDR104 | SDHC_HC2_1_8V_SIGNALING);
+                         (SdhcExtension->Hs400Card ?
+                              SDHC_HC2_DWC_HS400 : SDHC_HC2_SDR104) |
+                         SDHC_HC2_1_8V_SIGNALING);
+
+    if (SdhcExtension->Hs400Card) {
+        SdhcWriteRegisterUlong(SdhcExtension,
+                               DWCMSHC_EMMC_CONTROL,
+                               SdhcReadRegisterUlong(SdhcExtension,
+                                                     DWCMSHC_EMMC_CONTROL) |
+                               DWCMSHC_CARD_IS_EMMC |
+                               DWCMSHC_ENHANCED_STROBE);
+    }
 
     Value = SdhcReadRegisterUlong(SdhcExtension, DWCMSHC_HOST_CTRL3);
     Value &= ~DWCMSHC_HOST_CTRL3_CMD_CONFLICT;
@@ -2704,6 +2879,234 @@ Return value:
     return Status;
 }
 
+static
+VOID
+SdhcHs400Log(
+    _In_ PSDHC_EXTENSION SdhcExtension,
+    _In_ NTSTATUS Status,
+    _In_z_ PCWSTR Text
+    )
+{
+    PSDPORT_SLOT_EXTENSION Slot;
+
+    Slot = CONTAINING_RECORD(SdhcExtension,
+                             SDPORT_SLOT_EXTENSION,
+                             PrivateExtension);
+
+    RkSocLogRefusal((Slot->Miniport != NULL) ?
+                        Slot->Miniport->ConfigurationInfo.DeviceObject : NULL,
+                    Status,
+                    Text);
+}
+
+// The extended CSD as read in HS200, and as read in HS400 to check it
+static ULONG s_ExtCsd[SDHC_EXT_CSD_BYTES / sizeof(ULONG)];
+static ULONG s_ExtCsdCheck[SDHC_EXT_CSD_BYTES / sizeof(ULONG)];
+
+// The bytes the card never changes: its properties
+#define SDHC_EXT_CSD_FIXED_FIRST    192
+#define SDHC_EXT_CSD_FIXED_BYTES    64
+
+static
+NTSTATUS
+SdhcHs400Check(
+    _In_ PSDHC_EXTENSION SdhcExtension
+    )
+
+/*++
+
+Routine Description:
+
+    Whether HS400 works: the card answers at 200 MHz, says it is in HS400,
+    and sends the same properties as in HS200, several times over.
+
+--*/
+
+{
+    ULONG CardStatus;
+    ULONG Loop;
+    SDHC_EVENT_STATE State;
+    NTSTATUS Status;
+
+    SdhcPolledBegin(SdhcExtension, &State);
+    Status = SdhcPolledWaitTransfer(SdhcExtension, &CardStatus);
+    for (Loop = 0; NT_SUCCESS(Status) && (Loop < 8); Loop++) {
+        Status = SdhcPolledReadExtCsd(SdhcExtension, s_ExtCsdCheck);
+        if (NT_SUCCESS(Status) &&
+            (((((PUCHAR)s_ExtCsdCheck)[SDHC_EXT_CSD_HS_TIMING] & 0xF) != 3) ||
+             (RtlCompareMemory((PUCHAR)s_ExtCsdCheck + SDHC_EXT_CSD_FIXED_FIRST,
+                               (PUCHAR)s_ExtCsd + SDHC_EXT_CSD_FIXED_FIRST,
+                               SDHC_EXT_CSD_FIXED_BYTES) !=
+              SDHC_EXT_CSD_FIXED_BYTES))) {
+
+            Status = STATUS_DATA_ERROR;
+        }
+    }
+
+    SdhcPolledEnd(SdhcExtension, &State);
+    return Status;
+}
+
+static
+NTSTATUS
+SdhcHs400SlowClock(
+    _In_ PSDHC_EXTENSION SdhcExtension
+    )
+
+/*++
+
+Routine Description:
+
+    400 kHz with the controller in its plain mode, where the timing the card
+    is in does not matter for commands.
+
+--*/
+
+{
+    SdhcHs200Leave(SdhcExtension);
+    (VOID)SdhcResetHost(SdhcExtension, SdResetTypeCmd);
+    (VOID)SdhcResetHost(SdhcExtension, SdResetTypeDat);
+    return SdhcSetClock(SdhcExtension, 400);
+}
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+NTSTATUS
+SdhcHs400Enter(
+    _In_ PSDHC_EXTENSION SdhcExtension
+    )
+
+/*++
+
+Routine Description:
+
+    From a tuned HS200 on to HS400 with enhanced strobe, which sdport does
+    not know. Mainline runs these boards' eMMC in this mode. In HS200 the
+    controller samples at a point found once; on the TaishanPi 3M responses
+    and data blocks are then lost now and again while Windows starts. With
+    enhanced strobe the card clocks them itself.
+
+    The order is mainline's mmc_select_hs400es(): high speed timing, 8 bit
+    DDR with strobe, HS400 timing, all at 400 kHz here.
+
+Return value:
+
+    STATUS_SUCCESS - The card can be used: in HS400, in HS200 when it has no
+    enhanced strobe or HS400 did not work, or at 52 MHz after the way back.
+
+--*/
+
+{
+    SDHC_EVENT_STATE State;
+    NTSTATUS Status;
+    WCHAR Text[96];
+
+    if (s_NoHs400 || s_Hs400Failed || SdhcExtension->CrashdumpMode ||
+        ((SdhcReadRegisterUchar(SdhcExtension, SDHC_HOST_CONTROL) &
+          SDHC_HC_DATA_WIDTH_8BIT) == 0)) {
+
+        return STATUS_SUCCESS;
+    }
+
+    SdhcPolledBegin(SdhcExtension, &State);
+    Status = SdhcPolledReadExtCsd(SdhcExtension, s_ExtCsd);
+    SdhcPolledEnd(SdhcExtension, &State);
+    if (!NT_SUCCESS(Status)) {
+        (VOID)SdhcResetHost(SdhcExtension, SdResetTypeCmd);
+        (VOID)SdhcResetHost(SdhcExtension, SdResetTypeDat);
+        return STATUS_SUCCESS;
+    }
+
+    if (((((PUCHAR)s_ExtCsd)[SDHC_EXT_CSD_STROBE] & 0x01) == 0) ||
+        ((((PUCHAR)s_ExtCsd)[SDHC_EXT_CSD_CARD_TYPE] & 0x40) == 0)) {
+
+        return STATUS_SUCCESS;
+    }
+
+    s_Hs200Retuning = TRUE;
+    Status = SdhcHs400SlowClock(SdhcExtension);
+    if (NT_SUCCESS(Status)) {
+        SdhcPolledBegin(SdhcExtension, &State);
+        Status = SdhcPolledSwitch(SdhcExtension, SDHC_SWITCH_HIGH_SPEED);
+        if (NT_SUCCESS(Status)) {
+            SdhcExtension->Hs400Card = TRUE;
+            Status = SdhcPolledSwitch(SdhcExtension, SDHC_SWITCH_8BIT_DDR_STROBE);
+        }
+
+        if (NT_SUCCESS(Status)) {
+            Status = SdhcPolledSwitch(SdhcExtension, SDHC_SWITCH_HS400);
+        }
+
+        SdhcPolledEnd(SdhcExtension, &State);
+    }
+
+    if (NT_SUCCESS(Status)) {
+        Status = SdhcHs200Start(SdhcExtension, 200000);
+        if (s_Hs200Failed) {
+            s_Hs200Retuning = FALSE;
+            return Status;
+        }
+    }
+
+    if (NT_SUCCESS(Status)) {
+        Status = SdhcHs400Check(SdhcExtension);
+    }
+
+    if (NT_SUCCESS(Status)) {
+        s_Hs200Retuning = FALSE;
+        SdhcExtension->Hs200Error = FALSE;
+        SdhcHs400Log(SdhcExtension,
+                     STATUS_SUCCESS,
+                     L"dwcsdhc: HS400 with enhanced strobe, 200 MHz");
+
+        return STATUS_SUCCESS;
+    }
+
+    //
+    // Back to HS200, and tuned again.
+    //
+
+    s_Hs400Failed = TRUE;
+    (VOID)RtlStringCchPrintfW(Text, ARRAYSIZE(Text),
+        L"dwcsdhc: HS400 did not work (0x%08X), back to HS200", Status);
+
+    SdhcHs400Log(SdhcExtension, Status, Text);
+    Status = SdhcHs400SlowClock(SdhcExtension);
+    if (NT_SUCCESS(Status)) {
+        SdhcPolledBegin(SdhcExtension, &State);
+        Status = SdhcPolledSwitch(SdhcExtension, SDHC_SWITCH_HIGH_SPEED);
+        if (NT_SUCCESS(Status)) {
+            Status = SdhcPolledSwitch(SdhcExtension, SDHC_SWITCH_8BIT);
+        }
+
+        if (NT_SUCCESS(Status)) {
+            SdhcExtension->Hs400Card = FALSE;
+            Status = SdhcPolledSwitch(SdhcExtension, SDHC_SWITCH_HS200);
+        }
+
+        SdhcPolledEnd(SdhcExtension, &State);
+    }
+
+    if (NT_SUCCESS(Status)) {
+        Status = SdhcHs200Start(SdhcExtension, 200000);
+        if (s_Hs200Failed) {
+            s_Hs200Retuning = FALSE;
+            return Status;
+        }
+    }
+
+    if (NT_SUCCESS(Status)) {
+        Status = SdhcHs200Tune(SdhcExtension);
+    }
+
+    s_Hs200Retuning = FALSE;
+    SdhcExtension->Hs200Error = FALSE;
+    if (!NT_SUCCESS(Status)) {
+        return SdhcHs200Fallback(SdhcExtension, L"HS400 and HS200 failed");
+    }
+
+    return STATUS_SUCCESS;
+}
+
 _IRQL_requires_max_(PASSIVE_LEVEL)
 BOOLEAN
 SdhcHs200Retune(
@@ -2768,7 +3171,8 @@ Return value:
         }
 
         if (NT_SUCCESS(Status)) {
-            Status = SdhcHs200Tune(SdhcExtension);
+            Status = SdhcExtension->Hs400Card ?
+                SdhcHs400Check(SdhcExtension) : SdhcHs200Tune(SdhcExtension);
         }
 
         if (NT_SUCCESS(Status)) {
@@ -2802,7 +3206,8 @@ Return value:
                              PrivateExtension);
 
     (VOID)RtlStringCchPrintfW(Text, ARRAYSIZE(Text),
-        L"dwcsdhc: HS200 tuned again after a bus error, %u of %u",
+        L"dwcsdhc: %ws set up again after a bus error, %u of %u",
+        SdhcExtension->Hs400Card ? L"HS400" : L"HS200",
         s_Hs200Retunes, HS200_MAX_RETUNES);
 
     RkSocLogRefusal((Slot->Miniport != NULL) ?
@@ -2848,7 +3253,6 @@ Return value:
 --*/
 
 {
-    ULONG CardStatus;
     ULONGLONG Deadline;
     PSDPORT_SLOT_EXTENSION Slot;
     SDHC_EVENT_STATE State;
@@ -2873,30 +3277,18 @@ Return value:
                 break;
             }
 
-            Status = SdhcPolledWaitTransfer(SdhcExtension, &CardStatus);
-            if (!NT_SUCCESS(Status)) {
-                break;
+            //
+            // High speed timing first, and after HS400 the plain 8 bit bus.
+            //
+
+            Status = SdhcPolledSwitch(SdhcExtension, SDHC_SWITCH_HIGH_SPEED);
+            if (NT_SUCCESS(Status) && SdhcExtension->Hs400Card) {
+                Status = SdhcPolledSwitch(SdhcExtension, SDHC_SWITCH_8BIT);
             }
 
-            //
-            // HS_TIMING (byte 185) = 1, high speed.
-            //
-
-            Status = SdhcPolledCommand(SdhcExtension,
-                                       (6 << 8) | SDHC_POLLED_R1B,
-                                       0x03B90100,
-                                       SDHC_PS_CMD_INHIBIT | SDHC_PS_DAT_INHIBIT,
-                                       NULL);
-
             if (NT_SUCCESS(Status)) {
-                Status = SdhcPolledWaitTransfer(SdhcExtension, &CardStatus);
-                if (NT_SUCCESS(Status) &&
-                    ((CardStatus & SDHC_CARD_SWITCH_ERROR) == 0)) {
-
-                    break;
-                }
-
-                Status = STATUS_IO_DEVICE_ERROR;
+                SdhcExtension->Hs400Card = FALSE;
+                break;
             }
 
             (VOID)SdhcResetHost(SdhcExtension, SdResetTypeCmd);
@@ -3546,7 +3938,7 @@ Return value:
         }
 
         if (NT_SUCCESS(SdhcHs200Tune(SdhcExtension))) {
-            return STATUS_SUCCESS;
+            return SdhcHs400Enter(SdhcExtension);
         }
 
         return SdhcHs200Fallback(SdhcExtension, L"tuning failed");
