@@ -366,6 +366,9 @@ static void TestEmmcRk3588(void)
     CHECK(c->Hs200 && EmmcEntry(RkSocRk3576) && EmmcEntry(RkSocRk3576)->Hs200 &&
           EmmcEntry(RkSocRk3566) && !EmmcEntry(RkSocRk3566)->Hs200,
           "HS200 may be offered on RK3588 and RK3576 only");
+    CHECK(!c->FastDefault && EmmcEntry(RkSocRk3576)->FastDefault &&
+          !EmmcEntry(RkSocRk3566)->FastDefault,
+          "only the RK3576 goes on to HS400 unasked");
     CHECK(EmmcEntry(RkSocRk3576) &&
           RkEmmcClockSelect(EmmcEntry(RkSocRk3576), 200000000) == 0xFF004400,
           "RK3576 HS200 clock = CPLL / 5, as edk2-rk3576's Emmc.asl _DSM");
@@ -403,9 +406,9 @@ static void TestEarlierEntriesUnchanged(void)
 {
     static const RK_EMMC_SOC emmc[] = {
         { "RKCP0D40", RkSocRk3576, 0x2A330000ULL, 0x27200464ULL, 14, 2, 8, 6,
-          3, { 1188000000u, 1000000000u, 24000000u }, 2, 64, 0, 0 },
+          3, { 1188000000u, 1000000000u, 24000000u }, 2, 64, 0, 0, 0 },
         { "RKCP6D40", RkSocRk3566, 0xFE310000ULL, 0xFDD20170ULL, 12, 3, 0, 0,
-          6, { 24000000u, 200000000u, 150000000u, 100000000u, 50000000u, 375000u }, 5, 1, 1, 0 },
+          6, { 24000000u, 200000000u, 150000000u, 100000000u, 50000000u, 375000u }, 5, 1, 1, 0, 0 },
     };
     static const RK_MSHC_SOC mshc[] = {
         RK_MSHC_RK3576_SDMMC("RKCPFE2C"),

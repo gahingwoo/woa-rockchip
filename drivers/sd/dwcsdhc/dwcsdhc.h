@@ -150,6 +150,30 @@ Environment:
 #define DWCMSHC_DLL_TXCLK_TAPNUM                     0x10
 #define DWCMSHC_DLL_STRBIN_TAPNUM                    0x4
 
+//
+// HS400 with enhanced strobe, from the same function: the transmit clock at
+// 90 degrees, and the command output on the inverted clock
+//
+#define DWCMSHC_ENHANCED_STROBE                      (1 << 8)
+#define DWCMSHC_DLL_TXCLK_TAPNUM_HS400               0x9
+#define DWCMSHC_DLL_CMDOUT_HS400                     ((1 << 29) | (1 << 28) | \
+                                                      DWCMSHC_DLL_DLYENA | \
+                                                      DWCMSHC_DLL_TAPNUM_FROM_SW | 0x8)
+
+//
+// The RK3576 has other taps for HS400, and the locked value of the DLL
+// (twice the low byte of STATUS0) in every delay line. The values above work
+// on the TaishanPi 3M too, but have little margin on other RK3576 boards.
+// Armbian's Linux runs the TaishanPi 3M with these.
+//
+#define DWCMSHC_DLL_TAP_VALUE_SEL                    (1 << 25)
+#define DWCMSHC_DLL_TAP_VALUE(Status0)               ((((Status0) & 0x7F) << 1) << 8)
+#define DWCMSHC_DLL_TXCLK_TAPNUM_HS400_RK3576        0x7
+#define DWCMSHC_DLL_CMDOUT_HS400_RK3576              ((1 << 30) | (1 << 28) | \
+                                                      DWCMSHC_DLL_DLYENA | \
+                                                      DWCMSHC_DLL_TAPNUM_FROM_SW | 0x7)
+#define DWCMSHC_DLL_STRBIN_TAPNUM_HS400_RK3576       0x5
+
 // Below this the delay lines are off and the mode is not HS200.
 #define SDHC_HS200_MIN_KHZ                           100000
 
@@ -237,6 +261,7 @@ Environment:
 #define SDHC_HC2_SDR104                 0x0003
 #define SDHC_HC2_DDR50                  0x0004
 #define SDHC_HC2_HS200                  0x0005
+#define SDHC_HC2_DWC_HS400              0x0007
 
 #define SDHC_HC2_UHS_MODES              (SDHC_HC2_SDR12 |   \
                                          SDHC_HC2_SDR25 |   \
@@ -1474,12 +1499,16 @@ typedef struct _SDHC_EXTENSION {
     // Active: the controller runs in HS200. Error: a request failed while it
     // did, so the next command or data reset goes back to 52 MHz.
     // Rca is the selected card's address, from CMD7.
+    // Hs400Card: the card itself has been switched on from HS200 to HS400
+    // with enhanced strobe, so that is what the controller has to be set to
+    // whenever Active is.
     //
 
     BOOLEAN Hs200Allowed;
     BOOLEAN Hs200Requested;
     volatile BOOLEAN Hs200Active;
     volatile BOOLEAN Hs200Error;
+    BOOLEAN Hs400Card;
     USHORT Rca;
     ULONG Hs200SavedHostCtrl3;
     ULONG Hs200SavedAtCtrl;
@@ -1759,6 +1788,12 @@ SdhcHs200Tune(
 
 VOID
 SdhcHs200Leave(
+    _In_ PSDHC_EXTENSION SdhcExtension
+    );
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+NTSTATUS
+SdhcHs400Enter(
     _In_ PSDHC_EXTENSION SdhcExtension
     );
 

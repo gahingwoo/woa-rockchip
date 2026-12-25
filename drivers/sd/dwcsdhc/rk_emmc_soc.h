@@ -69,6 +69,7 @@ typedef struct _RK_EMMC_SOC {
     unsigned int SlowestDiv;
     int NoUhs;                          /* offer SDR50, DDR50, SDR104 never */
     int Hs200;                          /* HS200 may be offered, if it is asked for */
+    int FastDefault;                    /* and is, unasked, on the way to HS400 */
 } RK_EMMC_SOC;
 
 static const RK_EMMC_SOC RkEmmcSocTable[] = {
@@ -77,7 +78,7 @@ static const RK_EMMC_SOC RkEmmcSocTable[] = {
         14, 2, 8, 6,
         3, { 1188000000u, 1000000000u, 24000000u },
         2, 64,
-        0, 1
+        0, 1, 1
     },
     {
         /*
@@ -89,14 +90,14 @@ static const RK_EMMC_SOC RkEmmcSocTable[] = {
         12, 3, 0, 0,
         6, { 24000000u, 200000000u, 150000000u, 100000000u, 50000000u, 375000u },
         5, 1,
-        1, 0
+        1, 0, 0
     },
     {
         "RKCP0D40", RkSocRk3588, 0xFE2E0000ULL, 0xFD7C0434ULL,
         14, 2, 8, 6,
         3, { 1188000000u, 1500000000u, 24000000u },
         2, 64,
-        0, 1
+        0, 1, 0
     },
 };
 

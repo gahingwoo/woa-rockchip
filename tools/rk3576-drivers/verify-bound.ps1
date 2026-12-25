@@ -525,7 +525,7 @@ try {
         $t = "RK3576 drivers $($exp.package): $($bad.Count) device(s) did not take the new driver at this boot ($($bad -join ', ')). They are marked again; one more restart of Windows finishes the update."
         Say "retry $($st.retries) of $($st.max): marked again"
         Write-Event 'WARNING' $t
-        $short = "One more restart of Windows finishes the RK3576 driver update: $($bad.Count) device(s) did not take the new driver at this boot and are marked again."
+        $short = "One more restart of Windows finishes the Rockchip driver update: $($bad.Count) device(s) did not take the new driver at this boot and are marked again."
         $present = Test-UserPresent (Get-OwnerSids)
         if (-not $present -and -not $sim) {
             Start-Sleep -Seconds 60
