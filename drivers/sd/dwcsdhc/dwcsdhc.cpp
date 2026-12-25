@@ -64,6 +64,17 @@ static BOOLEAN s_CrashdumpEnabled;
 static BOOLEAN s_Hs200Parameter;
 
 //
+// Test build: the clock in kHz, the transmit tap, a fixed sampling phase
+// (plus 1; 0 leaves the tuned one) and a map of the eye at start, from
+// Parameters.
+//
+static ULONG s_ParameterValue;
+static ULONG s_Hs200Khz = 200000;
+static ULONG s_Hs200Tx = 0x10;
+static ULONG s_Hs200Phase;
+static BOOLEAN s_Hs200Scan;
+
+//
 // HS200 was tried and did not hold in this boot: every later power up of the
 // card goes straight to 52 MHz. Never cleared; the next boot tries again.
 //
@@ -74,7 +85,7 @@ static BOOLEAN s_Hs200Failed;
 // often in one boot, before the card goes back to 52 MHz. sdport does not do
 // that by itself: it tunes once, when the card is powered up.
 //
-#define HS200_MAX_RETUNES   32
+#define HS200_MAX_RETUNES   200
 static ULONG s_Hs200Retunes;
 static BOOLEAN s_Hs200Retuning;
 
@@ -291,6 +302,7 @@ Routine Description:
     UNICODE_STRING ValueName;
 
     Enabled = FALSE;
+    s_ParameterValue = 0;
     if ((RegistryPath == NULL) || (RegistryPath->Buffer == NULL)) {
         return FALSE;
     }
@@ -323,6 +335,13 @@ Routine Description:
                                  Buffer,
                                  sizeof(Buffer),
                                  &ResultLength);
+
+        if (NT_SUCCESS(Status) &&
+            (((PKEY_VALUE_PARTIAL_INFORMATION)Buffer)->Type == REG_DWORD)) {
+
+            s_ParameterValue =
+                *(ULONG UNALIGNED *)((PKEY_VALUE_PARTIAL_INFORMATION)Buffer)->Data;
+        }
 
         Info = (PKEY_VALUE_PARTIAL_INFORMATION)Buffer;
         if (NT_SUCCESS(Status) &&
@@ -387,6 +406,24 @@ Return Value:
 
         s_Hs200Parameter =
             SdhcReadParameter((PUNICODE_STRING)RegistryPath, L"Hs200");
+
+        s_Hs200Scan =
+            SdhcReadParameter((PUNICODE_STRING)RegistryPath, L"Hs200Scan");
+
+        (VOID)SdhcReadParameter((PUNICODE_STRING)RegistryPath, L"Hs200Khz");
+        if ((s_ParameterValue >= 100000) && (s_ParameterValue <= 200000)) {
+            s_Hs200Khz = s_ParameterValue;
+        }
+
+        (VOID)SdhcReadParameter((PUNICODE_STRING)RegistryPath, L"Hs200Tx");
+        if ((s_ParameterValue >= 1) && (s_ParameterValue <= 0x3F)) {
+            s_Hs200Tx = s_ParameterValue;
+        }
+
+        (VOID)SdhcReadParameter((PUNICODE_STRING)RegistryPath, L"Hs200Phase");
+        if (s_ParameterValue <= 32) {
+            s_Hs200Phase = s_ParameterValue;
+        }
     }
 
     SDPORT_INITIALIZATION_DATA InitializationData;
@@ -2743,7 +2780,7 @@ Return value:
                            DWCMSHC_DLL_DLYENA |
                            DWCMSHC_DLL_TAPNUM_FROM_SW |
                            DWCMSHC_DLL_TXCLK_NO_INVERTER |
-                           DWCMSHC_DLL_TXCLK_TAPNUM);
+                           s_Hs200Tx);
 
     SdhcWriteRegisterUlong(SdhcExtension,
                            DWCMSHC_EMMC_DLL_STRBIN,
@@ -2798,7 +2835,7 @@ Routine Description:
 
     WRITE_REGISTER_ULONG(SdhcExtension->CruClkSel,
                          RkEmmcClockSelect(SdhcExtension->RkEmmc,
-                                           FrequencyKhz * 1000));
+                                           min(FrequencyKhz, s_Hs200Khz) * 1000));
 
     //
     // This controller takes HS200 as the SDR104 mode.
@@ -2947,6 +2984,154 @@ Return value:
     return Status;
 }
 
+//
+// The auto tuning unit (DesignWare databook, AT_CTRL and AT_STAT): with
+// SW_TUNE_EN the sampling phase is the one written to AT_STAT [7:0].
+//
+#define DWCMSHC_ATCTRL_SW_TUNE_EN   (1 << 4)
+#define DWCMSHC_EMMC_ATSTAT         (DWCMSHC_EMMC_ATCTRL + 4)
+
+static
+VOID
+SdhcHs200SetPhase(
+    _In_ PSDHC_EXTENSION SdhcExtension,
+    _In_ ULONG Phase,
+    _In_ ULONG TxTap
+    )
+{
+    USHORT ClockControl;
+
+    ClockControl = SdhcReadRegisterUshort(SdhcExtension, SDHC_CLOCK_CONTROL);
+    SdhcWriteRegisterUshort(SdhcExtension, SDHC_CLOCK_CONTROL,
+                            ClockControl & ~SDHC_CC_CLOCK_ENABLE);
+
+    SdhcWriteRegisterUlong(SdhcExtension, DWCMSHC_EMMC_DLL_TXCLK,
+                           DWCMSHC_DLL_DLYENA | DWCMSHC_DLL_TAPNUM_FROM_SW |
+                           DWCMSHC_DLL_TXCLK_NO_INVERTER | TxTap);
+
+    SdhcWriteRegisterUlong(SdhcExtension, DWCMSHC_EMMC_ATCTRL,
+                           DWCMSHC_ATCTRL_TUNING | DWCMSHC_ATCTRL_SW_TUNE_EN);
+
+    SdhcWriteRegisterUlong(SdhcExtension, DWCMSHC_EMMC_ATSTAT, Phase);
+    KeStallExecutionProcessor(2);
+    SdhcWriteRegisterUshort(SdhcExtension, SDHC_CLOCK_CONTROL, ClockControl);
+    KeStallExecutionProcessor(2);
+}
+
+static
+USHORT
+SdhcHs200TryBlock(
+    _In_ PSDHC_EXTENSION SdhcExtension
+    )
+
+/*++
+
+    One tuning block (CMD21) read as ordinary data, with the controller's
+    CRC checks. Returns the error bits, 0x8000 for no answer at all.
+
+--*/
+
+{
+    USHORT Error;
+    USHORT Events;
+    ULONG Index;
+    ULONG Loop;
+
+    Error = 0x8000;
+    SdhcPolledClearStatus(SdhcExtension);
+    SdhcWriteRegisterUshort(SdhcExtension, SDHC_BLOCK_SIZE, 128);
+    SdhcWriteRegisterUshort(SdhcExtension, SDHC_BLOCK_COUNT, 1);
+    SdhcWriteRegisterUlong(SdhcExtension, SDHC_ARGUMENT, 0);
+    SdhcWriteRegisterUshort(SdhcExtension, SDHC_TRANSFER_MODE, SDHC_TM_TRANSFER_READ);
+    SdhcWriteRegisterUshort(SdhcExtension, SDHC_COMMAND,
+                            (21 << 8) | SDHC_CMD_DATA_PRESENT | SDHC_POLLED_R1);
+
+    for (Loop = 0; Loop < 400; Loop++) {
+        Events = SdhcReadRegisterUshort(SdhcExtension, SDHC_INTERRUPT_STATUS);
+        if ((Events & SDHC_IS_ERROR_INTERRUPT) != 0) {
+            Error = SdhcReadRegisterUshort(SdhcExtension, SDHC_ERROR_STATUS);
+            break;
+        }
+
+        if ((Events & SDHC_IS_BUFFER_READ_READY) != 0) {
+            SdhcWriteRegisterUshort(SdhcExtension, SDHC_INTERRUPT_STATUS,
+                                    SDHC_IS_BUFFER_READ_READY);
+
+            for (Index = 0; Index < 32; Index++) {
+                (VOID)SdhcReadRegisterUlong(SdhcExtension, 0x20);
+            }
+
+            continue;
+        }
+
+        if ((Events & SDHC_IS_TRANSFER_COMPLETE) != 0) {
+            Error = 0;
+            break;
+        }
+
+        KeStallExecutionProcessor(5);
+    }
+
+    if (Error != 0) {
+        (VOID)SdhcResetHost(SdhcExtension, SdResetTypeCmd);
+        (VOID)SdhcResetHost(SdhcExtension, SdResetTypeDat);
+    }
+
+    SdhcPolledClearStatus(SdhcExtension);
+    return Error;
+}
+
+static
+VOID
+SdhcHs200ScanEye(
+    _In_ PSDHC_EXTENSION SdhcExtension
+    )
+{
+    ULONG CommandBad;
+    ULONG DataBad;
+    USHORT Error;
+    ULONG Phase;
+    ULONG Repeat;
+    SDHC_EVENT_STATE State;
+    WCHAR Text[96];
+    ULONG Tx;
+
+    s_Hs200Retuning = TRUE;
+    SdhcPolledBegin(SdhcExtension, &State);
+    for (Tx = 0; Tx <= 0x24; Tx += 4) {
+        CommandBad = 0;
+        DataBad = 0;
+        for (Phase = 0; Phase < 32; Phase++) {
+            SdhcHs200SetPhase(SdhcExtension, Phase, Tx);
+            for (Repeat = 0; Repeat < 40; Repeat++) {
+                Error = SdhcHs200TryBlock(SdhcExtension);
+                if (Error == 0) {
+                    continue;
+                }
+
+                if ((Error & 0x800F) != 0) {
+                    CommandBad |= 1u << Phase;
+
+                } else {
+                    DataBad |= 1u << Phase;
+                }
+
+                break;
+            }
+        }
+
+        (VOID)RtlStringCchPrintfW(Text, ARRAYSIZE(Text),
+            L"mmc eye %u kHz tx=%02X cmdbad=%08X databad=%08X t=%u",
+            s_Hs200Khz, Tx, CommandBad, DataBad, SdhcHs200Now());
+        SdhcSerial(Text);
+    }
+
+    SdhcHs200SetPhase(SdhcExtension, 0, s_Hs200Tx);
+    SdhcWriteRegisterUlong(SdhcExtension, DWCMSHC_EMMC_ATCTRL, DWCMSHC_ATCTRL_TUNING);
+    SdhcPolledEnd(SdhcExtension, &State);
+    s_Hs200Retuning = FALSE;
+}
+
 _IRQL_requires_max_(PASSIVE_LEVEL)
 BOOLEAN
 SdhcHs200Retune(
@@ -3082,6 +3267,10 @@ Return value:
         if (NT_SUCCESS(Status) || s_Hs200Failed) {
             break;
         }
+    }
+
+    if (NT_SUCCESS(Status) && (s_Hs200Phase != 0)) {
+        SdhcHs200SetPhase(SdhcExtension, s_Hs200Phase - 1, s_Hs200Tx);
     }
 
     SdhcExtension->Hs200Error = FALSE;
@@ -3827,6 +4016,18 @@ Return value:
         }
 
         if (NT_SUCCESS(SdhcHs200Tune(SdhcExtension))) {
+            if (s_Hs200Scan) {
+                s_Hs200Scan = FALSE;
+                SdhcHs200ScanEye(SdhcExtension);
+                if (!NT_SUCCESS(SdhcHs200Tune(SdhcExtension))) {
+                    return SdhcHs200Fallback(SdhcExtension, L"tuning after the scan failed");
+                }
+            }
+
+            if (s_Hs200Phase != 0) {
+                SdhcHs200SetPhase(SdhcExtension, s_Hs200Phase - 1, s_Hs200Tx);
+            }
+
             return STATUS_SUCCESS;
         }
 
