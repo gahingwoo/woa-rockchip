@@ -1,0 +1,47 @@
+; SPDX-License-Identifier: GPL-2.0-only
+; Firmware driver package for @BOARD_NAME@. Made by make_package.py, do not edit.
+; Binds only to the ESRT entry of this board: UEFI\RES_{@FW_CLASS@}.
+[Version]
+Signature   = "$WINDOWS NT$"
+Provider    = %Provider%
+Class       = Firmware
+ClassGuid   = {f2e7dd72-6468-4e36-b6f1-6488f42c1b52}
+DriverVer   = @DRIVER_DATE@,@DRIVER_VER@
+CatalogFile = @BASENAME@.cat
+PnpLockdown = 1
+
+[Manufacturer]
+%MfgName% = Firmware,NTarm64.10.0...19041
+
+[Firmware.NTarm64.10.0...19041]
+%FirmwareDesc% = Firmware_Install,UEFI\RES_{@FW_CLASS@}
+
+[Firmware_Install.NT]
+CopyFiles = Firmware_CopyFiles
+
+[Firmware_CopyFiles]
+@PAYLOAD@
+
+[Firmware_Install.NT.Hw]
+AddReg = Firmware_AddReg
+
+[Firmware_AddReg]
+HKR,,FirmwareId,,{@FW_CLASS@}
+HKR,,FirmwareVersion,%REG_DWORD%,@FW_VERSION_HEX@
+HKR,,FirmwareFilename,,%13%\@PAYLOAD@
+
+[SourceDisksNames]
+1 = %DiskName%
+
+[SourceDisksFiles]
+@PAYLOAD@ = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[Strings]
+Provider     = "gahingwoo"
+MfgName      = "gahingwoo"
+FirmwareDesc = "@BOARD_NAME@ UEFI firmware"
+DiskName     = "@BOARD_NAME@ firmware update"
+REG_DWORD    = 0x00010001
