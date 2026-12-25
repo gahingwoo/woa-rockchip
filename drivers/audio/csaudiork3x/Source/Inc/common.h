@@ -364,6 +364,18 @@ DECLARE_INTERFACE_(IAdapterCommon, IUnknown)
         (
             THIS
         ) PURE;
+    // The HDMI monitor, from the display driver (hdmisink.cpp): FALSE
+    // while nothing is known or nothing is connected.
+    STDMETHOD_(BOOLEAN, HdmiSinkInfo)
+        (
+            THIS_
+            _Out_ PKSJACK_SINK_INFORMATION Info
+        ) PURE;
+    // TRUE once the display driver has reported (presence detection works).
+    STDMETHOD_(BOOLEAN, HdmiKnown)
+        (
+            THIS
+        ) PURE;
 
     STDMETHOD_(BOOL,            bDevSpecificRead)
     (

@@ -68,6 +68,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="csaudioapi.cpp" />
+    <ClCompile Include="hdmisink.cpp" />
     <ClCompile Include="dma.cpp" />
     <ClCompile Include="hw.cpp" />
     <ClCompile Include="kshelper.cpp" />

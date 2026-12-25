@@ -126,10 +126,32 @@ PCPROPERTY_ITEM PropertiesHdmiTopoFilter[] =
         KSPROPERTY_TYPE_GET |
         KSPROPERTY_TYPE_BASICSUPPORT,
         PropertyHandler_HdmiTopoFilter
+    },
+    // The monitor's name and IDs, from the display driver (hdmisink.cpp).
+    {
+        &KSPROPSETID_Jack,
+        KSPROPERTY_JACK_SINK_INFO,
+        KSPROPERTY_TYPE_GET |
+        KSPROPERTY_TYPE_BASICSUPPORT,
+        PropertyHandler_HdmiTopoFilter
     }
 };
 
-DEFINE_PCAUTOMATION_TABLE_PROP(AutomationHdmiTopoFilter, PropertiesHdmiTopoFilter);
+// Raised on the bridge pin when the monitor comes, goes or changes
+// (CCsAudioRk3xHW::jack_report).
+static
+PCEVENT_ITEM HdmiJackInfoChangeEvent[] =
+{
+    {
+        &KSEVENTSETID_PinCapsChange,
+        KSEVENT_PINCAPS_JACKINFOCHANGE,
+        KSEVENT_TYPE_ENABLE | KSEVENT_TYPE_BASICSUPPORT,
+        EventHandler_HdmiJack
+    }
+};
+
+DEFINE_PCAUTOMATION_TABLE_PROP_EVENT(AutomationHdmiTopoFilter,
+    PropertiesHdmiTopoFilter, HdmiJackInfoChangeEvent);
 
 //=============================================================================
 static

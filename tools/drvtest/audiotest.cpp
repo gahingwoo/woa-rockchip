@@ -181,6 +181,8 @@ static NTSTATUS bus_noirq(PVOID)
 /* csaudioapi.cpp */
 NTSTATUS CCsAudioRk3xHW::CSAudioAPIInit() { return STATUS_SUCCESS; }
 NTSTATUS CCsAudioRk3xHW::CSAudioAPIDeinit() { return STATUS_SUCCESS; }
+NTSTATUS CCsAudioRk3xHW::hdmi_open() { return STATUS_SUCCESS; }     /* hdmisink.cpp */
+void CCsAudioRk3xHW::hdmi_close() {}
 CSAudioEndpointType CCsAudioRk3xHW::GetCSAudioEndpoint(eDeviceType) { return CSAudioEndpointTypeHeadphone; }
 
 PHYSICAL_ADDRESS IPortWaveRTStream::GetPhysicalPageAddress(PMDL, ULONG)

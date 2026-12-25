@@ -31,6 +31,9 @@
     <ClCompile Include="csaudioapi.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="hdmisink.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="dma.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

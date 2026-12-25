@@ -99,6 +99,8 @@ private:
     STDMETHODIMP_(VOID) JackRegister(_In_ PPORTEVENTS PortEvents, _In_ ULONG PinId);
     STDMETHODIMP_(VOID) JackUnregister(_In_ PPORTEVENTS PortEvents);
     STDMETHODIMP_(BOOLEAN) JackIsConnected();
+    STDMETHODIMP_(BOOLEAN) HdmiSinkInfo(_Out_ PKSJACK_SINK_INFORMATION Info);
+    STDMETHODIMP_(BOOLEAN) HdmiKnown();
 
     STDMETHODIMP_(BOOL)     bDevSpecificRead();
 
@@ -944,6 +946,26 @@ STDMETHODIMP_(BOOLEAN)
 CAdapterCommon::JackIsConnected()
 {
     return m_pHW ? m_pHW->jack_connected() : TRUE;
+}
+
+//=============================================================================
+#pragma code_seg()
+STDMETHODIMP_(BOOLEAN)
+CAdapterCommon::HdmiSinkInfo(_Out_ PKSJACK_SINK_INFORMATION Info)
+{
+    if (m_pHW) {
+        return m_pHW->hdmi_sink_info(Info);
+    }
+    RtlZeroMemory(Info, sizeof(*Info));
+    return FALSE;
+}
+
+//=============================================================================
+#pragma code_seg()
+STDMETHODIMP_(BOOLEAN)
+CAdapterCommon::HdmiKnown()
+{
+    return m_pHW ? m_pHW->hdmi_known() : FALSE;
 }
 
 //=============================================================================

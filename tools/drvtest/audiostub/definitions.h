@@ -30,6 +30,7 @@
 
 typedef void VOID, *PVOID, *HANDLE;
 typedef unsigned char BOOLEAN, UCHAR, *PUCHAR;
+typedef char CHAR;
 typedef int BOOL;
 typedef uint8_t UINT8;
 typedef uint16_t UINT16, USHORT, WORD;
@@ -181,6 +182,7 @@ typedef struct { WAVEFORMATEX Format; WORD wValidBitsPerSample; DWORD dwChannelM
     WAVEFORMATEXTENSIBLE, *PWAVEFORMATEXTENSIBLE;
 #define WAVE_FORMAT_EXTENSIBLE 0xFFFE
 #define PEAKMETER_SIGNED_MAXIMUM 0x7FFF
+typedef struct stub_sink *PKSJACK_SINK_INFORMATION;
 typedef struct { ULONG a; } KSRTAUDIO_HWREGISTER, *PKSRTAUDIO_HWREGISTER;
 typedef struct { ULONG FifoSize, ChipsetDelay, CodecDelay; } KSRTAUDIO_HWLATENCY, *PKSRTAUDIO_HWLATENCY;
 typedef struct stub_rights *PCDRMRIGHTS;

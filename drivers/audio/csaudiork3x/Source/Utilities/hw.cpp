@@ -85,6 +85,20 @@ Return Value:
     this->jackReports = 0;
     this->jackEvents = 0;
 
+    this->hdmiObj = NULL;
+    this->hdmiReg = NULL;
+    KeInitializeSpinLock(&this->hdmiLock);
+    RtlZeroMemory(&this->hdmiSink, sizeof(this->hdmiSink));
+    this->hdmiPort = RK_HDMI_SINK_PORT_HDMI0;
+    this->hdmiUpdates = 0;
+    ExInitializeRundownProtection(&this->hdmiRundown);
+    this->hdmiWork = NULL;
+    this->hdmiRanDown = FALSE;
+    this->hdmiDirty = FALSE;
+    this->hdmiQueued = FALSE;
+    this->hdmiForce = FALSE;
+    this->isHdmi = FALSE;
+
     m_rkdspInterface = *RKdspInterface;
     m_wdfDevice = wdfDevice;
 
@@ -123,6 +137,14 @@ bool CCsAudioRk3xHW::ResourcesValidated() {
             return false;
     }
 
+    // The HDMI endpoint: presence and monitor name from the display
+    // driver (hdmisink.cpp).  Failing to open the callback only leaves the
+    // endpoint connected, as before.
+    this->isHdmi = (strcmp(this->rkTPLG.audio_tplg, HDMI_TPLG) == 0);
+    if (this->isHdmi) {
+        (void)this->hdmi_open();
+    }
+
     return true;
 }
 
@@ -150,6 +172,7 @@ void CCsAudioRk3xHW::hw_quiesce() {
         this->interruptRegistered = FALSE;
     }
 
+    this->hdmi_close();
     this->CSAudioAPIDeinit();
     disconnectDMA();
 }
