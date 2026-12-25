@@ -100,6 +100,7 @@ static BOOLEAN s_NoHs400;
 static BOOLEAN s_Hs400AtStart;
 static BOOLEAN s_Hs400Late;
 static BOOLEAN s_Hs200Cal;
+static BOOLEAN s_Hs400Bad;
 static BOOLEAN s_Hs400LateDone;
 static ULONG s_Hs400Errors;
 static ULONG s_TraceLeft = 90;
@@ -315,6 +316,9 @@ Return Value:
 
         s_Hs200Cal =
             SdhcReadParameter((PUNICODE_STRING)RegistryPath, L"Hs200Cal");
+
+        s_Hs400Bad =
+            SdhcReadParameter((PUNICODE_STRING)RegistryPath, L"Hs400Bad");
 
         s_Hs400Late =
             SdhcReadParameter((PUNICODE_STRING)RegistryPath, L"Hs400Late");
@@ -2820,6 +2824,12 @@ Return value:
     if (!SdhcExtension->Hs400Card) {
         TxClk |= DWCMSHC_DLL_TXCLK_TAPNUM;
         StrbIn |= DWCMSHC_DLL_STRBIN_TAPNUM;
+
+    } else if ((SdhcExtension->RkEmmc->Soc == RkSocRk3576) && s_Hs400Bad) {
+        Locked = 0;
+        TxClk |= 0xA;
+        StrbIn |= DWCMSHC_DLL_STRBIN_TAPNUM;
+        CmdOut = DWCMSHC_DLL_CMDOUT_HS400;
 
     } else if (SdhcExtension->RkEmmc->Soc == RkSocRk3576) {
         TxClk |= DWCMSHC_DLL_TXCLK_TAPNUM_HS400_RK3576;
