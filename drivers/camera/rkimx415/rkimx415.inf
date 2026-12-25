@@ -1,0 +1,71 @@
+;
+; rkimx415.inf - IMX415 camera sensor, step 1: power and chip id
+;
+; Target: Windows on ARM64. Binds ACPI\RKCP0415, the camera module the
+; firmware declares when its camera option is on (TaishanPi 3M: CSI3
+; connector, I2C6). The driver powers the module and reads the sensor id;
+; tools\camtest shows it. Nothing captures yet. Only administrators and
+; SYSTEM can open the device.
+;
+; Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+; SPDX-License-Identifier: GPL-2.0-only
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider    = %ProviderName%
+DriverVer   = ; set by stampinf during build
+CatalogFile = rkimx415.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+rkimx415.sys = 1
+
+[Manufacturer]
+%ProviderName% = Standard,NTARM64.10.0...16299
+
+[Standard.NTARM64.10.0...16299]
+%RKCAM.DeviceDesc% = RKCAM_Inst,ACPI\RKCP0415
+
+[RKCAM_Inst.NT]
+CopyFiles = RKCAM_CopyFiles
+
+[RKCAM_CopyFiles]
+rkimx415.sys
+
+[RKCAM_Inst.NT.HW]
+AddReg = RKCAM_Inst.NT.HW.AddReg
+
+[RKCAM_Inst.NT.HW.AddReg]
+; SYSTEM and Administrators only.
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)"
+
+[RKCAM_Inst.NT.Services]
+AddService = rkimx415,0x00000002,RKCAM_Service
+
+[RKCAM_Service]
+DisplayName   = %RKCAM.SvcDesc%
+ServiceType   = 1 ; SERVICE_KERNEL_DRIVER
+StartType     = 3 ; SERVICE_DEMAND_START
+ErrorControl  = 1 ; SERVICE_ERROR_NORMAL
+ServiceBinary = %13%\rkimx415.sys
+
+[RKCAM_Inst.NT.Wdf]
+KmdfService = rkimx415, RKCAM_wdfsect
+
+[RKCAM_wdfsect]
+KmdfLibraryVersion = 1.31
+
+[Strings]
+ProviderName       = "woa-rk3576"
+DiskName           = "RK3576 IMX415 Camera Installation Disk"
+RKCAM.DeviceDesc    = "Sony IMX415 camera sensor (bring-up)"
+RKCAM.SvcDesc       = "Rockchip RK3576 IMX415 Sensor Driver"
