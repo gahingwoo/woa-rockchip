@@ -1,0 +1,39 @@
+# Shrink-ForArmbian.ps1 (tools/woa-shrink) on a virtual disk with our eMMC
+# layout: check mode, refusals (encrypted, dirty, full, Recovery partition
+# last), the shrink and what must not move. One short Windows job.
+name: shrink-test
+
+on:
+  push:
+    paths:
+      - 'tools/woa-shrink/**'
+      - '.github/workflows/shrink-test.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shrink-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shrink-vhd:
+    name: Shrink for Armbian on a VHDX (Windows PowerShell 5.1)
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scripts parse
+        shell: powershell
+        run: |
+          foreach ($f in 'tools\woa-shrink\Shrink-ForArmbian.ps1', 'tools\woa-shrink\tests\shrink-vhd.ps1') {
+            $tok = $null; $err = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$tok, [ref]$err)
+            if ($err) { $err | Out-Host; throw "$f does not parse" }
+          }
+      - name: Shrink on a virtual disk
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\woa-shrink\tests\shrink-vhd.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'shrink-vhd.ps1 failed' }
