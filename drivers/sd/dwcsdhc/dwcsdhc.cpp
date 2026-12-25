@@ -160,6 +160,61 @@ SdhcSerial(
     }
 }
 
+//
+// RK3576: the eMMC pads (GPIO1 A0-A7 data, B0 command, B1 clock, B2 strobe,
+// B3 reset). The firmware up to 0.7.0 only selects their function. Linux also
+// gives all but the reset pad a pull-up and drive level 2
+// (rk3576-pinctrl.dtsi, emmc_bus8, emmc_cmd, emmc_clk). The upper half of each
+// register is the write mask; a pull-up is 3 in every RK3576 bank, 1 pulls down.
+//
+#define RK3576_IOC_GPIO1_PA             0x26046000
+#define RK3576_IOC_GPIO1_DRV(n)         ((0x020 + 4 * (n)) / 4)
+#define RK3576_IOC_GPIO1_PULL(n)        ((0x110 + 4 * (n)) / 4)
+#define RK3576_IOC_GPIO1_SMT(n)         ((0x210 + 4 * (n)) / 4)
+
+static
+VOID
+SdhcRk3576Pads(
+    VOID
+    )
+{
+    PHYSICAL_ADDRESS Physical;
+    volatile ULONG *Ioc;
+    WCHAR Text[96];
+    ULONG Pass;
+
+    Physical.QuadPart = RK3576_IOC_GPIO1_PA;
+    Ioc = (volatile ULONG *)MmMapIoSpaceEx(Physical, 0x1000,
+                                           PAGE_READWRITE | PAGE_NOCACHE);
+
+    if (Ioc == NULL) {
+        return;
+    }
+
+    for (Pass = 0; Pass < 2; Pass++) {
+        (VOID)RtlStringCchPrintfW(Text, ARRAYSIZE(Text),
+            L"mmc pads drv=%04X %04X %04X pull=%04X %04X smt=%02X %02X",
+            READ_REGISTER_ULONG(&Ioc[RK3576_IOC_GPIO1_DRV(0)]) & 0xFFFF,
+            READ_REGISTER_ULONG(&Ioc[RK3576_IOC_GPIO1_DRV(1)]) & 0xFFFF,
+            READ_REGISTER_ULONG(&Ioc[RK3576_IOC_GPIO1_DRV(2)]) & 0xFFFF,
+            READ_REGISTER_ULONG(&Ioc[RK3576_IOC_GPIO1_PULL(0)]) & 0xFFFF,
+            READ_REGISTER_ULONG(&Ioc[RK3576_IOC_GPIO1_PULL(1)]) & 0xFFFF,
+            READ_REGISTER_ULONG(&Ioc[RK3576_IOC_GPIO1_SMT(0)]) & 0xFF,
+            READ_REGISTER_ULONG(&Ioc[RK3576_IOC_GPIO1_SMT(1)]) & 0xFF);
+
+        SdhcSerial(Text);
+        if (Pass == 0) {
+            WRITE_REGISTER_ULONG(&Ioc[RK3576_IOC_GPIO1_DRV(0)], 0xFFFF2222);
+            WRITE_REGISTER_ULONG(&Ioc[RK3576_IOC_GPIO1_DRV(1)], 0xFFFF2222);
+            WRITE_REGISTER_ULONG(&Ioc[RK3576_IOC_GPIO1_DRV(2)], 0x00FF0022);
+            WRITE_REGISTER_ULONG(&Ioc[RK3576_IOC_GPIO1_PULL(0)], 0xFFFFFFFF);
+            WRITE_REGISTER_ULONG(&Ioc[RK3576_IOC_GPIO1_PULL(1)], 0x000F000F);
+        }
+    }
+
+    MmUnmapIoSpace((PVOID)Ioc, 0x1000);
+}
+
 static
 VOID
 SdhcHs200Trace(
@@ -1045,6 +1100,7 @@ Return value:
             SdhcReadRegisterUshort(SdhcExtension, SDHC_HOST_CONTROL2));
 
         SdhcSerial(Text);
+        SdhcRk3576Pads();
     }
 
     if (!CrashdumpMode) {
