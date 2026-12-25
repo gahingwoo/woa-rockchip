@@ -72,9 +72,18 @@ static BOOLEAN s_Hs200Failed;
 //
 // After a bus error in HS200 the sampling point is looked for again, this
 // often in one boot, before the card goes back to 52 MHz. sdport does not do
-// that by itself: it tunes once, when the card is powered up.
+// that by itself: it tunes once, when the card is powered up. On the
+// TaishanPi 3M an error comes about once in 10000 commands in the first
+// minute of Windows, up to 20 in one start, and hardly ever after that; the
+// TaishanPi 4M has none.
 //
-#define HS200_MAX_RETUNES   8
+#define HS200_MAX_RETUNES   200
+
+//
+// The tries for one error. When data was still moving at the error the first
+// one can fail and the second works.
+//
+#define HS200_RETUNE_TRIES  4
 static ULONG s_Hs200Retunes;
 static BOOLEAN s_Hs200Retuning;
 
@@ -2712,7 +2721,8 @@ Routine Description:
 
 Return value:
 
-    TRUE - The card runs in HS200 again.
+    TRUE - The card runs in HS200 again, or the way back to 52 MHz has been
+    taken already.
 
     FALSE - It does not, or it was tried too often in this boot. The caller
     goes back to 52 MHz.
@@ -2725,6 +2735,7 @@ Return value:
     SDHC_EVENT_STATE State;
     NTSTATUS Status;
     WCHAR Text[96];
+    ULONG Try;
 
     if (s_Hs200Failed || (s_Hs200Retunes >= HS200_MAX_RETUNES)) {
         return FALSE;
@@ -2732,31 +2743,58 @@ Return value:
 
     s_Hs200Retunes += 1;
     s_Hs200Retuning = TRUE;
-    SdhcHs200Leave(SdhcExtension);
-    (VOID)SdhcResetHost(SdhcExtension, SdResetTypeCmd);
-    (VOID)SdhcResetHost(SdhcExtension, SdResetTypeDat);
-    Status = SdhcSetClock(SdhcExtension, 400);
-    if (NT_SUCCESS(Status)) {
-        SdhcPolledBegin(SdhcExtension, &State);
-        Status = SdhcPolledWaitTransfer(SdhcExtension, &CardStatus);
-        SdhcPolledEnd(SdhcExtension, &State);
-    }
+    Status = STATUS_IO_DEVICE_ERROR;
+    for (Try = 0; Try < HS200_RETUNE_TRIES; Try++) {
+        SdhcHs200Leave(SdhcExtension);
+        (VOID)SdhcResetHost(SdhcExtension, SdResetTypeCmd);
+        (VOID)SdhcResetHost(SdhcExtension, SdResetTypeDat);
+        Status = SdhcSetClock(SdhcExtension, 400);
+        if (NT_SUCCESS(Status)) {
+            SdhcPolledBegin(SdhcExtension, &State);
+            Status = SdhcPolledWaitTransfer(SdhcExtension, &CardStatus);
+            SdhcPolledEnd(SdhcExtension, &State);
+        }
 
-    if (NT_SUCCESS(Status)) {
-        Status = SdhcHs200Start(SdhcExtension, 200000);
-        if (NT_SUCCESS(Status) && !SdhcExtension->Hs200Active) {
-            Status = STATUS_IO_DEVICE_ERROR;
+        if (NT_SUCCESS(Status)) {
+            Status = SdhcHs200Start(SdhcExtension, 200000);
+
+            //
+            // SdhcHs200Start went back to 52 MHz by itself: that is final.
+            //
+
+            if (s_Hs200Failed) {
+                break;
+            }
+        }
+
+        if (NT_SUCCESS(Status)) {
+            Status = SdhcHs200Tune(SdhcExtension);
+        }
+
+        if (NT_SUCCESS(Status)) {
+            break;
         }
     }
 
-    if (NT_SUCCESS(Status)) {
-        Status = SdhcHs200Tune(SdhcExtension);
+    if (s_Hs200Failed) {
+        SdhcExtension->Hs200Error = FALSE;
+        s_Hs200Retuning = FALSE;
+        return TRUE;
     }
 
     SdhcExtension->Hs200Error = FALSE;
     s_Hs200Retuning = FALSE;
     if (!NT_SUCCESS(Status)) {
         return FALSE;
+    }
+
+    //
+    // One line for the 1st, 2nd, 4th, 8th and so on: the disk class driver
+    // writes its own for every request it sends again.
+    //
+
+    if ((s_Hs200Retunes & (s_Hs200Retunes - 1)) != 0) {
+        return TRUE;
     }
 
     Slot = CONTAINING_RECORD(SdhcExtension,
