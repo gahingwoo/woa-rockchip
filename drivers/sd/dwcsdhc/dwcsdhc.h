@@ -161,10 +161,10 @@ Environment:
                                                       DWCMSHC_DLL_TAPNUM_FROM_SW | 0x8)
 
 //
-// The RK3576 needs other taps for HS400, and the locked value of the DLL
-// (twice the low byte of STATUS0) in every delay line. With the values above
-// its reads work and its writes fail. Armbian's Linux runs the TaishanPi 3M
-// with these.
+// The RK3576 has other taps for HS400, and the locked value of the DLL
+// (twice the low byte of STATUS0) in every delay line. The values above work
+// on the TaishanPi 3M too, but have little margin on other RK3576 boards.
+// Armbian's Linux runs the TaishanPi 3M with these.
 //
 #define DWCMSHC_DLL_TAP_VALUE_SEL                    (1 << 25)
 #define DWCMSHC_DLL_TAP_VALUE(Status0)               ((((Status0) & 0x7F) << 1) << 8)
