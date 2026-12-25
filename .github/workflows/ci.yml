@@ -1233,6 +1233,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "second install.cmd exited $LASTEXITCODE" }
           if ((Get-Item 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run').GetValue('Rockchip Monitor')) { throw 'the upgrade kept the Run entry' }
 
+          # the program Rockchip Tools in the same folder: hands off
+          Set-Content "$dir\app.json" '{}'
+          & test\rockchip-tools\install.cmd /quiet /nostart
+          if ($LASTEXITCODE -ne 4 -or -not (Test-Path "$dir\app.json")) { throw "install.cmd over the program: exit $LASTEXITCODE" }
+          Remove-Item "$dir\app.json"
+
           & "$dir\setup\uninstall.cmd" /quiet
           if ($LASTEXITCODE -ne 0) { throw "uninstall.cmd exited $LASTEXITCODE" }
           $left = @()

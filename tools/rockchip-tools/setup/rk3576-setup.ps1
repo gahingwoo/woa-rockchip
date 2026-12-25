@@ -604,6 +604,12 @@ switch ($Action) {
         if (-not $Source -or -not (Test-Path (Join-Path $Source 'rk-monitor.exe'))) {
             Say "no rk-monitor.exe in '$Source'"; exit 1
         }
+        # The program Rockchip Tools (gahingwoo/rockchip-tools) lies in the same
+        # folder and brings all of this itself. Install would delete it.
+        if (Test-Path -LiteralPath (Join-Path $Dir 'app.json')) {
+            Say 'the program Rockchip Tools is installed; it has the monitor and the NPU tools. Nothing was changed'
+            exit 4
+        }
         $Source = (Resolve-Path $Source).Path
         Stop-Tools
         Remove-Tree $Dir

@@ -38,6 +38,6 @@ if not exist "%~dp0files\rk-monitor.exe" (
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0files\setup\rk3576-setup.ps1" -Action Install -Source "%~dp0files" %NOSTART%
 set RC=%ERRORLEVEL%
 echo.
-if "%RC%"=="0" (echo Rockchip Tools installed in "%ProgramFiles%\Rockchip Tools".) else (echo The install failed, exit %RC%. Log: "%ProgramData%\Rockchip Tools\setup.log")
+if "%RC%"=="4" (echo The newer program Rockchip Tools is installed and has all of this. Nothing was changed.) else if "%RC%"=="0" (echo Rockchip Tools installed in "%ProgramFiles%\Rockchip Tools".) else (echo The install failed, exit %RC%. Log: "%ProgramData%\Rockchip Tools\setup.log")
 if not defined QUIET pause
 exit /b %RC%
