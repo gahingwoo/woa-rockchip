@@ -2458,9 +2458,19 @@ Return value:
 
     KeStallExecutionProcessor(1);
     SdhcWriteRegisterUlong(SdhcExtension, DWCMSHC_EMMC_DLL_CTRL, 0);
-    SdhcWriteRegisterUlong(SdhcExtension,
-                           DWCMSHC_EMMC_DLL_RXCLK,
-                           DWCMSHC_DLL_DLYENA);
+
+    //
+    // Revision 0 of the controller (RK3566, RK3568) does not invert the
+    // receive clock above identification speed, as mainline's
+    // dwcmshc_rk3568_set_clock() has it.
+    //
+
+    Value = DWCMSHC_DLL_DLYENA;
+    if ((SdhcExtension->RkEmmc != NULL) && SdhcExtension->RkEmmc->RxNoInverter) {
+        Value |= DWCMSHC_DLL_RXCLK_NO_INVERTER;
+    }
+
+    SdhcWriteRegisterUlong(SdhcExtension, DWCMSHC_EMMC_DLL_RXCLK, Value);
 
     SdhcWriteRegisterUlong(SdhcExtension,
                            DWCMSHC_EMMC_DLL_CTRL,
