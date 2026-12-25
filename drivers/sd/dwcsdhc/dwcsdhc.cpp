@@ -172,6 +172,12 @@ SdhcTrace(
 //
 static BOOLEAN s_Hs400Failed;
 
+//
+// A request failed in HS400. When sdport then identifies the card again, it
+// could not get along with HS400, and HS200 it is for the rest of this start.
+//
+static BOOLEAN s_Hs400Error;
+
 INIT_SEGMENT_BEGIN; //======================================================
 
 static
@@ -1755,6 +1761,9 @@ Return value:
 
         if (SdhcExtension->Hs200Active) {
             SdhcExtension->Hs200Error = TRUE;
+            if (SdhcExtension->Hs400Card) {
+                s_Hs400Error = TRUE;
+            }
         }
 
         Request->RequiredEvents = 0;
@@ -2133,6 +2142,9 @@ Return value:
         SdhcExtension->Hs200Requested = FALSE;
         SdhcExtension->Hs200Error = FALSE;
         SdhcExtension->Hs400Card = FALSE;
+        if (s_Hs400Error) {
+            s_Hs400Failed = TRUE;
+        }
 
     } else if (SdhcExtension->Hs200Active) {
 
@@ -2146,6 +2158,9 @@ Return value:
 
         if (Aborted) {
             SdhcExtension->Hs200Error = TRUE;
+            if (SdhcExtension->Hs400Card) {
+                s_Hs400Error = TRUE;
+            }
         }
 
         if (SdhcExtension->Hs200Error &&
@@ -4732,8 +4747,10 @@ Return value:
 {
 
     PSDPORT_COMMAND Command;
+    ULONG Argument;
     USHORT CommandType;
     USHORT CommandReg;
+    UCHAR Index;
     NTSTATUS Status;
     USHORT TransferMode;
 
@@ -4764,9 +4781,25 @@ Return value:
     // Set the response parameters based off the given response type.
     //
 
-    SdhcWriteRegisterUlong(SdhcExtension, SDHC_ARGUMENT, Command->Argument);
+    Argument = Command->Argument;
+    Index = (UCHAR)Command->Index;
 
-    CommandReg = Command->Index << 8;
+    //
+    // sdport sets the block length (CMD16, 512 bytes) once the card is up.
+    // On a DDR bus that command is illegal: the length is fixed at 512 and
+    // the card does not answer, and sdport powers it up again until it gives
+    // the disk up. Ask for the card's status (CMD13) instead, which is
+    // answered with the same R1.
+    //
+
+    if (SdhcExtension->Hs400Card && (Index == 16) && (Argument == 512)) {
+        Index = 13;
+        Argument = (ULONG)SdhcExtension->Rca << 16;
+    }
+
+    SdhcWriteRegisterUlong(SdhcExtension, SDHC_ARGUMENT, Argument);
+
+    CommandReg = (USHORT)(Index << 8);
     switch (Command->ResponseType) {
     case SdResponseTypeNone:
         break;
