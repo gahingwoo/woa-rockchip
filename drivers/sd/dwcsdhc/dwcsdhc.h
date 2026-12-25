@@ -1763,6 +1763,12 @@ SdhcHs200Leave(
     );
 
 _IRQL_requires_max_(PASSIVE_LEVEL)
+BOOLEAN
+SdhcHs200Retune(
+    _In_ PSDHC_EXTENSION SdhcExtension
+    );
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
 NTSTATUS
 SdhcHs200Fallback(
     _In_ PSDHC_EXTENSION SdhcExtension,
