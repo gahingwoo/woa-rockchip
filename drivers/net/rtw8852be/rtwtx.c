@@ -246,8 +246,8 @@ rtw_tx_submit(rtw_dev *d, const rtw_tx_desc *t, const u8 *frame, u16 len)
     rtw_wd_pool *p;
     rtw_ring *r;
     rtw_tx_desc td = *t;
-    u32 slot, n, i;
-    u8 *page, *bd;
+    u32 slot, n;
+    u8 *page, *bd, wd[RTW_TXWD_PAGE_SIZE];
     u64 page_dma;
 
     if (t->ch_dma >= RTW89_TXCH_NUM || t->ch_dma == RTW89_TXCH_CH12 || !d->powered) {
@@ -266,11 +266,10 @@ rtw_tx_submit(rtw_dev *d, const rtw_tx_desc *t, const u8 *frame, u16 len)
     slot = p->next;
     page = p->va + slot * RTW_TX_SLOT_SIZE;
     page_dma = p->dma + (u64)slot * RTW_TX_SLOT_SIZE;
-    for (i = 0; i < len; i++) {
-        page[RTW_TXWD_PAGE_SIZE + i] = frame[i];
-    }
+    rtw_copy_out(page + RTW_TXWD_PAGE_SIZE, frame, len);
     td.pkt_size = len;
-    n = rtw_txwd_page(&td, page, (u16)slot, page_dma + RTW_TXWD_PAGE_SIZE, len);
+    n = rtw_txwd_page(&td, wd, (u16)slot, page_dma + RTW_TXWD_PAGE_SIZE, len);
+    rtw_copy_out(page, wd, n);
 
     bd = r->va + (u32)r->wp * RTW_BD_SIZE;
     rtw_put_le16(bd + 0, (u16)n);

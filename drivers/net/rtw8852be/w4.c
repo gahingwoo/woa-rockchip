@@ -97,9 +97,11 @@ RtwEvent(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ PCWSTR What)
 
 #define RTW_W4_MGMT_SLOTS   32      /* CH8 */
 #define RTW_W4_DATA_SLOTS   128     /* ACH0 */
-#define RTW_W4_RXDATA_FQ    128
+#define RTW_W4_RXDATA_FQ    512     /* several full aggregates while NetAdapter's thread waits for a CPU */
 #define RTW_W4_RXMGMT_FQ    16
 #define RTW_W4_TXDATA_FQ    128
+#define RTW_W4_REORDER      128     /* two sessions of 64 */
+#define RTW_W4_FRAMES       (RTW_W4_RXDATA_FQ + RTW_W4_RXMGMT_FQ + RTW_W4_TXDATA_FQ + RTW_W4_REORDER)
 
 /* CH8 and ACH0 pages in one common buffer, and the frame FIFOs; kept until ReleaseHardware */
 static VOID
@@ -118,8 +120,7 @@ TxAlloc(_In_ PRTW_DEVICE_CONTEXT Ctx)
     }
     if (Ctx->FqMem == NULL) {
         Ctx->FqMem = (PUCHAR)ExAllocatePool2(POOL_FLAG_NON_PAGED,
-                                             (SIZE_T)(RTW_W4_RXDATA_FQ + RTW_W4_RXMGMT_FQ + RTW_W4_TXDATA_FQ) *
-                                                 RTW_FQ_SLOT, RTW_POOL_TAG);
+                                             (SIZE_T)RTW_W4_FRAMES * RTW_FQ_SLOT, RTW_POOL_TAG);
     }
     m = Ctx->FqMem;
     if (m != NULL) {
@@ -128,6 +129,9 @@ TxAlloc(_In_ PRTW_DEVICE_CONTEXT Ctx)
         rtw_fq_init(&Ctx->RxMgmt, m, RTW_W4_RXMGMT_FQ);
         m += RTW_W4_RXMGMT_FQ * RTW_FQ_SLOT;
         rtw_fq_init(&Ctx->TxData, m, RTW_W4_TXDATA_FQ);
+        m += RTW_W4_TXDATA_FQ * RTW_FQ_SLOT;
+        Ctx->Ro[0].mem = m;
+        Ctx->Ro[1].mem = m + (RTW_W4_REORDER / 2) * RTW_FQ_SLOT;
     }
 }
 
@@ -161,6 +165,7 @@ RtwTxFree(_In_ PRTW_DEVICE_CONTEXT Ctx)
         RtlZeroMemory(&Ctx->RxData, sizeof(Ctx->RxData));
         RtlZeroMemory(&Ctx->RxMgmt, sizeof(Ctx->RxMgmt));
         RtlZeroMemory(&Ctx->TxData, sizeof(Ctx->TxData));
+        RtlZeroMemory(Ctx->Ro, sizeof(Ctx->Ro));
         ExFreePoolWithTag(Ctx->FqMem, RTW_POOL_TAG);
         Ctx->FqMem = NULL;
     }
@@ -239,6 +244,75 @@ MacEq(_In_reads_(6) const u8 *A, _In_reads_(6) const u8 *B)
 }
 
 /*
+ * A data frame, in order, into NetAdapter's FIFO; the interrupt lock held.
+ * Its packet number is checked here and not as the frame arrives: the
+ * frames of a block ack session are in the sender's order only after the
+ * reorder buffer (mac80211 checks it after reordering too). A repeated
+ * frame comes after up to 63 later ones of its TID, and the sender's one
+ * counter also numbers its frames of other TIDs in between, so on arrival
+ * it can be further behind than the 64 numbers rtw_rx_pn_ok remembers.
+ */
+static void
+PushRx(void *C, const u8 *F, u32 Len, u32 Tag)
+{
+    PRTW_DEVICE_CONTEXT ctx = (PRTW_DEVICE_CONTEXT)C;
+
+    if (!rtw_rx_pn_ok(&ctx->RxPn, F, Len, (u32)(KeQueryInterruptTime() / 10000))) {
+        ctx->RxDataDrops++;
+        return;     /* sent before: a replay */
+    }
+    if (rtw_fq_push(&ctx->RxData, F, Len, Tag)) {
+        ctx->RxPending = 1;
+        ctx->RxDataFrames++;
+    } else {
+        ctx->RxDataDrops++;
+    }
+}
+
+VOID
+RtwRxReorder(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ ULONG Slot, _In_ BOOLEAN On, _In_ UCHAR Tid, _In_ USHORT Ssn)
+{
+    rtw_ro *ro = &Ctx->Ro[Slot & 1];
+
+    if (RtwInterruptConnected(Ctx)) {
+        WdfInterruptAcquireLock(Ctx->Interrupt);
+        if (On && Ctx->RxReorderMs != 0) {
+            rtw_ro_start(ro, Tid, Ssn, PushRx, Ctx);
+        } else {
+            rtw_ro_stop(ro, PushRx, Ctx);
+        }
+        WdfInterruptReleaseLock(Ctx->Interrupt);
+    } else {
+        rtw_ro_stop(ro, PushRx, Ctx);
+    }
+}
+
+BOOLEAN
+RtwRxExpire(_In_ PRTW_DEVICE_CONTEXT Ctx)
+{
+    ULONG now, i;
+    BOOLEAN wait = FALSE, up;
+
+    if (!Ctx->RoArmed || !RtwInterruptConnected(Ctx)) {
+        return FALSE;
+    }
+    WdfInterruptAcquireLock(Ctx->Interrupt);
+    now = (ULONG)(KeQueryInterruptTime() / 10000);
+    for (i = 0; i < RTL_NUMBER_OF(Ctx->Ro); i++) {
+        if (rtw_ro_expire(&Ctx->Ro[i], now, Ctx->RxReorderMs, PushRx, Ctx)) {
+            wait = TRUE;
+        }
+    }
+    Ctx->RoArmed = wait;        /* the DPC arms it again under this lock */
+    up = Ctx->RxPending != 0;
+    WdfInterruptReleaseLock(Ctx->Interrupt);
+    if (up) {
+        RtwW4AfterDpcRx(Ctx);
+    }
+    return wait;
+}
+
+/*
  * Every good 802.11 frame, from the DPC with the interrupt lock held
  * (DIRQL): beacons of our BSS mark it heard, the AP's management frames
  * to us go to the worker, its data frames to NetAdapter. Copies only.
@@ -250,6 +324,21 @@ RtwOnFrame(void *C, const rtw_rx_pkt *P)
     const u8 *f = P->data;
     u32 fc, type, sub;
 
+    if (ctx->ConnBssidSet != 0 && ctx->Linked && P->len >= 20 + RTW_FCS_LEN && f[0] == 0x84) {
+        /* a block ack request: the sender gave up on what is before its sequence number */
+        ULONG i;
+        u16 ssn = 0;
+        u8 tid = 0;
+
+        if (rtw_bar_parse(f, P->len - RTW_FCS_LEN, ctx->Core.mac_addr, ctx->ConnBssid, &tid, &ssn)) {
+            for (i = 0; i < RTL_NUMBER_OF(ctx->Ro); i++) {
+                if (ctx->Ro[i].on && ctx->Ro[i].tid == tid) {
+                    rtw_ro_bar(&ctx->Ro[i], ssn, (u32)(KeQueryInterruptTime() / 10000), PushRx, ctx);
+                }
+            }
+        }
+        return;
+    }
     if (P->len < 24 + RTW_FCS_LEN || ctx->ConnBssidSet == 0) {
         return;
     }
@@ -299,16 +388,30 @@ RtwOnFrame(void *C, const rtw_rx_pkt *P)
         if (rtw_rx_dup(&ctx->RxDup, f, P->len)) {
             return;     /* a retry of a frame already taken (our ACK did not get through) */
         }
-        if (!rtw_rx_pn_ok(&ctx->RxPn, f, P->len, (u32)(KeQueryInterruptTime() / 10000))) {
-            ctx->RxDataDrops++;
-            return;     /* sent before: a replay */
+        /* the packet number: PushRx */
+        if ((f[4] & 1u) == 0) {
+            int tid = rtw_ro_tid(f, P->len);
+
+            rtw_perf_rx(&ctx->Perf, P);
+            if (tid >= 0) {
+                ULONG i;
+
+                for (i = 0; i < RTL_NUMBER_OF(ctx->Ro); i++) {
+                    rtw_ro *ro = &ctx->Ro[i];
+
+                    if (!ro->on || ro->tid != (u8)tid) {
+                        continue;
+                    }
+                    rtw_ro_rx(ro, f, P->len, (u32)P->hw_dec, (u32)(KeQueryInterruptTime() / 10000), PushRx, ctx);
+                    if (ro->count != 0 && !ctx->RoArmed) {
+                        ctx->RoArmed = 1;
+                        ctx->MgmtPending = 1;   /* wakes the worker: RtwRxExpire */
+                    }
+                    return;
+                }
+            }
         }
-        if (rtw_fq_push(&ctx->RxData, f, P->len, (u32)P->hw_dec)) {
-            ctx->RxPending = 1;
-            ctx->RxDataFrames++;
-        } else {
-            ctx->RxDataDrops++;
-        }
+        PushRx(ctx, f, P->len, (u32)P->hw_dec);
     }
 }
 
@@ -555,17 +658,124 @@ int
 RtwScanChannel(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ UCHAR Channel)
 {
     rtw_w3_cfg cfg;
+    u8 band;
     int ret;
 
     if (!Ctx->RadioReady) {
         return RTW_EPERM;
     }
     W4Config(Ctx, &cfg);
+    band = Ctx->Core.phy.chan.band;
     /* the radio already there (a scan while linked): leave it alone */
     ret = Ctx->Core.phy.chan.channel == Channel ? RTW_OK : rtw_set_channel(&Ctx->Core, Channel, &cfg);
+    if (ret == RTW_OK && Ctx->Core.phy.chan.band != band) {
+        rtw_rfk89_band(&Ctx->Core);     /* rtw8852b_rfk_band_changed; nothing unless Rfk89's TSSI runs */
+    }
     WdfInterruptAcquireLock(Ctx->Interrupt);
     Ctx->W2.channel = Channel;      /* for beacons without a DS parameter set */
     WdfInterruptReleaseLock(Ctx->Interrupt);
+    return ret;
+}
+
+/* what rtw89's calibrations did (W4Rfk89); PASSIVE_LEVEL, the worker */
+static VOID
+RfkReport(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ ULONG Ms)
+{
+    const rtw_phy_state *p = &Ctx->Core.phy;
+    const rtw89b_result *r = &p->rfk89_res;
+
+    RtwRegString(Ctx, L"W4Rfk89", L"Rfk89 0x%02X, runs %u, channel %u, width %u, %u ms; IQK failed 0x%02X (path A LOK 1, TX 2, "
+                                  L"RX 4; B 10, 20, 40), DACK timeouts 0x%02X, DPK failed 0x%X, txagc 0x%02X 0x%02X, TSSI %u %u; "
+                                  L"tracking %u rounds, thermal %u %u; not done: %u coexistence notices, %u TX stops",
+                 Ctx->Rfk89, p->rfk89_runs, p->chan.channel, 20u << p->chan.bw, Ms, r->iqk_fail, r->dack_timeouts, r->dpk_fail,
+                 r->dpk_txagc[0], r->dpk_txagc[1], r->tssi_mode[0], r->tssi_mode[1], p->rfk89_tracks, p->rfk89_thermal[0],
+                 p->rfk89_thermal[1], p->rfk89_coex, p->rfk89_sch_tx);
+}
+
+/*
+ * rtw89's track work (rtw8852b_rfk_track): every two seconds while linked
+ * and on the channel that was calibrated, when Rfk89 has RTW89B_DPK_TRK.
+ * The worker, PASSIVE_LEVEL: it is the only thread that uses the radio.
+ */
+VOID
+RtwRfkTrack(_In_ PRTW_DEVICE_CONTEXT Ctx)
+{
+    ULONG now = (ULONG)(KeQueryInterruptTime() / 10000);
+    const rtw_chan *c = &Ctx->Core.phy.chan;
+
+    if ((Ctx->Rfk89 & RTW89B_DPK_TRK) == 0 || !Ctx->Linked || !Ctx->RadioReady || now - Ctx->RfkTrackMs < 2000 ||
+        c->channel == 0 || c->channel != Ctx->RfkChannel || c->bw != Ctx->RfkBw) {
+        return;
+    }
+    Ctx->RfkTrackMs = now;
+    rtw_rfk89_track(&Ctx->Core);
+    if ((Ctx->Core.phy.rfk89_tracks & 15u) == 1) {
+        RfkReport(Ctx, 0);      /* every half minute */
+    }
+}
+
+int
+RtwJoinChannel(_In_ PRTW_DEVICE_CONTEXT Ctx, _In_ UCHAR Channel, _In_ UCHAR Bw, _In_ BOOLEAN Iqk)
+{
+    rtw_w3_cfg cfg;
+    rtw_dev *d = &Ctx->Core;
+    ULONG t0, rfk;
+    int ret = RTW_OK;
+
+    if (!Ctx->RadioReady) {
+        return RTW_EPERM;
+    }
+    W4Config(Ctx, &cfg);
+    /* Rfk89: which calibrations run as Linux rtw89 has them (rtw89rfk.c), RTW89B_* bits; 0: none */
+    rfk = Knob(Ctx, L"Rfk89", 0, 0, RTW89B_ALL);
+    if ((rfk & (RTW89B_TSSI | RTW89B_DPK)) != 0) {
+        /* our RX DCK and IQK do not know of a path in TSSI mode, and rtw89 runs all four together */
+        rfk |= RTW89B_RX_DCK | RTW89B_IQK;
+    }
+    Ctx->Rfk89 = rfk;
+    if (Ctx->Core.phy.chan.channel != Channel || Ctx->Core.phy.chan.bw != Bw) {
+        ret = rtw_set_channel_bw(&Ctx->Core, Channel, Bw, &cfg);
+    }
+    WdfInterruptAcquireLock(Ctx->Interrupt);
+    Ctx->W2.channel = Channel;
+    WdfInterruptReleaseLock(Ctx->Interrupt);
+    if (ret == RTW_OK && rfk != 0) {
+        /*
+         * rtw8852b_rfk_init's RCK and DACK once after power on, then
+         * rtw8852b_rfk_channel in its order: RX DCK, IQK, TSSI, DPK. A
+         * calibration without its bit is ours when Iqk is set (RX DCK, IQK)
+         * or does not run (TSSI, DPK).
+         */
+        t0 = (ULONG)(KeQueryInterruptTime() / 10000);
+        if (!d->phy.rfk89_ready) {
+            rtw_rfk89_run(d, rfk & (RTW89B_RCK | RTW89B_DACK));
+        }
+        if ((rfk & RTW89B_RX_DCK) != 0) {
+            rtw_rfk89_run(d, RTW89B_RX_DCK);
+        } else if (Iqk) {
+            rtw_rfk_rx_dck(d);
+        }
+        if ((rfk & RTW89B_IQK) != 0) {
+            rtw_rfk89_run(d, RTW89B_IQK);
+        } else if (Iqk) {
+            (VOID)rtw_rfk_iqk(d);
+        }
+        rtw_rfk89_run(d, rfk & (RTW89B_TSSI | RTW89B_DPK));
+        rtw_rfk89_setup(d);     /* tracking alone, too */
+        Ctx->RfkChannel = Channel;
+        Ctx->RfkBw = Bw;
+        Ctx->RfkTrackMs = (ULONG)(KeQueryInterruptTime() / 10000);
+        RfkReport(Ctx, (ULONG)(KeQueryInterruptTime() / 10000) - t0);
+    } else if (ret == RTW_OK && Iqk) {
+        /* rtw8852b_rfk_channel, as far as it is written again here */
+        t0 = (ULONG)(KeQueryInterruptTime() / 10000);
+        rtw_rfk_rx_dck(&Ctx->Core);
+        (VOID)rtw_rfk_iqk(&Ctx->Core);
+        RtwRegString(Ctx, L"W4Iqk", L"runs %u, last: channel %u, width %u, failed 0x%02X (path A LOK 1, TX 2, RX 4; B 10, 20, "
+                                    L"40), %u ms, timeouts in all %u",
+                     Ctx->Core.phy.iqk_runs, Channel, 20u << Bw, Ctx->Core.phy.iqk_fail,
+                     (ULONG)(KeQueryInterruptTime() / 10000) - t0, Ctx->Core.phy.iqk_timeouts);
+    }
     return ret;
 }
 
@@ -578,6 +788,7 @@ RtwScanEnd(_In_ PRTW_DEVICE_CONTEXT Ctx)
     WdfInterruptReleaseLock(Ctx->Interrupt);
     if (Ctx->RadioReady) {
         rtw_scan_rx_filter(&Ctx->Core, 0, 0);
+        rtw_rfk89_scan_end(&Ctx->Core);     /* rtw8852b_rfk_scan; nothing unless Rfk89's TSSI runs */
     }
 }
 
@@ -588,6 +799,11 @@ RtwWorkerMain(_In_ PVOID Context)
 {
     PRTW_DEVICE_CONTEXT ctx = (PRTW_DEVICE_CONTEXT)Context;
 
+    /* every sent frame passes through here: ahead of the programs that make
+     * them (a budget per round keeps the pump from holding the CPU) */
+    if (ctx->SpeedUp) {
+        (VOID)KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY);
+    }
     (VOID)ExSetTimerResolution(10000, TRUE);    /* 1 ms waits while a scan steps */
     RtwWifiRun(ctx);
     (VOID)ExSetTimerResolution(0, FALSE);

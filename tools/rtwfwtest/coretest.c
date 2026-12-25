@@ -77,6 +77,8 @@ typedef struct sim {
     u32 rf[2][256];
     u32 swsi_writes, swsi_reads;
     int rf_no_lock;     /* the synthesizer never reports lock */
+    int iqk;            /* the calibration engine: 0 silent, 1 works, 2 reports failure */
+    u32 iqk_shots;
 } sim;
 
 static u32 mrd32(sim *s, u32 o) { return rtw_get_le32(s->mmio + o); }
@@ -128,6 +130,12 @@ sim_before_read(sim *s, u32 reg)
     case RTW_PHY_CR_BASE + R_DACK10S:
     case RTW_PHY_CR_BASE + R_DACK11S:
         v |= BIT(2);
+        break;
+    case RTW_PHY_CR_BASE + 0xBFF8:
+        v = (v & ~0xFFu) | (s->iqk ? 0x55u : 0u);
+        break;
+    case RTW_PHY_CR_BASE + R_NCTL_RPT:
+        v = (v & ~B_NCTL_RPT_FLG) | (s->iqk == 2 ? B_NCTL_RPT_FLG : 0u);
         break;
     case RTW_PHY_CR_BASE + R_DRCK_RS:
         v |= B_DRCK_RS_DONE;
@@ -258,6 +266,9 @@ sim_after_write(sim *s, u32 reg)
             mwr32(s, R_AX_CH12_TXBD_IDX & ~3u, 0);
         }
         v = 0;
+        break;
+    case RTW_PHY_CR_BASE + R_NCTL_CFG:
+        s->iqk_shots++;
         break;
     case RTW_PHY_CR_BASE + R_SWSI_DATA_V1: {
         /* rtw89_phy_write_rf_a: path, address, data, optional bit mask */
@@ -1205,6 +1216,59 @@ test_w3_sim(const u8 *file, u32 file_len, const u8 *img, u32 len)
     }
     CHECK(f.d.phy.rx_dck_runs == 3, "RX DCK %u runs (init, first channel, 5 GHz)", f.d.phy.rx_dck_runs);
     CHECK(rtw_set_channel(&f.d, 15, &cfg) == RTW_EINVAL, "channel 15 accepted");
+
+    /* 80 MHz with channel 48 as the primary, 40 MHz with 36: the middle in RF 0x18, the primary's index */
+    CHECK(rtw_set_channel_bw(&f.d, 48, RTW_BW_80, &cfg) == RTW_OK && f.d.phy.chan.center == 42 &&
+              FIELD_GET32(RR_CFGCH_CH, f.s->rf[0][RR_CFGCH]) == 42 && FIELD_GET32(RR_CFGCH_CH, f.s->rf[1][RR_CFGCH]) == 42 &&
+              FIELD_GET32(RR_CFGCH_BW, f.s->rf[1][RR_CFGCH]) == CFGCH_BW_80M &&
+              FIELD_GET32(B_FC0_BW_SET, mrd32(f.s, RTW_PHY_CR_BASE + R_FC0_BW_V1)) == 2 &&
+              FIELD_GET32(B_CHBW_MOD_PRICH, mrd32(f.s, RTW_PHY_CR_BASE + R_CHBW_MOD_V1)) == 3 &&
+              FIELD_GET32(B_CH_IDX_SEG0, mrd32(f.s, RTW_PHY_CR_BASE + R_MAC_PIN_SEL)) == rtw_encode_chan_idx(48, 1) &&
+              mrd32(f.s, R_AX_TX_SUB_CARRIER_VALUE) == 0x93u && (f.s->mmio[R_AX_WMAC_RFMOD] & 3) == 2 &&
+              (mrd32(f.s, RTW_PHY_CR_BASE + R_PATH0_5MDET_V1) & (B_PATH0_5MDET_EN | B_PATH0_5MDET_SB2 | B_PATH0_5MDET_SB0)) ==
+                  (B_PATH0_5MDET_EN | B_PATH0_5MDET_SB2),
+          "80 MHz: center %u, RF %05x, sub carrier %x", f.d.phy.chan.center, f.s->rf[0][RR_CFGCH],
+          mrd32(f.s, R_AX_TX_SUB_CARRIER_VALUE));
+    CHECK(rtw_set_channel_bw(&f.d, 36, RTW_BW_40, &cfg) == RTW_OK && f.d.phy.chan.center == 38 &&
+              FIELD_GET32(RR_CFGCH_BW, f.s->rf[0][RR_CFGCH]) == CFGCH_BW_40M &&
+              FIELD_GET32(B_CHBW_MOD_PRICH, mrd32(f.s, RTW_PHY_CR_BASE + R_CHBW_MOD_V1)) == 2 &&
+              mrd32(f.s, R_AX_TX_SUB_CARRIER_VALUE) == 2 && (f.s->mmio[R_AX_WMAC_RFMOD] & 3) == 1, "40 MHz");
+    CHECK(rtw_set_channel_bw(&f.d, 6, RTW_BW_40, &cfg) == RTW_EINVAL && rtw_set_channel_bw(&f.d, 165, RTW_BW_80, &cfg) == RTW_EINVAL &&
+              rtw_set_channel_bw(&f.d, 36, 3, &cfg) == RTW_EINVAL && f.d.phy.chan.channel == 36, "a width there is not");
+
+    /* the IQ calibration: works, reports failure, never answers; the RF comes back as it was */
+    for (i = 0; i < 3; i++) {
+        static const u8 keep[] = { 0xde, 0xdf, 0x8b, 0x90, 0x97, 0x85, 0x1e, 0x0, 0x2, 0x5, 0x18 };
+        u32 before[2][256], k, bad = 0, want = i == 0 ? 0u : 0x66u, t1, cca;
+
+        CHECK(rtw_set_channel_bw(&f.d, i == 1 ? 6 : 48, i == 1 ? RTW_BW_20 : RTW_BW_80, &cfg) == RTW_OK, "channel for IQK");
+        f.s->iqk = i == 0 ? 1 : i == 1 ? 2 : 0;
+        f.s->iqk_shots = 0;
+        for (k = 0; k < 2; k++) {
+            f.s->rf[k][0x58] = (0x10u << 15) | (0x10u << 10);   /* LOK results in the middle */
+            f.s->rf[k][0x0a] = (0x20u << 14) | (0x20u << 4);
+        }
+        memcpy(before, f.s->rf, sizeof(before));
+        cca = mrd32(f.s, RTW_PHY_CR_BASE + 0x2344);
+        t1 = (u32)(f.s->now / 1000);
+        n = rtw_rfk_iqk(&f.d);
+        for (k = 0; k < sizeof(keep) * 2; k++) {
+            bad += before[k & 1][keep[k / 2]] != f.s->rf[k & 1][keep[k / 2]];
+        }
+        CHECK(n == want && bad == 0 && f.d.phy.iqk_fail == want && f.d.phy.iqk_runs == i + 1 &&
+                  f.s->iqk_shots == 2u * (4 + 4 + 4 + 1) && f.d.phy.swsi_timeouts == 0,
+              "IQK %u: failed %02x, %u RF registers changed, %u shots", i, n, bad, f.s->iqk_shots);
+        CHECK(mrd32(f.s, RTW_PHY_CR_BASE + R_TXIQC) == (i ? 0x40000002u : 0x40000000u) &&
+                  mrd32(f.s, RTW_PHY_CR_BASE + R_RXIQC + 0x100) == (i ? 0x40000002u : 0x40000000u) &&
+                  FIELD_GET32(B_IQK_RES_TXCFIR, mrd32(f.s, RTW_PHY_CR_BASE + R_IQK_RES)) == (i ? 0u : 5u) &&
+                  FIELD_GET32(B_IQK_RES_RXCFIR, mrd32(f.s, RTW_PHY_CR_BASE + R_IQK_RES + 0x100)) == (i ? 0u : 5u) &&
+                  mrd32(f.s, RTW_PHY_CR_BASE + 0x2344) == cca, "IQK %u: results %08x %08x, %08x %08x, BB 2344 %08x", i,
+              mrd32(f.s, RTW_PHY_CR_BASE + R_TXIQC), mrd32(f.s, RTW_PHY_CR_BASE + R_RXIQC + 0x100),
+              mrd32(f.s, RTW_PHY_CR_BASE + R_IQK_RES), mrd32(f.s, RTW_PHY_CR_BASE + R_IQK_RES + 0x100),
+              mrd32(f.s, RTW_PHY_CR_BASE + 0x2344));
+        CHECK((u32)(f.s->now / 1000) - t1 < 500, "IQK %u took %u ms", i, (u32)(f.s->now / 1000) - t1);
+    }
+    CHECK(f.d.phy.iqk_timeouts == 26, "IQK timeouts %u", f.d.phy.iqk_timeouts);
     printf("  %u channels set, LCK retries %u, %u ms simulated in all\n", rtw_scan_channel_count,
            f.d.phy.lck_retries, (u32)(f.s->now / 1000) - t0);
 
@@ -1596,6 +1660,31 @@ test_sta(const u8 *img, u32 len)
               rtw_get_le32(p + 36) == BIT(21) && rtw_get_le32(p + 60) == 0x0F0C0000u,
           "cmac: d6 %08x m6 %08x m5 %08x m7 %08x", rtw_get_le32(p + 24), rtw_get_le32(p + 56), rtw_get_le32(p + 52),
           rtw_get_le32(p + 60));
+    n = rtw_h2c_assoc_cmac(p, 1);
+    CHECK(n == 68 && rtw_get_le32(p) == 0x80u && rtw_get_le32(p + 4) == 0x06000000u &&
+              rtw_get_le32(p + 36) == 0x06000000u && rtw_get_le32(p + 8) == 0x40000000u &&
+              rtw_get_le32(p + 40) == 0xF0000800u && rtw_get_le32(p + 44) == 0x40u &&
+              rtw_get_le32(p + 28) == 0x00020000u && rtw_get_le32(p + 60) == 0xC0F20000u,
+          "assoc cmac: d1 %08x m2 %08x d7 %08x m7 %08x", rtw_get_le32(p + 4), rtw_get_le32(p + 40),
+          rtw_get_le32(p + 28), rtw_get_le32(p + 60));
+    {
+        /* an AP's WMM parameters, VO first; and nothing (802.11's defaults, long slots) */
+        static const u8 wmm[24] = { 0x00, 0x50, 0xF2, 0x02, 0x01, 0x01, 0x00, 0x00, 0x62, 0x32, 0x2F, 0x00,
+                                    0x03, 0xA4, 0x00, 0x00, 0x27, 0xA4, 0x00, 0x00, 0x42, 0x43, 0x5E, 0x00 };
+        u32 v[4] = { 0 };
+
+        memset(body, 0, 12);
+        n = rtw_ie_put(body, 12, sizeof(body), 1, wmm, 4);
+        n = rtw_ie_put(body, n, sizeof(body), 221, wmm, 24);
+        rtw_edca_from_body(body, n, 1, v);
+        CHECK(v[0] == 0x0000A42Bu && v[1] == 0x0000A44Fu && v[2] == 0x005E4322u && v[3] == 0x002F3222u,
+              "EDCA %08x %08x %08x %08x", v[0], v[1], v[2], v[3]);
+        rtw_edca_from_body(body, 12, 0, v);
+        CHECK(v[0] == 0x0000A446u && v[3] == 0x002F3232u, "EDCA defaults %08x %08x", v[0], v[3]);
+        body[11] = 0x04;                /* short slots */
+        rtw_edca_from_body(body, n - 1, 0, v);
+        CHECK(v[0] == 0x0000A425u, "EDCA of a cut element %08x", v[0]);
+    }
     n = rtw_h2c_sec_cam(p, 2, key);
     CHECK(n == 24 && rtw_get_le32(p) == (2u | 20u << 16) && rtw_get_le32(p + 4) == 6 && memcmp(p + 8, key, 16) == 0,
           "sec cam %08x %08x", rtw_get_le32(p), rtw_get_le32(p + 4));
@@ -1609,6 +1698,12 @@ test_sta(const u8 *img, u32 len)
     CHECK((mrd32(fx.s, R_AX_PORT_CFG_P0) & (B_AX_PORT_FUNC_EN | B_AX_NET_TYPE_MASK)) == B_AX_PORT_FUNC_EN,
           "port after create %08x", mrd32(fx.s, R_AX_PORT_CFG_P0));
     CHECK(rtw_sta_set_bssid(&fx.d, &st, ap) == RTW_OK && memcmp(st.bssid, ap, 6) == 0, "bssid");
+    cmds = fx.s->h2c_cmds;
+    memset(body, 0, 12);
+    CHECK(rtw_sta_link_params(&fx.d, &st, body, 12, 1, 1, 1) == RTW_OK && fx.s->h2c_cmds == cmds + 5 &&
+              st.edca_be == 0x0000A42Bu, "link params: %u commands, BE %08x", fx.s->h2c_cmds - cmds, st.edca_be);
+    CHECK(rtw_sta_link_params(&fx.d, &st, body, 12, 1, 0, 0) == RTW_OK && fx.s->h2c_cmds == cmds + 5,
+          "link params: sent although off");
     CHECK(rtw_sta_assoc(&fx.d, &st, 3, 100) == RTW_OK && st.assoc &&
               FIELD_GET32(B_AX_NET_TYPE_MASK, mrd32(fx.s, R_AX_PORT_CFG_P0)) == 2 &&
               (mrd32(fx.s, R_AX_PORT_CFG_P0) & B_AX_RX_BSSID_FIT_EN) != 0 &&
@@ -1788,6 +1883,48 @@ test_w4c(void)
     (void)rtw_h2c_ba_cam(p, 0, 1, 6, 0x123, 64);
     CHECK(rtw_get_le32(p) == (1u << 2), "ba cam off %08x", rtw_get_le32(p));
 
+    /* the width, from the AP's operation elements; what we then ask for and send at */
+    {
+        static const u8 hop[22] = { 48, 0x07 }, vcap[12] = { 0xB2, 0x01, 0x80, 0x03, 0xFA, 0xFF, 0, 0, 0xFA, 0xFF, 0, 0 };
+        u8 vop[5] = { 1, 42, 0, 0, 0 }, b[256], ies[256];
+        u32 m, k;
+        const u8 *e;
+
+        memset(b, 0, 12);
+        ht[0] = 0x63;                   /* LDPC, 40 MHz, SGI at 20 and 40 */
+        ht[4] = 0xFF;
+        m = rtw_ie_put(b, 12, sizeof(b), 1, (const u8 *)"\x8c\x12\x98\x24", 4);
+        m = rtw_ie_put(b, m, sizeof(b), 45, ht, sizeof(ht));
+        m = rtw_ie_put(b, m, sizeof(b), 61, hop, 22);
+        CHECK(rtw_width_from_body(b, m, 48, RTW_BW_80) == RTW_BW_40 && rtw_width_from_body(b, m, 48, RTW_BW_20) == RTW_BW_20 &&
+                  rtw_width_from_body(b, m, 44, RTW_BW_80) == RTW_BW_20, "width of an HT40 AP");
+        m = rtw_ie_put(b, m, sizeof(b), 191, vcap, 12);
+        k = m;
+        m = rtw_ie_put(b, m, sizeof(b), 192, vop, 5);
+        CHECK(rtw_width_from_body(b, m, 48, RTW_BW_80) == RTW_BW_80 && rtw_width_from_body(b, m, 48, RTW_BW_40) == RTW_BW_40 &&
+                  rtw_width_from_body(b, m - 3, 48, RTW_BW_80) == RTW_BW_40, "width of a VHT80 AP");
+        rtw_ra_from_body(b, m, 1, -52, &ra);
+        rtw_ra_wide(&ra, b, m, RTW_BW_80);
+        CHECK(ra.mode == (RTW_RA_MODE_OFDM | RTW_RA_MODE_VHT) && ra.bw == 2 && ra.ss_num == 1 && ra.ldpc && ra.sgi && ra.stbc &&
+                  ra.mask == (0x3FF3FF000ull | 0x10ull), "ra VHT80: mode %u mask %llx", ra.mode, (unsigned long long)ra.mask);
+        CHECK(rtw_h2c_ra(p, &ra) == 16 && ((rtw_get_le32(p) >> 6) & 3) == 2 && rtw_get_le32(p + 8) == 3, "ra h2c VHT80");
+        b[k + 3] = 58;                  /* another middle than the primary allows */
+        CHECK(rtw_width_from_body(b, m, 48, RTW_BW_80) == RTW_BW_40, "a wrong middle taken");
+        rtw_ra_from_body(b, m, 1, -52, &ra);
+        rtw_ra_wide(&ra, b, m, RTW_BW_40);
+        CHECK(ra.bw == 1 && ra.sgi && (ra.mode & RTW_RA_MODE_HT) && ra.mask == (0xFF0FF000ull | 0x10ull), "ra HT40");
+
+        m = rtw_ie_put(b, m, sizeof(b), 221, (const u8 *)"\x00\x50\xf2\x02\x01\x01\x00", 7);
+        CHECK(rtw_build_assoc_ies(b, m, 0, (const u8 *)"x", 1, ies, sizeof(ies), &k) == RTW_OK, "assoc IEs");
+        m = k;
+        CHECK(rtw_assoc_ies_add(ies, m, &k, RTW_BW_80, 1) == RTW_EINVAL && k == m, "VHT without room");
+        CHECK(rtw_assoc_ies_add(ies, sizeof(ies), &k, RTW_BW_80, 1) == RTW_OK && k == m + 14 &&
+                  (e = rtw_ie_find(ies, k, 0, 191)) != 0 && e[14] == 221 && e[1] == 12 && rtw_get_le32(e + 2) == 0x03800130u &&
+                  rtw_ie_find(ies, k, 0, 45)[2] == 0x6F && rtw_ie_find(ies, k, 0, 221)[1] == 7, "VHT80 assoc IEs");
+        ht[0] = 0x21;
+        ht[4] = 0;
+    }
+
     /* an ADDBA request and our response */
     memset(f, 0, sizeof(f));
     f[0] = 0xD0;
@@ -1892,6 +2029,774 @@ test_w4c(void)
     CHECK(rtw_rx_dup(&d, f, 40) == 0, "other TID's frame dropped");
 }
 
+/* the data path: copies at every alignment, one RX buffer out of DMA memory */
+static void
+test_copies(void)
+{
+    static const u8 me[6] = { 0xFC, 0x23, 0xCD, 0x91, 0x09, 0x15 };
+    static u64 a64[64], b64[64], dma[512], cpu[512];
+    u8 *a = (u8 *)a64, *b = (u8 *)b64, f[1600];
+    rtw_rx_pkt p;
+    u32 i, so, dof, len, n, bad = 0;
+
+    for (so = 0; so < 8; so++) {
+        for (dof = 0; dof < 8; dof++) {
+            for (len = 0; len < 70; len++) {
+                int k;
+
+                for (k = 0; k < 3; k++) {
+                    for (i = 0; i < 100; i++) {
+                        a[i] = (u8)(i * 7 + 1);
+                        b[i] = 0xEE;
+                    }
+                    if (k == 0) {
+                        rtw_copy(b + dof, a + so, len);
+                    } else if (k == 1) {
+                        rtw_copy_in(b + dof, a + so, len);
+                    } else {
+                        rtw_copy_out(b + dof, a + so, len);
+                    }
+                    bad += memcmp(b + dof, a + so, len) != 0 || b[dof + len] != 0xEE || (dof && b[dof - 1] != 0xEE);
+                }
+            }
+        }
+    }
+    CHECK(bad == 0, "%u copies wrong", bad);
+    /* in place, downwards: the QoS control and CCMP header taken out */
+    for (len = 0; len < 90; len++) {
+        for (so = 0; so < 19; so++) {
+            for (i = 0; i < 120; i++) {
+                a[i] = (u8)(i * 5 + 3);
+            }
+            rtw_copy(a, a + so, len);
+            for (i = 0; i < len; i++) {
+                bad += a[i] != (u8)((i + so) * 5 + 3);
+            }
+        }
+    }
+    CHECK(bad == 0, "%u bytes wrong in place", bad);
+
+    /* a data frame to us: everything */
+    memset(f, 0, sizeof(f));
+    f[0] = 0x88;
+    memcpy(f + 4, me, 6);
+    for (i = 26; i < sizeof(f); i++) {
+        f[i] = (u8)(i * 3);
+    }
+    memset(cpu, 0xEE, sizeof(cpu));
+    n = build_rx((u8 *)dma, RTW89_CORE_RX_TYPE_WIFI, f, 1600, 1);
+    CHECK(rtw_rx_fetch((u8 *)cpu, (u8 *)dma, sizeof(dma), me) == n && memcmp(cpu, dma, n) == 0 &&
+              ((u8 *)cpu)[n] == 0xEE, "fetch: a frame to us");
+    /* to somebody else: the headers only, and the parser agrees; not without an address to compare */
+    ((u8 *)dma)[4 + 8 + 16 + 4] ^= 0x10;
+    memset(cpu, 0xEE, sizeof(cpu));
+    CHECK(rtw_rx_fetch((u8 *)cpu, (u8 *)dma, sizeof(dma), me) == RTW_RX_PEEK && ((u8 *)cpu)[RTW_RX_PEEK] == 0xEE &&
+              rtw_rx_parse((u8 *)cpu, sizeof(cpu), &p) == RTW_OK && p.len == RTW_RX_PEEK - 28 && p.pkt_size == 1600 &&
+              memcmp(p.data + 10, f + 10, 90) == 0, "fetch: a frame to another station");
+    CHECK(rtw_rx_fetch((u8 *)cpu, (u8 *)dma, sizeof(dma), NULL) == n, "fetch: cut without an address");
+    ((u8 *)dma)[4 + 8 + 16 + 4] = 0xFF;     /* a group frame */
+    CHECK(rtw_rx_fetch((u8 *)cpu, (u8 *)dma, sizeof(dma), me) == n, "fetch: a group frame cut");
+    /* a write size past the buffer is left to the parser */
+    rtw_put_le32((u8 *)dma, 0x3FFF);
+    CHECK(rtw_rx_fetch((u8 *)cpu, (u8 *)dma, 600, me) == RTW_RX_PEEK &&
+              rtw_rx_parse((u8 *)cpu, 600, &p) != RTW_OK, "fetch: a bad write size");
+    CHECK(rtw_rx_fetch((u8 *)cpu, (u8 *)dma, 3, me) == 3, "fetch: a tiny buffer");
+}
+
+/* the receive reorder buffer against a plain model, and the rates */
+typedef struct ro_out { u32 n; u16 sn[8192]; } ro_out;
+
+static void
+ro_got(void *c, const u8 *f, u32 len, u32 tag)
+{
+    ro_out *o = c;
+
+    CHECK(len == 40u + (rtw_get_le16(f + 22) >> 4) % 100 && tag == 1 && f[39] == (u8)(rtw_get_le16(f + 22) >> 4),
+          "reorder: a frame changed");
+    if (o->n < 8192) {
+        o->sn[o->n++] = (u16)(rtw_get_le16(f + 22) >> 4);
+    }
+}
+
+static void
+ro_put(rtw_ro *ro, u32 sn, u32 now, ro_out *o)
+{
+    u8 f[160];
+
+    memset(f, 0, sizeof(f));
+    f[0] = 0x88;
+    rtw_put_le16(f + 22, (u16)((sn & 0xFFF) << 4));
+    f[39] = (u8)sn;
+    rtw_ro_rx(ro, f, 40 + (sn & 0xFFF) % 100, 1, now, ro_got, o);
+}
+
+static void
+test_reorder(void)
+{
+    static u8 mem[64 * RTW_FQ_SLOT];
+    static ro_out o;
+    rtw_ro ro;
+    u32 i, k, bad = 0, x = 12345, order[64];
+
+    memset(&ro, 0, sizeof(ro));
+    memset(&o, 0, sizeof(o));
+    /* off, or without memory: frames pass */
+    ro_put(&ro, 7, 0, &o);
+    rtw_ro_start(&ro, 0, 0, ro_got, &o);
+    ro_put(&ro, 3, 0, &o);
+    CHECK(o.n == 2 && o.sn[0] == 7 && o.sn[1] == 3 && !ro.on, "reorder without memory");
+
+    /* blocks of 64 in any order, across the wrap of the sequence numbers: all of them, in order */
+    ro.mem = mem;
+    rtw_ro_start(&ro, 0, 4000, ro_got, &o);
+    o.n = 0;
+    for (k = 0; k < 8; k++) {
+        for (i = 0; i < 64; i++) {
+            order[i] = i;
+        }
+        for (i = 63; i > 0; i--) {
+            u32 j, t;
+
+            x = x * 1103515245u + 12345u;
+            j = (x >> 16) % (i + 1);
+            t = order[i]; order[i] = order[j]; order[j] = t;
+        }
+        for (i = 0; i < 64; i++) {
+            ro_put(&ro, 4000 + k * 64 + order[i], 0, &o);
+        }
+    }
+    for (i = 0; i < o.n; i++) {
+        bad += o.sn[i] != ((4000 + i) & 0xFFF);
+    }
+    CHECK(o.n == 512 && bad == 0 && ro.count == 0 && ro.old == 0 && ro.holes == 0, "reorder: %u frames, %u wrong", o.n, bad);
+
+    /* a loss: what follows waits, then goes up after the limit, once */
+    rtw_ro_start(&ro, 0, 10, ro_got, &o);
+    o.n = 0;
+    ro_put(&ro, 11, 100, &o);
+    ro_put(&ro, 12, 110, &o);
+    ro_put(&ro, 14, 120, &o);
+    ro_put(&ro, 12, 120, &o);           /* twice */
+    CHECK(o.n == 0 && ro.count == 3 && rtw_ro_expire(&ro, 150, 50, ro_got, &o) == 1 && o.n == 0, "reorder: gave up early");
+    CHECK(rtw_ro_expire(&ro, 151, 50, ro_got, &o) == 1 && o.n == 2 && o.sn[1] == 12 && ro.holes == 1, "reorder: timeout");
+    ro_put(&ro, 10, 152, &o);           /* too late: TCP has it again by now */
+    CHECK(o.n == 2, "reorder: an old frame passed");
+    CHECK(rtw_ro_expire(&ro, 90, 50, ro_got, &o) == 1, "reorder: crossed clocks");
+    CHECK(rtw_ro_expire(&ro, 202, 50, ro_got, &o) == 0 && o.n == 3 && o.sn[2] == 14 && ro.head == 15, "reorder: 2nd gap");
+
+    /* a block ack request, and a jump past the window */
+    ro_put(&ro, 17, 300, &o);
+    rtw_ro_bar(&ro, 16, 300, ro_got, &o);
+    CHECK(o.n == 3 && ro.head == 16, "BAR before the frame");
+    rtw_ro_bar(&ro, 17, 300, ro_got, &o);
+    CHECK(o.n == 4 && ro.head == 18 && ro.count == 0, "BAR");
+    rtw_ro_bar(&ro, 5, 300, ro_got, &o);
+    CHECK(ro.head == 18, "an old BAR moved the window");
+    ro_put(&ro, 20, 300, &o);
+    ro_put(&ro, 100, 300, &o);
+    CHECK(o.n == 5 && o.sn[4] == 20 && ro.count == 1 && ro.head == 37, "jump: %u up, head %u", o.n, ro.head);
+    rtw_ro_stop(&ro, ro_got, &o);
+    CHECK(o.n == 6 && o.sn[5] == 100 && !ro.on && ro.count == 0, "stop loses a frame");
+
+    /* the sender starts over somewhere behind: 31 lost, then it follows */
+    rtw_ro_start(&ro, 0, 2000, ro_got, &o);
+    o.n = 0;
+    ro_put(&ro, 2001, 0, &o);
+    for (i = 0; i < 40; i++) {
+        ro_put(&ro, 100 + i, 0, &o);
+    }
+    CHECK(o.n == 10 && o.sn[0] == 2001 && o.sn[1] == 131 && o.sn[9] == 139 && ro.resync == 1, "resync: %u", o.n);
+
+    /* any sequence of calls: every frame at most once, nothing left behind */
+    rtw_ro_start(&ro, 0, 0, ro_got, &o);
+    for (i = 0; i < 200000; i++) {
+        o.n = 0;
+        x = x * 1103515245u + 12345u;
+        if ((x >> 28) == 0) {
+            rtw_ro_bar(&ro, (u16)((x >> 8) & 0xFFF), i, ro_got, &o);
+        } else if ((x >> 28) == 1) {
+            (void)rtw_ro_expire(&ro, i, 20, ro_got, &o);
+        } else {
+            ro_put(&ro, ro.head + ((x >> 24) & 1 ? (x >> 8) % 90 : (x >> 8)), i, &o);
+        }
+        for (k = 0, bad = 0; k < 64; k++) {
+            bad += (u32)(ro.have >> k) & 1u;
+        }
+        if (bad != ro.count || o.n > 65 || (ro.count != 0 && (ro.have >> (ro.head & 63) & 1))) {
+            CHECK(0, "reorder state: %u bits, count %u, %u up", bad, ro.count, o.n);
+            break;
+        }
+    }
+
+    CHECK(rtw_rate_kbps(1, 7, 2, 0, 1) == 144400 && rtw_rate_kbps(1, 7, 2, 1, 1) == 300000 &&
+              rtw_rate_kbps(2, 9, 2, 2, 1) == 866600 && rtw_rate_kbps(2, 0, 1, 0, 0) == 6500 &&
+              rtw_rate_kbps(0, 11, 1, 0, 0) == 54000 && rtw_rate_kbps(3, 0, 1, 0, 0) == 0 &&
+              rtw_rate_kbps(0, 12, 1, 0, 0) == 0 && rtw_rate_kbps(2, 10, 1, 3, 0) == 0, "rates %u %u",
+          rtw_rate_kbps(1, 7, 2, 0, 1), rtw_rate_kbps(2, 9, 2, 2, 1));
+    {
+        static rtw_perf q;
+        rtw_rx_pkt p;
+        u8 f[40];
+
+        memset(&p, 0, sizeof(p));
+        memset(f, 0, sizeof(f));
+        p.data = f;
+        p.len = 40;
+        p.data_rate = 0x80 | 15;
+        p.gi_ltf = 1;
+        for (i = 0; i < 12; i++) {
+            p.ppdu_cnt = i < 8 ? 3 : 4;
+            f[1] = i == 5 ? 0x08 : 0;
+            rtw_perf_rx(&q, &p);
+        }
+        CHECK(q.rx_frames == 12 && q.rx_ppdus == 2 && q.rx_agg_max == 8 && q.rx_retry == 1 && q.rx_mcs == 7 &&
+                  q.rx_nss == 2 && q.rx_kbps_sum == 12ull * 144400, "rate counters: %u PPDUs, most %u", q.rx_ppdus,
+              q.rx_agg_max);
+    }
+}
+
+/* which frames belong to a block ack session, and which block ack requests are read */
+static void
+test_ro_session(void)
+{
+    static const u8 me[6] = { 0x00, 0xE0, 0x4C, 0x88, 0x52, 0xBE }, ap[6] = { 0x02, 0x11, 0x22, 0x33, 0x44, 0x55 };
+    static rtw_ro ro;
+    static u8 mem[64 * RTW_FQ_SLOT];
+    static ro_out o;
+    u8 f[160], tid = 0;
+    u16 ssn = 0;
+    u32 i;
+
+    memset(f, 0, sizeof(f));
+    f[0] = 0x88; f[1] = 0x02; memcpy(f + 4, me, 6); memcpy(f + 10, ap, 6); f[24] = 5;
+    CHECK(rtw_ro_tid(f, 40) == 5, "session: QoS data");
+    f[24] = 5 | 3 << 5;
+    CHECK(rtw_ro_tid(f, 40) == 5, "session: block ack policy");
+    f[24] = 5 | 1 << 5;
+    CHECK(rtw_ro_tid(f, 40) == -1, "session: no ack");
+    f[24] = 5;
+    CHECK(rtw_ro_tid(f, 25) == -1, "session: no QoS control");
+    f[0] = 0xC8;
+    CHECK(rtw_ro_tid(f, 40) == -1, "session: a QoS Null");
+    f[0] = 0x08;
+    CHECK(rtw_ro_tid(f, 40) == -1, "session: not QoS");
+    f[0] = 0x88; f[4] = 0x01;
+    CHECK(rtw_ro_tid(f, 40) == -1, "session: a group frame");
+    f[4] = me[0]; f[1] = 0x06;
+    CHECK(rtw_ro_tid(f, 40) == -1, "session: more fragments");
+    f[1] = 0x02; f[22] = 0x21;
+    CHECK(rtw_ro_tid(f, 40) == -1, "session: a fragment");
+    f[22] = 0x20;
+    CHECK(rtw_ro_tid(f, 40) == 5, "session: sequence number 2");
+
+    /* what the classifier keeps out: a QoS Null numbered far ahead would move the window, and the
+     * data frames that follow would be 31 times too old */
+    ro.mem = mem;
+    rtw_ro_start(&ro, 0, 10, ro_got, &o);
+    o.n = 0;
+    ro_put(&ro, 10, 0, &o);
+    ro_put(&ro, 11, 0, &o);
+    CHECK(o.n == 2 && ro.head == 12 && ro.old == 0, "session: in order");
+    rtw_ro_stop(&ro, ro_got, &o);
+
+    /* our block ack was lost: the 64 frames before the window come again as retries. None goes
+     * up twice and the window stays; 32 first transmissions from behind still start it over */
+    rtw_ro_start(&ro, 0, 0, ro_got, &o);
+    o.n = 0;
+    for (i = 0; i < 100; i++) {
+        ro_put(&ro, i, 0, &o);
+    }
+    for (i = 36; i < 100; i++) {
+        memset(f, 0, sizeof(f));
+        f[0] = 0x88; f[1] = 0x0A;
+        rtw_put_le16(f + 22, (u16)(i << 4));
+        f[39] = (u8)i;
+        rtw_ro_rx(&ro, f, 40 + i % 100, 1, 1, ro_got, &o);
+    }
+    CHECK(o.n == 100 && ro.head == 100 && ro.old == 64 && ro.resync == 0 && ro.count == 0,
+          "retries: %u up, head %u, %u old, %u resync", o.n, ro.head, ro.old, ro.resync);
+    ro_put(&ro, 100, 2, &o);
+    CHECK(o.n == 101 && ro.head == 101, "retries: the next frame");
+    for (i = 0; i < 32; i++) {
+        ro_put(&ro, 3000 + i, 3, &o);
+    }
+    CHECK(o.n == 102 && ro.resync == 1 && ro.head == 3032, "resync after retries: %u up, head %u", o.n, ro.head);
+    rtw_ro_stop(&ro, ro_got, &o);
+
+    /* a compressed block ack request for TID 5 from sequence number 0x123 */
+    memset(f, 0, sizeof(f));
+    f[0] = 0x84; memcpy(f + 4, me, 6); memcpy(f + 10, ap, 6); f[16] = 0x04; f[17] = 0x50;
+    rtw_put_le16(f + 18, 0x1230);
+    CHECK(rtw_bar_parse(f, 20, me, ap, &tid, &ssn) == 1 && tid == 5 && ssn == 0x123, "BAR: %u %u", tid, ssn);
+    f[16] = 0x05;
+    CHECK(rtw_bar_parse(f, 20, me, ap, &tid, &ssn) == 1, "BAR: its ack policy");
+    f[16] = 0x06;
+    CHECK(rtw_bar_parse(f, 20, me, ap, &tid, &ssn) == 0, "BAR: Multi-TID");
+    f[16] = 0x00;
+    CHECK(rtw_bar_parse(f, 20, me, ap, &tid, &ssn) == 0, "BAR: basic");
+    f[16] = 0x04;
+    CHECK(rtw_bar_parse(f, 19, me, ap, &tid, &ssn) == 0, "BAR: short");
+    f[9] ^= 1;
+    CHECK(rtw_bar_parse(f, 20, me, ap, &tid, &ssn) == 0, "BAR: to another station");
+    f[9] ^= 1; f[15] ^= 1;
+    CHECK(rtw_bar_parse(f, 20, me, ap, &tid, &ssn) == 0, "BAR: from another AP");
+    f[15] ^= 1; f[0] = 0x94;
+    CHECK(rtw_bar_parse(f, 20, me, ap, &tid, &ssn) == 0, "BAR: a block ack");
+}
+
+/* the packet number check behind the reorder buffer, as w4.c's PushRx does it */
+typedef struct pn_out { rtw_rxpn pn; u32 up, refused; } pn_out;
+
+static void
+pn_got(void *c, const u8 *f, u32 len, u32 tag)
+{
+    pn_out *o = c;
+
+    (void)tag;
+    if (rtw_rx_pn_ok(&o->pn, f, len, 0)) {
+        o->up++;
+    } else {
+        o->refused++;
+    }
+}
+
+static u32
+pn_frame(u8 *f, u32 sn, u32 pn)
+{
+    memset(f, 0, 64);
+    f[0] = 0x88; f[1] = 0x42;           /* QoS data, from DS, protected */
+    rtw_put_le16(f + 22, (u16)((sn & 0xFFF) << 4));
+    f[26] = (u8)pn; f[27] = (u8)(pn >> 8); f[29] = 0x20; f[30] = (u8)(pn >> 16);
+    return 64;
+}
+
+static void
+test_pn_after_reorder(void)
+{
+    static rtw_ro ro;
+    static u8 mem[64 * RTW_FQ_SLOT];
+    static pn_out a, b;
+    u8 f[64];
+    u32 i, n;
+
+    /* sequence numbers 0 to 64 of TID 0; the sender's frames of another TID take every other
+     * packet number. Number 1 is lost and comes again after the 63 that followed it. */
+    memset(&a, 0, sizeof(a));
+    memset(&b, 0, sizeof(b));
+    ro.mem = mem;
+    rtw_ro_start(&ro, 0, 0, pn_got, &b);
+    for (i = 0; i <= 65; i++) {
+        u32 sn = i == 0 ? 0 : i <= 63 ? i + 1 : i == 64 ? 1 : 65;
+
+        n = pn_frame(f, sn, 100 + 2 * sn);
+        pn_got(&a, f, n, 1);                            /* as the frames arrive */
+        rtw_ro_rx(&ro, f, n, 1, i, pn_got, &b);         /* behind the reorder buffer */
+    }
+    CHECK(a.up == 65 && a.refused == 1, "PN on arrival: %u up, %u refused", a.up, a.refused);
+    CHECK(b.up == 66 && b.refused == 0 && ro.count == 0 && ro.head == 66, "PN in order: %u up, %u refused, head %u",
+          b.up, b.refused, ro.head);
+    /* a recorded frame sent again under a new sequence number is still refused */
+    n = pn_frame(f, 66, 100 + 2 * 40);
+    rtw_ro_rx(&ro, f, n, 1, 70, pn_got, &b);
+    CHECK(b.up == 66 && b.refused == 1 && ro.head == 67, "PN replay: %u up, %u refused", b.up, b.refused);
+    /* and one that is not reordered (a group frame, no session) is checked all the same */
+    n = pn_frame(f, 67, 100 + 2 * 67);
+    pn_got(&b, f, n, 1);
+    pn_got(&b, f, n, 1);
+    CHECK(b.up == 67 && b.refused == 2, "PN without a session: %u up, %u refused", b.up, b.refused);
+    rtw_ro_stop(&ro, pn_got, &b);
+}
+
+/*
+ * Width and mode of a link (registry ChannelWidth, PhyMode): which links
+ * are VHT, the association request's elements at 20, 40 and 80 MHz, the
+ * rate adaptation command's bytes, and that a data frame's descriptor
+ * leaves rate and width to the firmware.
+ */
+static void
+test_width_modes(void)
+{
+    /* an AP on channel 48: HT with LDPC, 40 MHz, both short GIs, two streams; VHT 80 around channel 42 */
+    static const u8 htc[26] = { 0x63, 0x00, 0x17, 0xFF, 0xFF }, hop[22] = { 48, 0x07 };
+    static const u8 vcap[12] = { 0xB2, 0x01, 0x80, 0x03, 0xFA, 0xFF, 0, 0, 0xFA, 0xFF, 0, 0 }, vop[5] = { 1, 42 };
+    static const u8 vht_ie[14] = { 191, 12, 0x30, 0x01, 0x80, 0x03, 0xFA, 0xFF, 0x00, 0x00, 0xFA, 0xFF, 0x00, 0x00 };
+    u8 b[256], b_ht[256], base[256], ies[256], old[256], p[16], wd[64];
+    u32 m, m_ht, n, k, ko, bw;
+    rtw_ra ra, ra0, ra_old;
+    rtw_tx_desc t;
+    const u8 *e;
+
+    memset(b, 0, sizeof(b));
+    m = rtw_ie_put(b, 12, sizeof(b), 1, (const u8 *)"\x8c\x12\x98\x24", 4);
+    m = rtw_ie_put(b, m, sizeof(b), 45, htc, sizeof(htc));
+    m = rtw_ie_put(b, m, sizeof(b), 61, hop, sizeof(hop));
+    m_ht = m;
+    memcpy(b_ht, b, sizeof(b));
+    m = rtw_ie_put(b, m, sizeof(b), 191, vcap, sizeof(vcap));
+    m = rtw_ie_put(b, m, sizeof(b), 192, vop, sizeof(vop));
+    m = rtw_ie_put(b, m, sizeof(b), 221, (const u8 *)"\x00\x50\xf2\x02\x01\x01\x00", 7);
+    m_ht = rtw_ie_put(b_ht, m_ht, sizeof(b_ht), 221, (const u8 *)"\x00\x50\xf2\x02\x01\x01\x00", 7);
+
+    /* which links are VHT: 80 MHz always; below it only with PhyMode 1 and an AP that runs VHT at that width */
+    CHECK(rtw_link_vht(b, m, 48, RTW_BW_80, 0) == 1 && rtw_link_vht(b_ht, m_ht, 48, RTW_BW_80, 0) == 1, "80 MHz is VHT");
+    CHECK(rtw_link_vht(b, m, 48, RTW_BW_20, 0) == 0 && rtw_link_vht(b, m, 48, RTW_BW_40, 0) == 0,
+          "PhyMode 0: VHT below 80 MHz");
+    CHECK(rtw_link_vht(b, m, 48, RTW_BW_20, 1) == 0 && rtw_link_vht(b, m, 48, RTW_BW_40, 1) == 0,
+          "VHT at 20 or 40 MHz with an AP that sends at 80");
+    CHECK(rtw_link_vht(b_ht, m_ht, 48, RTW_BW_40, 1) == 0, "VHT with an AP that has none");
+    {
+        u8 v[256];
+        u8 *vo, *ho;
+
+        memcpy(v, b, sizeof(v));
+        vo = v + (rtw_ie_find(v, m, 12, 192) - v);
+        ho = v + (rtw_ie_find(v, m, 12, 61) - v);
+        vo[2] = 0;                      /* VHT at the width HT operation says: 40 MHz, 44 below 48 */
+        vo[3] = 0;
+        CHECK(rtw_link_vht(v, m, 48, RTW_BW_40, 1) == 1 && rtw_link_vht(v, m, 48, RTW_BW_40, 0) == 0 &&
+                  rtw_link_vht(v, m, 48, RTW_BW_20, 1) == 0, "VHT with an AP at 40 MHz");
+        ho[3] = 0;                      /* and at 20 MHz */
+        CHECK(rtw_link_vht(v, m, 48, RTW_BW_20, 1) == 1 && rtw_link_vht(v, m, 48, RTW_BW_40, 1) == 0,
+              "VHT with an AP at 20 MHz");
+        vo[2] = 2;                      /* 160 MHz */
+        CHECK(rtw_link_vht(v, m, 48, RTW_BW_20, 1) == 0, "VHT at 20 MHz with an AP that sends at 160");
+        ho[2] = 6;
+        vo[2] = 0;
+        CHECK(rtw_link_vht(v, m, 6, RTW_BW_20, 1) == 0, "VHT on 2.4 GHz");
+    }
+
+    /* the association request: nothing new at 20 MHz HT, and the old function's bytes at 40 and 80 */
+    CHECK(rtw_build_assoc_ies(b, m, 0, (const u8 *)"x", 1, base, sizeof(base), &n) == RTW_OK, "assoc IEs");
+    for (bw = RTW_BW_20; bw <= RTW_BW_80; bw++) {
+        memcpy(ies, base, n);
+        memcpy(old, base, n);
+        k = ko = n;
+        CHECK(rtw_assoc_ies_mode(ies, sizeof(ies), &k, (u8)bw, 0, bw == RTW_BW_80) == RTW_OK &&
+                  rtw_assoc_ies_add(old, sizeof(old), &ko, (u8)bw, 0) == RTW_OK && k == ko && memcmp(ies, old, k) == 0,
+              "assoc IEs at width %u differ from before", bw);
+        e = rtw_ie_find(ies, k, 0, 45);
+        CHECK(e != 0 && e[2] == (bw == RTW_BW_20 ? 0x2C : 0x6E) && e[3] == 0x01 && e[5] == 0xFF && e[6] == 0xFF,
+              "HT capabilities at width %u: %02x", bw, e ? e[2] : 0);
+        CHECK((rtw_ie_find(ies, k, 0, 191) != 0) == (bw == RTW_BW_80) && k == n + (bw == RTW_BW_80 ? 14u : 0u),
+              "VHT element at width %u", bw);
+        if (bw == RTW_BW_20) {
+            CHECK(k == n && memcmp(ies, base, n) == 0, "20 MHz HT: the request changed");
+        }
+        /* PhyMode 1: the VHT element at every width, before the vendor elements; HT's as without */
+        memcpy(ies, base, n);
+        k = n;
+        CHECK(rtw_assoc_ies_mode(ies, sizeof(ies), &k, (u8)bw, 1, 1) == RTW_OK && k == n + 14 &&
+                  (e = rtw_ie_find(ies, k, 0, 191)) != 0 && memcmp(e, vht_ie, 14) == 0 && e[14] == 221 &&
+                  rtw_ie_find(ies, k, 0, 45)[2] == (bw == RTW_BW_20 ? 0x2D : 0x6F) && rtw_ie_find(ies, k, 0, 221)[1] == 7,
+              "VHT assoc IEs at width %u", bw);
+    }
+
+    /* the rate table. HT at 20 MHz: rtw_ra_from_body's, untouched */
+    rtw_ra_from_body(b, m, 1, -52, &ra0);
+    ra = ra0;
+    rtw_ra_mode(&ra, b, m, RTW_BW_20, 0);
+    CHECK(ra.mode == ra0.mode && ra.mask == ra0.mask && ra.sgi == ra0.sgi && ra.ldpc == ra0.ldpc && ra.stbc == ra0.stbc &&
+              ra.ss_num == ra0.ss_num && ra.init_lv == ra0.init_lv && ra.mode == (RTW_RA_MODE_OFDM | RTW_RA_MODE_HT) &&
+              ra.bw == 0 && ra.mask == (0xFF0FF000ull | 0x10ull), "ra HT20 changed");
+    /* as before at 40 (HT) and 80 (VHT) */
+    for (bw = RTW_BW_40; bw <= RTW_BW_80; bw++) {
+        ra = ra_old = ra0;
+        rtw_ra_mode(&ra, b, m, (u8)bw, bw == RTW_BW_80);
+        rtw_ra_wide(&ra_old, b, m, (u8)bw);
+        CHECK(ra.mode == ra_old.mode && ra.bw == ra_old.bw && ra.mask == ra_old.mask && ra.sgi == ra_old.sgi &&
+                  ra.ldpc == ra_old.ldpc && ra.stbc == ra_old.stbc && ra.ss_num == ra_old.ss_num && ra.bw == bw,
+              "ra at width %u differs from before", bw);
+    }
+    /* VHT at 20 MHz: MCS 0..8 a stream (get_mcs_ra_mask(map, 8, 1)), HT's short GI at 20 MHz */
+    ra = ra0;
+    rtw_ra_mode(&ra, b, m, RTW_BW_20, 1);
+    CHECK(ra.mode == (RTW_RA_MODE_OFDM | RTW_RA_MODE_VHT) && ra.bw == 0 && ra.ss_num == 1 && ra.sgi && ra.ldpc && ra.stbc &&
+              ra.mask == (0x1FF1FF000ull | 0x10ull), "ra VHT20: mode %u mask %llx", ra.mode, (unsigned long long)ra.mask);
+    /* VHT at 40 MHz: MCS 0..9, HT's short GI at 40 MHz */
+    ra = ra0;
+    rtw_ra_mode(&ra, b, m, RTW_BW_40, 1);
+    CHECK(ra.mode == (RTW_RA_MODE_OFDM | RTW_RA_MODE_VHT) && ra.bw == 1 && ra.ss_num == 1 && ra.sgi &&
+              ra.mask == (0x3FF3FF000ull | 0x10ull), "ra VHT40: mode %u mask %llx", ra.mode, (unsigned long long)ra.mask);
+    CHECK(rtw_h2c_ra(p, &ra) == 16 &&
+              rtw_get_le32(p) == ((0x0Au << 1) | (1u << 6) | (1u << 18) | BIT(20) | BIT(21) | BIT(22) | BIT(23) | (1u << 24)) &&
+              rtw_get_le32(p + 4) == 0xFF3FF010u && rtw_get_le32(p + 8) == 3 && rtw_get_le32(p + 12) == 0,
+          "ra h2c VHT40 %08x %08x %08x", rtw_get_le32(p), rtw_get_le32(p + 4), rtw_get_le32(p + 8));
+    /* VHT at 80 MHz, every byte of the command */
+    ra = ra0;
+    rtw_ra_mode(&ra, b, m, RTW_BW_80, 1);
+    CHECK(rtw_h2c_ra(p, &ra) == 16 &&
+              rtw_get_le32(p) == ((0x0Au << 1) | (2u << 6) | (1u << 18) | BIT(20) | BIT(21) | BIT(22) | BIT(23) | (1u << 24)) &&
+              rtw_get_le32(p + 4) == 0xFF3FF010u && rtw_get_le32(p + 8) == 3 && rtw_get_le32(p + 12) == 0,
+          "ra h2c VHT80 %08x %08x %08x", rtw_get_le32(p), rtw_get_le32(p + 4), rtw_get_le32(p + 8));
+    /* an AP that receives one VHT stream up to MCS 7: one stream, 8 rates (7 at 20 MHz, as rtw89 has it) */
+    memcpy(b_ht, b, sizeof(b));
+    e = rtw_ie_find(b_ht, m, 12, 191);
+    b_ht[(u32)(e - b_ht) + 6] = 0xFC;
+    rtw_ra_from_body(b_ht, m, 1, -52, &ra);
+    rtw_ra_mode(&ra, b_ht, m, RTW_BW_80, 1);
+    CHECK(ra.ss_num == 0 && ra.mask == (0xFF000ull | 0x10ull), "ra VHT80 one stream: mask %llx", (unsigned long long)ra.mask);
+    rtw_ra_from_body(b_ht, m, 1, -52, &ra);
+    rtw_ra_mode(&ra, b_ht, m, RTW_BW_20, 1);
+    CHECK(ra.ss_num == 0 && ra.mask == (0x7F000ull | 0x10ull), "ra VHT20 one stream: mask %llx", (unsigned long long)ra.mask);
+
+    /* a data frame under rate adaptation: no rate and no width in the descriptor (the firmware's, from
+     * the command above), LDPC and STBC as the caller sets them, retries down to 6 Mbit/s on 5 GHz */
+    rtw_tx_desc_data(&t, 1500, 0, 0, RTW89_BAND_5G, 0, 0x123);
+    t.ldpc = 1;
+    t.stbc = 1;
+    CHECK(rtw_txwd_fill(&t, wd) == 48 && rtw_get_le32(wd + 24) == (BIT(11) | BIT(12)) &&
+              ((rtw_get_le32(wd + 28) >> 16) & 0x1FF) == RTW89_HW_RATE_OFDM6,
+          "data descriptor: info0 %08x info1 %08x", rtw_get_le32(wd + 24), rtw_get_le32(wd + 28));
+}
+
+/*
+ * rtw89's own calibrations (rtw89rfk.c: Linux rtw8852b_rfk.c compiled as
+ * it is) on the simulated chip. The calibrations written again for this
+ * driver (rtwrfk.c, rtwiqk.c) are held against them: from the same chip
+ * state both must make the same register writes in the same order.
+ */
+typedef struct wr_log { u32 n, over; u32 at[1 << 16][2]; } wr_log;
+static wr_log *rec;
+
+/*
+ * Left out of the comparison: the address of an RF read (rtw89's IQK reads
+ * the channel register twice more) and the two registers rtw89's IQK notes
+ * its version and channel in for a debugger, which ours does not write.
+ */
+static void
+rec_put(u32 o, u32 v)
+{
+    if (rec == NULL || o == RTW_PHY_CR_BASE + 0x0378 || o == RTW_PHY_CR_BASE + 0x9fe0 || o == RTW_PHY_CR_BASE + 0x9fe8) {
+        return;
+    }
+    if (rec->n < sizeof(rec->at) / sizeof(rec->at[0])) {
+        rec->at[rec->n][0] = o;
+        rec->at[rec->n][1] = v;
+        rec->n++;
+    } else {
+        rec->over++;
+    }
+}
+
+static void r_wr32(void *c, u32 o, u32 v) { rec_put(o, v); s_wr32(c, o, v); }
+static void r_wr16(void *c, u32 o, u16 v) { rec_put(o | 0x40000000u, v); s_wr16(c, o, v); }
+static void r_wr8(void *c, u32 o, u8 v) { rec_put(o | 0x80000000u, v); s_wr8(c, o, v); }
+
+static const rtw_hal_ops rec_ops = {
+    s_rd32, s_rd16, s_rd8, r_wr32, r_wr16, r_wr8, s_cfg_rd8, s_cfg_wr8, s_delay, s_time, 0, s_log,
+};
+
+typedef void (*rfk_fn)(rtw_dev *d);
+static void own_rck(rtw_dev *d) { rtw_rfk_rck(d); }
+static void own_dack(rtw_dev *d) { rtw_rfk_dack(d); }
+static void own_rx_dck(rtw_dev *d) { rtw_rfk_rx_dck(d); }
+static void own_iqk(rtw_dev *d) { (void)rtw_rfk_iqk(d); }
+static void l_rck(rtw_dev *d) { rtw_rfk89_run(d, RTW89B_RCK); }
+static void l_dack(rtw_dev *d) { rtw_rfk89_run(d, RTW89B_DACK); }
+static void l_rx_dck(rtw_dev *d) { rtw_rfk89_run(d, RTW89B_RX_DCK); }
+static void l_iqk(rtw_dev *d) { rtw_rfk89_run(d, RTW89B_IQK); }
+static void l_tssi(rtw_dev *d) { rtw_rfk89_run(d, RTW89B_TSSI); }
+static void l_dpk(rtw_dev *d) { rtw_rfk89_run(d, RTW89B_DPK); }
+static void l_all(rtw_dev *d) { rtw_rfk89_run(d, RTW89B_RX_DCK | RTW89B_IQK | RTW89B_TSSI | RTW89B_DPK); }
+
+/* Fn from the saved chip state; the writes into Log, the simulated time it took in ms */
+static u32
+rfk_from(fixture *f, const sim *chip, const rtw_dev *dev, rfk_fn fn, wr_log *log)
+{
+    u64 t0;
+
+    memcpy(f->s, chip, sizeof(sim));
+    memcpy(&f->d, dev, sizeof(rtw_dev));
+    f->d.ops = &rec_ops;
+    log->n = log->over = 0;
+    rec = log;
+    t0 = f->s->now;
+    fn(&f->d);
+    rec = NULL;
+    f->d.ops = &sim_ops;
+    return (u32)((f->s->now - t0) / 1000);
+}
+
+static void
+test_rfk89(const u8 *file, u32 file_len, const u8 *img, u32 len)
+{
+    static const rtw_w3_cfg cfg = { 1, 1, 1 };
+    static const struct { const char *name; rfk_fn own, linux; } pair[] = {
+        { "RCK", own_rck, l_rck }, { "DACK", own_dack, l_dack }, { "RX DCK", own_rx_dck, l_rx_dck },
+        { "IQK", own_iqk, l_iqk },
+    };
+    static const struct { u8 ch, bw; } chans[] = { { 48, RTW_BW_80 }, { 36, RTW_BW_40 }, { 149, RTW_BW_20 }, { 6, RTW_BW_20 } };
+    wr_log *a = malloc(sizeof(wr_log)), *b = malloc(sizeof(wr_log));
+    sim *chip = malloc(sizeof(sim)), *chip0 = malloc(sizeof(sim));
+    rtw_dev *dev = malloc(sizeof(rtw_dev)), *dev0 = malloc(sizeof(rtw_dev));
+    rtw89b_cfg ec;
+    fixture f;
+    u32 i, k, c, ms, engine;
+
+    fixture_init(&f, img, len);
+    CHECK(rtw_core_chip_setup(&f.d) == RTW_OK && rtw_core_start(&f.d) == RTW_OK, "W1 for the calibrations failed");
+    f.d.fw_file = file;
+    f.d.fw_file_len = file_len;
+    CHECK(rtw_phy_init(&f.d, &cfg) == RTW_OK, "phy init for the calibrations");
+    CHECK(rtw89b_size() <= sizeof(f.d.phy.rfk89) && rtw89b_size() > 1000, "rtw89 state %u bytes of %u", rtw89b_size(),
+          (u32)sizeof(f.d.phy.rfk89));
+
+    /* the efuse: TSSI offsets of both paths, the thermal values, the trim counted downwards */
+    for (i = 0; i < 32; i++) {
+        f.d.efuse_log[0x210 + i] = (u8)(0x10 + i);
+        f.d.efuse_log[0x23A + i] = (u8)(0x90 + i);
+    }
+    f.d.efuse_log[0x2D0] = 0x21;
+    f.d.efuse_log[0x2D1] = 0x22;
+    for (i = 0; i < 8; i++) {
+        f.d.efuse_phy[0x5D6 - i] = (u8)(0xF0 + i);
+        f.d.efuse_phy[0x5AB - i] = 0xFF;
+    }
+    rtw_rfk89_cfg(&f.d, &ec);
+    CHECK(ec.cv == f.d.cv && ec.thermal[0] == 0x21 && ec.thermal[1] == 0x22 && ec.tssi_cck[0][0] == 0x10 &&
+              ec.tssi_cck[0][5] == 0x15 && ec.tssi_mcs[0][0] == 0x16 && ec.tssi_mcs[0][4] == 0x1A &&
+              ec.tssi_mcs[0][5] == 0x10 + 18 && ec.tssi_mcs[0][18] == 0x10 + 31 && ec.tssi_cck[1][0] == (signed char)0x90 &&
+              ec.tssi_mcs[1][18] == (signed char)(0x90 + 31) && ec.tssi_trim[0][0] == (signed char)0xF0 &&
+              ec.tssi_trim[0][7] == (signed char)0xF7 && ec.tssi_trim[1][0] == (signed char)0xFF,
+          "efuse TSSI: %x %x, %x %x %x %x, %x", ec.thermal[0], ec.thermal[1], ec.tssi_cck[0][0], ec.tssi_mcs[0][0],
+          ec.tssi_mcs[0][5], ec.tssi_mcs[0][18], ec.tssi_trim[0][7]);
+    for (i = 0; i < 8; i++) {
+        f.d.efuse_phy[0x5D6 - i] = 0xFF;
+    }
+    rtw_rfk89_cfg(&f.d, &ec);
+    CHECK(ec.tssi_trim[0][0] == 0 && ec.tssi_trim[1][7] == 0, "no trim programmed: zero");
+
+    /* rtw8852b_dpk_init writes the back-off once */
+    rec = a;
+    a->n = a->over = 0;
+    f.d.ops = &rec_ops;
+    rtw_rfk89_setup(&f.d);
+    rtw_rfk89_setup(&f.d);
+    f.d.ops = &sim_ops;
+    rec = NULL;
+    CHECK(a->n == 2 && f.d.phy.rfk89_ready == 1, "setup: %u writes", a->n);
+    memcpy(chip0, f.s, sizeof(sim));
+    memcpy(dev0, &f.d, sizeof(rtw_dev));
+
+    for (c = 0; c < sizeof(chans) / sizeof(chans[0]); c++) {
+        for (engine = 0; engine < 3; engine++) {
+            /* a chip no rtw89 calibration has touched, on this channel */
+            memcpy(f.s, chip0, sizeof(sim));
+            memcpy(&f.d, dev0, sizeof(rtw_dev));
+            CHECK(rtw_set_channel_bw(&f.d, chans[c].ch, chans[c].bw, &cfg) == RTW_OK, "channel %u", chans[c].ch);
+            for (k = 0; k < 2; k++) {
+                f.s->rf[k][0x58] = (0x10u << 15) | (0x10u << 10);
+                f.s->rf[k][0x0a] = (0x20u << 14) | (0x20u << 4);
+                f.s->rf[k][0x42] = (0x30u + k) << 1;
+            }
+            f.s->iqk = (int)engine;     /* silent, works, reports failure */
+            memcpy(chip, f.s, sizeof(sim));
+            memcpy(dev, &f.d, sizeof(rtw_dev));
+            for (i = 0; i < sizeof(pair) / sizeof(pair[0]); i++) {
+                u32 ms_own = rfk_from(&f, chip, dev, pair[i].own, a);
+
+                ms = rfk_from(&f, chip, dev, pair[i].linux, b);
+                for (k = 0; k < a->n && k < b->n && a->at[k][0] == b->at[k][0] && a->at[k][1] == b->at[k][1]; k++) {
+                }
+                CHECK(a->n == b->n && k == a->n && a->over == 0 && a->n != 0,
+                      "%s, channel %u, engine %u: ours %u writes, rtw89 %u, the same up to %u: ours %08x=%08x, rtw89 %08x=%08x",
+                      pair[i].name, chans[c].ch, engine, a->n, b->n, k, k < a->n ? a->at[k][0] : 0, k < a->n ? a->at[k][1] : 0,
+                      k < b->n ? b->at[k][0] : 0, k < b->n ? b->at[k][1] : 0);
+                if (c == 0 && engine == 1) {
+                    printf("  %s: %u register writes, %u ms (ours %u ms)\n", pair[i].name, b->n, ms, ms_own);
+                    if (getenv("CORETEST_RFK") != NULL) {
+                        for (k = 0; k < a->n || k < b->n; k++) {
+                            printf("    %s %4u  ours %08x=%08x  rtw89 %08x=%08x\n", pair[i].name, k, k < a->n ? a->at[k][0] : 0,
+                                   k < a->n ? a->at[k][1] : 0, k < b->n ? b->at[k][0] : 0, k < b->n ? b->at[k][1] : 0);
+                        }
+                    }
+                }
+                if (i == 3) {
+                    CHECK(f.d.phy.rfk89_res.iqk_fail == (engine == 1 ? 0u : 0x66u), "rtw89 IQK, engine %u: failed %02x",
+                          engine, f.d.phy.rfk89_res.iqk_fail);
+                }
+            }
+            /* TSSI and DPK have no second version to hold against: they end, and leave what they say */
+            ms = rfk_from(&f, chip, dev, l_tssi, a);
+            CHECK(a->n > 100 && a->over == 0 && ms < 2000 && f.d.phy.rfk89_res.tssi_mode[0] == 1 &&
+                      f.d.phy.rfk89_res.tssi_mode[1] == 1 && f.d.phy.rfk89_sch_tx == 2 && f.d.phy.rfk89_coex == 2,
+                  "TSSI, channel %u: %u writes, %u ms, mode %u %u, scheduler stops %u", chans[c].ch, a->n, ms,
+                  f.d.phy.rfk89_res.tssi_mode[0], f.d.phy.rfk89_res.tssi_mode[1], f.d.phy.rfk89_sch_tx);
+            if (c == 0 && engine == 1) {
+                printf("  TSSI: %u register writes, %u ms\n", a->n, ms);
+            }
+            ms = rfk_from(&f, chip, dev, l_dpk, a);
+            CHECK(a->n > 100 && a->over == 0 && ms < 5000, "DPK, channel %u, engine %u: %u writes, %u ms", chans[c].ch,
+                  engine, a->n, ms);
+            if (c == 0) {
+                printf("  DPK, engine %u: %u register writes, %u ms, failed %x, txagc %x %x\n", engine, a->n, ms,
+                       f.d.phy.rfk89_res.dpk_fail, f.d.phy.rfk89_res.dpk_txagc[0], f.d.phy.rfk89_res.dpk_txagc[1]);
+            }
+            /* all four of a channel change, then two rounds of tracking */
+            ms = rfk_from(&f, chip, dev, l_all, a);
+            CHECK(a->over == 0 && ms < 8000 && f.d.phy.rfk89_runs == 1 && f.d.phy.rfk89_coex != 0, "all, channel %u: %u ms",
+                  chans[c].ch, ms);
+            /* in TSSI mode the thermal value is the baseband's */
+            mwr32(f.s, RTW_PHY_CR_BASE + 0x1c10, 0x30u << 24);
+            mwr32(f.s, RTW_PHY_CR_BASE + 0x3c10, 0x32u << 24);
+            rtw_rfk89_track(&f.d);
+            rtw_rfk89_track(&f.d);
+            CHECK(f.d.phy.rfk89_tracks == 2 && f.d.phy.rfk89_thermal[0] == 0x30 && f.d.phy.rfk89_thermal[1] == 0x32, "tracking ran %u times, thermal %u %u",
+                  f.d.phy.rfk89_tracks, f.d.phy.rfk89_thermal[0], f.d.phy.rfk89_thermal[1]);
+            if (c == 0 && engine == 1) {
+                printf("  all four %u ms; tracking: thermal %u %u\n", ms, f.d.phy.rfk89_thermal[0], f.d.phy.rfk89_thermal[1]);
+            }
+            /* with TSSI running our RX DCK holds its tracking as rtw89's does (a scan's band change runs ours) */
+            memcpy(chip, f.s, sizeof(sim));
+            memcpy(dev, &f.d, sizeof(rtw_dev));
+            (void)rfk_from(&f, chip, dev, own_rx_dck, a);
+            (void)rfk_from(&f, chip, dev, l_rx_dck, b);
+            for (k = 0; k < a->n && k < b->n && a->at[k][0] == b->at[k][0] && a->at[k][1] == b->at[k][1]; k++) {
+            }
+            CHECK(a->n == b->n && k == a->n && a->n == 34, "RX DCK in TSSI mode: ours %u writes, rtw89 %u, the same up to %u",
+                  a->n, b->n, k);
+            memcpy(f.s, chip, sizeof(sim));
+            memcpy(&f.d, dev, sizeof(rtw_dev));
+            /* a scan on the other band with TSSI running: its tables for that band, once */
+            rec = a;
+            a->n = a->over = 0;
+            f.d.ops = &rec_ops;
+            CHECK(rtw_set_channel_bw(&f.d, chans[c].ch == 6 ? 36 : 6, RTW_BW_20, &cfg) == RTW_OK, "the other band");
+            k = a->n;
+            rtw_rfk89_band(&f.d);
+            i = a->n;
+            rtw_rfk89_scan_end(&f.d);
+            f.d.ops = &sim_ops;
+            rec = NULL;
+            CHECK(i > k + 50 && a->n >= i + 6 && f.d.phy.rfk89_bands == 1 && a->over == 0,
+                  "band change and scan end with TSSI: %u and %u writes", i - k, a->n - i);
+        }
+    }
+    /* nothing calibrated: tracking does nothing, and no bit does nothing */
+    memcpy(&f.d, dev0, sizeof(rtw_dev));
+    rtw_rfk89_reset(&f.d);
+    rtw_rfk89_track(&f.d);
+    rtw_rfk89_run(&f.d, 0);
+    rtw_rfk89_run(&f.d, RTW89B_DPK_TRK);
+    rtw_rfk89_band(&f.d);
+    rtw_rfk89_setup(&f.d);
+    rec = a;
+    a->n = 0;
+    f.d.ops = &rec_ops;
+    rtw_rfk89_band(&f.d);       /* no TSSI: no write */
+    rtw_rfk89_scan_end(&f.d);
+    f.d.ops = &sim_ops;
+    rec = NULL;
+    CHECK(f.d.phy.rfk89_tracks == 0 && f.d.phy.rfk89_bands == 0 && a->n == 0, "off is off");
+    free(a);
+    free(b);
+    free(chip);
+    free(dev);
+    free(chip0);
+    free(dev0);
+    fixture_free(&f);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1954,6 +2859,17 @@ main(int argc, char **argv)
     test_sta(img, info.image_size);
     printf("W4c rate adaptation, block ack, duplicates\n");
     test_w4c();
+    printf("data path: copies\n");
+    test_copies();
+    printf("data path: reordering, rates\n");
+    test_reorder();
+    printf("data path: block ack sessions\n");
+    test_ro_session();
+    test_pn_after_reorder();
+    printf("width and mode: VHT at 20, 40 and 80 MHz\n");
+    test_width_modes();
+    printf("rtw89's calibrations against ours\n");
+    test_rfk89(buf, (u32)n, img, info.image_size);
 
     free(buf);
     printf("%s (%d failures)\n", failures ? "FAIL" : "PASS", failures);

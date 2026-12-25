@@ -107,6 +107,8 @@ typedef int s32;
 #define RTW_EFUSE_PHY_SIZE  1216    /* physical_efuse_size */
 #define RTW_EFUSE_LOG_SIZE  2048    /* logical_efuse_size */
 
+#include "rtw89/rtw89_bridge.h"
+
 typedef struct rtw_hal_ops {
     u32 (*rd32)(void *ctx, u32 off);
     u16 (*rd16)(void *ctx, u32 off);
@@ -206,8 +208,16 @@ typedef struct rtw_phy_tbl {
 #define RTW89_CH_5G_BAND_4  4
 
 /* a 20 MHz channel (rtw89_chan for RTW89_CHANNEL_WIDTH_20) */
+/* enum rtw89_bandwidth */
+#define RTW_BW_20           0
+#define RTW_BW_40           1
+#define RTW_BW_80           2
+
 typedef struct rtw_chan {
-    u8 channel;             /* primary = central for 20 MHz */
+    u8 channel;             /* the primary 20 MHz channel */
+    u8 center;              /* the middle of the whole width (the same at 20 MHz) */
+    u8 bw;                  /* RTW_BW_* */
+    u8 pri_idx;             /* enum rtw89_sc_offset: 0 at 20 MHz; 1 upper, 2 lower, 3 upmost, 4 lowest */
     u8 band;                /* RTW89_BAND_* */
     u8 subband;             /* RTW89_CH_* */
     u8 gain_band;           /* RTW89_BB_GAIN_BAND_* */
@@ -237,6 +247,16 @@ typedef struct rtw_phy_state {
     u32 rx_dck_runs;
     u32 lck_retries, lck_timeouts;
     u32 swsi_timeouts;
+    u32 iqk_runs, iqk_timeouts;
+    u32 iqk_fail;           /* the last run: LOK, TX, RX of path A in bits 0..2, of path B in 4..6 */
+
+    /* rtw89's own calibrations (rtwrfk89.c, rtw89rfk.c): their state, and what they did */
+    u64 rfk89[RTW89B_WORDS];
+    int rfk89_ready;
+    u32 rfk89_runs, rfk89_last, rfk89_tracks, rfk89_bands;
+    u32 rfk89_coex, rfk89_sch_tx;   /* coexistence notices and TX scheduler stops asked for, not done */
+    u8 rfk89_thermal[2];
+    rtw89b_result rfk89_res;
 
     rtw_chan chan;          /* the channel the radio is on (channel 0: none yet) */
     u8 rf_h2c_buf[RTW_RF_H2C_MAX * 4];  /* little-endian (addr << 20) | data words */
@@ -467,7 +487,7 @@ u32 rtw_pci_service(rtw_dev *d, rtw_rx_fn fn, void *ctx, u32 budget);
 /* rtwrx.c: RX buffers, C2H, beacons */
 typedef struct rtw_rx_pkt {
     int ok, fs, ls, long_rxdesc, mac_info_valid, crc32_err, icv_err, hw_dec, a1_match;
-    u32 tag, pkt_size, drv_info_size, pkt_type, ppdu_type, ppdu_cnt, data_rate, bw, frame_type;
+    u32 tag, pkt_size, drv_info_size, pkt_type, ppdu_type, ppdu_cnt, data_rate, gi_ltf, bw, frame_type;
     u32 offset, len;
     u32 write_size;         /* what the chip wrote into the buffer, rxbd_info included */
     const u8 *data;         /* the packet (802.11 frame, C2H, PPDU status...) */
@@ -502,6 +522,14 @@ typedef struct rtw_bss_list {
 } rtw_bss_list;
 
 int rtw_rx_parse(const u8 *buf, u32 buf_size, rtw_rx_pkt *p);
+
+/* rtwdata.c: DMA memory is uncached, so it is read once, in 8-byte loads */
+#define RTW_RX_PEEK         128u            /* a multiple of 8: descriptors and the frame's headers */
+#define RTW_RX_WRITE_SIZE   GENMASK(13, 0)  /* rtw89_pci_rxbd_info: bytes the chip wrote */
+void rtw_copy(u8 *dst, const u8 *src, u32 len);
+void rtw_copy_in(u8 *dst, const u8 *src, u32 len);
+void rtw_copy_out(u8 *dst, const u8 *src, u32 len);
+u32 rtw_rx_fetch(u8 *dst, const u8 *buf, u32 size, const u8 *mac);
 int rtw_c2h_parse(const u8 *data, u32 len, rtw_c2h *c);
 int rtw_beacon_parse(const u8 *frame, u32 len, u8 ch, rtw_bss *b);
 /* returns the entry's index, or -1 when the list is full */
@@ -646,6 +674,9 @@ void rtw_write_rf(rtw_dev *d, u32 path, u32 addr, u32 mask, u32 data);
 
 int rtw_phy_init(rtw_dev *d, const rtw_w3_cfg *cfg);
 int rtw_set_channel(rtw_dev *d, u8 channel, const rtw_w3_cfg *cfg);
+/* a 5 GHz channel at 40 or 80 MHz with Channel as its primary; RTW_EINVAL where there is none */
+int rtw_chan_make_bw(u8 channel, u8 bw, rtw_chan *c);
+int rtw_set_channel_bw(rtw_dev *d, u8 channel, u8 bw, const rtw_w3_cfg *cfg);
 void rtw_mac_cfg_ppdu_status(rtw_dev *d, int enable);
 /* Scan: accept beacons and probe responses from every BSS (On), or restore */
 void rtw_scan_rx_filter(rtw_dev *d, int on, u32 override_fltr);
@@ -654,6 +685,15 @@ void rtw_scan_rx_filter(rtw_dev *d, int on, u32 override_fltr);
 void rtw_rfk_rck(rtw_dev *d);
 void rtw_rfk_dack(rtw_dev *d);
 void rtw_rfk_rx_dck(rtw_dev *d);
+/* rtwrfk89.c: rtw89's calibrations as Linux has them; What is RTW89B_* bits */
+void rtw_rfk89_cfg(const rtw_dev *d, rtw89b_cfg *cfg);
+void rtw_rfk89_setup(rtw_dev *d);
+void rtw_rfk89_reset(rtw_dev *d);
+void rtw_rfk89_run(rtw_dev *d, u32 what);
+void rtw_rfk89_band(rtw_dev *d);
+void rtw_rfk89_scan_end(rtw_dev *d);
+void rtw_rfk89_track(rtw_dev *d);
+u32 rtw_rfk_iqk(rtw_dev *d);    /* rtwiqk.c: TX and RX IQ calibration; 0, or what failed (iqk_fail) */
 
 /*
  * W4b (rtwtx.c): TX descriptors, WD pages, submitting and releasing
@@ -752,17 +792,21 @@ typedef struct rtw_sta {
     u64 tx_pn;              /* the next CCMP packet number we send */
     u16 tx_seq;
     u32 h2c_sent, h2c_errors;
+    u32 edca_be;            /* the best effort EDCA parameters sent (0: the firmware's own) */
 } rtw_sta;
 
 u32 rtw_h2c_role_maintain(u8 *p, u8 upd_mode);
 u32 rtw_h2c_join_info(u8 *p, int connected);
 u32 rtw_h2c_addr_cam(u8 *p, const rtw_sta *s);
 u32 rtw_h2c_default_cmac(u8 *t);
+u32 rtw_h2c_assoc_cmac(u8 *t, int band_5g);
+void rtw_edca_from_body(const u8 *body, u32 len, int band_5g, u32 val[4]);
 u32 rtw_h2c_sec_cam(u8 *p, u8 idx, const u8 *key);
 /* each sends its H2C commands in rtw89's order; RTW_OK or the first error */
 int rtw_sta_create(rtw_dev *d, rtw_sta *s, const u8 *mac);
 int rtw_sta_set_bssid(rtw_dev *d, rtw_sta *s, const u8 *bssid);
 int rtw_sta_assoc(rtw_dev *d, rtw_sta *s, u16 aid, u16 beacon_int);
+int rtw_sta_link_params(rtw_dev *d, rtw_sta *s, const u8 *body, u32 len, int band_5g, int cmac, int edca);
 int rtw_sta_disconnect(rtw_dev *d, rtw_sta *s);
 int rtw_sta_set_key(rtw_dev *d, rtw_sta *s, int pairwise, u8 keyid, const u8 *key);
 
@@ -797,13 +841,48 @@ int rtw_fq_push(rtw_fq *q, const u8 *data, u32 len, u32 tag);
 const u8 *rtw_fq_peek(const rtw_fq *q, u32 *len, u32 *tag);
 void rtw_fq_pop(rtw_fq *q);
 
+/* rtwdata.c: received A-MPDU frames in order again, one buffer per block ack session */
+typedef struct rtw_ro {
+    u8 *mem;                /* 64 x RTW_FQ_SLOT bytes; NULL: frames pass as they come */
+    u8 on, tid;
+    u16 head;               /* the sequence number that goes up next */
+    u32 count, old_run, gap_ms;
+    u64 have;               /* bit (sequence number & 63) */
+    u16 len[64];
+    u8 tag[64];
+    u32 gaps, holes, timeouts, old, resync;     /* counters */
+} rtw_ro;
+
+typedef void (*rtw_ro_fn)(void *ctx, const u8 *f, u32 len, u32 tag);
+void rtw_ro_start(rtw_ro *ro, u8 tid, u16 ssn, rtw_ro_fn fn, void *ctx);
+void rtw_ro_stop(rtw_ro *ro, rtw_ro_fn fn, void *ctx);
+/* the TID of the session a received frame is reordered in, or -1: it goes up as it came */
+int rtw_ro_tid(const u8 *f, u32 len);
+/* a compressed block ack request to Me from Bssid: 1, with its TID and starting sequence number */
+int rtw_bar_parse(const u8 *f, u32 len, const u8 *me, const u8 *bssid, u8 *tid, u16 *ssn);
+void rtw_ro_rx(rtw_ro *ro, const u8 *f, u32 len, u32 tag, u32 now_ms, rtw_ro_fn fn, void *ctx);
+void rtw_ro_bar(rtw_ro *ro, u16 ssn, u32 now_ms, rtw_ro_fn fn, void *ctx);
+int rtw_ro_expire(rtw_ro *ro, u32 now_ms, u32 limit_ms, rtw_ro_fn fn, void *ctx);
+
+/* rtwdata.c: at what rate and how aggregated the AP's data frames came */
+typedef struct rtw_perf {
+    u32 rx_frames, rx_ppdus, rx_retry, rx_agg, rx_agg_max, rx_ppdu;
+    u64 rx_bytes, rx_kbps_sum;
+    u8 rx_mode, rx_mcs, rx_nss, rx_bw, rx_sgi;  /* the last one's */
+} rtw_perf;
+
+u32 rtw_rate_kbps(u8 mode, u8 mcs, u8 nss, u8 bw, int sgi);
+void rtw_perf_rx(rtw_perf *q, const rtw_rx_pkt *p);
+
 /* W4c (rtwsta.c): firmware rate adaptation, block ack, duplicates */
 #define RTW_RA_MODE_CCK     BIT(0)
 #define RTW_RA_MODE_OFDM    BIT(1)
 #define RTW_RA_MODE_HT      BIT(2)
+#define RTW_RA_MODE_VHT     BIT(3)
 
 typedef struct rtw_ra {
     u8 mode, ss_num, init_lv;
+    u8 bw;                  /* RTW_BW_* */
     int sgi, stbc, ldpc;
     u64 mask;               /* rtw89 RA mask: CCK 0..3, OFDM 4..11, HT 1SS 12..19, 2SS 24..31 */
 } rtw_ra;
@@ -821,6 +900,17 @@ typedef struct rtw_rxdup {
 
 void rtw_ra_from_body(const u8 *body, u32 len, int band_5g, int rssi_dbm, rtw_ra *ra);
 u32 rtw_h2c_ra(u8 *p, const rtw_ra *ra);
+/* the width (RTW_BW_*, at most Max) the AP runs Channel at, by its HT and VHT operation elements */
+u8 rtw_width_from_body(const u8 *body, u32 len, u8 channel, u8 max);
+/* the RA table for a link of that width: HT40, or VHT for 80 MHz */
+void rtw_ra_wide(rtw_ra *ra, const u8 *body, u32 len, u8 bw);
+/* rtw_build_assoc_ies' elements with LDPC, 40 MHz and VHT for 80 MHz added; RTW_EINVAL: no room */
+int rtw_assoc_ies_add(u8 *ies, u32 cap, u32 *len, u8 bw, int ldpc);
+/* VHT on this link: at 80 MHz always, below it with Phy_mode 1 on 5 GHz when the AP runs VHT at that width */
+int rtw_link_vht(const u8 *body, u32 len, u8 channel, u8 bw, u32 phy_mode);
+/* the two above with VHT said by the caller (rtw_link_vht), so also at 20 and 40 MHz */
+void rtw_ra_mode(rtw_ra *ra, const u8 *body, u32 len, u8 bw, int vht_link);
+int rtw_assoc_ies_mode(u8 *ies, u32 cap, u32 *len, u8 bw, int ldpc, int vht_link);
 int rtw_sta_set_ra(rtw_dev *d, rtw_sta *s, const rtw_ra *ra);
 u32 rtw_h2c_ba_cam(u8 *p, int valid, u8 entry, u8 tid, u16 ssn, u16 buf_size);
 int rtw_sta_ba_cam(rtw_dev *d, rtw_sta *s, int valid, u8 entry, u8 tid, u16 ssn, u16 buf_size);
@@ -852,6 +942,7 @@ int rtw_rx_pn_ok(rtw_rxpn *r, const u8 *f, u32 len, u32 now_ms);
 typedef struct rtw_ra_rpt {
     u16 macid;
     u8 mode, rate, giltf, bw;
+    u8 retry;               /* RETRY_RATIO, as the firmware gives it */
     u32 kbps;               /* 0 when not a legacy or HT rate */
 } rtw_ra_rpt;
 

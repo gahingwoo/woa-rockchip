@@ -21,8 +21,10 @@
 
 #include "rtw8852be.h"
 
-/* 2x2 HT20 with short GI; the link state carries the real rate */
-#define RTW_LINK_SPEED (144ull * 1000 * 1000)
+/* the most the chip does here: two streams, VHT MCS 9, 80 MHz, short GI (ChannelWidth 80); the
+ * link state carries the real rate */
+#define RTW_LINK_SPEED      (144ull * 1000 * 1000)
+#define RTW_LINK_SPEED_WIDE (867ull * 1000 * 1000)
 
 typedef struct _RTW_ADAPTER_CONTEXT {
     PRTW_DEVICE_CONTEXT Device;
@@ -150,7 +152,7 @@ BOOLEAN
 RtwNetTxPump(_In_ PRTW_DEVICE_CONTEXT Ctx)
 {
     NETPACKETQUEUE notify = NULL;
-    BOOLEAN sent = FALSE;
+    BOOLEAN sent = FALSE, armed = FALSE;
     KIRQL irql;
 
     ULONG budget = 64, t0 = (ULONG)(KeQueryInterruptTime() / 10000), took;
@@ -190,6 +192,10 @@ RtwNetTxPump(_In_ PRTW_DEVICE_CONTEXT Ctx)
                 t.use_rate = 1;
                 t.dis_data_fb = 1;
                 t.data_rate = RTW89_HW_RATE_OFDM6;
+            } else {
+                /* rtw89_core_tx_update_data_info: the coding the RA table assumes */
+                t.ldpc = Ctx->TxLdpc;
+                t.stbc = Ctx->TxStbc;
             }
             /* else the firmware's rate adaptation picks the rate (use_rate 0) */
             if (eapol) {
@@ -210,17 +216,28 @@ RtwNetTxPump(_In_ PRTW_DEVICE_CONTEXT Ctx)
             if (ret == RTW_ENOSPC) {
                 /* no page or BD free: the DPC wakes the worker when the
                  * release reports come back (before, it slept up to 1 s,
-                 * which stalled sustained TX) */
-                InterlockedExchange(&Ctx->TxWaitingPages, 1);
-                Ctx->TxPoolFull++;
+                 * which stalled sustained TX). They may have come back just
+                 * before the DPC could see that we wait: one more try */
                 Ctx->Sta.tx_seq = seq;          /* the same frame again */
                 if (Ctx->Sta.ptk_valid) {
                     Ctx->Sta.tx_pn--;
                 }
+                if (!armed) {
+                    InterlockedExchange(&Ctx->TxWaitingPages, 1);
+                    armed = TRUE;
+                    continue;
+                }
+                Ctx->TxPoolFull++;
                 break;
+            }
+            if (armed) {
+                InterlockedExchange(&Ctx->TxWaitingPages, 0);
+                armed = FALSE;
             }
             if (ret == RTW_OK) {
                 Ctx->TxDataFrames++;
+                Ctx->TxBytes += n;
+                Ctx->TxQueued += Ctx->Core.wd[RTW89_TXCH_ACH0].busy;
                 Ctx->TxEapol += eapol ? 1u : 0u;
                 Ctx->TxEapolKeys += rtw_is_eapol_key(frame, len) ? 1u : 0u;
                 sent = TRUE;
@@ -481,12 +498,16 @@ RtwNetStart(_In_ PRTW_DEVICE_CONTEXT Ctx)
     NET_ADAPTER_TX_CAPABILITIES tx;
     NET_ADAPTER_RX_CAPABILITIES rx;
     NET_ADAPTER_RECEIVE_FILTER_CAPABILITIES filter;
+    ULONG64 speed;
+    ULONG width = 0;
 
     NET_ADAPTER_LINK_LAYER_ADDRESS_INIT(&addr, 6, Ctx->Core.mac_addr);
     NetAdapterSetPermanentLinkLayerAddress(Ctx->Adapter, &addr);
     NetAdapterSetCurrentLinkLayerAddress(Ctx->Adapter, &addr);
 
-    NET_ADAPTER_LINK_LAYER_CAPABILITIES_INIT(&link, RTW_LINK_SPEED, RTW_LINK_SPEED);
+    speed = NT_SUCCESS(RtwRegQueryULong(Ctx, L"ChannelWidth", &width)) && width >= 40 ? RTW_LINK_SPEED_WIDE
+                                                                                       : RTW_LINK_SPEED;
+    NET_ADAPTER_LINK_LAYER_CAPABILITIES_INIT(&link, speed, speed);
     NetAdapterSetLinkLayerCapabilities(Ctx->Adapter, &link);
     NetAdapterSetLinkLayerMtuSize(Ctx->Adapter, 1500);
 

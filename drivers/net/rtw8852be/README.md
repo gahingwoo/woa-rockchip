@@ -235,3 +235,52 @@ is the AP's refusal; `EAPOL` counts at 0 in one direction say which way
 the handshake broke; key errors point at the security CAM.
 `BeaconLossMs` (default 8000) is the link timeout.
 
+## Speed
+
+By default the link is 20 MHz HT, two streams: 144 Mbit/s on the air, about
+100 at best for a file. Settings under `Device Parameters` (REG_DWORD),
+read when the device starts (disable and enable it):
+
+| Value | Default | With `SpeedUp` = 1 | What it does |
+|---|---|---|---|
+| `SpeedUp` | 0 | | the defaults of the next five, and a higher priority for the sending thread |
+| `RxBdNum` | 64 | 256 | receive buffers |
+| `RxReorderMs` | 0 | 100 | received frames in order again; a gap waits this long. 0: off |
+| `TxLdpc` | 0 | 1 | LDPC and STBC in both directions |
+| `AssocTable` | 0 | 1 | the firmware alone picks the rate of a repeated frame |
+| `Edca` | 0 | 1 | the access point's WMM channel access parameters |
+| `Iqk` | 0 | 0 | IQ calibration of both paths when joining (`W4Iqk` shows the result) |
+| `ChannelWidth` | 20 | 20 | 40 or 80: the access point's width on 5 GHz, up to this. 40 MHz is HT (300 Mbit/s), 80 MHz is VHT (867 Mbit/s) |
+| `PhyMode` | 0 | 0 | 1: VHT rates also with a 5 GHz access point that runs VHT at 20 or 40 MHz (173 and 400 Mbit/s). On an 80 MHz access point a narrower link stays HT |
+| `CapsWide` | 0 | 0 | 1: Windows is told the widths `ChannelWidth` allows, and of VHT; 0: of 20 MHz HT only, whatever the link runs at |
+| `TxPowerDbm` | 14 | 14 | transmit power for every rate |
+| `Rfk89` | 0 | 0 | RF calibrations as Linux rtw89 has them, one bit each (table below); read at each join |
+
+`Rfk89` bits. Add them one at a time; `W4Rfk89` shows what ran and what it
+found:
+
+| Bit | Calibration | When |
+|---|---|---|
+| 0x01 | RCK | once after power on |
+| 0x02 | DACK | once after power on |
+| 0x04 | RX DCK | each join (instead of ours) |
+| 0x08 | IQK | each join (instead of ours with `Iqk`) |
+| 0x10 | TSSI (transmit power control) | each join |
+| 0x20 | DPK (predistortion) | each join |
+| 0x40 | DPK tracking by temperature | every 2 seconds while connected |
+
+0x10 and 0x20 bring 0x04 and 0x08 with them. TSSI runs without its
+alignment packets, and Bluetooth is not told of a calibration: keep
+Bluetooth idle while testing these.
+
+The calibration code in `rtw89/` is Linux rtw89's `rtw8852b_rfk.c` and its
+tables (Copyright Realtek Corporation, GPL-2.0 OR BSD-3-Clause), generated
+by `tools/rtwregs/rtw89rfk.py`; do not edit it, regenerate it.
+
+Read the result while a copy runs, or up to its last 5 seconds after it:
+`W4SpeedRx` (rate, MCS, streams, width, frames per PPDU, retries, gaps),
+`W4SpeedTx` (the firmware's rate and retry ratio, the queue, release
+statuses) and `W4Speed` (the settings in use, time spent in the DPC).
+`W4Rate` has the mode of the link's rate table (6 or 7: HT, 10: VHT) and
+its streams. 2.4 GHz stays at 20 MHz; there are no HE rates yet.
+

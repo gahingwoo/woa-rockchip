@@ -95,6 +95,12 @@ typedef struct _RTW_WIFI {
     ULONG   Keys, KeyErrors, LastKeyStatus, BeaconLosses, PeerDeauths;
     /* W4c */
     ULONG   RateAdaptation, AmpduRx;    /* knobs */
+    ULONG   Iqk, ChannelWidth;          /* knobs, not part of SpeedUp: IQ calibration at a join, MHz at most */
+    UCHAR   LinkBw;                     /* RTW_BW_* */
+    ULONG   PhyMode;                    /* knob: 1: VHT also with an AP that runs it at 20 or 40 MHz; 0: only at 80 MHz */
+    BOOLEAN LinkVht;                    /* this link's rates are VHT (rtw_link_vht) */
+    BOOLEAN CapsVht;                    /* Windows was told of VHT (knob CapsWide with ChannelWidth 80 or PhyMode 1) */
+    ULONG   TxLdpc, AssocTable, Edca;   /* knobs: 0 leaves out what rtw89 sets and this driver did not */
     rtw_ra  Ra;
     ULONG   RaStatus;
     UCHAR   BaTid[2];                   /* BA CAM entries: TID + 1, 0 free */
@@ -110,4 +116,9 @@ typedef struct _RTW_WIFI {
     USHORT Trace[RTW_WIFI_TRACE];
     ULONG TraceCount;
     ULONG LastRecordMs;
+
+    /* PutSpeed: the counters at the last record */
+    rtw_perf SpeedPerf;
+    ULONG64 SpeedTxBytes, SpeedDpcQpc;
+    ULONG SpeedMs, SpeedTxFrames, SpeedTxQueued, SpeedDpcs, SpeedRxq, SpeedStatus[4];
 } RTW_WIFI, *PRTW_WIFI;

@@ -28,6 +28,7 @@
 #define AX_RXD_PPDU_TYPE_MASK       GENMASK(3, 0)
 #define AX_RXD_PPDU_CNT_MASK        GENMASK(6, 4)
 #define AX_RXD_RX_DATARATE_MASK     GENMASK(24, 16)
+#define AX_RXD_RX_GI_LTF_MASK       GENMASK(27, 25)
 #define AX_RXD_BW_MASK              GENMASK(31, 30)
 #define AX_RXD_CRC32_ERR            BIT(9)
 #define AX_RXD_ICV_ERR              BIT(10)
@@ -68,6 +69,7 @@ rtw_rx_parse(const u8 *buf, u32 buf_size, rtw_rx_pkt *p)
     p->ppdu_type = FIELD_GET32(AX_RXD_PPDU_TYPE_MASK, d1);
     p->ppdu_cnt = FIELD_GET32(AX_RXD_PPDU_CNT_MASK, d1);
     p->data_rate = FIELD_GET32(AX_RXD_RX_DATARATE_MASK, d1);
+    p->gi_ltf = FIELD_GET32(AX_RXD_RX_GI_LTF_MASK, d1);
     p->bw = FIELD_GET32(AX_RXD_BW_MASK, d1);
     p->crc32_err = (d3 & AX_RXD_CRC32_ERR) != 0;
     p->a1_match = (d3 & BIT(0)) != 0;       /* AX_RXD_A1_MATCH */

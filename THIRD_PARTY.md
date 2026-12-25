@@ -95,6 +95,11 @@ See the driver's `LICENSING.md`.
 MAC, PHY, RF calibration and PCIe parts are ported from Linux `rtw89`
 (Copyright Realtek Corporation, GPL-2.0 OR BSD-3-Clause), register values
 and firmware file layouts included; each file's header names its sources.
+The files in `drivers/net/rtw8852be/rtw89` are rtw89's own
+(`rtw8852b_rfk.c`, its tables, and the definitions they use), copied by
+`tools/rtwregs/rtw89rfk.py` with the changes that script lists; they keep
+Realtek's copyright and stay GPL-2.0 OR BSD-3-Clause, except
+`rtw89_compat.h` and `rtw89_bridge.h`, which are ours (GPL-2.0-only).
 
 ## In the packages, built elsewhere
 

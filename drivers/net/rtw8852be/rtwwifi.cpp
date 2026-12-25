@@ -191,6 +191,101 @@ TaskStart(_Out_ RTW_WIFI_TASK *T, _In_ const WDI_MESSAGE_HEADER *H)
 
 /* ------------------------------------------------------------- records */
 
+/*
+ * W4Speed, W4SpeedRx, W4SpeedTx: the data path since the last record that
+ * had traffic (about 5 s), and what is set. Kept while the link is idle.
+ */
+static VOID
+PutSpeed(_In_ PRTW_WIFI W)
+{
+    static const WCHAR *const modes[] = { L"legacy", L"HT", L"VHT", L"HE" };
+    PRTW_DEVICE_CONTEXT ctx = W->Ctx;
+    ULONG ms = NowMs() - W->SpeedMs, frames, ppdus, txf, dpcs, rxqs, nrpt, i, st[4];
+    ULONG64 dpc, txb, rxb, us;
+    LARGE_INTEGER freq;
+    rtw_perf p;
+    rtw_ro ro[2];
+    rtw_ra_rpt r;
+    u8 raw[16];
+
+    if (!RtwInterruptConnected(ctx) || ms < 1000) {
+        return;
+    }
+    WdfInterruptAcquireLock(ctx->Interrupt);
+    p = ctx->Perf;
+    frames = p.rx_frames - W->SpeedPerf.rx_frames;
+    txf = ctx->TxDataFrames - W->SpeedTxFrames;
+    if (frames + txf < 100) {
+        W->SpeedPerf = p;               /* idle: the last busy record stays */
+        ctx->Perf.rx_agg_max = 0;
+        ctx->DpcMaxUs = 0;
+        W->SpeedTxFrames = ctx->TxDataFrames;
+        W->SpeedTxBytes = ctx->TxBytes;
+        W->SpeedTxQueued = ctx->TxQueued;
+        W->SpeedDpcQpc = ctx->DpcQpc;
+        W->SpeedDpcs = ctx->Core.irq.dpc;
+        W->SpeedRxq = ctx->Core.irq.rxq_pkts;
+        RtlCopyMemory(W->SpeedStatus, ctx->TxStatus, sizeof(W->SpeedStatus));
+        WdfInterruptReleaseLock(ctx->Interrupt);
+        W->SpeedMs = NowMs();
+        return;
+    }
+    ctx->Perf.rx_agg_max = 0;
+    dpc = ctx->DpcQpc;
+    dpcs = ctx->Core.irq.dpc;
+    rxqs = ctx->Core.irq.rxq_pkts;
+    i = ctx->DpcMaxUs;
+    ctx->DpcMaxUs = 0;
+    ro[0] = ctx->Ro[0];
+    ro[1] = ctx->Ro[1];
+    nrpt = ctx->W2.ra_rpts;
+    RtlCopyMemory(raw, ctx->W2.ra_rpt, sizeof(raw));
+    RtlCopyMemory(st, ctx->TxStatus, sizeof(st));
+    WdfInterruptReleaseLock(ctx->Interrupt);
+
+    txb = ctx->TxBytes - W->SpeedTxBytes;
+    rxb = p.rx_bytes - W->SpeedPerf.rx_bytes;
+    ppdus = p.rx_ppdus - W->SpeedPerf.rx_ppdus;
+    (VOID)KeQueryPerformanceCounter(&freq);
+    us = (dpc - W->SpeedDpcQpc) * 1000000 / (ULONG64)freq.QuadPart;
+    RtwRegString(ctx, L"W4SpeedRx",
+                 L"%u ms: %u frames, %u.%u Mbit/s; %s MCS %u x %u streams, %u MHz, SGI %u, average rate %u kb/s; "
+                 L"%u.%u frames per PPDU (most %u); retried %u; reorder: gaps %u, given up %u, lost %u, late %u, "
+                 L"resync %u",
+                 ms, frames, (ULONG)(rxb * 8 / ms / 1000), (ULONG)(rxb * 8 / ms / 100 % 10), modes[p.rx_mode & 3],
+                 p.rx_mcs, p.rx_nss, 20u << (p.rx_bw & 3), p.rx_sgi,
+                 frames ? (ULONG)((p.rx_kbps_sum - W->SpeedPerf.rx_kbps_sum) / frames) : 0, ppdus ? frames / ppdus : 0,
+                 ppdus ? frames * 10 / ppdus % 10 : 0, p.rx_agg_max, p.rx_retry - W->SpeedPerf.rx_retry,
+                 ro[0].gaps + ro[1].gaps, ro[0].timeouts + ro[1].timeouts, ro[0].holes + ro[1].holes,
+                 ro[0].old + ro[1].old, ro[0].resync + ro[1].resync);
+    RtlZeroMemory(&r, sizeof(r));
+    if (nrpt != 0) {
+        (VOID)rtw_parse_ra_rpt(raw, sizeof(raw), &r);
+    }
+    RtwRegString(ctx, L"W4SpeedTx",
+                 L"%u ms: %u frames, %u.%u Mbit/s; %s rate %u, %u MHz, GI %u, %u kb/s, retry ratio %u; "
+                 L"queue %u frames on average (the most one aggregate can hold), block ack %u; given back: done %u, "
+                 L"retry limit %u, lifetime %u, dropped %u",
+                 ms, txf, (ULONG)(txb * 8 / ms / 1000), (ULONG)(txb * 8 / ms / 100 % 10), modes[r.mode & 3], r.rate,
+                 20u << (r.bw & 3), r.giltf, r.kbps, r.retry,
+                 txf ? (ctx->TxQueued - W->SpeedTxQueued) / txf : 0, ctx->BaTxState == 2, st[0] - W->SpeedStatus[0],
+                 st[1] - W->SpeedStatus[1], st[2] - W->SpeedStatus[2], st[3] - W->SpeedStatus[3]);
+    RtwRegString(ctx, L"W4Speed",
+                 L"SpeedUp %u, RX buffers %u, reorder %u ms, LDPC %u STBC %u, association table %u, EDCA %08X; "
+                 L"DPC %u us for %u buffers in %u runs (longest %u us)",
+                 ctx->SpeedUp, (ULONG)ctx->Core.rx[RTW89_RXCH_RXQ].len, ctx->RxReorderMs, ctx->TxLdpc, ctx->TxStbc,
+                 W->AssocTable, ctx->Sta.edca_be, (ULONG)us, rxqs - W->SpeedRxq, dpcs - W->SpeedDpcs, i);
+    W->SpeedPerf = p;
+    W->SpeedTxFrames += txf;
+    W->SpeedTxBytes += txb;
+    W->SpeedTxQueued = ctx->TxQueued;
+    W->SpeedDpcQpc = dpc;
+    W->SpeedDpcs = dpcs;
+    W->SpeedRxq = rxqs;
+    RtlCopyMemory(W->SpeedStatus, st, sizeof(st));
+    W->SpeedMs = NowMs();
+}
+
 static VOID
 PutRecords(_In_ PRTW_WIFI W)
 {
@@ -765,7 +860,10 @@ Join(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ UCHAR Channel, _In
         }
     }
     Step(W, "channel");
-    ret = RtwScanChannel(ctx, Channel);
+    W->LinkBw = rtw_width_from_body(Body, BodyLen, Channel,
+                                    (u8)(W->ChannelWidth >= 80 ? RTW_BW_80 : W->ChannelWidth >= 40 ? RTW_BW_40 : RTW_BW_20));
+    W->LinkVht = rtw_link_vht(Body, BodyLen, Channel, W->LinkBw, W->PhyMode) != 0;
+    ret = RtwJoinChannel(ctx, Channel, W->LinkBw, W->Iqk != 0);
     if (ret != RTW_OK) {
         return ret;
     }
@@ -844,6 +942,9 @@ Join(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ UCHAR Channel, _In
     Step(W, "association");
     ret = rtw_build_assoc_ies(Body, BodyLen, Akm, hidden ? W->ConnSsid : NULL, hidden ? W->ConnSsidLen : 0, ies,
                               sizeof(ies), &ieLen);
+    if (ret == RTW_OK) {
+        ret = rtw_assoc_ies_mode(ies, sizeof(ies), &ieLen, W->LinkBw, W->TxLdpc != 0, W->LinkVht);
+    }
     if (ret != RTW_OK) {
         return ret;
     }
@@ -876,6 +977,10 @@ Join(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ UCHAR Channel, _In
 
     Step(W, "linked");
     ctx->Sta.secured = W->ConnAkm != 0;
+    ret = rtw_sta_link_params(d, &ctx->Sta, Body, BodyLen, Channel > 14, W->AssocTable != 0, W->Edca != 0);
+    if (ret != RTW_OK) {
+        return ret;
+    }
     ret = rtw_sta_assoc(d, &ctx->Sta, aid, rtw_get_le16(Body + 8));
     if (ret != RTW_OK) {
         return ret;
@@ -893,7 +998,10 @@ Join(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ UCHAR Channel, _In
     W->LastRaKbps = 0;
     if (W->RateAdaptation) {
         rtw_ra_from_body(Body, BodyLen, Channel > 14, (int)W->ConnRssi, &W->Ra);
+        rtw_ra_mode(&W->Ra, Body, BodyLen, W->LinkBw, W->LinkVht);
         W->RaStatus = (ULONG)rtw_sta_set_ra(d, &ctx->Sta, &W->Ra);
+        ctx->TxLdpc = W->TxLdpc && W->Ra.ldpc;
+        ctx->TxStbc = W->TxLdpc && W->Ra.stbc;
         ctx->RaOn = W->RaStatus == RTW_OK && W->Ra.mask != 0;
     }
     WdfInterruptAcquireLock(ctx->Interrupt);
@@ -958,7 +1066,8 @@ IndicateAssociation(_In_ PRTW_WIFI W, _In_reads_(6) const UCHAR *Bssid, _In_ BOO
             e->Optional.BeaconProbeResponse_IsPresent = 1;
         }
     }
-    phy = WDI_PHY_TYPE_HT;
+    /* VHT only when the capabilities named it (ReportCapabilities: ChannelWidth 80 or PhyMode 1) */
+    phy = W->LinkVht && W->CapsVht ? WDI_PHY_TYPE_VHT : WDI_PHY_TYPE_HT;
     e->ActivePhyTypeList.SimpleAssign(&phy, 1);
     if (GenerateWdiIndicationAssociationResultFromIhv(&P, 0, &W->Tlv, &tlvLen, &tlv) != NDIS_STATUS_SUCCESS) {
         W->IndicationErrors++;
@@ -985,6 +1094,11 @@ IndicateLinkState(_In_ PRTW_WIFI W)
 
         if (ctx->RaOn && W->LastRaKbps != 0) {
             best = W->LastRaKbps;               /* what the firmware reports it uses */
+        } else if (ctx->RaOn && (W->Ra.mode & RTW_RA_MODE_VHT)) {
+            /* VHT: MCS 9, or 8 at 20 MHz where 9 does not exist */
+            best = rtw_rate_kbps(2, (u8)(W->LinkBw == RTW_BW_20 ? 8 : 9), (u8)(W->Ra.ss_num + 1), W->LinkBw, W->Ra.sgi);
+        } else if (ctx->RaOn && W->LinkBw != RTW_BW_20) {
+            best = rtw_rate_kbps(1, 7, (u8)(W->Ra.ss_num + 1), W->LinkBw, W->Ra.sgi);
         } else if (ctx->RaOn && (W->Ra.mode & RTW_RA_MODE_HT)) {
             best = W->Ra.ss_num ? (W->Ra.sgi ? 144400 : 130000) : (W->Ra.sgi ? 72200 : 65000);
         } else if (ctx->RaOn) {
@@ -1001,7 +1115,7 @@ IndicateLinkState(_In_ PRTW_WIFI W)
     link.ChannelNumber = W->ConnChannel;
     link.BandId = WdiBand(W->ConnChannel);
     link.RSSI = W->ConnRssi;
-    link.Bandwidth = 20;
+    link.Bandwidth = 20u << W->LinkBw;
     P.LinkInfo.SimpleAssign(&link, 1);
     if (GenerateWdiIndicationLinkStateChangeFromIhv(&P, 0, &W->Tlv, &tlvLen, &tlv) != NDIS_STATUS_SUCCESS) {
         W->IndicationErrors++;
@@ -1071,6 +1185,8 @@ Leave(_In_ PRTW_WIFI W, _In_ BOOLEAN SendDeauth, _In_ WDI_ASSOC_STATUS Reason)
     }
     ctx->RaOn = FALSE;
     RtlZeroMemory(W->BaTid, sizeof(W->BaTid));
+    RtwRxReorder(ctx, 0, FALSE, 0, 0);      /* before RtwNetFlush below empties the FIFO */
+    RtwRxReorder(ctx, 1, FALSE, 0, 0);
     InterlockedExchange(&ctx->BaTxState, 0);
     ctx->TxQos = FALSE;
     if (ctx->Sta.created && ctx->RadioReady && (ctx->Sta.assoc || ctx->Sta.sec_valid)) {
@@ -1304,6 +1420,8 @@ BlockAck(_In_ PRTW_WIFI W, _In_reads_(Len) const UCHAR *F, _In_ ULONG Len)
             if (W->BaTid[i] == tid + 1) {
                 (VOID)rtw_sta_ba_cam(&ctx->Core, &ctx->Sta, 0, (u8)i, tid, 0, 64);
                 W->BaTid[i] = 0;
+                RtwRxReorder(ctx, i, FALSE, 0, 0);
+                RtwW4AfterDpcRx(ctx);
             }
         }
         return;
@@ -1315,14 +1433,22 @@ BlockAck(_In_ PRTW_WIFI W, _In_reads_(Len) const UCHAR *F, _In_ ULONG Len)
     if (!W->AmpduRx) {
         return;                         /* unanswered: the AP sends without aggregation */
     }
+    /* the entry this TID has already, else a free one: never two for one TID */
+    for (i = 0; i < 2; i++) {
+        if (W->BaTid[i] == a.tid + 1) {
+            slot = i;
+        }
+    }
     for (i = 0; i < 2 && slot == MAXULONG; i++) {
-        if (W->BaTid[i] == a.tid + 1 || W->BaTid[i] == 0) {
+        if (W->BaTid[i] == 0) {
             slot = i;
         }
     }
     /* no static entry left: the hardware makes a dynamic one (rtw89 fw.c) */
     if (slot != MAXULONG && rtw_sta_ba_cam(&ctx->Core, &ctx->Sta, 1, (u8)slot, a.tid, a.ssn, a.buf_size) == RTW_OK) {
         W->BaTid[slot] = (UCHAR)(a.tid + 1);
+        RtwRxReorder(ctx, slot, TRUE, a.tid, a.ssn);
+        RtwW4AfterDpcRx(ctx);
     }
     n = rtw_build_addba_resp(frame, sizeof(frame), ctx->Core.mac_addr, ctx->ConnBssid, &a);
     if (n != 0 && RtwTxMgmt(ctx, frame, (USHORT)n) == RTW_OK) {
@@ -1710,6 +1836,7 @@ extern "C" VOID
 RtwWifiRun(_In_ PRTW_DEVICE_CONTEXT Ctx)
 {
     PRTW_WIFI W = Ctx->Wifi;
+    BOOLEAN gap = FALSE;
 
     if (W == NULL) {
         return;
@@ -1723,6 +1850,13 @@ RtwWifiRun(_In_ PRTW_DEVICE_CONTEXT Ctx)
     W->RateAdaptation = Knob(Ctx, L"RateAdaptation", 1, 0, 1);
     W->AmpduRx = Knob(Ctx, L"AmpduRx", 1, 0, 1);
     W->AmpduTx = Knob(Ctx, L"AmpduTx", 1, 0, 1);
+    W->TxLdpc = Knob(Ctx, L"TxLdpc", Ctx->SpeedUp, 0, 1);
+    W->AssocTable = Knob(Ctx, L"AssocTable", Ctx->SpeedUp, 0, 1);
+    Ctx->RxReorderMs = Knob(Ctx, L"RxReorderMs", Ctx->SpeedUp ? 100 : 0, 0, 1000);
+    W->Iqk = Knob(Ctx, L"Iqk", 0, 0, 1);
+    W->ChannelWidth = Knob(Ctx, L"ChannelWidth", 20, 20, 80);
+    W->PhyMode = Knob(Ctx, L"PhyMode", 0, 0, 1);
+    W->Edca = Knob(Ctx, L"Edca", Ctx->SpeedUp, 0, 1);
     RtwRegString(Ctx, L"W4Worker", L"running");
     while (!Ctx->WorkerStop) {
         WIFIREQUEST r = Pop(W);
@@ -1739,15 +1873,23 @@ RtwWifiRun(_In_ PRTW_DEVICE_CONTEXT Ctx)
         } else {
             LARGE_INTEGER t;
 
-            /* frames still to send: look again soon even without a wake */
-            t.QuadPart = -10000LL * (LONGLONG)ScanWaitMs(W, rtw_fq_count(&Ctx->TxData) != 0 ? 5 : 1000);
+            /* the pump stopped at its budget: go on at once. Without free
+             * pages the DPC wakes us, and 5 ms is for a lost wake */
+            if (Ctx->SpeedUp && rtw_fq_count(&Ctx->TxData) != 0 && Ctx->Linked && Ctx->RadioReady && !Ctx->TxWaitingPages) {
+                t.QuadPart = 0;
+            } else {
+                t.QuadPart = -10000LL * (LONGLONG)ScanWaitMs(W, rtw_fq_count(&Ctx->TxData) != 0 ? 5 : gap ? 10 : 1000);
+            }
             (VOID)KeWaitForSingleObject(&Ctx->WakeEvent, Executive, KernelMode, FALSE, &t);
         }
+        gap = RtwRxExpire(Ctx);
         ScanStep(W);
         LinkEvents(W);
         (VOID)RtwNetTxPump(Ctx);
+        RtwRfkTrack(Ctx);
         if (NowMs() - W->LastRecordMs > 5000) {
             W->LastRecordMs = NowMs();
+            PutSpeed(W);
             PutRecords(W);
         }
     }
@@ -1900,8 +2042,9 @@ ReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx, _Inout_ RTW_WIFI_CAPS *Caps)
     static const UINT16 erp[] = { 2, 4, 11, 22, 12, 18, 24, 36, 48, 72, 96, 108 };
     static const UINT16 ofdm[] = { 12, 18, 24, 36, 48, 72, 96, 108 };
     static UINT32 width20 = 20;
+    static UINT32 widths5[] = { 20, 40, 80 };       /* with CapsWide: as many as ChannelWidth allows */
     static WDI_PHY_TYPE phys24[] = { WDI_PHY_TYPE_HRDSSS, WDI_PHY_TYPE_ERP, WDI_PHY_TYPE_HT };
-    static WDI_PHY_TYPE phys5[] = { WDI_PHY_TYPE_OFDM, WDI_PHY_TYPE_HT };
+    static WDI_PHY_TYPE phys5[] = { WDI_PHY_TYPE_OFDM, WDI_PHY_TYPE_HT, WDI_PHY_TYPE_VHT };  /* VHT with CapsVht only */
     PRTW_WIFI W = Ctx->Wifi;
     WIFI_DEVICE_CAPABILITIES &dev = Caps->Device.Value;
     WIFI_STATION_CAPABILITIES &sta = Caps->Station.Value;
@@ -1912,12 +2055,21 @@ ReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx, _Inout_ RTW_WIFI_CAPS *Caps)
     WDI_CHANNEL_MAPPING_ENTRY (&chans5)[RTW_WIFI_SCAN_CH_MAX] = Caps->Channels5;
     DOT11_AUTH_CIPHER_PAIR unicast[3], mgmt[1];
     WIFI_PHY_INFO *phys;
-    ULONG i, n24 = 0, n5 = 0;
+    ULONG i, n24 = 0, n5 = 0, capsWide, capsWidth;
     NTSTATUS status;
 
     if (W == NULL) {
         return STATUS_INVALID_DEVICE_STATE;
     }
+    /*
+     * CapsWide 0 (the default): Windows hears of 20 MHz and HT only, as
+     * before, whatever the link then runs at. 1: the widths ChannelWidth
+     * allows on 5 GHz, and VHT when a link can be VHT. Counts and lists
+     * only: no structure changes its Size (cx_padded.h).
+     */
+    capsWide = Knob(Ctx, L"CapsWide", 0, 0, 1);
+    capsWidth = Knob(Ctx, L"ChannelWidth", 20, 20, 80);
+    W->CapsVht = capsWide != 0 && (capsWidth >= 80 || Knob(Ctx, L"PhyMode", 0, 0, 1) != 0);
     SetAccepting(W, TRUE);
     W->HwReady = FALSE;
 
@@ -1996,12 +2148,12 @@ ReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx, _Inout_ RTW_WIFI_CAPS *Caps)
     bands[0].ChannelWidthList = &width20;
     bands[1].BandID = WDI_BAND_ID_5000;
     bands[1].BandState = TRUE;
-    bands[1].NumValidPhyTypes = (ULONG)RTL_NUMBER_OF(phys5);
+    bands[1].NumValidPhyTypes = W->CapsVht ? 3u : 2u;
     bands[1].ValidPhyTypeList = phys5;
     bands[1].NumValidChannelTypes = n5;
     bands[1].ValidChannelTypes = chans5;
-    bands[1].NumChannelWidths = 1;
-    bands[1].ChannelWidthList = &width20;
+    bands[1].NumChannelWidths = capsWide == 0 || capsWidth < 40 ? 1u : capsWidth < 80 ? 2u : 3u;
+    bands[1].ChannelWidthList = widths5;
     bandCaps.Size = sizeof(bandCaps);
     bandCaps.NumBands = 2;
     bandCaps.BandInfoList = bands;
@@ -2012,7 +2164,7 @@ ReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx, _Inout_ RTW_WIFI_CAPS *Caps)
     }
 
     /* WIFI_PHY_INFO holds 126 rates each: too big for the stack */
-    phys = (WIFI_PHY_INFO *)ExAllocatePool2(POOL_FLAG_NON_PAGED, 4 * sizeof(WIFI_PHY_INFO), RTW_WIFI_TAG);
+    phys = (WIFI_PHY_INFO *)ExAllocatePool2(POOL_FLAG_NON_PAGED, 5 * sizeof(WIFI_PHY_INFO), RTW_WIFI_TAG);
     if (phys == NULL) {
         return STATUS_INSUFFICIENT_RESOURCES;
     }
@@ -2020,8 +2172,9 @@ ReportCapabilities(_In_ PRTW_DEVICE_CONTEXT Ctx, _Inout_ RTW_WIFI_CAPS *Caps)
     FillPhy(&phys[1], WDI_PHY_TYPE_ERP, erp, (ULONG)RTL_NUMBER_OF(erp));
     FillPhy(&phys[2], WDI_PHY_TYPE_HT, erp, (ULONG)RTL_NUMBER_OF(erp));
     FillPhy(&phys[3], WDI_PHY_TYPE_OFDM, ofdm, (ULONG)RTL_NUMBER_OF(ofdm));
+    FillPhy(&phys[4], WDI_PHY_TYPE_VHT, ofdm, (ULONG)RTL_NUMBER_OF(ofdm));
     phyCaps.Size = sizeof(phyCaps);
-    phyCaps.NumPhyTypes = 4;
+    phyCaps.NumPhyTypes = W->CapsVht ? 5u : 4u;
     phyCaps.PhyInfoList = phys;
     status = WifiDeviceSetPhyCapabilities(Ctx->Device, &phyCaps);
     ExFreePoolWithTag(phys, RTW_WIFI_TAG);  /* WiFiCx keeps its own copy */

@@ -80,8 +80,10 @@
     <ClCompile Include="rtwh2c.c" />
     <ClCompile Include="rtwcore.c" />
     <ClCompile Include="rtwrx.c" />
+    <ClCompile Include="rtwdata.c" />
     <ClCompile Include="rtwphy.c" />
     <ClCompile Include="rtwrfk.c" />
+    <ClCompile Include="rtwiqk.c" />
     <ClCompile Include="w1.c" />
     <ClCompile Include="w2.c" />
     <ClCompile Include="w3.c" />

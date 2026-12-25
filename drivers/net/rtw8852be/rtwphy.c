@@ -1,6 +1,6 @@
 /*
  * rtwphy.c - W3: BB and RF init from the firmware elements, Wi-Fi-only
- * coex, channel setting (20 MHz) and the scan RX filter for the RTL8852B.
+ * coex, channel setting (20, 40 and 80 MHz) and the scan RX filter for the RTL8852B.
  *
  * Ported from Linux rtw89 (drivers/net/wireless/realtek/rtw89):
  *   phy.c             rtw89_phy_sel_headline, rtw89_phy_init_reg,
@@ -29,7 +29,7 @@
  * GPL-2.0 OR BSD-3-Clause.
  *
  * Left out on purpose (TX only, or later): TX power (units, by-rate,
- * limits, TSSI), DPK, IQK, efuse gain offsets (they only move the RSSI
+ * limits, TSSI), DPK (IQK is in rtwiqk.c), efuse gain offsets (they only move the RSSI
  * by a few dB), the per-MACID power table, DIG and the other tracking.
  *
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
@@ -86,6 +86,9 @@ int
 rtw_chan_make(u8 channel, rtw_chan *c)
 {
     c->channel = channel;
+    c->center = channel;
+    c->bw = RTW_BW_20;
+    c->pri_idx = 0;
     if (channel >= 1 && channel <= 13) {
         c->band = RTW89_BAND_2G;
         c->subband = RTW89_CH_2G;
@@ -118,6 +121,40 @@ rtw_chan_make(u8 channel, rtw_chan *c)
     case RTW89_CH_5G_BAND_3: c->gain_band = 2; break;
     case RTW89_CH_5G_BAND_4: c->gain_band = 3; break;
     default: c->gain_band = 0; break;
+    }
+    return RTW_OK;
+}
+
+/*
+ * rtw89_chan_create for 40 and 80 MHz: the blocks of 802.11 (36..64,
+ * 100..144, 149..161 in groups of 2 and 4 channels) and
+ * rtw89_get_primary_chan_idx.
+ */
+int
+rtw_chan_make_bw(u8 channel, u8 bw, rtw_chan *c)
+{
+    u32 base, k;
+
+    if (rtw_chan_make(channel, c) != RTW_OK) {
+        return RTW_EINVAL;
+    }
+    if (bw == RTW_BW_20) {
+        return RTW_OK;
+    }
+    if (c->band != RTW89_BAND_5G || bw > RTW_BW_80 || channel > 161 || (channel > 64 && channel < 100)) {
+        return RTW_EINVAL;
+    }
+    base = channel >= 149 ? 149u : channel >= 100 ? 100u : 36u;
+    k = (channel - base) / 4u;
+    c->bw = bw;
+    if (bw == RTW_BW_40) {
+        c->center = (u8)((k & 1u) ? channel - 2u : channel + 2u);
+        c->pri_idx = (k & 1u) ? 1 : 2;      /* RTW89_SC_20_UPPER, _LOWER */
+    } else {
+        static const u8 idx[4] = { 4, 2, 1, 3 };    /* LOWEST, LOWER, UPPER, UPMOST */
+
+        c->center = (u8)(channel + 6u - 4u * (k & 3u));
+        c->pri_idx = idx[k & 3u];
     }
     return RTW_OK;
 }
@@ -840,6 +877,7 @@ rtw_phy_init(rtw_dev *d, const rtw_w3_cfg *cfg)
     p->rx_dck_runs = p->lck_retries = p->lck_timeouts = p->swsi_timeouts = 0;
     p->dack_done = 0;
     p->dack_timeouts = 0;
+    p->rfk89_ready = 0;     /* the chip was off: rtw89's calibrations start over (rtwrfk89.c) */
     p->chan.channel = 0;
     p->chan.band = RTW89_BAND_2G;
 
@@ -985,12 +1023,13 @@ channel_help(rtw_dev *d, int enter, u8 band)
     }
 }
 
-/* __rtw8852bx_set_channel_mac, 20 MHz */
+/* __rtw8852bx_set_channel_mac; rtw89_phy_get_txsc for 20 MHz is the primary's index, for 40 in 80 MHz 9 or 10 */
 static void
 set_channel_mac(rtw_dev *d, const rtw_chan *c)
 {
-    rtw_clr8(d, R_AX_WMAC_RFMOD, (u8)B_AX_WMAC_RFMOD_MASK);
-    rtw_wr32(d, R_AX_TX_SUB_CARRIER_VALUE, 0);
+    rtw_wr8(d, R_AX_WMAC_RFMOD, (u8)rtw_replace32(rtw_rd8(d, R_AX_WMAC_RFMOD), c->bw, B_AX_WMAC_RFMOD_MASK));
+    rtw_wr32(d, R_AX_TX_SUB_CARRIER_VALUE,
+             c->pri_idx | (c->bw == RTW_BW_80 ? (c->channel > c->center ? 9u : 10u) << 4 : 0u));
     if (c->channel > 14) {
         rtw_clr8(d, R_AX_TXRATE_CHK, B_AX_BAND_MODE);
         rtw_set8(d, R_AX_TXRATE_CHK, B_AX_CHECK_CCK_EN | B_AX_RTS_LIMIT_IN_OFDM6);
@@ -1084,7 +1123,7 @@ ctrl_ch(rtw_dev *d, const rtw_chan *c)
 
     rtw_phy_wr32_mask(d, R_PATH0_BAND_SEL_V1, B_PATH0_BAND_SEL_MSK_V1, is_2g ? 1 : 0);
     rtw_phy_wr32_mask(d, R_PATH1_BAND_SEL_V1, B_PATH1_BAND_SEL_MSK_V1, is_2g ? 1 : 0);
-    rtw_phy_wr32_mask(d, R_FC0_BW_V1, B_FC0_BW_INV, rtw_sco_mapping(c->channel));
+    rtw_phy_wr32_mask(d, R_FC0_BW_V1, B_FC0_BW_INV, rtw_sco_mapping(c->center));
     if (c->channel == 14) {
         rtw_phy_wr32_mask(d, R_TXFIR0, B_TXFIR_C01, 0x3b13ff);
         rtw_phy_wr32_mask(d, R_TXFIR2, B_TXFIR_C23, 0x1c42de);
@@ -1110,15 +1149,18 @@ ctrl_ch(rtw_dev *d, const rtw_chan *c)
     set_rxsc_rpl_comp(d, c);
 }
 
-/* rtw8852bx_ctrl_bw for RTW89_CHANNEL_WIDTH_20, rtw8852b_bw_setting */
+/* rtw8852bx_ctrl_bw, rtw8852b_bw_setting (the same for 20, 40 and 80 MHz) */
 static void
-ctrl_bw20(rtw_dev *d)
+ctrl_bw(rtw_dev *d, const rtw_chan *c)
 {
     u32 rx_path_0 = rtw_phy_rd32_mask(d, R_CHBW_MOD_V1, B_ANT_RX_SEG0);
 
-    rtw_phy_wr32_mask(d, R_FC0_BW_V1, B_FC0_BW_SET, 0x0);
+    rtw_phy_wr32_mask(d, R_FC0_BW_V1, B_FC0_BW_SET, c->bw);
     rtw_phy_wr32_mask(d, R_CHBW_MOD_V1, B_CHBW_MOD_SBW, 0x0);
-    rtw_phy_wr32_mask(d, R_CHBW_MOD_V1, B_CHBW_MOD_PRICH, 0x0);
+    rtw_phy_wr32_mask(d, R_CHBW_MOD_V1, B_CHBW_MOD_PRICH, c->pri_idx);
+    if (c->bw == RTW_BW_40) {
+        rtw_phy_wr32_mask(d, R_RXSC, B_RXSC_EN, c->pri_idx == 1 ? 1 : 0);
+    }
     rtw_phy_wr32_mask(d, R_P0_RFMODE_ORI_RX, B_P0_RFMODE_ORI_RX_ALL, 0x333);
     rtw_phy_wr32_mask(d, R_P1_RFMODE_ORI_RX, B_P1_RFMODE_ORI_RX_ALL, 0x333);
     rtw_phy_wr32_mask(d, 0xC0EC, 0x6000, 0x0);
@@ -1132,7 +1174,30 @@ ctrl_bw20(rtw_dev *d)
     }
 }
 
-/* __rtw8852bx_set_channel_bb, 20 MHz */
+/* rtw8852bx_5m_mask: 5 MHz at the edge the primary channel is not at */
+static void
+mask_5m(rtw_dev *d, const rtw_chan *c)
+{
+    int en = c->bw == RTW_BW_40 || (c->bw == RTW_BW_80 && c->pri_idx >= 3);
+    int low = c->pri_idx == 2 || c->pri_idx == 4;
+
+    if (en) {
+        rtw_phy_wr32_mask(d, R_PATH0_5MDET_V1, B_PATH0_5MDET_TH, 0x4);
+        rtw_phy_wr32_mask(d, R_PATH0_5MDET_V1, B_PATH0_5MDET_EN, 0x1);
+        rtw_phy_wr32_mask(d, R_PATH0_5MDET_V1, B_PATH0_5MDET_SB2, low ? 0x0 : 0x1);
+        rtw_phy_wr32_mask(d, R_PATH0_5MDET_V1, B_PATH0_5MDET_SB0, low ? 0x1 : 0x0);
+        rtw_phy_wr32_mask(d, R_PATH1_5MDET_V1, B_PATH1_5MDET_TH, 0x4);
+        rtw_phy_wr32_mask(d, R_PATH1_5MDET_V1, B_PATH1_5MDET_EN, 0x1);
+        rtw_phy_wr32_mask(d, R_PATH1_5MDET_V1, B_PATH1_5MDET_SB2, low ? 0x0 : 0x1);
+        rtw_phy_wr32_mask(d, R_PATH1_5MDET_V1, B_PATH1_5MDET_SB0, low ? 0x1 : 0x0);
+    } else {
+        rtw_phy_wr32_mask(d, R_PATH0_5MDET_V1, B_PATH0_5MDET_EN, 0x0);
+        rtw_phy_wr32_mask(d, R_PATH1_5MDET_V1, B_PATH1_5MDET_EN, 0x0);
+    }
+    rtw_phy_wr32_mask(d, R_ASSIGN_SBD_OPT_V1, B_ASSIGN_SBD_OPT_EN_V1, en ? 0x1 : 0x0);
+}
+
+/* __rtw8852bx_set_channel_bb */
 static void
 set_channel_bb(rtw_dev *d, const rtw_chan *c)
 {
@@ -1143,7 +1208,7 @@ set_channel_bb(rtw_dev *d, const rtw_chan *c)
         rtw_phy_wr32_mask(d, R_RXSCOCCK, B_RXSCOCCK_TH, sco_cck_th[c->channel - 1]);
     }
     ctrl_ch(d, c);
-    ctrl_bw20(d);
+    ctrl_bw(d, c);
     /* rtw8852bx_ctrl_cck_en */
     rtw_phy_wr32_mask(d, R_UPD_CLK_ADC, B_ENABLE_CCK, cck ? 1 : 0);
     rtw_phy_wr32_mask(d, R_RXCCA, B_RXCCA_DIS, cck ? 0 : 1);
@@ -1158,10 +1223,7 @@ set_channel_bb(rtw_dev *d, const rtw_chan *c)
         rtw_phy_wr32_mask(d, R_GNT_BT_WGT_EN, B_GNT_BT_WGT_EN, 0x0);
     }
     rtw_phy_wr32_mask(d, R_MAC_PIN_SEL, B_CH_IDX_SEG0, rtw_encode_chan_idx(c->channel, c->band));
-    /* rtw8852bx_5m_mask: 20 MHz disables it */
-    rtw_phy_wr32_mask(d, R_PATH0_5MDET_V1, B_PATH0_5MDET_EN, 0x0);
-    rtw_phy_wr32_mask(d, R_PATH1_5MDET_V1, B_PATH1_5MDET_EN, 0x0);
-    rtw_phy_wr32_mask(d, R_ASSIGN_SBD_OPT_V1, B_ASSIGN_SBD_OPT_EN_V1, 0x0);
+    mask_5m(d, c);
     bb_reset_all(d);
 }
 
@@ -1246,9 +1308,9 @@ rf_ch_setting(rtw_dev *d, u32 path, u8 ch, int dav)
     rtw_write_rf(d, path, RR_LCKST, RR_LCKST_BIN, 1);
 }
 
-/* _bw_setting, 20 MHz */
+/* _bw_setting */
 static void
-rf_bw20(rtw_dev *d, u32 path, int dav)
+rf_bw(rtw_dev *d, u32 path, u8 bw, int dav)
 {
     u32 reg = dav ? RR_CFGCH : RR_CFGCH_V1, v;
 
@@ -1257,45 +1319,46 @@ rf_bw20(rtw_dev *d, u32 path, int dav)
         return;
     }
     v &= ~RR_CFGCH_BW;
-    v |= FIELD_PREP32(RR_CFGCH_BW, CFGCH_BW_20M);
+    v |= FIELD_PREP32(RR_CFGCH_BW, bw == RTW_BW_80 ? CFGCH_BW_80M : bw == RTW_BW_40 ? CFGCH_BW_40M : CFGCH_BW_20M);
     v &= ~(RR_CFGCH_POW_LCK | RR_CFGCH_TRX_AH | RR_CFGCH_BCN | RR_CFGCH_BW2) & RFREG_MASK;
     v |= RR_CFGCH_BW2;
     rtw_write_rf(d, path, reg, RFREG_MASK, v);
 }
 
-/* rtw8852b_set_channel_rf: _ctrl_ch, _ctrl_bw, _rxbb_bw (20 MHz) */
+/* rtw8852b_set_channel_rf: _ctrl_ch, _ctrl_bw, _rxbb_bw */
 static void
 set_channel_rf(rtw_dev *d, const rtw_chan *c)
 {
     u32 path;
 
-    rf_ch_setting(d, RF_PATH_A, c->channel, 1);
-    rf_ch_setting(d, RF_PATH_B, c->channel, 1);
-    rf_ch_setting(d, RF_PATH_A, c->channel, 0);
-    rf_ch_setting(d, RF_PATH_B, c->channel, 0);
-    rf_bw20(d, RF_PATH_A, 1);
-    rf_bw20(d, RF_PATH_B, 1);
-    rf_bw20(d, RF_PATH_A, 0);
-    rf_bw20(d, RF_PATH_B, 0);
+    rf_ch_setting(d, RF_PATH_A, c->center, 1);
+    rf_ch_setting(d, RF_PATH_B, c->center, 1);
+    rf_ch_setting(d, RF_PATH_A, c->center, 0);
+    rf_ch_setting(d, RF_PATH_B, c->center, 0);
+    rf_bw(d, RF_PATH_A, c->bw, 1);
+    rf_bw(d, RF_PATH_B, c->bw, 1);
+    rf_bw(d, RF_PATH_A, c->bw, 0);
+    rf_bw(d, RF_PATH_B, c->bw, 0);
     for (path = 0; path < RTW_RF_PATHS; path++) {
         rtw_write_rf(d, path, RR_LUTWE2, RR_LUTWE2_RTXBW, 0x1);
         rtw_write_rf(d, path, RR_LUTWA, RR_LUTWA_M2, 0x12);
-        rtw_write_rf(d, path, RR_LUTWD0, RR_LUTWD0_LB, 0x1B);
+        rtw_write_rf(d, path, RR_LUTWD0, RR_LUTWD0_LB,
+                     c->bw == RTW_BW_80 ? 0x0B : c->bw == RTW_BW_40 ? 0x13 : 0x1B);
         rtw_write_rf(d, path, RR_LUTWE2, RR_LUTWE2_RTXBW, 0x0);
     }
 }
 
 /*
- * rtw89_set_channel for one 20 MHz channel: channel help (enter), MAC, BB
+ * rtw89_set_channel: channel help (enter), MAC, BB
  * and RF channel, channel help (exit); RX DCK as Cfg says.
  */
 int
-rtw_set_channel(rtw_dev *d, u8 channel, const rtw_w3_cfg *cfg)
+rtw_set_channel_bw(rtw_dev *d, u8 channel, u8 bw, const rtw_w3_cfg *cfg)
 {
     rtw_chan c;
     int band_changed;
 
-    if (rtw_chan_make(channel, &c) != RTW_OK) {
+    if (rtw_chan_make_bw(channel, bw, &c) != RTW_OK) {
         return RTW_EINVAL;
     }
     if (!d->powered) {
@@ -1312,4 +1375,10 @@ rtw_set_channel(rtw_dev *d, u8 channel, const rtw_w3_cfg *cfg)
         rtw_rfk_rx_dck(d);
     }
     return RTW_OK;
+}
+
+int
+rtw_set_channel(rtw_dev *d, u8 channel, const rtw_w3_cfg *cfg)
+{
+    return rtw_set_channel_bw(d, channel, RTW_BW_20, cfg);
 }
