@@ -78,6 +78,72 @@ static BOOLEAN s_Hs200Failed;
 static ULONG s_Hs200Retunes;
 static BOOLEAN s_Hs200Retuning;
 
+//
+// What led to an HS200 error, for the event log: the last bus operations of
+// sdport with their time, the failed command and its error bits, and how far
+// a new tuning got.
+//
+#define HS200_TRACE_SIZE    8
+typedef struct _HS200_TRACE {
+    ULONG Time;
+    ULONG Argument;
+    CHAR Operation;
+} HS200_TRACE;
+
+static HS200_TRACE s_Hs200Trace[HS200_TRACE_SIZE];
+static ULONG s_Hs200TraceNext;
+static volatile LONG s_Hs200Requests;
+static ULONG s_Hs200ErrorTime;
+static USHORT s_Hs200ErrorBits;
+static UCHAR s_Hs200ErrorCommand;
+static ULONG s_Hs200Stage;
+static ULONG s_Hs200TuneLoops;
+
+static
+ULONG
+SdhcHs200Now(
+    VOID
+    )
+{
+    return (ULONG)(KeQueryInterruptTime() / 10000);
+}
+
+static
+VOID
+SdhcHs200Trace(
+    _In_ CHAR Operation,
+    _In_ ULONG Argument
+    )
+{
+    HS200_TRACE *Entry;
+
+    Entry = &s_Hs200Trace[s_Hs200TraceNext % HS200_TRACE_SIZE];
+    s_Hs200TraceNext += 1;
+    Entry->Time = SdhcHs200Now();
+    Entry->Argument = Argument;
+    Entry->Operation = Operation;
+}
+
+static
+VOID
+SdhcHs200Log(
+    _In_ PSDHC_EXTENSION SdhcExtension,
+    _In_ NTSTATUS Status,
+    _In_z_ PCWSTR Text
+    )
+{
+    PSDPORT_SLOT_EXTENSION Slot;
+
+    Slot = CONTAINING_RECORD(SdhcExtension,
+                             SDPORT_SLOT_EXTENSION,
+                             PrivateExtension);
+
+    RkSocLogRefusal((Slot->Miniport != NULL) ?
+                        Slot->Miniport->ConfigurationInfo.DeviceObject : NULL,
+                    Status,
+                    Text);
+}
+
 INIT_SEGMENT_BEGIN; //======================================================
 
 static
@@ -1215,6 +1281,24 @@ Return value:
     Status = STATUS_INVALID_PARAMETER;
     SdhcExtension = (PSDHC_EXTENSION) PrivateExtension;
     switch (BusOperation->Type) {
+    case SdSetClock:
+        SdhcHs200Trace('c', BusOperation->Parameters.FrequencyKhz);
+        break;
+
+    case SdResetHost:
+        SdhcHs200Trace('r', (ULONG)BusOperation->Parameters.ResetType);
+        break;
+
+    case SdSetBusSpeed:
+        SdhcHs200Trace('s', (ULONG)BusOperation->Parameters.BusSpeed);
+        break;
+
+    default:
+        SdhcHs200Trace('o', (ULONG)BusOperation->Type);
+        break;
+    }
+
+    switch (BusOperation->Type) {
     case SdResetHost:
         Status = SdhcResetHost(SdhcExtension, 
                                BusOperation->Parameters.ResetType);
@@ -1491,6 +1575,8 @@ Return value:
     // Dispatch the request based off of the request type.
     //
 
+    InterlockedIncrement(&s_Hs200Requests);
+
     switch (Request->Type) {
     case SdRequestTypeCommandNoTransfer:
     case SdRequestTypeCommandWithTransfer:
@@ -1616,6 +1702,9 @@ Return value:
     if (Errors) {
         if (SdhcExtension->Hs200Active) {
             SdhcExtension->Hs200Error = TRUE;
+            s_Hs200ErrorBits = (USHORT)Errors;
+            s_Hs200ErrorCommand = (UCHAR)Request->Command.Index;
+            s_Hs200ErrorTime = SdhcHs200Now();
         }
 
         Request->RequiredEvents = 0;
@@ -2670,7 +2759,26 @@ Return value:
         }
     }
 
+    s_Hs200TuneLoops = Loop;
     SdhcPolledEnd(SdhcExtension, &State);
+    {
+        WCHAR Text[96];
+
+        //
+        // The register after ATCTRL holds the sampling point that was found
+        // and both ends of the window.
+        //
+
+        (VOID)RtlStringCchPrintfW(Text, ARRAYSIZE(Text),
+            L"dwcsdhc: tune %08X n=%u hc2=%04X at=%08X dll=%08X t=%u",
+            Status, Loop, HostControl2,
+            SdhcReadRegisterUlong(SdhcExtension, DWCMSHC_EMMC_ATCTRL + 4),
+            SdhcReadRegisterUlong(SdhcExtension, DWCMSHC_EMMC_DLL_STATUS0),
+            SdhcHs200Now());
+
+        SdhcHs200Log(SdhcExtension, Status, Text);
+    }
+
     return Status;
 }
 
@@ -2709,6 +2817,36 @@ Return value:
         return FALSE;
     }
 
+    {
+        ULONG Index;
+        HS200_TRACE *Entry[4];
+
+        (VOID)RtlStringCchPrintfW(Text, ARRAYSIZE(Text),
+            L"dwcsdhc: err=%04X CMD%u t=%u now=%u req=%d ps=%08X hc2=%04X",
+            s_Hs200ErrorBits, s_Hs200ErrorCommand, s_Hs200ErrorTime,
+            SdhcHs200Now(), s_Hs200Requests,
+            SdhcReadRegisterUlong(SdhcExtension, SDHC_PRESENT_STATE),
+            SdhcReadRegisterUshort(SdhcExtension, SDHC_HOST_CONTROL2));
+
+        SdhcHs200Log(SdhcExtension, STATUS_SUCCESS, Text);
+        for (Index = 0; Index < 4; Index++) {
+            Entry[Index] = &s_Hs200Trace[(s_Hs200TraceNext - 4 + Index) %
+                                         HS200_TRACE_SIZE];
+        }
+
+        (VOID)RtlStringCchPrintfW(Text, ARRAYSIZE(Text),
+            L"dwcsdhc: ops %u: %C%u@%u %C%u@%u %C%u@%u %C%u@%u",
+            s_Hs200TraceNext,
+            Entry[0]->Operation, Entry[0]->Argument, Entry[0]->Time,
+            Entry[1]->Operation, Entry[1]->Argument, Entry[1]->Time,
+            Entry[2]->Operation, Entry[2]->Argument, Entry[2]->Time,
+            Entry[3]->Operation, Entry[3]->Argument, Entry[3]->Time);
+
+        SdhcHs200Log(SdhcExtension, STATUS_SUCCESS, Text);
+        s_Hs200ErrorBits = 0;
+    }
+
+    s_Hs200Stage = 1;
     s_Hs200Retunes += 1;
     s_Hs200Retuning = TRUE;
     SdhcHs200Leave(SdhcExtension);
@@ -2716,12 +2854,14 @@ Return value:
     (VOID)SdhcResetHost(SdhcExtension, SdResetTypeDat);
     Status = SdhcSetClock(SdhcExtension, 400);
     if (NT_SUCCESS(Status)) {
+        s_Hs200Stage = 2;
         SdhcPolledBegin(SdhcExtension, &State);
         Status = SdhcPolledWaitTransfer(SdhcExtension, &CardStatus);
         SdhcPolledEnd(SdhcExtension, &State);
     }
 
     if (NT_SUCCESS(Status)) {
+        s_Hs200Stage = 3;
         Status = SdhcHs200Start(SdhcExtension, 200000);
         if (NT_SUCCESS(Status) && !SdhcExtension->Hs200Active) {
             Status = STATUS_IO_DEVICE_ERROR;
@@ -2729,12 +2869,18 @@ Return value:
     }
 
     if (NT_SUCCESS(Status)) {
+        s_Hs200Stage = 4;
         Status = SdhcHs200Tune(SdhcExtension);
     }
 
     SdhcExtension->Hs200Error = FALSE;
     s_Hs200Retuning = FALSE;
     if (!NT_SUCCESS(Status)) {
+        (VOID)RtlStringCchPrintfW(Text, ARRAYSIZE(Text),
+            L"dwcsdhc: HS200 not tuned again, stage %u: 0x%08X n=%u",
+            s_Hs200Stage, Status, s_Hs200TuneLoops);
+
+        SdhcHs200Log(SdhcExtension, Status, Text);
         return FALSE;
     }
 
