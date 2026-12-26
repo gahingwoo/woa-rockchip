@@ -212,6 +212,72 @@ Routine Description:
     return Enabled;
 }
 
+//
+// A REG_SZ of up to 127 characters, always with a zero at its end.
+//
+typedef struct _SDHC_REG_STRING {
+    KEY_VALUE_PARTIAL_INFORMATION Info;
+    WCHAR Room[128];
+} SDHC_REG_STRING;
+
+static
+PCWSTR
+SdhcReadString(
+    _In_opt_ HANDLE Root,
+    _In_ PCWSTR Path,
+    _In_ PCWSTR Name,
+    _Out_ SDHC_REG_STRING *Value
+    )
+
+/*++
+
+Routine Description:
+
+    PASSIVE_LEVEL only. The string Name in the key Path, below Root or
+    absolute. NULL when it is not there or not a string.
+
+--*/
+
+{
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Key;
+    UNICODE_STRING KeyName;
+    ULONG ResultLength;
+    NTSTATUS Status;
+    UNICODE_STRING ValueName;
+
+    RtlZeroMemory(Value, sizeof(*Value));
+    RtlInitUnicodeString(&KeyName, Path);
+    InitializeObjectAttributes(&Attributes,
+                               &KeyName,
+                               OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
+                               Root,
+                               NULL);
+
+    Status = ZwOpenKey(&Key, KEY_READ, &Attributes);
+    if (!NT_SUCCESS(Status)) {
+        return NULL;
+    }
+
+    //
+    // One character less than there is room for: the zero stays.
+    //
+
+    RtlInitUnicodeString(&ValueName, Name);
+    Status = ZwQueryValueKey(Key,
+                             &ValueName,
+                             KeyValuePartialInformation,
+                             Value,
+                             sizeof(*Value) - sizeof(WCHAR),
+                             &ResultLength);
+    ZwClose(Key);
+    if (!NT_SUCCESS(Status) || (Value->Info.Type != REG_SZ)) {
+        return NULL;
+    }
+
+    return (PCWSTR)Value->Info.Data;
+}
+
 static
 BOOLEAN
 SdhcIsFastBoard(
@@ -223,65 +289,53 @@ SdhcIsFastBoard(
 Routine Description:
 
     Running driver only, at PASSIVE_LEVEL from DriverEntry. Whether the
-    firmware's product name, as Windows keeps it, has "TaishanPi 3M" in it.
-    Without the name the eMMC stays at 52 MHz.
+    firmware's product name has "TaishanPi 3M" in it.
+
+    Windows fills HARDWARE\DESCRIPTION\System\BIOS in after the boot drivers
+    have started. SYSTEM\HardwareConfig has the name from the last start, in
+    the key that LastConfig names. At the first start of a new Windows there
+    is neither, and the eMMC runs at 52 MHz once.
 
 --*/
 
 {
-    UCHAR Buffer[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + 128 * sizeof(WCHAR)];
-    static const WCHAR Board[] = L"TaishanPi 3M";
-    const ULONG BoardLength = RTL_NUMBER_OF(Board) - 1;
+    static const WCHAR Config[] =
+        L"\\Registry\\Machine\\System\\HardwareConfig";
     OBJECT_ATTRIBUTES Attributes;
-    HANDLE Key;
-    UNICODE_STRING KeyName;
-    ULONG ResultLength;
-    NTSTATUS Status;
-    UNICODE_STRING ValueName;
+    UNICODE_STRING ConfigName;
+    HANDLE ConfigKey;
+    SDHC_REG_STRING Last;
+    PCWSTR LastConfig;
+    SDHC_REG_STRING Value;
+    PCWSTR Product;
 
-    RtlInitUnicodeString(&KeyName,
-                         L"\\Registry\\Machine\\Hardware\\Description\\System\\BIOS");
-    InitializeObjectAttributes(&Attributes,
-                               &KeyName,
-                               OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
-                               NULL,
-                               NULL);
+    Product = SdhcReadString(NULL,
+                             L"\\Registry\\Machine\\Hardware\\Description\\System\\BIOS",
+                             L"SystemProductName",
+                             &Value);
 
-    Status = ZwOpenKey(&Key, KEY_READ, &Attributes);
-    if (!NT_SUCCESS(Status)) {
-        return FALSE;
-    }
-
-    RtlInitUnicodeString(&ValueName, L"SystemProductName");
-    RtlZeroMemory(Buffer, sizeof(Buffer));
-    Status = ZwQueryValueKey(Key,
-                             &ValueName,
-                             KeyValuePartialInformation,
-                             Buffer,
-                             sizeof(Buffer),
-                             &ResultLength);
-    ZwClose(Key);
-
-    const KEY_VALUE_PARTIAL_INFORMATION *Info =
-        (const KEY_VALUE_PARTIAL_INFORMATION *)Buffer;
-    if (!NT_SUCCESS(Status) || (Info->Type != REG_SZ)) {
-        return FALSE;
-    }
-
-    const WCHAR UNALIGNED *Name = (const WCHAR UNALIGNED *)Info->Data;
-    const ULONG Length = Info->DataLength / sizeof(WCHAR);
-    for (ULONG Start = 0; Start + BoardLength <= Length; Start += 1) {
-        ULONG Index = 0;
-        while ((Index < BoardLength) && (Name[Start + Index] == Board[Index])) {
-            Index += 1;
+    if (Product == NULL) {
+        LastConfig = SdhcReadString(NULL, Config, L"LastConfig", &Last);
+        if ((LastConfig == NULL) || (LastConfig[0] == L'\0')) {
+            return FALSE;
         }
 
-        if (Index == BoardLength) {
-            return TRUE;
+        RtlInitUnicodeString(&ConfigName, Config);
+        InitializeObjectAttributes(&Attributes,
+                                   &ConfigName,
+                                   OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
+                                   NULL,
+                                   NULL);
+
+        if (!NT_SUCCESS(ZwOpenKey(&ConfigKey, KEY_READ, &Attributes))) {
+            return FALSE;
         }
+
+        Product = SdhcReadString(ConfigKey, LastConfig, L"SystemProductName", &Value);
+        ZwClose(ConfigKey);
     }
 
-    return FALSE;
+    return (Product != NULL) && (wcsstr(Product, L"TaishanPi 3M") != NULL);
 }
 
 //-----------------------------------------------------------------------------
