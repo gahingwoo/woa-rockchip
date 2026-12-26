@@ -23,11 +23,13 @@ TaishanPi 4M：Win+P 的“仅电脑屏幕”“扩展”“仅第二屏幕”�
 
 ## USB-C 显示器
 
-只在 TaishanPi 4M 上用 USB-C 转 DisplayPort 转接器测试过，默认关闭，需要 0.9.0 驱动包。以管理员身份打开，然后重启：
+泰山派 4M，用 USB-C 转 DisplayPort 转接器，或带 USB-C 口的显示器。驱动包 0.9.0 起不用设置就能用，随时可以插拔，但固件要比 v1.1-tspi4m.1 新。屏幕、HDMI 和 USB-C 可以同时使用。如果 HDMI 和 USB-C 接在同一台显示器的两个输入口上，Windows 只用其中一路。
 
-    reg add "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP7410\0\Device Parameters" /v UsbcDp /t REG_DWORD /d 1 /f
+这个口用过转接器之后，USB 3 设备可能不再工作。
 
-设为 1 时，要在上电前插好转接器。设为 2 时可以随时插，但固件要比 v1.1-tspi4m.1 新。最多同时用两个显示器：接三个时 HDMI 和 USB-C 都不亮。这个口用过转接器之后，USB 3 设备可能不再工作。
+要关闭，以管理员身份运行，然后重启：
+
+    reg add "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP7410\0\Device Parameters" /v UsbcDp /t REG_DWORD /d 0 /f
 
 ## 关闭显示器
 

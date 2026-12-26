@@ -50,7 +50,7 @@ does not have it. The GPU and NPU drivers of the TaishanPi 4M are work in progre
 12. The radio starts; pairing was not tried.
 13. No calls and no headset microphone.
 14. Off by default, never tried on this board.
-15. Off by default: [USB-C monitors](display.md#usb-c-monitors).
+15. From driver package 0.9.0 on: [USB-C monitors](display.md#usb-c-monitors).
 16. Turn on *Video decoder (experimental)* in the firmware setup.
 17. H.264, on by default with firmware newer than 0.7.0: [video encoder](video-encoder.md).
 18. Experimental, off by default: [video encoder](video-encoder.md).

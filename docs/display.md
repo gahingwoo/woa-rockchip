@@ -31,15 +31,17 @@ only". "Duplicate" is [off by default](https://github.com/gahingwoo/wddm-mali/bl
 
 ## USB-C monitors
 
-Tested on the TaishanPi 4M only, with a USB-C to DisplayPort adapter, and
-off by default. It needs driver package 0.9.0. Turn it on as administrator and restart:
+TaishanPi 4M, with a USB-C to DisplayPort adapter or a monitor with USB-C.
+With driver package 0.9.0 it works without a setting, and may be plugged in
+at any time; that needs firmware newer than v1.1-tspi4m.1. The panel, HDMI
+and USB-C can be on together. HDMI and USB-C on two inputs of one monitor:
+Windows uses one of them.
 
-    reg add "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP7410\0\Device Parameters" /v UsbcDp /t REG_DWORD /d 1 /f
+USB 3 devices on this port may stop working after an adapter was used there.
 
-With 1, plug the adapter in before power-on. With 2 it may be plugged in at
-any time; that needs firmware newer than v1.1-tspi4m.1. Use two displays at
-most: with three, HDMI and USB-C stay dark. USB 3 devices on this port may
-stop working after an adapter was used there.
+To turn it off, as administrator, then restart:
+
+    reg add "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP7410\0\Device Parameters" /v UsbcDp /t REG_DWORD /d 0 /f
 
 ## The display turns off
 

@@ -50,7 +50,7 @@ TaishanPi 4M 的 GPU 和 NPU 驱动仍在开发中。
 12. 射频能启动，没试过配对。
 13. 不能通话，耳机麦克风也不能用。
 14. 默认关闭，没在这块板上试过。
-15. 默认关闭：[USB-C 显示器](display.zh-CN.md#usb-c-显示器)。
+15. 驱动包 0.9.0 起：[USB-C 显示器](display.zh-CN.md#usb-c-显示器)。
 16. 在固件设置里打开 *Video decoder (experimental)*。
 17. H.264，固件比 0.7.0 新就默认打开：[视频编码器](video-encoder.zh-CN.md)。
 18. 实验性，默认关闭：[视频编码器](video-encoder.zh-CN.md)。
