@@ -1529,6 +1529,9 @@ typedef struct _SDHC_EXTENSION {
 #define DWCSDHC_CRASHDUMP_SHARE_MAGIC   0x504D4443  // 'CDMP'
 #define DWCSDHC_CRASHDUMP_SHARE_VERSION 2
 
+// The dump copy's fastest card clock: high speed.
+#define SDHC_CRASHDUMP_MAX_KHZ          52000
+
 typedef struct _DWCSDHC_CRASHDUMP_SHARE {
     volatile ULONG Magic;
     ULONG Version;
