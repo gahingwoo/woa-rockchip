@@ -12,6 +12,8 @@ JLCLab (LCKFB) TaishanPi 4M: RK3588. Tested with Windows 11 26H2 (build
 With driver packages before 0.9.0 the Wi-Fi driver causes a blue screen on
 Windows build 26100 (24H2).
 
+![Edge on the TaishanPi 4M: a 4K H.264 film, and media-internals naming D3D11VideoDecoder, the hardware decoder](../imgs/tspi4m-win11-video-decoder.png)
+
 ## Install
 
 1. Write the newest `tspi4m`

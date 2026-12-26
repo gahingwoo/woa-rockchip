@@ -30,6 +30,10 @@
 
 ![TaishanPi 1M 在 Windows 11 下同时驱动两块屏：HDMI 1920x1080，480x800 的 DSI 屏作为扩展桌面](docs/imgs/tspi1m-win11-dual-display.png)
 
+![TaishanPi 4M（RK3588）上的 Windows 11：Edge 用硬件解码器播放 4K H.264 影片，任务管理器显示 Mali-G610 占用 7%、49 °C](docs/imgs/tspi4m-win11-video-4k.png)
+
+TaishanPi 4M：4K H.264、30 帧，由 RK3588 的视频解码器解码。影片：[Big Buck Bunny](https://www.bigbuckbunny.org)，(c) Blender Foundation，[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/deed.zh-hans)。
+
 ## 开发
 
 想修点什么？看[参与进来](CONTRIBUTING.zh-CN.md)：不需要 Windows 电脑，一个晚上就能编译、测试并提交。然后看[总览](docs/dev/overview.md)和全部[开发文档](docs/dev/README.md)（目录是英文，部分页面有中文）。

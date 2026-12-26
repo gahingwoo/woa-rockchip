@@ -10,6 +10,8 @@ JLCLab (LCKFB) TaishanPi 4M：RK3588。用装在 eMMC 上的 Windows 11 26H2（2
 
 0.9.0 之前的驱动包里，Wi-Fi 驱动在 Windows 26100（24H2）上会蓝屏。
 
+![TaishanPi 4M 上的 Edge：4K H.264 影片，media-internals 页显示硬件解码器 D3D11VideoDecoder](../imgs/tspi4m-win11-video-decoder.png)
+
 ## 安装
 
 1. 把最新的 `tspi4m` [固件](https://github.com/gahingwoo/edk2-rk3588/releases)写到 eMMC。
