@@ -653,6 +653,7 @@ Routine Description:
     s_CrashdumpShare.SocIndex =
         (ULONG)(((PSDHC_EXTENSION)PrivateExtension)->RkEmmc - RkEmmcSocTable);
     s_CrashdumpShare.Self = &s_CrashdumpShare;
+    s_CrashdumpShare.Uart = s_Uart;
     KeMemoryBarrier();
     s_CrashdumpShare.Magic = DWCSDHC_CRASHDUMP_SHARE_MAGIC;
 }
@@ -726,6 +727,11 @@ Return value:
     }
 
     Share = (const volatile DWCSDHC_CRASHDUMP_SHARE *)(Base + Offset);
+    if (Share->Magic == DWCSDHC_CRASHDUMP_SHARE_MAGIC) {
+        s_Uart = Share->Uart;
+    }
+
+    SdhcTrace(L"dump copy found the driver", Share->Magic, Share->Version, Share->SocIndex);
     if ((Share->Magic != DWCSDHC_CRASHDUMP_SHARE_MAGIC) ||
         (Share->Version != DWCSDHC_CRASHDUMP_SHARE_VERSION) ||
         (Share->Self != (const DWCSDHC_CRASHDUMP_SHARE *)(Base + Offset))) {
@@ -1163,7 +1169,6 @@ Return value:
 
     if (!CrashdumpMode) {
         SdhcExtension->CruClkSel = s_CruClkSel;
-        SdhcCrashdumpPublish(PrivateExtension);
         if ((s_Uart == NULL) && (SdhcExtension->RkEmmc->Soc == RkSocRk3576)) {
             PHYSICAL_ADDRESS Uart;
 
@@ -1172,6 +1177,8 @@ Return value:
                                                       PAGE_READWRITE | PAGE_NOCACHE);
         }
 
+        SdhcCrashdumpPublish(PrivateExtension);
+        SdhcTrace(L"dump published", s_CrashdumpEnabled, s_CrashdumpShare.Magic, (ULONG)(ULONG_PTR)SdhcMiniportDriverObject(PrivateExtension));
         SdhcTrace(L"init", s_FastBoard, s_NoFastEmmc,
                   SdhcReadRegisterUlong(SdhcExtension, SDHC_PRESENT_STATE));
 
@@ -1197,6 +1204,8 @@ Return value:
         // and the card is left as the crash found it.
         //
 
+        SdhcTrace(L"dump init", (ULONG)PhysicalBase.QuadPart, SdhcExtension->CruClkSel != NULL,
+                  SdhcReadRegisterUlong(SdhcExtension, SDHC_PRESENT_STATE));
         if (SdhcExtension->CruClkSel == NULL) {
             return STATUS_NOT_SUPPORTED;
         }

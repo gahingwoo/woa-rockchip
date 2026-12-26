@@ -1535,6 +1535,7 @@ typedef struct _DWCSDHC_CRASHDUMP_SHARE {
     ULONGLONG CruPhysical;
     volatile ULONG *CruClkSel;
     ULONG SocIndex;                     // the running driver's RkEmmcSocTable entry
+    volatile ULONG *Uart;               // trace build
     const struct _DWCSDHC_CRASHDUMP_SHARE *Self;
 } DWCSDHC_CRASHDUMP_SHARE, *PDWCSDHC_CRASHDUMP_SHARE;
 
