@@ -471,6 +471,16 @@ Check ((Has $r 'rkcp0d20-ehci: would stage *') -and (Has $r '    ACPI\RKCP0D20\0
 Check ((Has $r 'rkohci: would stage *') -and (Has $r '    ACPI\RKCP0D21\0 *: marked for reinstall')) 'USB 1.1 host: ours, marked'
 $r = Invoke-R88 $good @($gpuDev, (With (With $ehciDev 'Service' 'usbehci') 'Driver' $foreign), $ohciDev)
 Check ((Has $r 'rkcp0d20-ehci: left out, the USB 2.0 host already has another driver (usbehci, oem5.inf)*') -and -not (Has $r 'rkcp0d20-ehci: would stage *') -and (Has $r 'rkohci: would stage *')) "worproject's USB 2.0 driver stays, the USB 1.1 one goes in"
+# The same on a board of its own (tspi4m).
+'rkcp0d20-ehci', 'rkohci' | Out-File (Join-Path $pkg 'boards\ehci.txt') -Encoding ascii
+foreach ($theirs in $true, $false) {
+    $d = With (With $ehciDev 'Service' 'usbehci') 'Driver' $foreign
+    if ($theirs) { $d = With $d 'InfText' 'ServiceBinary = %12%\usbehci_nointerlocked.sys' }
+    Write-Json @($d, $ohciDev) (Join-Path $tmp 'ehci.json')
+    $r = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $pkg 'install-online.ps1') -Board ehci -Plan -Build 26300 -FakeDevices (Join-Path $tmp 'ehci.json')
+    $r | ForEach-Object { Write-Host "  | $_" }
+    Check ((Has $r 'rkcp0d20-ehci: would stage *') -ne $theirs -and (Has $r 'rkohci: would stage *')) "a board of its own, worproject's USB 2.0 driver there: $theirs"
+}
 $r = Invoke-R88 $good @($gpuDev, $ehciDev, $ohciDev) 22631
 Check (-not (Has $r 'rkcp0d20-ehci: would stage *') -and (Has $r 'rkohci: would stage *')) 'below 24H2: no USB 2.0 driver'
 . (Join-Path $pkg 'rk3588.ps1')

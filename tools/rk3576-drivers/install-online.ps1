@@ -676,6 +676,20 @@ if ($r88) {
         Save-R88Record $rec
     }
 }
+# worproject's USB 2.0 driver (usbehci_nointerlocked, from an install with
+# 23H2) outranks ours, so Windows would never take ours: it stays, and
+# nobody is asked for a restart that changes nothing. rk3588.ps1 does the
+# same for the other RK3588 boards.
+if (-not $r88 -and $dirs -contains 'rkcp0d20-ehci') {
+    $b = Get-DriverOf 'ACPI\RKCP0D20\0'
+    if ($b -and $b.Inf -like 'oem*.inf') {
+        $text = if ($FakeDevices) { "$($fake['ACPI\RKCP0D20\0'].InfText)" } else { Get-Content -LiteralPath (Join-Path $env:SystemRoot "INF\$($b.Inf)") -Raw -ErrorAction SilentlyContinue }
+        if ($text -match 'usbehci_nointerlocked') {
+            Say "rkcp0d20-ehci: left out, the USB 2.0 host already has worproject's driver ($($b.Inf))."
+            $dirs = @($dirs | Where-Object { $_ -ne 'rkcp0d20-ehci' })
+        }
+    }
+}
 if (-not $Plan) {
     if (-not $r88) { Step-Clock }
     foreach ($c in Get-ChildItem (Join-Path $here 'certs') -Filter *.cer) {
