@@ -3627,6 +3627,10 @@ Return value:
     UCHAR Retries;
     NTSTATUS Status;
 
+    if (SdhcExtension->CrashdumpMode && (Frequency > SDHC_CRASHDUMP_MAX_KHZ)) {
+        Frequency = SDHC_CRASHDUMP_MAX_KHZ;
+    }
+
     if (SdhcExtension->Hs200Requested && (Frequency >= SDHC_HS200_MIN_KHZ)) {
         return SdhcHs200Start(SdhcExtension, Frequency);
     }
@@ -3906,7 +3910,10 @@ Return value:
     SdhcExtension->Hs200Requested =
         (BOOLEAN)(SdhcExtension->Hs200Allowed && (Speed == SdBusSpeedHS200));
 
-    if (SdhcExtension->Hs200Requested) {
+    if (SdhcExtension->Hs200Requested ||
+        (SdhcExtension->CrashdumpMode &&
+         ((Speed == SdBusSpeedHS200) || (Speed == SdBusSpeedHS400)))) {
+
         return SdhcSetHighSpeed(SdhcExtension, TRUE);
     }
 
@@ -4187,6 +4194,14 @@ Return value:
     USHORT HostControl2;
     //UCHAR Retries;
     SDPORT_REQUEST TuningRequest;
+
+    //
+    // The dump copy runs at 52 MHz (SdhcSetClock): nothing to tune.
+    //
+
+    if (SdhcExtension->CrashdumpMode) {
+        return STATUS_SUCCESS;
+    }
 
     //
     // Allowed but not active means SdhcSetClock already went back to 52 MHz,
@@ -4907,6 +4922,20 @@ Return value:
 
         Index = 13;
         Argument = (ULONG)SdhcExtension->Rca << 16;
+    }
+
+    //
+    // dumpsdport does not ask for the capabilities again: it brings the card
+    // up in the mode the running stack had, HS200 on a fast eMMC. The dump
+    // copy has no tuning, so the card is told high speed instead (CMD6 to
+    // HS_TIMING). SdhcSetSpeed and SdhcSetClock do the same for the host.
+    //
+
+    if (SdhcExtension->CrashdumpMode && (Index == 6) &&
+        ((Argument & 0xFFFFF000) == 0x03B90000) &&
+        ((Argument & 0x00000F00) >= 0x00000200)) {
+
+        Argument = 0x03B90100;
     }
 
     SdhcWriteRegisterUlong(SdhcExtension, SDHC_ARGUMENT, Argument);

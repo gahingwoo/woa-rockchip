@@ -2,7 +2,8 @@
 
 Windows writes a crash dump through a second copy of the boot storage
 driver: `dump_dwcsdhc.sys` under `dumpsdport.sys` for the eMMC
-(`RKCP0D40`). Crash dumps are off by default. Status: CI only.
+(`RKCP0D40`). Crash dumps are off by default. Board-tested on the TaishanPi
+3M on 2026-12-27: a forced crash left a complete MEMORY.DMP of 595 MB.
 
 ## How the dump path works
 
@@ -33,6 +34,9 @@ What `dwcsdhc` does for this:
 - With `Parameters\CrashDump` not 1, or any check failing, the dump copy
   returns `STATUS_NOT_SUPPORTED` from `SdhcSlotInitialize` before touching a
   register: the card is left as it was and Windows records a failed dump.
+- dumpsdport brings the card up in the mode the running stack had, whatever the
+  capabilities say. On a fast eMMC that is HS200, which the dump copy cannot
+  tune: it tells the card and the controller high speed at 52 MHz instead.
 - In crashdump mode only: DAT and CMD reset at the end of initialise;
   SDR50, DDR50, SDR104 and tuning masked out, so the eMMC runs high speed at
   52 MHz; interrupt signals cleared; `EMMC_RST_N` released if asserted;
