@@ -5,7 +5,7 @@
 给用户的页面：[TaishanPi 4M 上的 Windows](../../boards/tspi4m-windows.zh-CN.md)。
 
 TaishanPi 4M（RK3588）上的 Windows 11，装在 eMMC 上，从 0.8.0 正式版起支持。
-在 Windows 11 IoT Enterprise 26H2（26300）上测过。GPU 和 NPU 驱动仍在开发中。
+在 Windows 11 IoT Enterprise 26H2（26300）上测过。NPU 驱动仍在开发中。
 
 ## 需要
 

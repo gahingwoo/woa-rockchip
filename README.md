@@ -14,7 +14,7 @@ installs Windows.
 | JLCLab (LCKFB) TaishanPi 3M | RK3576 | 23H2 at most |
 | Radxa ROCK 4D | RK3576 | 23H2 at most |
 | JLCLab (LCKFB) [TaishanPi 1M](docs/boards/tspi1m-windows.md) | RK3566 | 23H2 |
-| JLCLab (LCKFB) [TaishanPi 4M](docs/boards/tspi4m-windows.md) | RK3588 | 26H2; GPU and NPU drivers are work in progress |
+| JLCLab (LCKFB) [TaishanPi 4M](docs/boards/tspi4m-windows.md) | RK3588 | 26H2; the NPU driver is work in progress |
 
 ![Windows 11 on the TaishanPi 3M's DSI screen in landscape, reporting 10 touch points](docs/imgs/tspi3m-win11-touch-landscape.png)
 

@@ -2,7 +2,7 @@
 
 [English](tspi4m-windows.md) | 简体中文
 
-JLCLab (LCKFB) TaishanPi 4M：RK3588。用装在 eMMC 上的 Windows 11 26H2（26300）测试。GPU 和 NPU 驱动仍在开发中。
+JLCLab (LCKFB) TaishanPi 4M：RK3588。用装在 eMMC 上的 Windows 11 26H2（26300）测试。NPU 驱动仍在开发中。
 
 ## 状态
 

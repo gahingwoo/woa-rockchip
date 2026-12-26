@@ -24,7 +24,7 @@ board-tested: seen working on that board, each time on one board. not tried: not
 | DSI screen and touch | gt9271, ft5x06, gp7101 | - | board-tested | - | board-tested | board-tested |
 | DSI screen and HDMI together | maliwddm | - | not tried | - | board-tested | board-tested |
 | Monitor on USB-C | maliwddm, rkusbcpd | not tried | not tried | - | no | board-tested |
-| 3D: Direct3D, OpenGL | maliwddm | board-tested | board-tested | board-tested | board-tested | board-tested, work in progress |
+| 3D: Direct3D, OpenGL | maliwddm | board-tested | board-tested | board-tested | board-tested | board-tested |
 | Hardware video decoding | vdpu383 | board-tested | board-tested | board-tested | no | board-tested |
 | Hardware video encoding | rkvenc | no | board-tested | no | no | board-tested, with limits |
 | HDMI input | rk3xhdmirx | - | - | - | - | board-tested, with limits |

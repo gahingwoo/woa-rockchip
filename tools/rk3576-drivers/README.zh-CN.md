@@ -80,7 +80,7 @@ DISM 把驱动包放进镜像的 DriverStore。它是否会把已有的 SD/eMMC 
 
 ## 其他 RK3588 板子
 
-适用于装了 Windows 11 的 Orange Pi 5、ROCK 5B、NanoPC-T6 等。RK3588 的 GPU 驱动仍在开发中，我们只在 TaishanPi 4M 上测试。
+适用于装了 Windows 11 的 Orange Pi 5、ROCK 5B、NanoPC-T6 等。GPU 驱动我们只在 TaishanPi 4M 上测试。
 固件必须描述 GPU：[用什么固件、怎么打开](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.zh-CN.md)。
 联网后（要下载 GPU 的固件），在管理员命令提示符里运行：
 

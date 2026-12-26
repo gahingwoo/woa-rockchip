@@ -85,12 +85,12 @@ def user_page(data, zh):
     if zh:
         top = ["# 各板能用什么", "", "[English](status.md) | 简体中文", "", MARK, "",
                "“能用”表示在那块板上实际看到能用，每项结果都来自一块板子。“-”表示板子没有这个硬件。",
-               "TaishanPi 4M 的 GPU 和 NPU 驱动仍在开发中。"]
+               "TaishanPi 4M 的 NPU 驱动仍在开发中。"]
         tail = ["固件要求和驱动名称见[开发者的表](dev/status.md)（英文）。"]
     else:
         top = ["# What works on which board", "", "English | [简体中文](status.zh-CN.md)", "", MARK, "",
                "\"yes\" means seen working on that board, each time on one board. \"-\" means the board",
-               "does not have it. The GPU and NPU drivers of the TaishanPi 4M are work in progress."]
+               "does not have it. The NPU driver of the TaishanPi 4M is work in progress."]
         tail = ["Driver names and measured details: [the developers' table](dev/status.md)."]
     return "\n".join(top + [""] + rows + [""] + notes + [""] + tail) + "\n"
 

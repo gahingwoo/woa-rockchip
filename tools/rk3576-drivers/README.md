@@ -130,9 +130,8 @@ for any other RK3588 board.
 
 ## Any other RK3588 board
 
-For an Orange Pi 5, ROCK 5B, NanoPC-T6 and so on with Windows 11. The RK3588
-GPU driver is work in progress, and we test only on the TaishanPi 4M. The
-firmware must describe the GPU:
+For an Orange Pi 5, ROCK 5B, NanoPC-T6 and so on with Windows 11. We
+test the GPU driver only on the TaishanPi 4M. The firmware must describe the GPU:
 [which firmware, and how](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.md).
 From an administrator prompt, with a network (it downloads the GPU's
 firmware):
