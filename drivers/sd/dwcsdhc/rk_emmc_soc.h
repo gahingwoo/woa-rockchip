@@ -69,7 +69,7 @@ typedef struct _RK_EMMC_SOC {
     unsigned int SlowestDiv;
     int NoUhs;                          /* offer SDR50, DDR50, SDR104 never */
     int Hs200;                          /* HS200 may be offered, if it is asked for */
-    int FastDefault;                    /* and is, unasked, on the way to HS400 */
+    int FastDefault;                    /* and is, unasked, on the way to HS400, on the TaishanPi 3M */
 } RK_EMMC_SOC;
 
 static const RK_EMMC_SOC RkEmmcSocTable[] = {

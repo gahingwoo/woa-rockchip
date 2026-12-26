@@ -106,6 +106,12 @@ static ULONG s_Hs400Errors;
 static BOOLEAN s_NoFastEmmc;
 
 //
+// The board FastDefault is for: the TaishanPi 3M, on which it was run. The
+// chip has other boards, and their eMMC waits for Parameters\Hs200.
+//
+static BOOLEAN s_FastBoard;
+
+//
 // HS400 was tried and did not work in this boot: HS200 it is until the next.
 //
 static BOOLEAN s_Hs400Failed;
@@ -206,6 +212,78 @@ Routine Description:
     return Enabled;
 }
 
+static
+BOOLEAN
+SdhcIsFastBoard(
+    VOID
+    )
+
+/*++
+
+Routine Description:
+
+    Running driver only, at PASSIVE_LEVEL from DriverEntry. Whether the
+    firmware's product name, as Windows keeps it, has "TaishanPi 3M" in it.
+    Without the name the eMMC stays at 52 MHz.
+
+--*/
+
+{
+    UCHAR Buffer[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + 128 * sizeof(WCHAR)];
+    static const WCHAR Board[] = L"TaishanPi 3M";
+    const ULONG BoardLength = RTL_NUMBER_OF(Board) - 1;
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Key;
+    UNICODE_STRING KeyName;
+    ULONG ResultLength;
+    NTSTATUS Status;
+    UNICODE_STRING ValueName;
+
+    RtlInitUnicodeString(&KeyName,
+                         L"\\Registry\\Machine\\Hardware\\Description\\System\\BIOS");
+    InitializeObjectAttributes(&Attributes,
+                               &KeyName,
+                               OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
+                               NULL,
+                               NULL);
+
+    Status = ZwOpenKey(&Key, KEY_READ, &Attributes);
+    if (!NT_SUCCESS(Status)) {
+        return FALSE;
+    }
+
+    RtlInitUnicodeString(&ValueName, L"SystemProductName");
+    RtlZeroMemory(Buffer, sizeof(Buffer));
+    Status = ZwQueryValueKey(Key,
+                             &ValueName,
+                             KeyValuePartialInformation,
+                             Buffer,
+                             sizeof(Buffer),
+                             &ResultLength);
+    ZwClose(Key);
+
+    const KEY_VALUE_PARTIAL_INFORMATION *Info =
+        (const KEY_VALUE_PARTIAL_INFORMATION *)Buffer;
+    if (!NT_SUCCESS(Status) || (Info->Type != REG_SZ)) {
+        return FALSE;
+    }
+
+    const WCHAR UNALIGNED *Name = (const WCHAR UNALIGNED *)Info->Data;
+    const ULONG Length = Info->DataLength / sizeof(WCHAR);
+    for (ULONG Start = 0; Start + BoardLength <= Length; Start += 1) {
+        ULONG Index = 0;
+        while ((Index < BoardLength) && (Name[Start + Index] == Board[Index])) {
+            Index += 1;
+        }
+
+        if (Index == BoardLength) {
+            return TRUE;
+        }
+    }
+
+    return FALSE;
+}
+
 //-----------------------------------------------------------------------------
 // SlotExtension routines.
 //-----------------------------------------------------------------------------
@@ -259,6 +337,8 @@ Return Value:
 
         s_NoFastEmmc =
             SdhcReadParameter((PUNICODE_STRING)RegistryPath, L"NoFastEmmc");
+
+        s_FastBoard = SdhcIsFastBoard();
     }
 
     SDPORT_INITIALIZATION_DATA InitializationData;
@@ -1093,7 +1173,7 @@ Return value:
         SdhcExtension->RkEmmc->Hs200 &&
         Capabilities->Supported.BusWidth8Bit &&
         !s_Hs200Failed &&
-        ((SdhcExtension->RkEmmc->FastDefault && !s_NoFastEmmc) ||
+        ((SdhcExtension->RkEmmc->FastDefault && s_FastBoard && !s_NoFastEmmc) ||
          s_Hs200Parameter || SdhcHs200Enabled(PrivateExtension))) {
 
         SdhcExtension->Hs200Allowed = TRUE;
