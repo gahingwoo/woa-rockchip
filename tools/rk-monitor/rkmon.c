@@ -2659,7 +2659,7 @@ static void MenuShow(int x, int y)
     AppendMenuW(m, MF_STRING | (g_audioSwitch ? MF_CHECKED : 0) | (AudioSwitchAvailable() ? 0 : MF_GRAYED),
                 IDM_AUDIOSWITCH, L"\u81ea\u52a8\u5207\u6362\u8033\u673a");
     if (AutostartMachine())
-        AppendMenuW(m, MF_STRING | MF_CHECKED | MF_GRAYED, IDM_AUTOSTART, L"Start with Windows (all users, installed)");
+        AppendMenuW(m, MF_STRING | (SettingGet(L"NoAutostart", 0) ? 0 : MF_CHECKED), IDM_AUTOSTART, L"Start with Windows");
     else
         AppendMenuW(m, MF_STRING | (AutostartGet() ? MF_CHECKED : 0), IDM_AUTOSTART, L"Start with Windows");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
@@ -2687,7 +2687,10 @@ static void MenuShow(int x, int y)
         WidgetPlaceSet((int)(cmd - IDM_PLACE_DESKTOP));
         break;
     case IDM_AUTOSTART:
-        AutostartSet(!AutostartGet());
+        if (AutostartMachine())
+            SettingSet(L"NoAutostart", SettingGet(L"NoAutostart", 0) == 0);
+        else
+            AutostartSet(!AutostartGet());
         break;
     case IDM_CLICKTHRU:
         g_clickThrough = !g_clickThrough;
@@ -2705,6 +2708,43 @@ static void MenuShow(int x, int y)
     default:
         break;
     }
+}
+
+/* WidgetPlace, else the older Widget on/off (the installer sets Widget = 1
+ * in HKLM): on the desktop, or only when opened. */
+static int PlaceRead(void)
+{
+    int place = SettingHas(L"WidgetPlace") ? (int)SettingGet(L"WidgetPlace", 0)
+                                           : (SettingGet(L"Widget", 0) ? WP_DESKTOP : WP_DEMAND);
+    return place < WP_DESKTOP || place > WP_DEMAND ? WP_DESKTOP : place;
+}
+
+/* Settings changed by another program (the Monitor page of Rockchip Tools),
+ * every second. What the menu changes is in both places already. Taking
+ * WidgetX and WidgetY away puts the compact view back where it started. */
+static void SettingsFollow(void)
+{
+    static int had = -1;
+    int place = PlaceRead(), has = SettingHas(L"WidgetX") && SettingHas(L"WidgetY");
+    BOOL through = SettingGet(L"WidgetClickThrough", 0) != 0, audio = SettingGet(L"AutoSwitchHeadphones", 1) != 0;
+
+    if (g_widgetDrag)
+        return;
+    g_viewCompact = SettingGet(L"CompactView", 0) != 0;
+    if (through != g_clickThrough) {
+        g_clickThrough = through;
+        WidgetApplyClickThrough();
+    }
+    if (audio != g_audioSwitch) {
+        g_audioSwitch = audio;
+        AudioSwitchSetEnabled(audio);
+    }
+    if (place != g_wplace || (had == 1 && !has)) {
+        g_wplace = place;
+        g_widgetRaised = FALSE;
+        WidgetApply(L"settings changed by another program");
+    }
+    had = has;
 }
 
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -2740,6 +2780,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 return 0;
             }
             Sample();
+            SettingsFollow();
             TrayUpdate(FALSE);
             WidgetTick();
             if (IsWindowVisible(hwnd)) {
@@ -2961,6 +3002,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     if (cmd && wcsstr(cmd, L"--once"))
         return RunOnce();
 
+    /* The installer starts it for every user; NoAutostart = 1 is one who does
+     * not want that (Rockchip Tools, Monitor page). */
+    if (cmd && wcsstr(cmd, L"--autostart") && SettingGet(L"NoAutostart", 0) != 0)
+        return 0;
     AutostartRename();
     mutex = CreateMutexW(NULL, TRUE, APP_MUTEX);
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -3009,12 +3054,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     }
     TrayUpdate(TRUE);
     g_clickThrough = SettingGet(L"WidgetClickThrough", 0) != 0;
-    /* WidgetPlace, else the older Widget on/off (the installer sets
-     * Widget = 1 in HKLM): on the desktop, or only when opened */
-    g_wplace = SettingHas(L"WidgetPlace") ? (int)SettingGet(L"WidgetPlace", 0)
-                                          : (SettingGet(L"Widget", 0) ? WP_DESKTOP : WP_DEMAND);
-    if (g_wplace < WP_DESKTOP || g_wplace > WP_DEMAND)
-        g_wplace = WP_DESKTOP;
+    g_wplace = PlaceRead();
     g_viewCompact = SettingGet(L"CompactView", 0) != 0;
     g_diag = SettingGet(L"DiagLog", 0) != 0;
     Diag(L"start%ls: place %ls, compact=%d, click-through=%d, saved place %ls%ld,%ld", g_autostart ? L" (logon)" : L"",

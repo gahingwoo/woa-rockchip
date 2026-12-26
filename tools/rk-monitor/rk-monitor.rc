@@ -8,6 +8,9 @@
 #include <winver.h>
 #include <winuser.h>
 
+/* The program file and its shortcuts; the tray icon shows the temperature. */
+1 ICON "rk-monitor.ico"
+
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "rk-monitor.manifest"
 
 VS_VERSION_INFO VERSIONINFO

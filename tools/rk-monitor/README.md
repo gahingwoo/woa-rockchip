@@ -78,7 +78,9 @@ Installed with the tools ([../rockchip-tools](../rockchip-tools/README.md)),
 the compact view is on the desktop by default (`HKLM\Software\RK3576\Monitor`,
 `Widget` = 1); each user's choices are kept in `HKCU\Software\RK3576\Monitor`
 (`WidgetPlace` 0 desktop, 1 on top, 2 when opened; `CompactView`,
-`WidgetClickThrough`, `WidgetX`, `WidgetY`, `PopupX`, `PopupY`).
+`WidgetClickThrough`, `WidgetX`, `WidgetY`, `PopupX`, `PopupY`,
+`AutoSwitchHeadphones`; `NoAutostart` 1: not started at logon). A change by
+another program, such as the Monitor page of Rockchip Tools, works at once.
 
 After a display change (a mode change, HDMI plugged or unplugged) the
 compact view goes back to its saved place, kept on screen. `DiagLog` = 1
