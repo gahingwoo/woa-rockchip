@@ -112,6 +112,74 @@ static BOOLEAN s_NoFastEmmc;
 static BOOLEAN s_FastBoard;
 
 //
+// Trace build: everything on the way of a start goes to the debug UART.
+//
+static ULONG s_TraceLeft = 160;
+static ULONG s_ErrorsLeft = 60;
+static volatile ULONG *s_Uart;
+
+static
+VOID
+SdhcSerial(
+    _In_z_ PCWSTR Text
+    )
+{
+    ULONG Index;
+    ULONG Wait;
+    WCHAR Char;
+
+    if (s_Uart == NULL) {
+        return;
+    }
+
+    for (Index = 0; Index < 120; Index++) {
+        Char = Text[Index];
+        if (Char == L'\0') {
+            break;
+        }
+
+        for (Wait = 0; Wait < 200; Wait++) {
+            if ((READ_REGISTER_ULONG(&s_Uart[5]) & 0x20) != 0) {
+                break;
+            }
+
+            KeStallExecutionProcessor(1);
+        }
+
+        WRITE_REGISTER_ULONG(&s_Uart[0], (ULONG)Char & 0x7F);
+    }
+
+    for (Index = 0; Index < 2; Index++) {
+        for (Wait = 0; Wait < 200; Wait++) {
+            if ((READ_REGISTER_ULONG(&s_Uart[5]) & 0x20) != 0) {
+                break;
+            }
+
+            KeStallExecutionProcessor(1);
+        }
+
+        WRITE_REGISTER_ULONG(&s_Uart[0], (Index == 0) ? 13 : 10);
+    }
+}
+
+static
+VOID
+SdhcTrace(
+    _In_ PCWSTR What,
+    _In_ ULONG A,
+    _In_ ULONG B,
+    _In_ ULONG C
+    )
+{
+    WCHAR Text[96];
+
+    (VOID)RtlStringCchPrintfW(Text, ARRAYSIZE(Text), L"mmc %ws %08X %08X %08X t=%u",
+                              What, A, B, C,
+                              (ULONG)(KeQueryInterruptTime() / 10000));
+    SdhcSerial(Text);
+}
+
+//
 // HS400 was tried and did not work in this boot: HS200 it is until the next.
 //
 static BOOLEAN s_Hs400Failed;
@@ -1091,6 +1159,16 @@ Return value:
     if (!CrashdumpMode) {
         SdhcExtension->CruClkSel = s_CruClkSel;
         SdhcCrashdumpPublish(PrivateExtension);
+        if ((s_Uart == NULL) && (SdhcExtension->RkEmmc->Soc == RkSocRk3576)) {
+            PHYSICAL_ADDRESS Uart;
+
+            Uart.QuadPart = 0x2AD40000;
+            s_Uart = (volatile ULONG *)MmMapIoSpaceEx(Uart, 0x100,
+                                                      PAGE_READWRITE | PAGE_NOCACHE);
+        }
+
+        SdhcTrace(L"init", s_FastBoard, s_NoFastEmmc,
+                  SdhcReadRegisterUlong(SdhcExtension, SDHC_PRESENT_STATE));
 
     } else {
         ULONG EmmcControl;
@@ -1676,6 +1754,12 @@ Return value:
         // Previous request in progress.
     }
 
+    if ((s_TraceLeft != 0) && (Request->Type != SdRequestTypeStartTransfer)) {
+        s_TraceLeft -= 1;
+        SdhcTrace(L"cmd", Request->Command.Index, Request->Command.Argument,
+                  Request->Command.BlockCount);
+    }
+
     //
     // Dispatch the request based off of the request type.
     //
@@ -1803,6 +1887,12 @@ Return value:
     // 
 
     if (Errors) {
+        if (s_ErrorsLeft != 0) {
+            s_ErrorsLeft -= 1;
+            SdhcTrace(SdhcExtension->Hs400Card ? L"ERROR hs400" : L"ERROR",
+                      Errors, Request->Command.Index, Request->Command.Argument);
+        }
+
         if (SdhcExtension->Hs200Active) {
             SdhcExtension->Hs200Error = TRUE;
             if (SdhcExtension->Hs400Card) {
@@ -2184,6 +2274,9 @@ Return value:
     }
 
     SdhcWriteRegisterUchar(SdhcExtension, SDHC_HOST_CONTROL, HostControl);
+
+    SdhcTrace(L"reset", Mask, Aborted,
+              SdhcReadRegisterUlong(SdhcExtension, SDHC_PRESENT_STATE));
 
     if (Mask == SDHC_RESET_ALL) {
 
@@ -2755,6 +2848,8 @@ Routine Description:
     SdhcPolledBegin(SdhcExtension, &State);
     Status = SdhcPolledWaitTransfer(SdhcExtension, &CardStatus);
     SdhcPolledEnd(SdhcExtension, &State);
+    SdhcTrace(L"stopped", Status, CardStatus,
+              SdhcReadRegisterUlong(SdhcExtension, SDHC_PRESENT_STATE));
     (VOID)SdhcResetHost(SdhcExtension, SdResetTypeCmd);
     (VOID)SdhcResetHost(SdhcExtension, SdResetTypeDat);
     return Status;
@@ -3206,6 +3301,8 @@ Routine Description:
     }
 
     SdhcPolledEnd(SdhcExtension, &State);
+    SdhcTrace(L"check", Status, Loop,
+              ((PUCHAR)s_ExtCsdCheck)[SDHC_EXT_CSD_HS_TIMING]);
 
     return Status;
 }
@@ -3316,6 +3413,7 @@ Return value:
     SdhcPolledBegin(SdhcExtension, &State);
     Status = SdhcPolledReadExtCsd(SdhcExtension, s_ExtCsd);
     SdhcPolledEnd(SdhcExtension, &State);
+    SdhcTrace(L"extcsd", Status, s_ExtCsd[46], s_ExtCsd[49]);
     if (!NT_SUCCESS(Status)) {
         (VOID)SdhcResetHost(SdhcExtension, SdResetTypeCmd);
         (VOID)SdhcResetHost(SdhcExtension, SdResetTypeDat);
@@ -3568,6 +3666,9 @@ Return value:
         (VOID)SdhcSetClock(SdhcExtension, SDHC_FALLBACK_FAILED_KHZ);
     }
 
+    SdhcTrace(L"FALLBACK 52 MHz", Status, SdhcExtension->Hs400Card,
+              SdhcReadRegisterUlong(SdhcExtension, SDHC_PRESENT_STATE));
+
     if (Reason != NULL) {
         Slot = CONTAINING_RECORD(SdhcExtension,
                                  SDPORT_SLOT_EXTENSION,
@@ -3621,6 +3722,9 @@ Return value:
     USHORT Mask;
     UCHAR Retries;
     NTSTATUS Status;
+
+    SdhcTrace(L"clock", Frequency, SdhcExtension->Hs200Requested,
+              s_Hs200Failed);
 
     if (SdhcExtension->Hs200Requested && (Frequency >= SDHC_HS200_MIN_KHZ)) {
         return SdhcHs200Start(SdhcExtension, Frequency);
@@ -4188,6 +4292,7 @@ Return value:
     // which needs no tuning.
     //
 
+    SdhcTrace(L"tune", SdhcExtension->Hs200Allowed, SdhcExtension->Hs200Active, 0);
     if (SdhcExtension->Hs200Allowed) {
         if (!SdhcExtension->Hs200Active) {
             return STATUS_SUCCESS;
@@ -4195,6 +4300,8 @@ Return value:
 
         if (NT_SUCCESS(SdhcHs200Tune(SdhcExtension))) {
             NTSTATUS Status = SdhcHs400Enter(SdhcExtension);
+
+            SdhcTrace(L"enter done", Status, SdhcExtension->Hs400Card, s_Hs400Failed);
 
             if (NT_SUCCESS(Status) && SdhcExtension->Hs200Active &&
                 !SdhcExtension->Hs400Card && SdhcFastByDefault(SdhcExtension)) {
