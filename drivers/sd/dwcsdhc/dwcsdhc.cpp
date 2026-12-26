@@ -94,6 +94,11 @@ static BOOLEAN s_Hs200Retuning;
 static BOOLEAN s_NoHs400;
 
 //
+// The first bytes of the bus test pattern (CMD19), for the answer (CMD14).
+//
+static UCHAR s_BusTest[2];
+
+//
 // Errors in HS400 in this start; after the last one HS200 takes over.
 //
 #define HS400_MAX_ERRORS    5
@@ -4891,6 +4896,40 @@ Return value:
     return FALSE;
 }
 
+static
+BOOLEAN
+SdhcIsBusTest(
+    _In_ PSDHC_EXTENSION SdhcExtension,
+    _In_ const SDPORT_COMMAND *Command
+    )
+
+/*++
+
+Routine Description:
+
+    sdport finds the width of the bus out with the eMMC's bus test: a pattern
+    to the card (CMD19), which sends it back inverted (CMD14). The card gives
+    no CRC status for the pattern, so CMD19 always ends in a data timeout.
+    Now and then that timeout did not come. sdport then waited ten seconds,
+    CMD14 got no data either, and the start ended with
+    INACCESSIBLE_BOOT_DEVICE (TaishanPi 3M, one start in about 25).
+
+    Every board has all eight lines wired. The test is therefore not sent:
+    CMD13 takes the place of both commands, and SdhcStartPioTransfer gives
+    the answer of a card on the width that was asked for.
+
+--*/
+
+{
+    return !SdhcExtension->CrashdumpMode &&
+           ((Command->Index == 19) || (Command->Index == 14)) &&
+           (Command->Class == SdCommandClassStandard) &&
+           (Command->TransferMethod == SdTransferMethodPio) &&
+           (Command->BlockCount == 1) &&
+           ((Command->BlockSize == 8) || (Command->BlockSize == 4)) &&
+           (SdhcExtension->Rca != 0);
+}
+
 NTSTATUS
 SdhcSendCommand(
     _In_ PSDHC_EXTENSION SdhcExtension,
@@ -4925,6 +4964,7 @@ Return value:
     ULONG Argument;
     USHORT CommandType;
     USHORT CommandReg;
+    BOOLEAN BusTest;
     UCHAR Index;
     NTSTATUS Status;
     USHORT TransferMode;
@@ -4943,7 +4983,9 @@ Return value:
         SdhcExtension->Rca = (USHORT)(Command->Argument >> 16);
     }
 
-    if ((Command->TransferType != SdTransferTypeNone) &&
+    BusTest = SdhcIsBusTest(SdhcExtension, Command);
+    if (!BusTest &&
+        (Command->TransferType != SdTransferTypeNone) &&
         (Command->TransferType != SdTransferTypeUndefined)) {
 
         Status = SdhcBuildTransfer(SdhcExtension, Request);
@@ -4967,7 +5009,9 @@ Return value:
     // answered with the same R1.
     //
 
-    if (SdhcExtension->Hs400Card && (Index == 16) && (Argument == 512)) {
+    if (BusTest ||
+        (SdhcExtension->Hs400Card && (Index == 16) && (Argument == 512))) {
+
         Index = 13;
         Argument = (ULONG)SdhcExtension->Rca << 16;
     }
@@ -5011,7 +5055,7 @@ Return value:
         return STATUS_INVALID_PARAMETER;
     }
 
-    if (Request->Command.TransferType != SdTransferTypeNone) {
+    if (!BusTest && (Request->Command.TransferType != SdTransferTypeNone)) {
         TransferMode = 0;
         CommandReg |= SDHC_CMD_DATA_PRESENT;
 
@@ -5060,7 +5104,13 @@ Return value:
         Request->RequiredEvents |= SDHC_IS_TRANSFER_COMPLETE;
     }
 
-    if (Request->Command.TransferMethod == SdTransferMethodSgDma) {
+    if (BusTest) {
+
+        //
+        // Nothing but the response of CMD13.
+        //
+
+    } else if (Request->Command.TransferMethod == SdTransferMethodSgDma) {
         Request->RequiredEvents |= SDHC_IS_TRANSFER_COMPLETE;
 
     } else if (Request->Command.TransferMethod == SdTransferMethodPio) {
@@ -5593,6 +5643,36 @@ Return value:
 
     NT_ASSERT((Request->Command.TransferDirection == SdTransferDirectionRead) ||
               (Request->Command.TransferDirection == SdTransferDirectionWrite));
+
+    if (SdhcIsBusTest(SdhcExtension, &Request->Command)) {
+        const ULONG Lines = Request->Command.BlockSize / 4;
+
+        if (Request->Command.Index == 19) {
+            RtlCopyMemory(s_BusTest, Request->Command.DataBuffer, Lines);
+            Status = STATUS_IO_TIMEOUT;
+
+        } else {
+            RtlZeroMemory(Request->Command.DataBuffer, Request->Command.BlockSize);
+            for (ULONG Byte = 0; Byte < Lines; Byte += 1) {
+                Request->Command.DataBuffer[Byte] = (UCHAR)~s_BusTest[Byte];
+            }
+
+            Status = STATUS_SUCCESS;
+        }
+
+        SdhcTrace(L"bus test", Request->Command.Index, Request->Command.BlockSize,
+                  (s_BusTest[0] << 8) | s_BusTest[1]);
+
+        //
+        // CMD19 ends as it does on the bus: sdport expects no success there.
+        //
+
+        InterlockedExchange((PLONG)&SdhcExtension->CurrentEvents, 0);
+        Request->Command.BlockCount = 0;
+        Request->Status = Status;
+        SdhcCompleteRequest(SdhcExtension, Request, Status);
+        return STATUS_PENDING;
+    }
 
     CurrentEvents = InterlockedExchange((PLONG)&SdhcExtension->CurrentEvents, 0);
 
