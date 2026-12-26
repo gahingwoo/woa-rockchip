@@ -49,7 +49,7 @@ wifi4m = ["RTL8852BE card in the M.2 slot. On Windows build 26100 it needs drive
 bt5 = ["The radio starts; pairing was not tried.", "射频能启动，没试过配对。"]
 btcall = ["No calls and no headset microphone.", "不能通话，耳机麦克风也不能用。"]
 two3 = ["Off by default, never tried on this board.", "默认关闭，没在这块板上试过。"]
-dp4m = ["Off by default: [USB-C monitors](display.md#usb-c-monitors).", "默认关闭：[USB-C 显示器](display.zh-CN.md#usb-c-显示器)。"]
+dp4m = ["Works without a setting, also next to the DSI screen and HDMI: [USB-C monitors](display.md#usb-c-monitors).", "不用设置就能用，可以和 DSI 屏、HDMI 同时使用：[USB-C 显示器](display.zh-CN.md#usb-c-显示器)。"]
 vdec4m = ["Turn on *Video decoder (experimental)* in the firmware setup.", "在固件设置里打开 *Video decoder (experimental)*。"]
 venc4m = ["Experimental, off by default: [video encoder](video-encoder.md).", "实验性，默认关闭：[视频编码器](video-encoder.zh-CN.md)。"]
 venc3m = ["H.264, on by default with firmware newer than 0.7.0: [video encoder](video-encoder.md).", "H.264，固件比 0.7.0 新就默认打开：[视频编码器](video-encoder.zh-CN.md)。"]
@@ -76,7 +76,7 @@ dev = "RK3576 is ARMv8.0; build 26100 and later need ARMv8.1 atomics. 4M, build 
 name = ["eMMC (system disk)", "eMMC（系统盘）"]
 drivers = ["dwcsdhc"]
 cells = { all = "yes", rock4d = "none" }
-dev = "Run on the 32 GB CM5, the 64 GB TaishanPi 3M and the 16 GB 1M. 64 and 128 GB CM5, 32 and 128 GB TaishanPi 3M: CI only. 4M: HS200 is a firmware option, off by default; with it reads went from 44 to 136 MB/s and writes from 22 to 121 MB/s."
+dev = "Run on the 32 GB CM5, the 64 GB TaishanPi 3M and the 16 GB 1M. 64 and 128 GB CM5, 32 and 128 GB TaishanPi 3M: CI only. 3M: HS400 with enhanced strobe by default, about 130 MB/s read and 85 to 99 MB/s written (2026-12-26). 4M: HS200 is a firmware option, off by default; with it reads went from 44 to 136 MB/s and writes from 22 to 121 MB/s."
 [[features]]
 name = ["SD card", "SD 卡"]
 drivers = ["dwcmshc", "wp-dwcmshc"]
