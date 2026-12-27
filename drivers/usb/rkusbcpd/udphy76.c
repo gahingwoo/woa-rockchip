@@ -48,6 +48,18 @@
 #define U3_ENABLED          0x1100u
 #define U3_HELD             0x1189u
 
+/* DRD0's DWC3: GUSB3PIPECTL, bit 31 the soft reset of its PIPE side */
+#define GUSB3PIPECTL        0x02C0
+#define PHYSOFTRST          (1u << 31)
+
+/* PMU0_GRF_OSC_CON6: the PHY's reference clock, 0 the 24 MHz crystal */
+#define OSC_CON6            0x0018
+#define PHY_REF_SRC_SEL     (1u << 4)
+
+/* PMU1CRU gates (1 is gated): pclk_usbdpphy, clk_usbdp_combo_phy_immortal */
+#define GATE0               0x0800
+#define GATE0_PHY           ((1u << 12) | (1u << 15))
+
 /* PMU1CRU soft resets */
 #define RST0                0x0A00
 #define RST0_PMA_APB        (1u << 12)
@@ -65,9 +77,12 @@
 #define GATE68              0x0910
 #define GATE68_DP0_GRF      ((1u << 1) | (1u << 2))     /* pclk_dp0, the VO1 GRF */
 
-#define LOCK_POLL_US        200
-#define LOCK_POLLS          1250        /* 250 ms: locks took 0.2, 49 and 100 ms */
-#define LOCK_TRIES          4
+/* At least 1 s, as the firmware: of 460 locks on a TaishanPi 3M most took
+ * 0.2 ms, twelve 257 to 471 ms. The first 10 ms in short steps, then sleeping. */
+#define LOCK_FINE_US        200
+#define LOCK_COARSE_US      10000
+#define LOCK_WAIT_US        1000000
+#define LOCK_TRIES          3
 
 typedef struct {
     unsigned short Reg;
@@ -115,6 +130,8 @@ static const REG_SEQ RefClk24m[] = {
     {0x1a4c, 0x0d}, {0x1a54, 0xe0}, {0x1a5c, 0xe0}, {0x1a64, 0xa8},
 };
 
+UD76_LAST Ud76Last;
+
 #define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
 
 static unsigned int Rd(const UDPHY_OPS *o, int b, unsigned int off) { return o->Rd(o->Ctx, b, off); }
@@ -161,12 +178,13 @@ int Ud76ReadMap(const UDPHY_OPS *o, UDP_TYPEC_MAP *Map, int *DpOn)
      * lanes stay enabled. */
     *DpOn = (mux & LANE_EN_ALL) != 0 && (Rd(o, UD76_PMA, DP_RSTN) & DP_INIT_RSTN) != 0 &&
             (Rd(o, UD76_VOGRF, VO1_CON0) & (HPD_SEL | HPD_CFG)) == (HPD_SEL | HPD_CFG);
-    return 1;
+    /* A set-up here that failed: the lanes are muxed, but nothing runs. */
+    return *DpOn || (Rd(o, UD76_USBGRF, USB3OTG0_CON1) & 0xFFFFu) != U3_HELD;
 }
 
 int Ud76Usb3Enabled(const UDPHY_OPS *o)
 {
-    return (Rd(o, UD76_USBGRF, USB3OTG0_CON1) & 0xFFFFu) == U3_ENABLED;
+    return (Rd(o, UD76_USBGRF, USB3OTG0_CON1) & 0xF000u) != 0;
 }
 
 static void LaneSelect(const UDPHY_OPS *o, const UDP_TYPEC_MAP *m)
@@ -174,9 +192,14 @@ static void LaneSelect(const UDPHY_OPS *o, const UDP_TYPEC_MAP *m)
     Hw(o, UD76_VOGRF, VO1_CON0, AUX_INVERT | DP_LANE_SEL_ALL, (m->AuxInvert ? AUX_INVERT : 0) | UdpGrfLaneSel(m));
 }
 
-static int SetUp(const UDPHY_OPS *o, const UDP_TYPEC_MAP *m)
+/* UD76_STEP_DONE, or the step that failed. */
+static unsigned int SetUp(const UDPHY_OPS *o, const UDP_TYPEC_MAP *m)
 {
-    unsigned int i;
+    unsigned int i, us, step;
+
+    if (Rd(o, UD76_OSCGRF, OSC_CON6) & PHY_REF_SRC_SEL)
+        return UD76_STEP_REFCLK;        /* only the 24 MHz table is here */
+    Hw(o, UD76_CRU, GATE0, GATE0_PHY, 0);
 
     /* rk_udphy_reset_assert_all, 10 ms */
     Hw(o, UD76_CRU, RST0, RST0_PMA_APB | RST0_INIT, RST0_PMA_APB | RST0_INIT);
@@ -188,38 +211,61 @@ static int SetUp(const UDPHY_OPS *o, const UDP_TYPEC_MAP *m)
     Hw(o, UD76_PHYGRF, PHYGRF_CON1, PHYGRF_LOW_PWRN, PHYGRF_LOW_PWRN);
     Hw(o, UD76_CRU, RST0, RST0_PMA_APB, 0);
     Hw(o, UD76_CRU, RST1, RST1_PCS_APB, 0);
+    if (!PmaAccessible(o))
+        return UD76_STEP_APB;
     for (i = 0; i < ARRAY_LEN(InitSeq); i++)
         Wr(o, UD76_PMA, InitSeq[i].Reg, InitSeq[i].Val);
     for (i = 0; i < ARRAY_LEN(RefClk24m); i++)
         Wr(o, UD76_PMA, RefClk24m[i].Reg, RefClk24m[i].Val);
+    if ((Rd(o, UD76_PMA, InitSeq[0].Reg) & 0xFFu) != InitSeq[0].Val)
+        return UD76_STEP_PMA;
     Pmaw(o, LANE_MUX_EN, LANE_ALL, UdpPmaLaneMuxEn(m, 0));
     Pmaw(o, DP_RSTN, DP_INIT_RSTN, DP_INIT_RSTN);
     Hw(o, UD76_CRU, RST0, RST0_INIT, 0);
     o->DelayUs(o->Ctx, 1);
     Hw(o, UD76_CRU, RST1, RST1_CMN | RST1_LANE, 0);
-    for (i = 0; i < LOCK_POLLS; i++) {
-        if ((Rd(o, UD76_PMA, LCPLL_DONE) & LCPLL_LOCKED) == LCPLL_LOCKED)
-            return 1;
-        o->DelayUs(o->Ctx, LOCK_POLL_US);
+    for (us = 0;; us += step) {
+        Ud76Last.Lcpll = Rd(o, UD76_PMA, LCPLL_DONE) & 0xFFu;
+        Ud76Last.LockUs = us;
+        if ((Ud76Last.Lcpll & LCPLL_LOCKED) == LCPLL_LOCKED)
+            return UD76_STEP_DONE;
+        if (us >= LOCK_WAIT_US)
+            return UD76_STEP_LOCK;
+        step = us < LOCK_COARSE_US ? LOCK_FINE_US : LOCK_COARSE_US;
+        o->DelayUs(o->Ctx, step);
     }
-    return 0;
 }
 
 int Ud76Apply(const UDPHY_OPS *o, const UDP_TYPEC_MAP *m, int Usb3Allowed, int DpOn)
 {
-    unsigned int t;
-    int ok = 0;
+    unsigned int step;
 
-    if (Usb3Allowed) {
+    Ud76Last.Gate = Rd(o, UD76_CRU, GATE0) & 0xFFFFu;
+    Ud76Last.Usb3 = Rd(o, UD76_USBGRF, USB3OTG0_CON1) & 0xFFFFu;
+    Ud76Last.Pipe = Rd(o, UD76_DWC3, GUSB3PIPECTL);
+    Ud76Last.Lcpll = Ud76Last.LockUs = 0;
+    /*
+     * The controller's PIPE side in reset before its clock is switched, until
+     * the PHY runs again: mainline dwc3-rockchip.c dwc3_rockchip_phy_pre_reset
+     * and _post_reset. Without it "the USB PHY sometimes does not succeed to
+     * lock" its LCPLL (commit e5c12726d481).
+     */
+    Wr(o, UD76_DWC3, GUSB3PIPECTL, Ud76Last.Pipe | PHYSOFTRST);
+    if (Usb3Allowed || Ud76Last.Usb3 == U3_ENABLED) {
         Hw(o, UD76_USBGRF, USB3OTG0_CON1, 0xFFFFu, U3_HELD);
         o->DelayUs(o->Ctx, 10);
     }
-    for (t = 0; t < LOCK_TRIES && !ok; t++)
-        ok = SetUp(o, m);
-    if (!ok)
-        return -1;
-    if (Usb3Allowed)
+    for (Ud76Last.Tries = 1;; Ud76Last.Tries++) {
+        step = SetUp(o, m);
+        if (step != UD76_STEP_LOCK || Ud76Last.Tries == LOCK_TRIES)
+            break;
+    }
+    Ud76Last.Step = step;
+    if (step == UD76_STEP_DONE && Usb3Allowed)
         Hw(o, UD76_USBGRF, USB3OTG0_CON1, 0xFFFFu, U3_ENABLED);
+    Wr(o, UD76_DWC3, GUSB3PIPECTL, Rd(o, UD76_DWC3, GUSB3PIPECTL) & ~PHYSOFTRST);
+    if (step != UD76_STEP_DONE)
+        return -1;
     if (DpOn)
         (void)Ud76DpPower(o, m);
     return 0;

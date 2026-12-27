@@ -31,7 +31,7 @@ Pin D 是 2 条 DP + USB3，pin C/E 是 4 条 DP、无 USB3。改映射会复位
 | I2C、INT_N、三个 `GpioIo`（VBUS、SBU1、SBU2） | "USB-C DisplayPort"，且 PD_VO1 已上电 | 上面的全部功能，用两条 DP lane（`udphy76.c`） |
 | I2C、一个 `GpioIo`（VBUS） | "USB-C port driver"（TaishanPi 3M） | 只管这个口的 5 V：没有 PD，不碰 PHY 寄存器 |
 
-记录里的 `Pd_HostOnly` 说明是哪一种：1 表示只管 5 V，固件没能给 PD_VO1 上电时也是 1。还没上过板，只在模拟芯片和模拟 PHY 上测过。
+记录里的 `Pd_HostOnly` 说明是哪一种：1 表示只管 5 V，固件没能给 PD_VO1 上电时也是 1。TaishanPi 3M 上，驱动已经接管过开机前插好的显示器（2026-12-27）；为另一个方向重新设置 PHY，还没有在板子上成功过。
 
 | | TaishanPi 3M | CM5-IO |
 |---|---|---|
@@ -43,7 +43,8 @@ Pin D 是 2 条 DP + USB3，pin C/E 是 4 条 DP、无 USB3。改映射会复位
 和 RK3588 不同的地方：
 
 - 不管哪种 pin assignment 都只用两条 DP lane，另外两条留给 USB3。所以只有 DisplayPort 插头的方向和 PHY 现有的方向相反时，才重新设置 PHY。PHY 现有的方向是开机时插着的方向，口空着时按正插。
-- 复位 PHY 期间，在 USB GRF 里关掉 `XHC0` 的 USB3 端口并改用 UTMI 时钟（0x1189），端口数不变：没有时钟的 USB3 端口在读寄存器时会返回总线错误，Windows 会因此蓝屏。PHY 锁不住时就保持这个状态：这个口只有 USB 2.0，没有 DisplayPort，直到下次重启。
+- 复位 PHY 期间，在 USB GRF 里关掉 `XHC0` 的 USB3 端口并改用 UTMI 时钟（0x1189），端口数不变：没有时钟的 USB3 端口在读寄存器时会返回总线错误，Windows 会因此蓝屏。这期间控制器的 PIPE 一侧保持复位（GUSB3PIPECTL 位 31），和主线的 dwc3-rockchip.c 一样：否则切换时钟之后，PHY 的 LCPLL 有时锁不住。驱动等锁定 1 秒，最多试三次。设置失败时，这个口只有 USB 2.0，没有 DisplayPort；下次插上显示器会重新设置。
+- 上一次设置的情况：`Pd_PhyStep`（0 成功，1 参考时钟不是 24 MHz，2 PMA 一直在复位，3 PMA 写不进去，4 LCPLL 锁不住）、`Pd_PhyTries`、`Pd_PhyLockUs`、`Pd_PhyLcpll`（含 0xC0 为已锁定）；以及设置之前读到的：`Pd_PhyGate`（PMU1CRU GATE_CON0，位 12 和 15 是 PHY 的时钟门控）、`Pd_PhyU3`（USB3 端口）、`Pd_PhyPipe`（GUSB3PIPECTL）。
 - `Remap`（Device Parameters）：1（默认）如上；0 从不重新设置，反着插的显示器不亮（`Pd_WrongSide` 为 1），把插头翻过来即可；2 对 USB 设备也重新设置，否则反着插的 USB 设备只有 USB 2.0 速度。
 - `HostOnly` 设为 1（Device Parameters）：不管固件声明什么，只管 5 V。
 - 固件已经供电的设备，驱动启动时不会断电：Windows 可能就装在上面。对方给出 Rp（充电器、电脑）时，这边的 5 V 总是关着。

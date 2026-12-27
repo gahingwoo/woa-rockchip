@@ -30,6 +30,8 @@ enum {
     UD76_CRU = UDPHY_CRU,           /* 0x27220000: PMU1CRU, the PHY's resets */
     UD76_PMU,                       /* 0x27380000: power domain states */
     UD76_TOPCRU,                    /* 0x27200000: CRU, DP0's clock gates */
+    UD76_DWC3,                      /* 0x2300C000: DRD0's DWC3 global registers */
+    UD76_OSCGRF,                    /* 0x26024000: PMU0_GRF, the PHY's reference clock */
     UD76_BLOCKS
 };
 
@@ -38,21 +40,39 @@ enum {
  * then. Reads only. */
 int Ud76Powered(const UDPHY_OPS *o);
 
-/* What the PHY carries now, as UdphyReadMap; *DpOn: a monitor has the DP
+/* What the last Ud76Apply did, for the trace: the step it stopped at, tries,
+ * the lock's time (at least; in steps of 10 ms after the first 10 ms) and
+ * CMN_ANA_LCPLL_DONE (0xC0: locked), and what it found: the PHY's clock gates
+ * (PMU1CRU GATE_CON0), the USB3 port (USB3OTG0_CON1) and GUSB3PIPECTL. */
+enum {
+    UD76_STEP_DONE = 0,
+    UD76_STEP_REFCLK = 1,           /* the reference clock is not the crystal */
+    UD76_STEP_APB = 2,              /* the PMA's APB reset does not come off */
+    UD76_STEP_PMA = 3,              /* PMA writes do not take */
+    UD76_STEP_LOCK = 4              /* the LCPLL does not lock */
+};
+typedef struct {
+    unsigned int Step, Tries, LockUs, Lcpll, Gate, Usb3, Pipe;
+} UD76_LAST;
+extern UD76_LAST Ud76Last;
+
+/* What the PHY carries now, as UdphyReadMap; 0 too after a set-up that
+ * failed, so that the next monitor gets a new one; *DpOn: a monitor has the DP
  * lanes (HPD forced high too). */
 int Ud76ReadMap(const UDPHY_OPS *o, UDP_TYPEC_MAP *Map, int *DpOn);
 
-/* The USB3 port in USB_GRF: 1 enabled. 0: the firmware's PHY set-up failed. */
+/* The USB3 port in USB_GRF: 1 there, 0 taken away: the firmware's PHY set-up
+ * failed. */
 int Ud76Usb3Enabled(const UDPHY_OPS *o);
 
 /*
- * Set the PHY up again for Map: the USB3 port of the running xHC switched to
- * the UTMI clock and disabled (its port count stays), PHY resets, init
- * sequence, 24 MHz reference, lane mux, LCPLL lock (up to four tries, as the
- * firmware), the USB3 port back, then DP lanes, lane select and AUX polarity
- * when DpOn. 0, or -1 when the LCPLL did not lock: the USB3 port then stays
- * off and the xHC keeps its USB2 port. With Usb3Allowed 0 the USB3 port is
- * left as it is.
+ * Set the PHY up again for Map: the running xHC's PIPE side in reset, its USB3
+ * port switched to the UTMI clock and disabled (its port count stays), PHY
+ * resets, init sequence, 24 MHz reference, lane mux, LCPLL lock (1 s, up to
+ * three tries), the USB3 port and the PIPE side back, then DP lanes, lane
+ * select and AUX polarity when DpOn. 0, or -1 (Ud76Last.Step): the USB3 port
+ * then stays off and the xHC keeps its USB2 port; the next call starts over.
+ * With Usb3Allowed 0 the USB3 port is not enabled again.
  */
 int Ud76Apply(const UDPHY_OPS *o, const UDP_TYPEC_MAP *Map, int Usb3Allowed, int DpOn);
 

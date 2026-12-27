@@ -1025,6 +1025,9 @@ typedef struct {
     int Unlocked;           /* LCPLL polls to answer "not locked" */
     int Resets;
     int Usb3Writes;
+    int PipeLive;           /* the clock switched or the PHY reset with the PIPE side out of reset */
+    int NoPma;              /* PMA writes do not take */
+    unsigned int Us;
 } FAKE76;
 
 static FAKE76 G;
@@ -1062,12 +1065,21 @@ static void GWr(void *c, int b, unsigned int off, unsigned int v)
     unsigned int m = v >> 16, old = G.R[b][off / 4];
 
     (void)c;
-    if (b == UD76_PMU || b == UD76_TOPCRU)
+    if (b == UD76_PMU || b == UD76_TOPCRU || b == UD76_OSCGRF)
         CHECK(!"written");                          /* read only */
+    if (b == UD76_DWC3) {
+        CHECK(off == 0x2C0);
+        G.R[b][off / 4] = v;
+        return;
+    }
+    if (((b == UD76_USBGRF && off == 0x30) || (b == UD76_CRU && (off == 0xA00 || off == 0xA04))) &&
+        !(G.R[UD76_DWC3][0x2C0 / 4] >> 31))
+        G.PipeLive++;
     if (b == UD76_PMA) {
         if (G.R[UD76_CRU][0xA00 / 4] & 0x1000)
             G.PmaInReset++;
-        G.R[b][off / 4] = v;
+        if (!G.NoPma)
+            G.R[b][off / 4] = v;
         return;
     }
     G.R[b][off / 4] = (old & ~m) | (v & m);
@@ -1078,7 +1090,9 @@ static void GWr(void *c, int b, unsigned int off, unsigned int v)
     G3Check();
 }
 
-static const UDPHY_OPS GOps = { NULL, GRd, GWr, FDelay };
+static void GDelay(void *c, unsigned int us) { (void)c; G.Us += us; }
+
+static const UDPHY_OPS GOps = { NULL, GRd, GWr, GDelay };
 
 static void Phy76Boot(int Flip, unsigned int Usb3)
 {
@@ -1087,7 +1101,12 @@ static void Phy76Boot(int Flip, unsigned int Usb3)
     G.R[UD76_PMA][0x288 / 4] = Flip ? 0x30 : 0xC0;
     G.R[UD76_PMA][0x38C / 4] = 8;
     G.R[UD76_USBGRF][0x30 / 4] = Usb3;
+    G.R[UD76_CRU][0x800 / 4] = 0x9000;                      /* gated by someone */
+    G.R[UD76_DWC3][0x2C0 / 4] = 0x010E0002;
 }
+
+/* Lock polls in one try: 50 in the first 10 ms, then every 10 ms to 1 s. */
+#define LOCK_READS (50 + 99 + 1)
 
 static void TestPhy76(void)
 {
@@ -1127,10 +1146,12 @@ static void TestPhy76(void)
 
         /* the other way round, with two failed locks on the way */
         Phy76Boot(!flip, 0x1100);
-        G.Unlocked = 1250 * 2;
+        G.Unlocked = LOCK_READS * 2;
         CHECK(Ud76Apply(&GOps, &m, 1, 1) == 0);
-        CHECK(G.Resets == 3);
-        CHECK(G.PmaInReset == 0 && G.U3NoClock == 0);
+        CHECK(G.Resets == 3 && Ud76Last.Tries == 3 && Ud76Last.Step == UD76_STEP_DONE && Ud76Last.Lcpll == 0xC0);
+        CHECK(G.PmaInReset == 0 && G.U3NoClock == 0 && G.PipeLive == 0);
+        CHECK(G.R[UD76_DWC3][0x2C0 / 4] == 0x010E0002 && Ud76Last.Pipe == 0x010E0002);
+        CHECK(!(G.R[UD76_CRU][0x800 / 4] & 0x9000) && Ud76Last.Gate == 0x9000 && Ud76Last.Usb3 == 0x1100);
         CHECK((G.R[UD76_USBGRF][0x30 / 4] & 0xFFFF) == 0x1100);
         CHECK((G.R[UD76_PMA][0x288 / 4] & 0xFF) == lanes && (G.R[UD76_PMA][0x38C / 4] & 8));
         CHECK((G.R[UD76_VOGRF][0] & 0x3FF) == sel);
@@ -1142,9 +1163,39 @@ static void TestPhy76(void)
     G.Unlocked = 1 << 30;
     (void)UdpTypecMap(1, 2, &m);
     CHECK(Ud76Apply(&GOps, &m, 1, 1) != 0);
-    CHECK(G.Resets == 4 && G.U3NoClock == 0);
+    CHECK(G.Resets == 3 && G.U3NoClock == 0 && G.PipeLive == 0);
+    CHECK(Ud76Last.Step == UD76_STEP_LOCK && Ud76Last.Lcpll == 0x38 && Ud76Last.LockUs == 1000000);
     CHECK((G.R[UD76_USBGRF][0x30 / 4] & 0xFFFF) == 0x1189);
     CHECK((G.R[UD76_PMA][0x288 / 4] & 0x0F) == 0);
+    CHECK(!(G.R[UD76_DWC3][0x2C0 / 4] >> 31));
+    /* a restart of the driver finds no mapping, but may use USB3 again; the
+     * next monitor gets a new set-up, which works */
+    CHECK(!Ud76ReadMap(&GOps, &r, &dp) && !dp && Ud76Usb3Enabled(&GOps));
+    G.Unlocked = 0;
+    CHECK(Ud76Apply(&GOps, &m, 1, 1) == 0 && G.U3NoClock == 0 && G.PipeLive == 0);
+    CHECK((G.R[UD76_USBGRF][0x30 / 4] & 0xFFFF) == 0x1100 && Ud76ReadMap(&GOps, &r, &dp) && r.AuxInvert);
+
+    /* a lock as slow as the slowest seen (471 ms): the first try waits for it */
+    Phy76Boot(0, 0x1100);
+    G.Unlocked = 50 + 47;
+    CHECK(Ud76Apply(&GOps, &m, 1, 1) == 0 && G.Resets == 1 && Ud76Last.LockUs >= 471000);
+
+    /* Usb3 0: the port goes off with the PHY and stays off */
+    Phy76Boot(0, 0x1100);
+    CHECK(Ud76Apply(&GOps, &m, 0, 1) == 0 && G.U3NoClock == 0);
+    CHECK((G.R[UD76_USBGRF][0x30 / 4] & 0xFFFF) == 0x1189);
+
+    /* the firmware's set-up failed: no USB3 port, and none is made */
+    Phy76Boot(0, 0x0188);
+    CHECK(!Ud76Usb3Enabled(&GOps));
+
+    /* what else can stop it, once and by name */
+    Phy76Boot(0, 0x1100);
+    G.NoPma = 1;
+    CHECK(Ud76Apply(&GOps, &m, 1, 1) != 0 && Ud76Last.Step == UD76_STEP_PMA && G.Resets == 1);
+    Phy76Boot(0, 0x1100);
+    G.R[UD76_OSCGRF][0x18 / 4] = 0x10;
+    CHECK(Ud76Apply(&GOps, &m, 1, 1) != 0 && Ud76Last.Step == UD76_STEP_REFCLK && G.Resets == 0);
 
     /* PMA in reset: nothing is read or written there */
     Phy76Boot(0, 0x1100);

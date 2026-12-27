@@ -81,8 +81,9 @@ from what the firmware declares:
 | I2C, one `GpioIo` (VBUS) | "USB-C port driver" (TaishanPi 3M) | the port's 5 V only: no PD, no PHY register |
 
 `Pd_HostOnly` in the trace says which: 1 for the 5 V only, also when the
-firmware could not power PD_VO1. Not run on a board, only against a simulated
-chip and PHY.
+firmware could not power PD_VO1. On the TaishanPi 3M the driver has taken over a
+monitor that was plugged in at the start (2026-12-27). Setting the PHY up again
+for the other orientation has not worked on a board yet.
 
 | | TaishanPi 3M | CM5-IO |
 |---|---|---|
@@ -100,8 +101,16 @@ Differences from the RK3588:
 - Around that reset the USB3 port of `XHC0` is disabled in the USB GRF and
   runs from the UTMI clock (0x1189), with its port count kept: a USB3 port
   without a clock answers a register read with a bus error, which Windows
-  turns into a blue screen. A PHY that does not lock leaves it so: USB 2.0 on
-  the port, no DisplayPort, until the next restart.
+  turns into a blue screen. The controller's PIPE side is in reset meanwhile
+  (GUSB3PIPECTL bit 31), as in mainline's dwc3-rockchip.c: otherwise the
+  PHY's LCPLL sometimes does not lock after the clock was switched. The driver
+  waits 1 s for the lock, three times. If the set-up fails, the port runs at
+  USB 2.0 without DisplayPort, and the next monitor plugged in gets a new one.
+- What the last set-up did: `Pd_PhyStep` (0 done, 1 the reference clock is not
+  24 MHz, 2 the PMA stays in reset, 3 PMA writes do not take, 4 the LCPLL does not
+  lock), `Pd_PhyTries`, `Pd_PhyLockUs`, `Pd_PhyLcpll` (0xC0 set: locked), and what it
+  found: `Pd_PhyGate` (PMU1CRU GATE_CON0, bits 12 and 15 gate the PHY),
+  `Pd_PhyU3` (the USB3 port), `Pd_PhyPipe` (GUSB3PIPECTL).
 - `Remap` (Device Parameters): 1 (default) as above; 0 never, and a monitor
   plugged in the other way round stays dark (`Pd_WrongSide` 1): turn the plug;
   2 also for a USB device, which otherwise runs at USB 2.0 speed when it is

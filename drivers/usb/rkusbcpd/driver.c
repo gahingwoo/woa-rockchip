@@ -100,8 +100,10 @@ static const ULONG64 Phy76Pa[UD76_BLOCKS] = {
     0x27220000ull,      /* PMU1CRU */
     0x27380000ull,      /* PMU */
     0x27200000ull,      /* CRU */
+    0x2300C000ull,      /* DRD0's DWC3 global registers */
+    0x26024000ull,      /* PMU0_GRF */
 };
-static const ULONG Phy76Len[UD76_BLOCKS] = { 0x3000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000 };
+static const ULONG Phy76Len[UD76_BLOCKS] = { 0x3000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000 };
 
 /* The PHY of the SoC. */
 typedef struct {
@@ -532,9 +534,18 @@ static BOOLEAN PhyWork(PPD_CONTEXT Ctx, BOOLEAN Remap)
         r = Ctx->Phy->Apply(&Ctx->PhyOps, &p->Map, Ctx->Usb3Allowed, dp);
         Stage(61, r == 0 ? STATUS_SUCCESS : STATUS_TIMEOUT);
         Ctx->PhyApplies++;
+        if (Ctx->Rk3576) {
+            Trace(Ctx, L"Pd_PhyStep", Ud76Last.Step);
+            Trace(Ctx, L"Pd_PhyTries", Ud76Last.Tries);
+            Trace(Ctx, L"Pd_PhyLockUs", Ud76Last.LockUs);
+            Trace(Ctx, L"Pd_PhyLcpll", Ud76Last.Lcpll);
+            Trace(Ctx, L"Pd_PhyGate", Ud76Last.Gate);
+            Trace(Ctx, L"Pd_PhyU3", Ud76Last.Usb3);
+            Trace(Ctx, L"Pd_PhyPipe", Ud76Last.Pipe);
+        }
         if (r != 0) {
             Ctx->PhyFails++;
-            PD_LOG("PHY set-up: LCPLL did not lock, USB3 left off%s", "");
+            PD_LOG("PHY set-up failed (step %u), USB3 left off", Ctx->Rk3576 ? Ud76Last.Step : UD76_STEP_LOCK);
             if (Ctx->Rk3576) {
                 /* No lanes for DP either: back to a USB device, and the
                  * display driver may go on (nothing to start for it). */
@@ -627,7 +638,7 @@ VOID PdWorker(PVOID Context)
         RkPortSetPhyMap(&ctx->Port, &m, valid);
         ctx->PhyDpOn = (BOOLEAN)(valid && dpOn);
         ctx->Port.PhyDpOn = ctx->PhyDpOn;
-        if (!ctx->Phy->Usb3Enabled(&ctx->PhyOps) && valid && m.Usb) {
+        if (!ctx->Phy->Usb3Enabled(&ctx->PhyOps) && (ctx->Rk3576 || (valid && m.Usb))) {
             /* The firmware left USB3 off on a mapping that has it: the setup
              * option says so. */
             ctx->Usb3Allowed = FALSE;
