@@ -55,9 +55,8 @@ has the untested build of `main`).
   (`rkvenc`).
 - TaishanPi 3M: also `rkvenc` for the RK3576's encoder (H.264). On the CM5-IO
   and the ROCK 4D it comes with `/optional`.
-- TaishanPi 3M: also `rkusbcpd`, monitors on USB-C and the port's 5 V, for
-  firmware that declares the port ("USB-C DisplayPort" on). On the CM5-IO it
-  comes with `/optional`.
+- TaishanPi 3M and CM5-IO: also `rkusbcpd`, monitors on USB-C and the port's
+  5 V, for firmware that declares the port ("USB-C DisplayPort" on).
 - Any other RK3588 or RK3588S board (`rk3588`): the GPU, the video decoders,
   the NPU and the USB 2.0 ports, see [below](#any-other-rk3588-board).
 
