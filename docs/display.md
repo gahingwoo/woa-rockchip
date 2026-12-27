@@ -27,7 +27,8 @@ run this as administrator and restart:
     reg add "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP7402\0\Device Parameters" /v HdmiHpd /t REG_DWORD /d 3 /f
 
 TaishanPi 4M: with driver package 0.9.1, two HDMI monitors and the DSI screen
-work at the same time, and Win+P has "Duplicate" too.
+work at the same time, and Win+P has "Duplicate" too. With three displays
+connected, Windows may duplicate only two of them; the third then has no signal.
 
 ## USB-C monitors
 

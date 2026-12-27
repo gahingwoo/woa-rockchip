@@ -19,7 +19,7 @@ TaishanPi 3M：想在插上显示器时让桌面转到 HDMI，以管理员身份
 
     reg add "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP7402\0\Device Parameters" /v HdmiHpd /t REG_DWORD /d 3 /f
 
-TaishanPi 4M：装 0.9.1 驱动包后，两个 HDMI 显示器和 DSI 屏可以同时用，Win+P 里也能选“复制”。
+TaishanPi 4M：装 0.9.1 驱动包后，两个 HDMI 显示器和 DSI 屏可以同时用，Win+P 里也能选“复制”。接了三块屏时，Windows 可能只复制其中两块，第三块没有信号。
 
 ## USB-C 显示器
 
