@@ -181,6 +181,25 @@ static void TestWakeNoClock(void)
     CHECK(stalls == 0);
 }
 
+static int mie(void) { return (mem[P_OHCI][OHCI_INTERRUPT_ENABLE / 4] & OHCI_INT_MIE) != 0; }
+
+/* The line must stay low until KMDF has the interrupt connected, and again once it lets go. */
+static void TestInterruptGate(void)
+{
+    CHECK(NT_SUCCESS(bring(0)));
+    CHECK(!mie());
+    OhciInterruptDpcWork(Hc);
+    CHECK(!mie());
+    CHECK(NT_SUCCESS(OhciEvtInterruptEnable(NULL, &device)) && mie());
+    OhciEvtControllerReset(&ucx);
+    CHECK(mie());
+    CHECK(NT_SUCCESS(OhciEvtInterruptDisable(NULL, &device)) && !mie());
+    OhciInterruptDpcWork(Hc);
+    CHECK(!mie());
+    CHECK(NT_SUCCESS(OhciEvtD0Exit(&device, WdfPowerDeviceD3)));
+    CHECK(NT_SUCCESS(OhciEvtD0Entry(&device, WdfPowerDeviceD3)) && !mie());
+}
+
 /* The reset takes the bus down, so every device is back at address 0. */
 static void TestReset(void)
 {
@@ -228,6 +247,7 @@ int main(void)
     TestWake(0);
     TestWake(1);
     TestWakeNoClock();
+    TestInterruptGate();
     TestReset();
     free(testDma);
     if (fails)

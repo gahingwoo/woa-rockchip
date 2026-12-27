@@ -365,6 +365,7 @@ typedef struct _OHCI_CONTROLLER {
     ULONG           Hist[OHCI_HIST_COUNT][2];      /* event, HcRhPortStatus */
     ULONG           HistLastPs;     /* GetPortStatus value last recorded */
     BOOLEAN         Started;        /* in D0 and operational */
+    BOOLEAN         IrqConnected;   /* KMDF has the interrupt connected: MIE may be on */
     BOOLEAN         SkeletonBuilt;
     BOOLEAN         RhscMasked;     /* RHSC off until the hub clears the changes */
     ULONG           NumPorts;
@@ -507,6 +508,7 @@ static __forceinline ULONG OhciTdFromPa(POHCI_CONTROLLER Hc, ULONG Pa)
 NTSTATUS OhciAllocateDma(POHCI_CONTROLLER Hc);
 NTSTATUS OhciStart(POHCI_CONTROLLER Hc);
 VOID     OhciStop(POHCI_CONTROLLER Hc);
+VOID     OhciInterruptsOn(POHCI_CONTROLLER Hc);
 ULONG    OhciFrameNumber(POHCI_CONTROLLER Hc);
 VOID     OhciInterruptDpcWork(POHCI_CONTROLLER Hc);
 USHORT   OhciAllocTd(POHCI_CONTROLLER Hc, USHORT Pipe);

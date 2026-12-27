@@ -28,6 +28,8 @@ static EVT_WDF_DEVICE_RELEASE_HARDWARE OhciEvtReleaseHardware;
 static EVT_WDF_DEVICE_D0_ENTRY OhciEvtD0Entry;
 static EVT_WDF_DEVICE_D0_EXIT OhciEvtD0Exit;
 static EVT_WDF_DEVICE_D0_ENTRY_POST_INTERRUPTS_ENABLED OhciEvtD0EntryPostInterruptsEnabled;
+static EVT_WDF_INTERRUPT_ENABLE OhciEvtInterruptEnable;
+static EVT_WDF_INTERRUPT_DISABLE OhciEvtInterruptDisable;
 static EVT_WDF_INTERRUPT_ISR OhciEvtIsr;
 static EVT_WDF_INTERRUPT_DPC OhciEvtDpc;
 static EVT_WDF_IO_QUEUE_IO_DEVICE_CONTROL OhciEvtIoDeviceControl;
@@ -89,6 +91,8 @@ OhciEvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
         return status;
 
     WDF_INTERRUPT_CONFIG_INIT(&interruptConfig, OhciEvtIsr, OhciEvtDpc);
+    interruptConfig.EvtInterruptEnable = OhciEvtInterruptEnable;
+    interruptConfig.EvtInterruptDisable = OhciEvtInterruptDisable;
     status = WdfInterruptCreate(device, &interruptConfig, WDF_NO_OBJECT_ATTRIBUTES, &Hc->Interrupt);
     if (!NT_SUCCESS(status))
         return status;
@@ -261,6 +265,32 @@ OhciEvtD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE PreviousState)
     return STATUS_SUCCESS;
 }
 
+/* The interrupt is connected; KMDF holds its lock here and in the disable. */
+static NTSTATUS
+OhciEvtInterruptEnable(WDFINTERRUPT Interrupt, WDFDEVICE Device)
+{
+    POHCI_CONTROLLER Hc = OhciFdoContext(Device)->Hc;
+
+    UNREFERENCED_PARAMETER(Interrupt);
+    Hc->IrqConnected = TRUE;
+    OhciInterruptsOn(Hc);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+OhciEvtInterruptDisable(WDFINTERRUPT Interrupt, WDFDEVICE Device)
+{
+    POHCI_CONTROLLER Hc = OhciFdoContext(Device)->Hc;
+
+    UNREFERENCED_PARAMETER(Interrupt);
+    Hc->IrqConnected = FALSE;
+    if (Hc->Regs != NULL) {
+        OhciWrite(Hc, OHCI_INTERRUPT_DISABLE, OHCI_INT_MIE);
+        (VOID)OhciRead(Hc, OHCI_INTERRUPT_ENABLE);  /* the write arrives before the disconnect */
+    }
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS
 OhciEvtD0EntryPostInterruptsEnabled(WDFDEVICE Device, WDF_POWER_DEVICE_STATE PreviousState)
 {
@@ -418,6 +448,9 @@ OhciEvtControllerReset(UCXCONTROLLER UcxController)
         UcxControllerSetFailed(UcxController);
         return;
     }
+    WdfInterruptAcquireLock(Hc->Interrupt);
+    OhciInterruptsOn(Hc);
+    WdfInterruptReleaseLock(Hc->Interrupt);
     UCX_CONTROLLER_RESET_COMPLETE_INFO_INIT(&info, UcxControllerStateLost, TRUE);
     UcxControllerResetComplete(UcxController, &info);
 }

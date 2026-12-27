@@ -150,6 +150,9 @@ interrupt transfers go in 4096-byte chunks.
   enabled only while something waits (OHCI 5.2.7.1.2).
 - One URB per endpoint at a time (sequential queues). The ED's dummy TD
   becomes the transfer's first TD and a new dummy is appended.
+- MIE goes on in EvtInterruptEnable, never in D0Entry: until the connect
+  has returned KMDF answers an interrupt without calling the ISR, and the
+  level line holds the connecting CPU for good (bugcheck 0x133, 2026-12-27).
 - The ISR masks MIE only. The DPC reads the HCCA done head while WDH is
   still set (so the controller cannot overwrite it), then clears WDH.
   RHSC is masked until the hub has cleared every change bit, as Linux

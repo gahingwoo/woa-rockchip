@@ -465,8 +465,14 @@ OhciStart(POHCI_CONTROLLER Hc)
     Hc->FrameHigh = 0;
     Hc->RhscMasked = FALSE;
     Hc->Started = TRUE;
-    /* SF too: waits left from before a stop finish, then it turns itself off. */
-    OhciWrite(Hc, OHCI_INTERRUPT_ENABLE, OHCI_INT_MIE | OHCI_INT_WDH | OHCI_INT_UE |
+    /*
+     * SF too: waits left from before a stop finish, then it turns itself off.
+     * MIE stays off: SF comes within 1 ms, and until IoConnectInterruptEx has
+     * returned KMDF answers an interrupt without calling the ISR. Taken by the
+     * CPU that is connecting it, the level line then never lets that CPU go
+     * (bugcheck 0x133). OhciInterruptsOn sets MIE.
+     */
+    OhciWrite(Hc, OHCI_INTERRUPT_ENABLE, OHCI_INT_WDH | OHCI_INT_UE |
               OHCI_INT_FNO | OHCI_INT_RHSC | OHCI_INT_SO | OHCI_INT_SF);
     OhciMark(Hc, OHCI_STAGE_INT_ENABLED);
     OhciWrite(Hc, OHCI_CONTROL, (ctrl & OHCI_CTRL_RWC) | OHCI_CTRL_CBSR_4_1 |
@@ -492,6 +498,14 @@ OhciStart(POHCI_CONTROLLER Hc)
         OhciSleepMs(max(2 * OHCI_RHA_POTPGT(rha), 20u));
     }
     return STATUS_SUCCESS;
+}
+
+/* MIE on, if the interrupt is connected. The caller holds the interrupt lock. */
+VOID
+OhciInterruptsOn(POHCI_CONTROLLER Hc)
+{
+    if (Hc->IrqConnected && Hc->Started && !Hc->Storm)
+        OhciWrite(Hc, OHCI_INTERRUPT_ENABLE, OHCI_INT_MIE);
 }
 
 VOID
@@ -643,8 +657,9 @@ OhciInterruptDpcWork(POHCI_CONTROLLER Hc)
     }
 
     /* The ISR masked MIE; every source above has been handled. */
-    if (!Hc->Storm)
-        OhciWrite(Hc, OHCI_INTERRUPT_ENABLE, OHCI_INT_MIE);
+    WdfInterruptAcquireLock(Hc->Interrupt);
+    OhciInterruptsOn(Hc);
+    WdfInterruptReleaseLock(Hc->Interrupt);
     WdfSpinLockRelease(Hc->Lock);
 
     if (portChanged && Hc->RootHub != NULL) {
