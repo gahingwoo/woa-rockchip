@@ -48,6 +48,7 @@ tspi3m,cm5io,rock4d         ACPI\RKCP3005             RK3576  rk3576-null
 rock4d                      ACPI\HISI0031             RK3576  rk3576-null
 tspi3m,cm5io,rock4d         ACPI\AMZN0001             RK3576  rk3576-null
 tspi3m,cm5io,rock4d         ACPI\RKCP7402             RK3576  maliwddm
+tspi3m,cm5io                ACPI\RKCP7302             22000-  rkusbcpd
 tspi3m,cm5io,rock4d         ACPI\RKCP7403             RK3576  malivop
 tspi3m,cm5io,rock4d         ACPI\RKCP3576             RK3576  rknpu
 
