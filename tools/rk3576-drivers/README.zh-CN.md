@@ -34,7 +34,7 @@ Maskrom Studio 按所选的板子安装它。从[最新正式版](https://github
   另有 Recovery 键（`rk3xsaradc`，作电源键）和状态 LED（`rkled`）。`rk3576-null` 给调试串口、PCIe 寄存器和引脚控制器起名字。
   只有加 `/optional` 才装的：实验性的[视频编码器](../../docs/video-encoder.zh-CN.md)（`rkvenc`）。
 - 泰山派 3M：另有 RK3576 编码器用的 `rkvenc`（H.264）。CM5-IO 和 ROCK 4D 要加 `/optional`。
-- 泰山派 3M 和 CM5-IO 加 `/optional`：管 USB-C 口 5 V 的 `rkusbcpd`，要打开一个默认关闭的固件选项。
+- 泰山派 3M：另有 `rkusbcpd`，管 USB-C 口上的显示器和这个口的 5 V，固件要声明这个接口（"USB-C DisplayPort" 打开）。CM5-IO 要加 `/optional`。
 - 其他任何 RK3588 或 RK3588S 板子（`rk3588`）：GPU、视频解码、NPU 和 USB 2.0 口，见[下文](#其他-rk3588-板子)。
 
 Windows 10（19041 到 19045）和 Windows 11 各装适合自己版本号的驱动：Windows 10 上以太网用
