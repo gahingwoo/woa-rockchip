@@ -18,8 +18,7 @@ concurrency:
 
 jobs:
   contributor:
-    # @main once contributor-ci is merged there
-    uses: gahingwoo/edk2-extras/.github/workflows/contributor-check.yml@contributor-ci
+    uses: gahingwoo/edk2-extras/.github/workflows/contributor-check.yml@main
     with:
       # Only what must not become public blocks: secrets, private names, home
       # folder paths, unknown binaries.  The rest is a remark.
