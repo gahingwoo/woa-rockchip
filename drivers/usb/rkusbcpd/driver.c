@@ -84,8 +84,9 @@ static const ULONG64 PhyPa[UDPHY_BLOCKS] = {
     0xFD5AC000ull,      /* USB_GRF */
     0xFD5A6000ull,      /* VO0_GRF */
     0xFD7C0000ull,      /* CRU */
+    0xFC00C000ull,      /* USB3OTG0's DWC3 global registers */
 };
-static const ULONG PhyLen[UDPHY_BLOCKS] = { 0x3000, 0x1000, 0x1000, 0x1000, 0x1000 };
+static const ULONG PhyLen[UDPHY_BLOCKS] = { 0x3000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000 };
 
 /* The FUSB302's hardware ID says which SoC it is on. */
 static const char *const PdHids[] = { "RKCP0302" /* RK3588 */, "RKCP7302" /* RK3576 */ };

@@ -55,6 +55,10 @@
 #define U3OTG_ENABLED           0x1100u
 #define U3OTG_HELD              0x1189u
 
+/* USB3OTG0's DWC3: GUSB3PIPECTL, bit 31 the soft reset of its PIPE side */
+#define GUSB3PIPECTL            0x02C0
+#define PHYSOFTRST              (1u << 31)
+
 /* CRU soft resets of PHY0 (UsbDpPhyDxe.c usbdp_phy[0]) */
 #define RST_INIT                0xA08, 8
 #define RST_CMN                 0xA08, 9
@@ -189,8 +193,13 @@ int UdphyApply(const UDPHY_OPS *o, const UDP_TYPEC_MAP *m, int Usb3Allowed, int 
     unsigned int i, v = 0;
     int usb = m->Usb && Usb3Allowed, ok = 0;
 
-    /* udphy_disable, the u3 port off while the PHY is down */
+    /* udphy_disable, the u3 port off while the PHY is down. The controller's
+     * PIPE side goes into reset before its clock is switched and stays there
+     * until the PHY is up: mainline dwc3-rockchip.c, phy-rockchip-usbdp.c
+     * commit e5c12726d481 (else the LCPLL sometimes does not lock again). */
+    Wr(o, UDPHY_DWC3, GUSB3PIPECTL, Rd(o, UDPHY_DWC3, GUSB3PIPECTL) | PHYSOFTRST);
     U3Port(o, 1);
+    o->DelayUs(o->Ctx, 10);
     Reset(o, RST_INIT, 1);
     Reset(o, RST_CMN, 1);
     Reset(o, RST_LANE, 1);
@@ -216,8 +225,8 @@ int UdphyApply(const UDPHY_OPS *o, const UDP_TYPEC_MAP *m, int Usb3Allowed, int 
     if (m->Usb) {
         Reset(o, RST_CMN, 0);
         Reset(o, RST_LANE, 0);
-        /* LCPLL lock, 100 x 200 us (rk3588_udphy_status_check) */
-        for (i = 0; i < 100; i++) {
+        /* LCPLL lock, 500 x 200 us (rk_udphy_status_check) */
+        for (i = 0; i < 500; i++) {
             unsigned int s = Rd(o, UDPHY_PMA, CMN_ANA_LCPLL_DONE);
             if ((s & CMN_ANA_LCPLL_AFC_DONE) && (s & CMN_ANA_LCPLL_LOCK_DONE)) {
                 ok = 1;
@@ -232,6 +241,7 @@ int UdphyApply(const UDPHY_OPS *o, const UDP_TYPEC_MAP *m, int Usb3Allowed, int 
     }
     if (usb)
         U3Port(o, 0);
+    Wr(o, UDPHY_DWC3, GUSB3PIPECTL, Rd(o, UDPHY_DWC3, GUSB3PIPECTL) & ~PHYSOFTRST);
 
     /* rockchip_dpphy_power_on: lanes enabled, lane select and AUX polarity */
     if (DpOn) {

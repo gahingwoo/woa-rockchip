@@ -781,6 +781,7 @@ typedef struct {
     unsigned int R[UDPHY_BLOCKS][0x2000];
     int PmaInResetAccess;
     int U3InReset, U3Lost;
+    int PipeLive;       /* the clock switched or the PHY reset with the PIPE side out of reset */
 } FAKEPHY;
 
 static FAKEPHY F;
@@ -802,7 +803,13 @@ static void FWr(void *c, int b, unsigned int off, unsigned int v)
         if (F.R[UDPHY_CRU][0xB20 / 4] & 4)
             F.PmaInResetAccess++;
         F.R[b][off / 4] = v;
+    } else if (b == UDPHY_DWC3) {
+        CHECK(off == 0x2C0);
+        F.R[b][off / 4] = v;
     } else {
+        if (((b == UDPHY_USBGRF && off == 0x1c) || (b == UDPHY_CRU && (off == 0xA08 || off == 0xB20))) &&
+            !(F.R[UDPHY_DWC3][0x2C0 / 4] >> 31))
+            F.PipeLive++;
         /* hiword mask */
         unsigned int m = v >> 16;
         F.R[b][off / 4] = (F.R[b][off / 4] & ~m) | (v & m);
@@ -826,6 +833,7 @@ static void TestPhy(void)
     int dp;
 
     memset(&F, 0, sizeof(F));
+    F.R[UDPHY_DWC3][0x2C0 / 4] = 0x010E0002;
     F.R[UDPHY_CRU][0xB20 / 4] = 4;          /* PMA in reset */
     CHECK(!UdphyPmaAccessible(&POps));
     CHECK(!UdphyReadMap(&POps, &r, &dp));
@@ -865,7 +873,8 @@ static void TestPhy(void)
     CHECK(!UdphyUsb3Enabled(&POps));
 
     /* the port never runs while the PHY is in reset, and its count stays */
-    CHECK(F.U3InReset == 0 && F.U3Lost == 0);
+    CHECK(F.U3InReset == 0 && F.U3Lost == 0 && F.PipeLive == 0);
+    CHECK(F.R[UDPHY_DWC3][0x2C0 / 4] == 0x010E0002);
 
     /* DP on a PHY that has the mapping already: lanes only, no reset */
     F.R[UDPHY_CRU][0xA08 / 4] = 0;

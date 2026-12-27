@@ -21,6 +21,7 @@ enum {
     UDPHY_USBGRF,       /* 0xFD5AC000: USB_GRF */
     UDPHY_VOGRF,        /* 0xFD5A6000: VO0_GRF */
     UDPHY_CRU,          /* 0xFD7C0000 */
+    UDPHY_DWC3,         /* 0xFC00C000: USB3OTG0's DWC3 global registers */
     UDPHY_BLOCKS
 };
 
