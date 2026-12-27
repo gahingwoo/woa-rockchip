@@ -38,10 +38,22 @@
 #define PHYGRF_LOW_PWRN         13
 #define PHYGRF_RX_LFPS          14
 
-/* USB_GRF usb3otg0_cfg (0x001c, bits 15:0): 0x1100 disabled, 0x0188 enabled */
+/*
+ * USB_GRF_USB3OTG0_CON1, bits 15:0 in the RK3576 TRM's names: 15:12
+ * host_num_u3_port, 11:8 host_num_u2_port, 7 pipe_clk_sel (1: the UTMI clock
+ * in place of the PHY's), 3:2 phystatus_con (2: PhyStatus held at 0),
+ * 0 host_u3_port_disable.
+ *
+ * 0x1100 is the port with USB3. Mainline's rk_udphy_u3_port_disable writes
+ * 0x0188 to disable it (its register table names the two values the other
+ * way round): no USB3 port, and Windows gives up an xHC whose port count drops
+ * under its USB3 capability. HELD keeps the count and disables the port with
+ * its own bit; it is what the firmware writes (UsbDpPhyDxe.c
+ * U3_PORT_DISABLED_KEPT).
+ */
 #define USBGRF_U3OTG0           0x001c
-#define U3OTG_DISABLE           0x1100u
-#define U3OTG_ENABLE            0x0188u
+#define U3OTG_ENABLED           0x1100u
+#define U3OTG_HELD              0x1189u
 
 /* CRU soft resets of PHY0 (UsbDpPhyDxe.c usbdp_phy[0]) */
 #define RST_INIT                0xA08, 8
@@ -148,14 +160,19 @@ int UdphyReadMap(const UDPHY_OPS *o, UDP_TYPEC_MAP *Map, int *DpOn)
     return 1;
 }
 
+unsigned int UdphyUsb3Port(const UDPHY_OPS *o)
+{
+    return Rd(o, UDPHY_USBGRF, USBGRF_U3OTG0) & 0xFFFFu;
+}
+
 int UdphyUsb3Enabled(const UDPHY_OPS *o)
 {
-    return (Rd(o, UDPHY_USBGRF, USBGRF_U3OTG0) & 0xFFFFu) != U3OTG_DISABLE;
+    return UdphyUsb3Port(o) == U3OTG_ENABLED;
 }
 
 static void U3Port(const UDPHY_OPS *o, int Disable)
 {
-    Hw(o, UDPHY_USBGRF, USBGRF_U3OTG0, 0, 15, Disable ? U3OTG_DISABLE : U3OTG_ENABLE);
+    Hw(o, UDPHY_USBGRF, USBGRF_U3OTG0, 0, 15, Disable ? U3OTG_HELD : U3OTG_ENABLED);
 }
 
 static void DplaneSelect(const UDPHY_OPS *o, const UDP_TYPEC_MAP *m)

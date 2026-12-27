@@ -23,7 +23,9 @@ pnputil /add-driver rkusbcpd.inf /install
 Trace: `Pd_*` values under
 `HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP0302\0\Device Parameters`
 (`Pd_State` 1 idle, 3 USB device, 4 DisplayPort; `Pd_Lanes`, `Pd_Pin`,
-`Pd_Adopted`, `Pd_PhyApplies`). Settings there: `Usb3` (1), `UseIrq` (1),
+`Pd_Adopted`, `Pd_PhyApplies`; `Pd_U3AtStart` the USB3 port as the firmware
+left it: 0x1100 on, 0x1189 or 0x0188 off; `Pd_Usb3Allowed` 1: rkusbcpd may turn
+it on). Settings there: `Usb3` (1), `UseIrq` (1),
 `VbusMilliAmps` (1500), `Vconn` (1), `PhyWithoutAck` (0).
 
 How far a start got, written to disk at each step so it survives a crash:

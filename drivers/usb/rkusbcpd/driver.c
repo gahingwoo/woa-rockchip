@@ -588,6 +588,8 @@ VOID PdWorker(PVOID Context)
              * option says so. */
             ctx->Usb3Allowed = FALSE;
         }
+        Trace(ctx, L"Pd_U3AtStart", UdphyUsb3Port(&ctx->PhyOps));
+        Trace(ctx, L"Pd_Usb3Allowed", ctx->Usb3Allowed);
     }
     Trace(ctx, L"Pd_PhyAtStart", valid ? (m.DpLanes | (m.AuxInvert ? 0x100u : 0) | (dpOn ? 0x1000u : 0)) : 0xFFFFFFFFu);
     Stage(51, STATUS_SUCCESS);

@@ -42,7 +42,9 @@ int UdphyPmaAccessible(const UDPHY_OPS *o);
  * describe no Type-C mapping; *DpOn: DP lanes enabled and DP_INIT_RSTN set. */
 int UdphyReadMap(const UDPHY_OPS *o, UDP_TYPEC_MAP *Map, int *DpOn);
 
-/* The u3 port in USB_GRF: 1 enabled (the firmware's USB3 state). */
+/* The u3 port in USB_GRF: the register's low half; 1 enabled (the firmware's
+ * USB3 state). */
+unsigned int UdphyUsb3Port(const UDPHY_OPS *o);
 int UdphyUsb3Enabled(const UDPHY_OPS *o);
 
 /*
