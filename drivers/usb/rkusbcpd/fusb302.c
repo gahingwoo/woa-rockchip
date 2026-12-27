@@ -645,7 +645,7 @@ static void PdEnterDp(PD_CTX *c, upd_u32 AdoptLanes)
         if (AdoptLanes == 4 && UpdDpPinLanes(pin) != 4)
             pin = (UpdDpUfpPins(dp->ModeVdo) & UPD_DP_PIN_C) ? UPD_DP_PIN_C :
                   (UpdDpUfpPins(dp->ModeVdo) & UPD_DP_PIN_E) ? UPD_DP_PIN_E : pin;
-        if (UpdDpPinLanes(pin) == AdoptLanes) {
+        if (UpdDpPinLanes(pin) == AdoptLanes || AdoptLanes == FUSB_ADOPT_ANY) {
             dp->ConfigVdo = UpdDpConfigVdo(dp->ModeVdo, pin);
             goto configured;
         }
@@ -894,6 +894,7 @@ void RkPortInit(RK_PORT *p, const FUSB_OPS *Ops, upd_u32 VbusMilliAmps, int Vcon
     p->VconnSupply = VconnSupply;
     p->UseIrq = UseIrq;
     p->VbusOn = -1;
+    p->Remap = RK_PORT_REMAP_ALWAYS;
     (void)UdpTypecMap(0, 2, &p->Map);
 }
 
@@ -901,6 +902,21 @@ void RkPortSetUsbOnly(RK_PORT *p)
 {
     p->UsbOnly = 1;
     p->VconnSupply = 0;
+}
+
+void RkPortSetTwoLanes(RK_PORT *p, int Remap)
+{
+    p->TwoLanes = 1;
+    p->Remap = Remap;
+}
+
+void RkPortPhyFailed(RK_PORT *p)
+{
+    p->PhyMapValid = 0;
+    if (p->State == RkPortSinkDp) {
+        p->State = RkPortSinkUsb;
+        p->Generation++;
+    }
 }
 
 void RkPortSetPhyMap(RK_PORT *p, const UDP_TYPEC_MAP *Map, int Valid)
@@ -924,9 +940,26 @@ static upd_u32 WantMap(RK_PORT *p)
     (void)UdpTypecMap(!p->Probe.Cc1, lanes, &p->Map);
     if (p->UsbOnly)
         return 0;           /* the PHY is the firmware's */
-    if (!p->PhyMapValid || !MapsEqual(&p->Map, &p->PhyMap))
+    if (p->PhyMapValid && MapsEqual(&p->Map, &p->PhyMap))
+        return 0;
+    if (p->Remap == RK_PORT_REMAP_ALWAYS || (p->Remap == RK_PORT_REMAP_DP && p->State == RkPortSinkDp))
         return RK_PORT_EV_MAP;
+    if (p->State == RkPortSinkDp) {
+        LOG(p->Ops, "DisplayPort on CC%d, the PHY's lanes are the other way round: not used", p->Probe.Cc1 ? 1 : 2);
+        p->State = RkPortSinkUsb;
+        p->WrongSide = 1;
+    }
     return 0;
+}
+
+/* DisplayPort entered, or not; the lanes the PHY gives it. */
+static RK_PORT_STATE SinkState(RK_PORT *p)
+{
+    if (!p->Dp.Configured || (p->Dp.DpLanes != 2 && p->Dp.DpLanes != 4))
+        return RkPortSinkUsb;
+    if (p->TwoLanes)
+        p->Dp.DpLanes = 2;
+    return RkPortSinkDp;
 }
 
 static upd_u32 GoIdle(RK_PORT *p, const char *Why)
@@ -942,6 +975,7 @@ static upd_u32 GoIdle(RK_PORT *p, const char *Why)
     p->State = RkPortIdle;
     p->IgnoreLines = 0;
     p->GoneCount = 0;
+    p->WrongSide = 0;
     Zero(&p->Dp, sizeof(p->Dp));
     (void)FusbWatchStart(o);
     p->Generation++;
@@ -955,6 +989,7 @@ static upd_u32 Attach(RK_PORT *p, int MayCycleVbus)
     upd_u32 ev = RK_PORT_EV_CHANGED;
 
     Zero(&p->Dp, sizeof(p->Dp));
+    p->WrongSide = 0;
     FusbProbe(o, &p->Probe);
     switch (p->Probe.Partner) {
     case FusbSink:
@@ -968,8 +1003,7 @@ static upd_u32 Attach(RK_PORT *p, int MayCycleVbus)
             break;
         }
         FusbDpAltMode(o, &p->Probe, p->VbusMilliAmps, p->VconnSupply, MayCycleVbus, 0, &p->Dp);
-        p->State = (p->Dp.Configured && (p->Dp.DpLanes == 2 || p->Dp.DpLanes == 4)) ?
-                   RkPortSinkDp : RkPortSinkUsb;
+        p->State = SinkState(p);
         p->Attaches++;
         ev |= WantMap(p);
         break;
@@ -995,8 +1029,9 @@ static upd_u32 Attach(RK_PORT *p, int MayCycleVbus)
 }
 
 /*
- * What the RK3576 firmware leaves at ExitBootServices for a sink: our Rp and
- * the measure block on its line (Rk3576Fusb302Lib), the 5 V on, no PD.
+ * What the RK3576 firmware leaves at ExitBootServices for a sink: our Rp on
+ * its line (Rk3576Fusb302Lib), the 5 V on, no PD. The measure block, which it
+ * does not always leave there, is put on the line.
  */
 static int FirmwareSink(RK_PORT *p, int *Cc1)
 {
@@ -1005,9 +1040,11 @@ static int FirmwareSink(RK_PORT *p, int *Cc1)
 
     if (!Rd(p->Ops, REG_SWITCHES0, &sw0))
         return 0;
-    pu1 = (sw0 & (SW0_PU_EN1 | SW0_MEAS_CC1)) == (SW0_PU_EN1 | SW0_MEAS_CC1);
-    pu2 = (sw0 & (SW0_PU_EN2 | SW0_MEAS_CC2)) == (SW0_PU_EN2 | SW0_MEAS_CC2);
+    pu1 = (sw0 & SW0_PU_EN1) != 0;
+    pu2 = (sw0 & SW0_PU_EN2) != 0;
     if (pu1 == pu2 || (sw0 & (SW0_PDWN1 | SW0_PDWN2)))
+        return 0;
+    if (!Wr(p->Ops, REG_SWITCHES0, pu1 ? (SW0_PU_EN1 | SW0_MEAS_CC1) : (SW0_PU_EN2 | SW0_MEAS_CC2)))
         return 0;
     *Cc1 = pu1;
     return FusbSinkPresent(p->Ops) > 0;
@@ -1061,6 +1098,8 @@ upd_u32 RkPortStart(RK_PORT *p)
         /* The PHY's DP lane count tells which pin family the firmware set. */
         lanes = (p->PhyMapValid && (p->PhyMap.DpLanes == 2 || p->PhyMap.DpLanes == 4)) ?
                 p->PhyMap.DpLanes : 2;
+        if (p->TwoLanes)
+            lanes = FUSB_ADOPT_ANY;
         p->Probe.Partner = FusbSink;
         p->Probe.Cc1 = cc1;
         p->Probe.RpPresented = 1;
@@ -1070,8 +1109,7 @@ upd_u32 RkPortStart(RK_PORT *p)
         LOG(o, "adopting the firmware's PD session on CC%d, PHY %u DP lanes", cc1 ? 1 : 2, lanes);
         FusbDpAltMode(o, &p->Probe, p->VbusMilliAmps, p->VconnSupply, p->PhyDpOn, lanes, &p->Dp);
         p->Adoptions++;
-        p->State = (p->Dp.Configured && (p->Dp.DpLanes == 2 || p->Dp.DpLanes == 4)) ?
-                   RkPortSinkDp : RkPortSinkUsb;
+        p->State = SinkState(p);
         if (p->Dp.VbusCycled)
             p->HardResets++;
         if (p->State == RkPortSinkDp && p->UseIrq)
@@ -1079,8 +1117,9 @@ upd_u32 RkPortStart(RK_PORT *p)
         p->Generation++;
         return RK_PORT_EV_CHANGED | WantMap(p);
     }
-    /* Anything else: as the firmware does at boot. */
-    ev = Attach(p, 1);
+    /* Anything else: as the firmware does at boot. What it powers already on
+     * the RK3576 may be in use. */
+    ev = Attach(p, !(p->TwoLanes && FirmwareSink(p, &cc1)));
     if (p->State == RkPortIdle) {
         SetVbus(p, 0);
         (void)FusbWatchStart(o);

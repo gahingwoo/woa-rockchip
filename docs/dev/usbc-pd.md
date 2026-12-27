@@ -70,30 +70,53 @@ USB3 and DP share the port: pin D is 2 DP lanes + USB3, pins C/E are 4 DP
 lanes and no USB3 (the u3 port is disabled in the USB GRF). Changing the
 mapping resets the PHY, so a running USB3 link drops and re-trains.
 
-## RK3576: the port's 5 V
+## RK3576: TaishanPi 3M and CM5-IO
 
-On the TaishanPi 3M and the CM5-IO nothing watches the port under Windows:
-only a device plugged in before power-on gets its 5 V. Their FUSB302 has the
-ID `ACPI\RKCP7302`, and for it `rkusbcpd` is a host port and no more: it
-looks at CC every 200 ms, switches VBUS on for a sink and off when it leaves,
-and never for a charger or a PC. No PD, no DisplayPort, no PHY register: the
-lanes stay as the firmware set them, so a USB 3 device plugged in later the
-other way round runs at USB 2.0 speed. Off by default (`install.cmd
-/optional`), checked against a simulated chip only, not on a board.
+The FUSB302 there has the ID `ACPI\RKCP7302`. What the driver does follows
+from what the firmware declares:
 
-The firmware has to publish the device; none does today. `_CRS` has the
-`I2cSerialBusV2` and one `GpioIo`, the VBUS switch; no interrupt is needed.
+| `_CRS` | Setup option | `rkusbcpd` |
+|---|---|---|
+| I2C, INT_N, three `GpioIo` (VBUS, SBU1, SBU2) | "USB-C DisplayPort", with PD_VO1 powered | everything above, on two DP lanes (`udphy76.c`) |
+| I2C, one `GpioIo` (VBUS) | "USB-C port driver" (TaishanPi 3M) | the port's 5 V only: no PD, no PHY register |
+
+`Pd_HostOnly` in the trace says which: 1 for the 5 V only, also when the
+firmware could not power PD_VO1. Not run on a board, only against a simulated
+chip and PHY.
 
 | | TaishanPi 3M | CM5-IO |
 |---|---|---|
 | FUSB302 | `\_SB.I2C2` 0x22 | `\_SB.I2C0` 0x22 |
+| INT_N | GPIO0_B4 | GPIO0_B4 |
 | VBUS switch | GPIO0_B6 | GPIO2_B6 |
+| SBU1, SBU2 bias | GPIO4_C4, GPIO4_C5 | GPIO4_C4, GPIO4_C5 |
+
+Differences from the RK3588:
+
+- Two DP lanes for every pin assignment, USB3 stays on the other two. So the
+  PHY is set up again only when a DisplayPort plug is the other way round
+  than what the PHY has: what was in the port at boot, or unflipped for an
+  empty port.
+- Around that reset the USB3 port of `XHC0` is disabled in the USB GRF and
+  runs from the UTMI clock (0x1189), with its port count kept: a USB3 port
+  without a clock answers a register read with a bus error, which Windows
+  turns into a blue screen. A PHY that does not lock leaves it so: USB 2.0 on
+  the port, no DisplayPort, until the next restart.
+- `Remap` (Device Parameters): 1 (default) as above; 0 never, and a monitor
+  plugged in the other way round stays dark (`Pd_WrongSide` 1): turn the plug;
+  2 also for a USB device, which otherwise runs at USB 2.0 speed when it is
+  plugged in the other way round.
+- `HostOnly` 1 (Device Parameters): the 5 V only, whatever the firmware
+  declares.
+- A sink the firmware already powers never loses its 5 V at the start of the
+  driver: Windows may run from it. Rp from the far end (a charger, a PC)
+  always means our 5 V off.
 
 The VBUS `GpioIo` has to be `IoRestrictionNoneAndPreserve`: without
 "preserve", rk3xgpio drives the pin low when the driver is updated, and a disk
-on the port loses its power. On the TaishanPi 3M the bus also carries the RTC,
-which the firmware's runtime services read without asking Windows: a
-collision costs one reading here, but the time read may be wrong.
+on the port loses its power. On the TaishanPi 3M the bus also carries the RTC;
+with either option on, the firmware's runtime services leave it alone and
+Windows does not store the time in it.
 
 ## Test plan (board)
 

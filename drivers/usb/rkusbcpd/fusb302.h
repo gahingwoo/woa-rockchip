@@ -105,10 +105,12 @@ int FusbSourcePresent(const FUSB_OPS *Ops);
  * VBUS on). AdoptLanes: 0 for a fresh attach; otherwise the PD session was
  * left running by the firmware: Soft_Reset first, and DP Status before
  * Enter Mode; AdoptLanes is what the PHY carries (2 or 4), so Configure is
- * skipped when the pin needs the same. MayCycleVbus: one VBUS off/on is
+ * skipped when the pin needs the same; FUSB_ADOPT_ANY: whatever the pin, the
+ * firmware makes the same choice (the RK3576's two lanes). MayCycleVbus: one VBUS off/on is
  * allowed for a partner that gave up on PD; when adopting, also for one
  * that does not even answer (always for one that does).
  */
+#define FUSB_ADOPT_ANY  0xFFu
 void FusbDpAltMode(const FUSB_OPS *Ops, const FUSB_PROBE *P, upd_u32 VbusMilliAmps,
                    int VconnSupply, int MayCycleVbus, upd_u32 AdoptLanes, FUSB_DP *Dp);
 
@@ -142,6 +144,9 @@ typedef struct {
     int VconnSupply;
     int UseIrq;
     int UsbOnly;            /* set after RkPortInit: see RkPortSetUsbOnly */
+    int TwoLanes;           /* set after RkPortInit: see RkPortSetTwoLanes */
+    int Remap;              /* RK_PORT_REMAP_* */
+    int WrongSide;          /* a DisplayPort partner whose plug the PHY's lanes do not fit, and Remap forbids */
     RK_PORT_STATE State;
     FUSB_PROBE Probe;
     FUSB_DP Dp;
@@ -170,6 +175,20 @@ void RkPortInit(RK_PORT *Port, const FUSB_OPS *Ops, upd_u32 VbusMilliAmps, int V
  * 5 V without being probed again. Call between RkPortInit and RkPortStart.
  */
 void RkPortSetUsbOnly(RK_PORT *Port);
+/*
+ * The RK3576 boards: DP on two lanes for every pin assignment, USB3 always on
+ * the other two, so only the plug's orientation can ask for a remap. A sink
+ * the firmware already powers is never switched off and on at the start (it
+ * may be the system disk). Remap: when the PHY may be set up again.
+ * Call between RkPortInit and RkPortStart.
+ */
+#define RK_PORT_REMAP_NEVER     0   /* a flipped DisplayPort partner stays dark (WrongSide) */
+#define RK_PORT_REMAP_DP        1   /* only for DisplayPort */
+#define RK_PORT_REMAP_ALWAYS    2   /* for a USB device too; RkPortInit's value */
+void RkPortSetTwoLanes(RK_PORT *Port, int Remap);
+/* The PHY could not be set up for a DisplayPort partner: a USB device from
+ * now on, and nothing is known of the lanes. */
+void RkPortPhyFailed(RK_PORT *Port);
 /* What the PHY carries now (read from the hardware by the driver); Valid 0
  * when it could not be read (the PMA held in reset). */
 void RkPortSetPhyMap(RK_PORT *Port, const UDP_TYPEC_MAP *Map, int Valid);

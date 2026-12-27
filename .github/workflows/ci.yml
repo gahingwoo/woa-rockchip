@@ -2112,6 +2112,7 @@ jobs:
             Copy-Item -Destination $pkg -Force
           $inf = Get-Content "$pkg\rkusbcpd.inf" -Raw
           if ($inf -notmatch 'ACPI\\RKCP0302') { throw 'rkusbcpd.inf does not bind ACPI\RKCP0302' }
+          if ($inf -notmatch 'ACPI\\RKCP7302') { throw 'rkusbcpd.inf does not bind ACPI\RKCP7302' }
 
           $kits = 'C:\Program Files (x86)\Windows Kits\10'
           $st   = Join-Path $kits "bin\$env:WDK_VERSION\x86\signtool.exe"

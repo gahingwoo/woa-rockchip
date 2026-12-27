@@ -45,6 +45,7 @@
 | `drivers/video/rk3xhdmirx/hdmirx_regs.h`，HDMI RX 寄存器布局 | 主线 Linux drivers/media/platform/synopsys/hdmirx/snps_hdmirx.h，Rockchip Electronics | GPL-2.0（文件头） |
 | `drivers/video/rk3xhdmirx/hw.c`，采集流程 | 移植自主线 Linux drivers/media/platform/synopsys/hdmirx，Collabora 和 Rockchip Electronics | GPL-2.0（文件头） |
 | `drivers/usb/rkusbcpd/udphy.c`，USBDP PHY | 来自 edk2-rk3588 的 UsbDpPhyDxe，移植自 U-Boot 的 phy-rockchip-usbdp.c，Rockchip Electronics，Mario Bălănică | GPL-2.0-or-later，按 GPL-2.0 使用（文件头） |
+| `drivers/usb/rkusbcpd/udphy76.c`，RK3576 的 USBDP PHY：初始化序列和寄存器值 | 主线 Linux drivers/phy/rockchip/phy-rockchip-usbdp.c，Rockchip Electronics 和 Collabora | GPL-2.0-or-later，按 GPL-2.0 使用（文件头） |
 | `drivers/usb/rkusbcpd/usbpd_dp.h`、`typec_map.h` | edk2-rk3588，与本仓库同一作者 | BSD-2-Clause-Patent（文件头） |
 | `drivers/video/rkvenc`，RK3588 编码器的 H.264 和 HEVC 寄存器数值、启动和出错处理顺序 | 基于 "media: rockchip: Add a VEPU580 stateless H.264/HEVC encoder driver for the RK3588"，Arun Iyengar，linux-media，2026-11-10 | GPL-2.0（文件头） |
 | `tools/rkvenctest/rfc`，该系列的两个文件，测试用，未改动 | Arun Iyengar | GPL-2.0（文件头） |

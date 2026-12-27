@@ -22,18 +22,33 @@ ACPI `\_SB.I2C1.PDC0`（`RKCP0302`）只在设置里 "USB-C DisplayPort" 打开�
 
 Pin D 是 2 条 DP + USB3，pin C/E 是 4 条 DP、无 USB3。改映射会复位 PHY，正在用的 USB3 链路会断开重连。
 
-## RK3576：只管这个口的 5 V
+## RK3576：TaishanPi 3M 和 CM5-IO
 
-泰山派 3M 和 CM5-IO 在 Windows 下没人看着这个口：只有上电前就插好的设备才有 5 V。它们的 FUSB302 用 `ACPI\RKCP7302`，这时 `rkusbcpd` 只是一个主机口：每 200 ms 看一次 CC，来了设备就打开 VBUS，拔掉就关，充电器和电脑永远不给电。没有 PD、没有 DisplayPort、不碰 PHY 寄存器；通道保持固件设的样子，所以后插的 USB 3 设备如果反着插，就跑 USB 2.0 速度。默认不装（`install.cmd /optional`），只在模拟芯片上测过，没上过板。
+这两块板的 FUSB302 用 `ACPI\RKCP7302`。驱动做什么，由固件声明的内容决定：
 
-设备要由固件发布，现在还没有。`_CRS` 里是 `I2cSerialBusV2` 和一个 `GpioIo`（VBUS 开关），不需要中断。
+| `_CRS` | 固件设置项 | `rkusbcpd` |
+|---|---|---|
+| I2C、INT_N、三个 `GpioIo`（VBUS、SBU1、SBU2） | "USB-C DisplayPort"，且 PD_VO1 已上电 | 上面的全部功能，用两条 DP lane（`udphy76.c`） |
+| I2C、一个 `GpioIo`（VBUS） | "USB-C port driver"（TaishanPi 3M） | 只管这个口的 5 V：没有 PD，不碰 PHY 寄存器 |
 
-| | 泰山派 3M | CM5-IO |
+记录里的 `Pd_HostOnly` 说明是哪一种：1 表示只管 5 V，固件没能给 PD_VO1 上电时也是 1。还没上过板，只在模拟芯片和模拟 PHY 上测过。
+
+| | TaishanPi 3M | CM5-IO |
 |---|---|---|
 | FUSB302 | `\_SB.I2C2` 0x22 | `\_SB.I2C0` 0x22 |
+| INT_N | GPIO0_B4 | GPIO0_B4 |
 | VBUS 开关 | GPIO0_B6 | GPIO2_B6 |
+| SBU1、SBU2 偏置 | GPIO4_C4、GPIO4_C5 | GPIO4_C4、GPIO4_C5 |
 
-VBUS 的 `GpioIo` 必须写 `IoRestrictionNoneAndPreserve`：不写的话，更新驱动时 rk3xgpio 会把脚拉低，口上的硬盘会断电。泰山派 3M 的这条总线上还有 RTC，固件的运行时服务读它时不经过 Windows：撞上时这边只丢一次读数，但读到的时间可能是错的。
+和 RK3588 不同的地方：
+
+- 不管哪种 pin assignment 都只用两条 DP lane，另外两条留给 USB3。所以只有 DisplayPort 插头的方向和 PHY 现有的方向相反时，才重新设置 PHY。PHY 现有的方向是开机时插着的方向，口空着时按正插。
+- 复位 PHY 期间，在 USB GRF 里关掉 `XHC0` 的 USB3 端口并改用 UTMI 时钟（0x1189），端口数不变：没有时钟的 USB3 端口在读寄存器时会返回总线错误，Windows 会因此蓝屏。PHY 锁不住时就保持这个状态：这个口只有 USB 2.0，没有 DisplayPort，直到下次重启。
+- `Remap`（Device Parameters）：1（默认）如上；0 从不重新设置，反着插的显示器不亮（`Pd_WrongSide` 为 1），把插头翻过来即可；2 对 USB 设备也重新设置，否则反着插的 USB 设备只有 USB 2.0 速度。
+- `HostOnly` 设为 1（Device Parameters）：不管固件声明什么，只管 5 V。
+- 固件已经供电的设备，驱动启动时不会断电：Windows 可能就装在上面。对方给出 Rp（充电器、电脑）时，这边的 5 V 总是关着。
+
+VBUS 的 `GpioIo` 必须写 `IoRestrictionNoneAndPreserve`：不写的话，更新驱动时 rk3xgpio 会把脚拉低，口上的硬盘会断电。TaishanPi 3M 的这条总线上还有 RTC；两个设置项只要开了一个，固件的运行时服务就不再碰它，Windows 也不会把时间存进去。
 
 ## 上板测试
 

@@ -23,6 +23,7 @@
 
 #include "../fusb302.h"
 #include "../udphy.h"
+#include "../udphy76.h"
 
 static int fails;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
@@ -775,6 +776,157 @@ static void TestStuckFifo(void)
     CHECK(S.Now - t0 < 120000000u);     /* it returned, within two minutes of the port's clock */
 }
 
+/* ---- the RK3576 boards with DisplayPort (two lanes) ---- */
+
+static void StartTwoLanes(int Remap, int Flipped, int DpOn)
+{
+    UDP_TYPEC_MAP m;
+
+    (void)UdpTypecMap(Flipped, 2, &m);
+    RkPortInit(&Port, &Ops, 900, 1, 0);
+    RkPortSetTwoLanes(&Port, Remap);
+    RkPortSetPhyMap(&Port, &m, 1);
+    Port.PhyDpOn = DpOn;
+}
+
+/* A monitor plugged in after boot: pin C or D, always two lanes; the PHY is
+ * set up again only when the plug is the other way round. */
+static void TestTwoLanesHotplug(void)
+{
+    static const upd_u32 Mode[2] = { MODE_ADAPTER, MODE_DOCK };
+
+    for (int k = 0; k < 8; k++) {
+        int cc1 = k & 1, flipped = (k >> 1) & 1, same = cc1 == !flipped;
+        upd_u32 ev;
+
+        Fresh(T_OPEN, cc1, Mode[k >> 2]);
+        StartTwoLanes(RK_PORT_REMAP_DP, flipped, 0);
+        CHECK(!(RkPortStart(&Port) & RK_PORT_EV_MAP));
+        CHECK(Port.State == RkPortIdle && S.Vbus == 0);
+        Pt.Type = T_SINK;
+        ev = PollUntilAttached();
+        CHECK(Port.State == RkPortSinkDp && S.Vbus == 1 && Pt.Entered);
+        CHECK(Port.Dp.DpLanes == 2 && Port.Map.DpLanes == 2 && Port.Map.Usb);
+        CHECK(Pt.Pin == ((k >> 2) ? UPD_DP_PIN_D : UPD_DP_PIN_C));
+        CHECK(((ev & RK_PORT_EV_MAP) != 0) == !same);
+        CHECK(Port.Map.AuxInvert == (cc1 ? 0u : 1u));
+        RkPortPhyApplied(&Port);
+        Pt.Type = T_OPEN;
+        (void)RkPortPoll(&Port);
+        CHECK(RkPortPoll(&Port) & RK_PORT_EV_DETACHED);
+        CHECK(Port.State == RkPortIdle && S.Vbus == 0);
+    }
+}
+
+/* Remap 0: the flipped monitor stays dark, the port goes on. */
+static void TestTwoLanesNoRemap(void)
+{
+    Fresh(T_OPEN, 0, MODE_ADAPTER);
+    StartTwoLanes(RK_PORT_REMAP_NEVER, 0, 0);
+    (void)RkPortStart(&Port);
+    Pt.Type = T_SINK;
+    CHECK(!(PollUntilAttached() & RK_PORT_EV_MAP));
+    CHECK(Port.State == RkPortSinkUsb && Port.WrongSide && S.Vbus == 1);
+    Pt.Type = T_OPEN;
+    (void)RkPortPoll(&Port);
+    (void)RkPortPoll(&Port);
+    CHECK(Port.State == RkPortIdle && !Port.WrongSide && S.Vbus == 0);
+    Pt.Type = T_SINK;
+    Pt.Cc1 = 1;
+    PartnerPdReset();
+    CHECK(!(PollUntilAttached() & RK_PORT_EV_MAP));
+    CHECK(Port.State == RkPortSinkDp && !Port.WrongSide);
+}
+
+/* The PHY would not lock: no DisplayPort, no picture is promised, and the
+ * next monitor asks for the PHY again. */
+static void TestTwoLanesPhyFailed(void)
+{
+    upd_u32 gen;
+
+    Fresh(T_OPEN, 0, MODE_ADAPTER);
+    StartTwoLanes(RK_PORT_REMAP_DP, 0, 0);
+    (void)RkPortStart(&Port);
+    Pt.Type = T_SINK;
+    CHECK(PollUntilAttached() & RK_PORT_EV_MAP);
+    gen = Port.Generation;
+    RkPortPhyFailed(&Port);
+    CHECK(Port.State == RkPortSinkUsb && Port.Generation == gen + 1);
+    CHECK(!(RkPortPoll(&Port) & RK_PORT_EV_MAP));
+    Pt.Type = T_OPEN;
+    (void)RkPortPoll(&Port);
+    (void)RkPortPoll(&Port);
+    Pt.Type = T_SINK;
+    Pt.Cc1 = 1;
+    PartnerPdReset();
+    CHECK(PollUntilAttached() & RK_PORT_EV_MAP);
+    CHECK(Port.State == RkPortSinkDp);
+}
+
+/* A USB disk that was there at boot, either way round, with or without PD:
+ * its 5 V never drop and the PHY is left alone, also when the driver starts
+ * again. The firmware leaves Rp alone on the line, without the measure block. */
+static void TestTwoLanesFirmwareDisk(void)
+{
+    for (int k = 0; k < 8; k++) {
+        int cc1 = k & 1, flipped = (k >> 1) & 1;
+
+        Fresh(T_SINK, cc1, 0);
+        Pt.Pd = k >> 2;
+        S.Vbus = Pt.Vbus = 1;
+        S.Reg[0x0B] = 0x0F;
+        S.Reg[0x02] = cc1 ? 0x40 : 0x80;
+        StartTwoLanes(RK_PORT_REMAP_DP, flipped, 0);
+        CHECK(!(RkPortStart(&Port) & RK_PORT_EV_MAP));
+        CHECK(Port.State == RkPortSinkUsb && S.Vbus == 1 && S.VbusCycles == 0);
+        StartTwoLanes(RK_PORT_REMAP_DP, flipped, 0);
+        CHECK(!(RkPortStart(&Port) & RK_PORT_EV_MAP));
+        for (int i = 0; i < 20; i++)
+            (void)RkPortPoll(&Port);
+        CHECK(Port.State == RkPortSinkUsb && S.Vbus == 1 && S.VbusCycles == 0);
+    }
+}
+
+/* The monitor the firmware lit, pin C on two lanes: kept as it is. */
+static void TestTwoLanesAdopt(void)
+{
+    UDP_TYPEC_MAP m;
+
+    FirmwareLeftDp(0);
+    (void)UdpTypecMap(0, 2, &m);
+    RkPortSetTwoLanes(&Port, RK_PORT_REMAP_DP);
+    RkPortSetPhyMap(&Port, &m, 1);
+    Port.PhyDpOn = 1;
+    CHECK(!(RkPortStart(&Port) & RK_PORT_EV_MAP));
+    CHECK(Port.State == RkPortSinkDp && Port.Dp.Adopted && Port.Dp.DpLanes == 2);
+    CHECK(Pt.HardResets == 0 && S.VbusCycles == 0);
+    CHECK(!SentVdm(0xFF018104u) && !SentVdm(0xFF018111u));  /* no Enter Mode, no Configure */
+}
+
+/* A charger or a PC at the start, and one plugged in where a monitor was. */
+static void TestTwoLanesSource(void)
+{
+    Fresh(T_SOURCE, 1, 0);
+    S.Vbus = 1;                             /* the CM5-IO without the option */
+    StartTwoLanes(RK_PORT_REMAP_DP, 0, 0);
+    (void)RkPortStart(&Port);
+    CHECK(Port.State == RkPortSource && S.Vbus == 0);
+
+    Fresh(T_OPEN, 1, MODE_ADAPTER);
+    StartTwoLanes(RK_PORT_REMAP_DP, 0, 0);
+    (void)RkPortStart(&Port);
+    Pt.Type = T_SINK;
+    (void)PollUntilAttached();
+    CHECK(S.Vbus == 1);
+    Pt.Type = T_SOURCE;
+    (void)RkPortPoll(&Port);
+    (void)RkPortPoll(&Port);
+    CHECK(Port.State == RkPortIdle && S.Vbus == 0);
+    for (int i = 0; i < 20; i++)
+        (void)RkPortPoll(&Port);
+    CHECK(S.Vbus == 0);
+}
+
 /* ---- the PHY against fake registers ---- */
 
 typedef struct {
@@ -864,6 +1016,143 @@ static void TestPhy(void)
     CHECK((F.R[UDPHY_VOGRF][0] & 0xC00) == 0);
 }
 
+/* ---- the RK3576's PHY against fake registers ---- */
+
+typedef struct {
+    unsigned int R[UD76_BLOCKS][0x2000];
+    int PmaInReset;         /* PMA accesses while its APB is held in reset */
+    int U3NoClock;          /* the USB3 port enabled on the PHY's clock while the PHY is in reset or unlocked */
+    int Unlocked;           /* LCPLL polls to answer "not locked" */
+    int Resets;
+    int Usb3Writes;
+} FAKE76;
+
+static FAKE76 G;
+
+/* The pipe clock behind the USB3 port: cmn and lane out of reset. */
+static void G3Check(void)
+{
+    unsigned int con1 = G.R[UD76_USBGRF][0x30 / 4] & 0xFFFF;
+    int held = (con1 & 0x80) && (con1 & 1);         /* UTMI clock, port disabled */
+    int phy = !(G.R[UD76_CRU][0xA00 / 4] & 0x9000) && !(G.R[UD76_CRU][0xA04 / 4] & 7);
+
+    if (con1 >> 12 != 1)                            /* the port count never changes */
+        G.U3NoClock++;
+    if (!held && !phy)
+        G.U3NoClock++;
+}
+
+static unsigned int GRd(void *c, int b, unsigned int off)
+{
+    (void)c;
+    if (b == UD76_PMA && (G.R[UD76_CRU][0xA00 / 4] & 0x1000))
+        G.PmaInReset++;
+    if (b == UD76_PMA && off == 0x350) {
+        if (G.Unlocked > 0) {
+            G.Unlocked--;
+            return 0x38;
+        }
+        return 0xC0;
+    }
+    return G.R[b][off / 4];
+}
+
+static void GWr(void *c, int b, unsigned int off, unsigned int v)
+{
+    unsigned int m = v >> 16, old = G.R[b][off / 4];
+
+    (void)c;
+    if (b == UD76_PMU || b == UD76_TOPCRU)
+        CHECK(!"written");                          /* read only */
+    if (b == UD76_PMA) {
+        if (G.R[UD76_CRU][0xA00 / 4] & 0x1000)
+            G.PmaInReset++;
+        G.R[b][off / 4] = v;
+        return;
+    }
+    G.R[b][off / 4] = (old & ~m) | (v & m);
+    if (b == UD76_USBGRF)
+        G.Usb3Writes++;
+    if (b == UD76_CRU && off == 0xA00 && !(old & 0x1000) && (G.R[b][off / 4] & 0x1000))
+        G.Resets++;
+    G3Check();
+}
+
+static const UDPHY_OPS GOps = { NULL, GRd, GWr, FDelay };
+
+static void Phy76Boot(int Flip, unsigned int Usb3)
+{
+    memset(&G, 0, sizeof(G));
+    G.R[UD76_PMU][0x570 / 4] = 1u << 14;
+    G.R[UD76_PMA][0x288 / 4] = Flip ? 0x30 : 0xC0;
+    G.R[UD76_PMA][0x38C / 4] = 8;
+    G.R[UD76_USBGRF][0x30 / 4] = Usb3;
+}
+
+static void TestPhy76(void)
+{
+    UDP_TYPEC_MAP m, r;
+    int dp;
+
+    /* powered, or not */
+    Phy76Boot(0, 0x1100);
+    CHECK(Ud76Powered(&GOps));
+    G.R[UD76_TOPCRU][0x90C / 4] = 1u << 3;
+    CHECK(!Ud76Powered(&GOps));
+    G.R[UD76_TOPCRU][0x90C / 4] = 0;
+    G.R[UD76_TOPCRU][0x910 / 4] = 1u << 1;
+    CHECK(!Ud76Powered(&GOps));
+    G.R[UD76_TOPCRU][0x910 / 4] = 0;
+    G.R[UD76_PMU][0x570 / 4] = 0;
+    CHECK(!Ud76Powered(&GOps));
+
+    for (int flip = 0; flip < 2; flip++) {
+        unsigned int lanes = flip ? 0x33 : 0xCC, sel = flip ? 0x304 : 0x040;
+
+        /* a monitor the way round the PHY has: no reset, USB3 untouched */
+        Phy76Boot(flip, 0x1100);
+        CHECK(Ud76ReadMap(&GOps, &r, &dp) && !dp && r.DpLanes == 2 && r.Usb && r.AuxInvert == (unsigned)flip);
+        CHECK(Ud76Usb3Enabled(&GOps));
+        (void)UdpTypecMap(flip, 2, &m);
+        CHECK(Ud76DpPower(&GOps, &m) == 0);
+        CHECK((G.R[UD76_PMA][0x288 / 4] & 0xFF) == lanes);
+        CHECK((G.R[UD76_VOGRF][0] & 0x3FF) == sel);
+        CHECK(G.Resets == 0 && G.Usb3Writes == 0);
+        CHECK(Ud76ReadMap(&GOps, &r, &dp) && !dp);          /* not in use without HPD */
+        Ud76SetHpd(&GOps, UDPHY_HPD_HIGH);
+        CHECK((G.R[UD76_VOGRF][0] & 0xFFF) == (sel | 0xC00));
+        CHECK(Ud76ReadMap(&GOps, &r, &dp) && dp);
+        Ud76SetHpd(&GOps, UDPHY_HPD_LOW);
+        CHECK((G.R[UD76_VOGRF][0] & 0xFFF) == (sel | 0x400));
+
+        /* the other way round, with two failed locks on the way */
+        Phy76Boot(!flip, 0x1100);
+        G.Unlocked = 1250 * 2;
+        CHECK(Ud76Apply(&GOps, &m, 1, 1) == 0);
+        CHECK(G.Resets == 3);
+        CHECK(G.PmaInReset == 0 && G.U3NoClock == 0);
+        CHECK((G.R[UD76_USBGRF][0x30 / 4] & 0xFFFF) == 0x1100);
+        CHECK((G.R[UD76_PMA][0x288 / 4] & 0xFF) == lanes && (G.R[UD76_PMA][0x38C / 4] & 8));
+        CHECK((G.R[UD76_VOGRF][0] & 0x3FF) == sel);
+        CHECK(Ud76ReadMap(&GOps, &r, &dp) && r.AuxInvert == (unsigned)flip);
+    }
+
+    /* it never locks: the port keeps its number and a clock */
+    Phy76Boot(0, 0x1100);
+    G.Unlocked = 1 << 30;
+    (void)UdpTypecMap(1, 2, &m);
+    CHECK(Ud76Apply(&GOps, &m, 1, 1) != 0);
+    CHECK(G.Resets == 4 && G.U3NoClock == 0);
+    CHECK((G.R[UD76_USBGRF][0x30 / 4] & 0xFFFF) == 0x1189);
+    CHECK((G.R[UD76_PMA][0x288 / 4] & 0x0F) == 0);
+
+    /* PMA in reset: nothing is read or written there */
+    Phy76Boot(0, 0x1100);
+    G.R[UD76_CRU][0xA00 / 4] = 0x1000;
+    CHECK(!Ud76ReadMap(&GOps, &r, &dp) && !dp && Ud76DpPower(&GOps, &m) != 0);
+    CHECK(G.PmaInReset == 0);
+}
+
 int main(void)
 {
     TestHeaders();
@@ -885,7 +1174,14 @@ int main(void)
     TestPartnerSoftAndHardReset();
     TestNoChip();
     TestStuckFifo();
+    TestTwoLanesHotplug();
+    TestTwoLanesNoRemap();
+    TestTwoLanesPhyFailed();
+    TestTwoLanesFirmwareDisk();
+    TestTwoLanesAdopt();
+    TestTwoLanesSource();
     TestPhy();
+    TestPhy76();
     if (fails) {
         printf("%d check(s) failed\n", fails);
         return 1;

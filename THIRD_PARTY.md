@@ -47,6 +47,7 @@ Not from worproject. The vendor code is dual licensed; the option used is named:
 | `drivers/video/rk3xhdmirx/hdmirx_regs.h`, the HDMI RX register layout | mainline Linux drivers/media/platform/synopsys/hdmirx/snps_hdmirx.h, Rockchip Electronics | GPL-2.0 (file header) |
 | `drivers/video/rk3xhdmirx/hw.c`, the capture path | ported from mainline Linux drivers/media/platform/synopsys/hdmirx, Collabora and Rockchip Electronics | GPL-2.0 (file header) |
 | `drivers/usb/rkusbcpd/udphy.c`, the USBDP PHY | from edk2-rk3588 UsbDpPhyDxe, ported from U-Boot phy-rockchip-usbdp.c, Rockchip Electronics, Mario Bălănică | GPL-2.0-or-later, used as GPL-2.0 (file header) |
+| `drivers/usb/rkusbcpd/udphy76.c`, the USBDP PHY of the RK3576: init sequence and register values | mainline Linux drivers/phy/rockchip/phy-rockchip-usbdp.c, Rockchip Electronics and Collabora | GPL-2.0-or-later, used as GPL-2.0 (file header) |
 | `drivers/usb/rkusbcpd/usbpd_dp.h`, `typec_map.h` | edk2-rk3588, written by the author of this repository | BSD-2-Clause-Patent (file headers) |
 | `drivers/video/rkvenc`, the RK3588 encoder's register values for H.264 and HEVC, start and error sequences | based on "media: rockchip: Add a VEPU580 stateless H.264/HEVC encoder driver for the RK3588", Arun Iyengar, linux-media, 2026-11-10 | GPL-2.0 (file headers) |
 | `tools/rkvenctest/rfc`, two files of that series for a test, unchanged | Arun Iyengar | GPL-2.0 (file headers) |

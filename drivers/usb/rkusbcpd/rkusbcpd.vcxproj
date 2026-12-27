@@ -68,6 +68,7 @@
   <ItemGroup>
     <ClCompile Include="driver.c" />
     <ClCompile Include="fusb302.c" />
+    <ClCompile Include="udphy76.c" />
     <ClCompile Include="udphy.c" />
   </ItemGroup>
 

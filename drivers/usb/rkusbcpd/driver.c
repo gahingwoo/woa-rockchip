@@ -14,13 +14,16 @@
  * entered at boot) is adopted with Soft_Reset, so the picture maliwddm
  * already shows stays. docs/dev/usbc-pd.md has the design.
  *
- * ACPI\RKCP7302 is the same chip on an RK3576 board (HostOnly below): the
- * worker gives a sink its 5 V and takes them away when it leaves. No PD, no
- * alt mode, no PHY register mapped, no callback object. _CRS then needs the
- * I2cSerialBus and one GpioIo, the VBUS switch.
+ * ACPI\RKCP7302 is the same chip on an RK3576 board (TaishanPi 3M, CM5-IO).
+ * With the three GpioIo (VBUS, SBU1, SBU2) in _CRS and PD_VO1 powered by the
+ * firmware the port runs as above, with two DP lanes and the PHY code of
+ * udphy76.c. With the VBUS GpioIo alone, or PD_VO1 off, it is HostOnly: the
+ * worker gives a sink its 5 V and takes them away when it leaves; no PD, no
+ * alt mode, no PHY register written, no callback object.
  *
  * Trace: REG_DWORD values Pd_* under the device's Device Parameters.
- * Settings there: Usb3 (1), VbusMilliAmps (1500), Vconn (1), UseIrq (1),
+ * Settings there: Usb3 (1), VbusMilliAmps (1500; RK3576 900), Vconn (1),
+ * UseIrq (1), Remap (RK3576: 1), HostOnly (0; RK3576: 1 for the 5 V only),
  * Disable (0), PhyWithoutAck (0), NoPhy (0), PollMs (0), I2cHammer (0).
  *
  * How far a start got, flushed to disk at each stage so that it survives a
@@ -30,7 +33,7 @@
  *    1 DriverEntry                  10 DeviceAdd
  *   20 PrepareHardware entered      21 disabled, nothing touched
  *   22 resources parsed             23 I2C opened       24 GPIOs opened
- *   25+n PHY block n mapped         30 PrepareHardware done
+ *   25+n PHY block n mapped (29: 4 and up)  30 PrepareHardware done
  *   40 D0Entry entered              41 disabled, no worker
  *   42 callback registered          43 worker created
  *   50 worker running               51 PHY mapping read
@@ -68,6 +71,7 @@
 
 #include "fusb302.h"
 #include "udphy.h"
+#include "udphy76.h"
 #include "../../include/rk_usbc_port.h"
 #include "../../include/rk_soc_km.h"
 
@@ -87,6 +91,35 @@ static const ULONG64 PhyPa[UDPHY_BLOCKS] = {
 };
 static const ULONG PhyLen[UDPHY_BLOCKS] = { 0x3000, 0x1000, 0x1000, 0x1000, 0x1000 };
 
+/* RK3576 blocks (udphy76.h order) */
+static const ULONG64 Phy76Pa[UD76_BLOCKS] = {
+    0x2B018000ull,      /* USBDP PHY PMA */
+    0x2602C000ull,      /* USBDPPHY_GRF */
+    0x2601E000ull,      /* USB_GRF */
+    0x26036000ull,      /* VO1_GRF */
+    0x27220000ull,      /* PMU1CRU */
+    0x27380000ull,      /* PMU */
+    0x27200000ull,      /* CRU */
+};
+static const ULONG Phy76Len[UD76_BLOCKS] = { 0x3000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000 };
+
+/* The PHY of the SoC. */
+typedef struct {
+    ULONG Blocks;
+    const ULONG64 *Pa;
+    const ULONG *Len;
+    int (*ReadMap)(const UDPHY_OPS *o, UDP_TYPEC_MAP *Map, int *DpOn);
+    int (*Usb3Enabled)(const UDPHY_OPS *o);
+    int (*Apply)(const UDPHY_OPS *o, const UDP_TYPEC_MAP *Map, int Usb3Allowed, int DpOn);
+    int (*DpPower)(const UDPHY_OPS *o, const UDP_TYPEC_MAP *Map);
+    void (*SetHpd)(const UDPHY_OPS *o, int Hpd);
+} PD_PHY;
+
+static const PD_PHY Phy88 = { UDPHY_BLOCKS, PhyPa, PhyLen, UdphyReadMap, UdphyUsb3Enabled, UdphyApply,
+                              UdphyDpPower, UdphySetHpd };
+static const PD_PHY Phy76 = { UD76_BLOCKS, Phy76Pa, Phy76Len, Ud76ReadMap, Ud76Usb3Enabled, Ud76Apply,
+                              Ud76DpPower, Ud76SetHpd };
+
 /* The FUSB302's hardware ID says which SoC it is on. */
 static const char *const PdHids[] = { "RKCP0302" /* RK3588 */, "RKCP7302" /* RK3576 */ };
 #define PD_HID_RK3576   1
@@ -96,7 +129,9 @@ enum { PIN_VBUS = 0, PIN_SBU1, PIN_SBU2, PIN_COUNT };
 typedef struct _PD_CONTEXT {
     WDFDEVICE       Device;
     BOOLEAN         Disabled;       /* kill switch: nothing touched */
-    BOOLEAN         HostOnly;       /* RK3576: VBUS only, PHY blocks not mapped */
+    BOOLEAN         Rk3576;
+    BOOLEAN         HostOnly;       /* RK3576: VBUS only, PHY never written */
+    const PD_PHY    *Phy;
     BOOLEAN         PhyWithoutAck;  /* PhyWithoutAck setting */
     BOOLEAN         NoPhy;          /* NoPhy setting: PHY blocks read only */
     ULONG           PhySkips;       /* PHY steps left out for NoPhy */
@@ -107,7 +142,7 @@ typedef struct _PD_CONTEXT {
     LARGE_INTEGER   PinId[PIN_COUNT];
     ULONG           Pins;
     WDFINTERRUPT    Interrupt;
-    PUCHAR          Va[UDPHY_BLOCKS];
+    PUCHAR          Va[UD76_BLOCKS];    /* the longer list: the five of udphy.h first */
     WDFKEY          Key;
 
     /* worker */
@@ -279,8 +314,7 @@ static void PhyWr(void *C, int Block, unsigned int Off, unsigned int Val)
 
 static void PhyDelay(void *C, unsigned int Us)
 {
-    UNREFERENCED_PARAMETER(C);
-    KeStallExecutionProcessor(Us);
+    DelayUs(C, Us);
 }
 
 /* ---- trace ---- */
@@ -389,6 +423,7 @@ static void TraceAll(PPD_CONTEXT Ctx)
     Trace(Ctx, L"Pd_Listeners", Ctx->Listeners);
     Trace(Ctx, L"Pd_Queries", (ULONG)Ctx->Queries);
     Trace(Ctx, L"Pd_PhySkips", Ctx->PhySkips);
+    Trace(Ctx, L"Pd_WrongSide", (ULONG)p->WrongSide);
 }
 
 /* ---- the display driver ---- */
@@ -494,15 +529,24 @@ static BOOLEAN PhyWork(PPD_CONTEXT Ctx, BOOLEAN Remap)
     Ctx->PhyWaiting = FALSE;
     if (Remap) {
         Stage(60, STATUS_SUCCESS);
-        r = UdphyApply(&Ctx->PhyOps, &p->Map, Ctx->Usb3Allowed, dp);
+        r = Ctx->Phy->Apply(&Ctx->PhyOps, &p->Map, Ctx->Usb3Allowed, dp);
         Stage(61, r == 0 ? STATUS_SUCCESS : STATUS_TIMEOUT);
         Ctx->PhyApplies++;
         if (r != 0) {
             Ctx->PhyFails++;
             PD_LOG("PHY set-up: LCPLL did not lock, USB3 left off%s", "");
+            if (Ctx->Rk3576) {
+                /* No lanes for DP either: back to a USB device, and the
+                 * display driver may go on (nothing to start for it). */
+                RkPortPhyFailed(p);
+                Ctx->PhyDpOn = FALSE;
+                Ctx->PhyGeneration++;
+                Publish(Ctx, RK_USBC_PORT_PHY_DONE);
+                return FALSE;
+            }
         }
     } else {
-        r = UdphyDpPower(&Ctx->PhyOps, &p->Map);
+        r = Ctx->Phy->DpPower(&Ctx->PhyOps, &p->Map);
         (void)r;
     }
     RkPortPhyApplied(p);
@@ -521,7 +565,7 @@ static void SetHpd(PPD_CONTEXT Ctx, int Hpd)
         if (Ctx->NoPhy)
             Ctx->PhySkips++;
         else
-            UdphySetHpd(&Ctx->PhyOps, Hpd);
+            Ctx->Phy->SetHpd(&Ctx->PhyOps, Hpd);
         Ctx->Hpd = Hpd;
     }
 }
@@ -579,11 +623,11 @@ VOID PdWorker(PVOID Context)
     Stage(50, STATUS_SUCCESS);
     RtlZeroMemory(&m, sizeof(m));
     if (!ctx->HostOnly) {
-        valid = UdphyReadMap(&ctx->PhyOps, &m, &dpOn);
+        valid = ctx->Phy->ReadMap(&ctx->PhyOps, &m, &dpOn);
         RkPortSetPhyMap(&ctx->Port, &m, valid);
         ctx->PhyDpOn = (BOOLEAN)(valid && dpOn);
         ctx->Port.PhyDpOn = ctx->PhyDpOn;
-        if (!UdphyUsb3Enabled(&ctx->PhyOps) && valid && m.Usb) {
+        if (!ctx->Phy->Usb3Enabled(&ctx->PhyOps) && valid && m.Usb) {
             /* The firmware left USB3 off on a mapping that has it: the setup
              * option says so. */
             ctx->Usb3Allowed = FALSE;
@@ -691,12 +735,9 @@ NTSTATUS PdEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST ResourcesRaw, WDFCM
         Stage(22, STATUS_NOT_SUPPORTED);
         return STATUS_NOT_SUPPORTED;
     }
-    ctx->HostOnly = (BOOLEAN)(hid == PD_HID_RK3576);
-    if (ctx->HostOnly)
-        ctx->NoPhy = TRUE;
-    pins = ctx->HostOnly ? 1 : PIN_COUNT;
-    blocks = ctx->HostOnly ? 0 : UDPHY_BLOCKS;
-    Trace(ctx, L"Pd_HostOnly", ctx->HostOnly);
+    ctx->Rk3576 = (BOOLEAN)(hid == PD_HID_RK3576);
+    ctx->Phy = ctx->Rk3576 ? &Phy76 : &Phy88;
+    ctx->HostOnly = FALSE;
 
     ctx->HaveSpb = FALSE;
     ctx->Pins = 0;
@@ -716,8 +757,8 @@ NTSTATUS PdEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST ResourcesRaw, WDFCM
         } else if (trans->Type == CmResourceTypeConnection &&
                    trans->u.Connection.Class == CM_RESOURCE_CONNECTION_CLASS_GPIO &&
                    trans->u.Connection.Type == CM_RESOURCE_CONNECTION_TYPE_GPIO_IO &&
-                   ctx->Pins < pins) {
-            /* _CRS order: VBUS, SBU1, SBU2 (HostOnly: VBUS) */
+                   ctx->Pins < PIN_COUNT) {
+            /* _CRS order: VBUS, SBU1, SBU2 (RK3576 without DisplayPort: VBUS) */
             ctx->PinId[ctx->Pins].LowPart = trans->u.Connection.IdLowPart;
             ctx->PinId[ctx->Pins].HighPart = (LONG)trans->u.Connection.IdHighPart;
             ctx->Pins++;
@@ -735,6 +776,10 @@ NTSTATUS PdEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST ResourcesRaw, WDFCM
         }
     }
     Stage(22, STATUS_SUCCESS);
+    if (ctx->Rk3576)
+        ctx->HostOnly = (BOOLEAN)(ctx->Pins < PIN_COUNT || Setting(ctx, L"HostOnly", 0) != 0);
+    pins = ctx->HostOnly ? 1 : PIN_COUNT;
+    blocks = ctx->HostOnly ? 0 : ctx->Phy->Blocks;
     if (!ctx->HaveSpb || ctx->Pins < pins) {
         PD_LOG("_CRS needs an I2cSerialBus and %u GpioIo (VBUS, SBU1, SBU2): %u GpioIo", pins, ctx->Pins);
         Stage(22, STATUS_DEVICE_CONFIGURATION_ERROR);
@@ -758,15 +803,27 @@ NTSTATUS PdEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST ResourcesRaw, WDFCM
     Stage(24, STATUS_SUCCESS);
     for (i = 0; i < blocks; i++) {
         PHYSICAL_ADDRESS pa;
-        pa.QuadPart = (LONGLONG)PhyPa[i];
-        ctx->Va[i] = (PUCHAR)MmMapIoSpaceEx(pa, PhyLen[i], PAGE_READWRITE | PAGE_NOCACHE);
+        pa.QuadPart = (LONGLONG)ctx->Phy->Pa[i];
+        ctx->Va[i] = (PUCHAR)MmMapIoSpaceEx(pa, ctx->Phy->Len[i], PAGE_READWRITE | PAGE_NOCACHE);
         if (ctx->Va[i] == NULL) {
             PD_LOG("mapping block %u failed", i);
-            Stage(25 + i, STATUS_INSUFFICIENT_RESOURCES);
+            Stage(min(25 + i, 29u), STATUS_INSUFFICIENT_RESOURCES);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
-        Stage(25 + i, STATUS_SUCCESS);
+        Stage(min(25 + i, 29u), STATUS_SUCCESS);
     }
+    ctx->PhyOps.Ctx = ctx;
+    ctx->PhyOps.Rd = PhyRd;
+    ctx->PhyOps.Wr = PhyWr;
+    ctx->PhyOps.DelayUs = PhyDelay;
+    if (ctx->Rk3576 && !ctx->HostOnly && !Ud76Powered(&ctx->PhyOps)) {
+        /* The firmware's option is off, or it could not power PD_VO1. */
+        PD_LOG("PD_VO1 is off: 5 V only, no DisplayPort%s", "");
+        ctx->HostOnly = TRUE;
+    }
+    if (ctx->HostOnly)
+        ctx->NoPhy = TRUE;
+    Trace(ctx, L"Pd_HostOnly", ctx->HostOnly);
     Stage(30, STATUS_SUCCESS);
     return STATUS_SUCCESS;
 }
@@ -790,9 +847,9 @@ NTSTATUS PdEvtReleaseHardware(WDFDEVICE Device, WDFCMRESLIST ResourcesTranslated
         WdfObjectDelete(ctx->Spb);
         ctx->Spb = NULL;
     }
-    for (i = 0; i < UDPHY_BLOCKS; i++) {
+    for (i = 0; ctx->Phy != NULL && i < ctx->Phy->Blocks; i++) {
         if (ctx->Va[i] != NULL) {
-            MmUnmapIoSpace(ctx->Va[i], PhyLen[i]);
+            MmUnmapIoSpace(ctx->Va[i], ctx->Phy->Len[i]);
             ctx->Va[i] = NULL;
         }
     }
@@ -830,6 +887,7 @@ NTSTATUS PdEvtD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE PreviousState)
     OBJECT_ATTRIBUTES oa;
     UNICODE_STRING name;
     HANDLE h;
+    ULONG remap;
     NTSTATUS status;
 
     UNREFERENCED_PARAMETER(PreviousState);
@@ -847,20 +905,19 @@ NTSTATUS PdEvtD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE PreviousState)
     ctx->Ops.NowUs = NowUs;
     ctx->Ops.Vbus = Vbus;
     ctx->Ops.Log = Log;
-    ctx->PhyOps.Ctx = ctx;
-    ctx->PhyOps.Rd = PhyRd;
-    ctx->PhyOps.Wr = PhyWr;
-    ctx->PhyOps.DelayUs = PhyDelay;
     ctx->Usb3Allowed = (BOOLEAN)(Setting(ctx, L"Usb3", 1) != 0);
     ctx->PollMs = Setting(ctx, L"PollMs", 0);
     ctx->Hammer = Setting(ctx, L"I2cHammer", 0);
     if (ctx->Hammer > 1000)
         ctx->Hammer = 1000;
     ctx->Hpd = -1;
-    RkPortInit(&ctx->Port, &ctx->Ops, Setting(ctx, L"VbusMilliAmps", 1500),
+    RkPortInit(&ctx->Port, &ctx->Ops, Setting(ctx, L"VbusMilliAmps", ctx->Rk3576 ? 900 : 1500),
                Setting(ctx, L"Vconn", 1) != 0, ctx->Interrupt != NULL);
+    remap = Setting(ctx, L"Remap", RK_PORT_REMAP_DP);
     if (ctx->HostOnly)
         RkPortSetUsbOnly(&ctx->Port);
+    else if (ctx->Rk3576)
+        RkPortSetTwoLanes(&ctx->Port, (int)min(remap, 2u));
 
     /* A QUERY before the first Publish gets the state, not zeros (Version 0
      * reads as "rkusbcpd not running"). The worker is not running yet. */
