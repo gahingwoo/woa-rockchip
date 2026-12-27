@@ -26,8 +26,8 @@ run this as administrator and restart:
 
     reg add "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP7402\0\Device Parameters" /v HdmiHpd /t REG_DWORD /d 3 /f
 
-TaishanPi 4M: Win+P works for "PC screen only", "Extend" and "Second screen
-only". "Duplicate" is [off by default](https://github.com/gahingwoo/wddm-mali/blob/main/docs/user-settings.md).
+TaishanPi 4M: with driver package 0.9.1, two HDMI monitors and the DSI screen
+work at the same time, and Win+P has "Duplicate" too.
 
 ## USB-C monitors
 
@@ -39,7 +39,12 @@ Windows uses one of them.
 
 USB 3 devices on this port may stop working after an adapter was used there.
 
-To turn it off, as administrator, then restart:
+TaishanPi 3M: with driver package 0.9.1 and firmware newer than edk2-rk3576
+0.7.1, a monitor on USB-C works without a setting, either way round, and may be
+plugged in at any time.
+
+To turn it off, as administrator, then restart (on the TaishanPi 3M the name is
+`RKCP7402`, not `RKCP7410`):
 
     reg add "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP7410\0\Device Parameters" /v UsbcDp /t REG_DWORD /d 0 /f
 

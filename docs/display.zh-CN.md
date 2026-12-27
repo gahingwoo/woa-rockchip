@@ -19,7 +19,7 @@ TaishanPi 3M：想在插上显示器时让桌面转到 HDMI，以管理员身份
 
     reg add "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP7402\0\Device Parameters" /v HdmiHpd /t REG_DWORD /d 3 /f
 
-TaishanPi 4M：Win+P 的“仅电脑屏幕”“扩展”“仅第二屏幕”都能用。“复制”[默认关闭](https://github.com/gahingwoo/wddm-mali/blob/main/docs/user-settings.zh-CN.md)。
+TaishanPi 4M：装 0.9.1 驱动包后，两个 HDMI 显示器和 DSI 屏可以同时用，Win+P 里也能选“复制”。
 
 ## USB-C 显示器
 
@@ -27,7 +27,9 @@ TaishanPi 4M：Win+P 的“仅电脑屏幕”“扩展”“仅第二屏幕”�
 
 这个口用过转接器之后，USB 3 设备可能不再工作。
 
-要关闭，以管理员身份运行，然后重启：
+泰山派 3M：装 0.9.1 驱动包，并且固件比 edk2-rk3576 0.7.1 新时，USB-C 口接显示器不用设置，正反插都行，随时可以插拔。
+
+要关闭，以管理员身份运行，然后重启（泰山派 3M 上把 `RKCP7410` 改成 `RKCP7402`）：
 
     reg add "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\RKCP7410\0\Device Parameters" /v UsbcDp /t REG_DWORD /d 0 /f
 
