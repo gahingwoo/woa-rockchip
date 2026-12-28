@@ -823,6 +823,16 @@ jobs:
           # the headphone auto-switch reports its state (and changes nothing): no Rockchip endpoint here
           if ($t -notmatch '(?m)^audio switch: on; Windows build \d+') { throw 'no audio switch line' }
           if ($t -notmatch 'headphones: no Rockchip headphone endpoint') { throw 'the audio switch found a headphone endpoint on the runner' }
+      - name: The background opacity on the screen (x64)
+        shell: pwsh
+        run: tools\rk-monitor\test-opacity.ps1 -Exe tools\rk-monitor\x64\Release\rk-monitor.exe -Pictures opacity
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rk-monitor-opacity-pictures
+          path: opacity
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Stage
         shell: pwsh
         run: |

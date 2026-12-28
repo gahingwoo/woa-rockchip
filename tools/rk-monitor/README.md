@@ -64,8 +64,9 @@ desktop (or closes). The popup closes the same way.
 Its background is translucent and follows light or dark mode. Drag it
 anywhere; the place is remembered per user (kept on screen if the monitor
 changed, the top right of the main screen when it is gone). **Compact view
-click-through** lets clicks pass through it. Right-click opens the tray
-menu.
+click-through** lets clicks pass through it. **Compact view background
+opacity** goes from 100 % down to 20 %; text and graphs stay opaque.
+Right-click opens the tray menu.
 
 A core Windows has parked counts as idle: use is 100 minus `% Idle Time`,
 because `% Processor Time` reads 100 for a parked core.
@@ -78,7 +79,7 @@ Installed with the tools ([../rockchip-tools](../rockchip-tools/README.md)),
 the compact view is on the desktop by default (`HKLM\Software\RK3576\Monitor`,
 `Widget` = 1); each user's choices are kept in `HKCU\Software\RK3576\Monitor`
 (`WidgetPlace` 0 desktop, 1 on top, 2 when opened; `CompactView`,
-`WidgetClickThrough`, `WidgetX`, `WidgetY`, `PopupX`, `PopupY`,
+`WidgetClickThrough`, `WidgetOpacity` in percent, 20 to 100, `WidgetX`, `WidgetY`, `PopupX`, `PopupY`,
 `AutoSwitchHeadphones`; `NoAutostart` 1: not started at logon). A change by
 another program, such as the Monitor page of Rockchip Tools, works at once.
 

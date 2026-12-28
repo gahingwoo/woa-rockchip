@@ -117,6 +117,7 @@
 #define IDM_PLACE_TOP   107
 #define IDM_PLACE_DEMAND 108
 #define IDM_VIEWCOMPACT 109
+#define IDM_OPACITY     110         /* and one more for each entry of g_opacities */
 #define HOTKEY_ID       1
 
 #define SET_KEY         L"Software\\RK3576\\Monitor"
@@ -1393,17 +1394,22 @@ static BOOL AutostartMachine(void)
                         NULL, NULL, NULL) == ERROR_SUCCESS;
 }
 
-/* A setting: the user's, else the machine default the installer wrote, else Dflt. */
+/* A setting: the user's, else the machine default the installer wrote, else none. */
+static BOOL SettingRead(const wchar_t *name, DWORD *v)
+{
+    DWORD sz = sizeof(*v);
+
+    if (RegGetValueW(HKEY_CURRENT_USER, SET_KEY, name, RRF_RT_REG_DWORD, NULL, v, &sz) == ERROR_SUCCESS)
+        return TRUE;
+    sz = sizeof(*v);
+    return RegGetValueW(HKEY_LOCAL_MACHINE, SET_KEY, name, RRF_RT_REG_DWORD, NULL, v, &sz) == ERROR_SUCCESS;
+}
+
 static DWORD SettingGet(const wchar_t *name, DWORD dflt)
 {
-    DWORD v, sz = sizeof(v);
+    DWORD v;
 
-    if (RegGetValueW(HKEY_CURRENT_USER, SET_KEY, name, RRF_RT_REG_DWORD, NULL, &v, &sz) == ERROR_SUCCESS)
-        return v;
-    sz = sizeof(v);
-    if (RegGetValueW(HKEY_LOCAL_MACHINE, SET_KEY, name, RRF_RT_REG_DWORD, NULL, &v, &sz) == ERROR_SUCCESS)
-        return v;
-    return dflt;
+    return SettingRead(name, &v) ? v : dflt;
 }
 
 static BOOL SettingHas(const wchar_t *name)
@@ -1414,6 +1420,23 @@ static BOOL SettingHas(const wchar_t *name)
 static void SettingSet(const wchar_t *name, DWORD v)
 {
     RegSetKeyValueW(HKEY_CURRENT_USER, SET_KEY, name, REG_DWORD, &v, sizeof(v));
+}
+
+/* The compact view's background in percent, 100 = opaque: WidgetOpacity, or
+ * OPACITY_DEFAULT without one, which looks as it did before the setting
+ * (72 % dark, 78 % light). Less than OPACITY_MIN could not be seen. */
+#define OPACITY_DEFAULT 0
+#define OPACITY_MIN     20
+static const int g_opacities[] = { OPACITY_DEFAULT, 100, 80, 60, 40, 20 };     /* the menu's */
+static int g_opacity;
+
+static int OpacityRead(void)
+{
+    DWORD v;
+
+    if (!SettingRead(L"WidgetOpacity", &v))
+        return OPACITY_DEFAULT;
+    return v < OPACITY_MIN ? OPACITY_MIN : v > 100 ? 100 : (int)v;
 }
 
 /*
@@ -2021,6 +2044,7 @@ static ULONGLONG WidgetSignature(int sparkH)
 
     h = Fnv(h, &g_appsDark, sizeof(g_appsDark));
     h = Fnv(h, &g_wdpi, sizeof(g_wdpi));
+    h = Fnv(h, &g_opacity, sizeof(g_opacity));
     for (i = 0; i < g_nwrows; i++) {
         const Row *r = &g_wrows[i];
         h = Fnv(h, r->label, wcslen(r->label) * sizeof(wchar_t));
@@ -2084,6 +2108,8 @@ static void WidgetPaint(BOOL force)
         txt = RGB(0x1A, 0x1A, 0x1A); dim = RGB(0x50, 0x50, 0x50);
         acc = RGB(0x00, 0x5F, 0xB8); warn = RGB(0xC4, 0x2B, 0x1C); line = RGB(0xC8, 0xC8, 0xC8);
     }
+    if (g_opacity != OPACITY_DEFAULT)
+        bgA = (BYTE)MulDiv(g_opacity, 255, 100);
 
     memset(&bi, 0, sizeof(bi));
     bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
@@ -2642,8 +2668,9 @@ static HWINEVENTHOOK g_fgHook;
 
 static void MenuShow(int x, int y)
 {
-    HMENU m = CreatePopupMenu();
-    UINT cmd;
+    HMENU m = CreatePopupMenu(), op = CreatePopupMenu();
+    wchar_t s[16];
+    UINT cmd, i;
 
     AppendMenuW(m, MF_STRING, IDM_SHOW, g_hotkey ? L"Show\tCtrl+Alt+R" : L"Show");
     AppendMenuW(m, MF_STRING | (g_viewCompact ? MF_CHECKED : 0), IDM_VIEWCOMPACT, L"Open the compact view");
@@ -2654,6 +2681,12 @@ static void MenuShow(int x, int y)
     CheckMenuRadioItem(m, IDM_PLACE_DESKTOP, IDM_PLACE_DEMAND, IDM_PLACE_DESKTOP + (UINT)g_wplace, MF_BYCOMMAND);
     AppendMenuW(m, MF_STRING | (g_clickThrough ? MF_CHECKED : 0) | (WidgetWanted() ? 0 : MF_GRAYED), IDM_CLICKTHRU,
                 L"Compact view click-through");
+    for (i = 0; i < ARRAYSIZE(g_opacities); i++) {
+        swprintf(s, 16, L"%d %%", g_opacities[i]);
+        AppendMenuW(op, MF_STRING | (g_opacities[i] == g_opacity ? MF_CHECKED | MFT_RADIOCHECK : 0), IDM_OPACITY + i,
+                    g_opacities[i] == OPACITY_DEFAULT ? L"Default" : s);
+    }
+    AppendMenuW(m, MF_POPUP, (UINT_PTR)op, L"Compact view background opacity");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     /* greyed where setting the default device cannot work (audioswitch.cpp) */
     AppendMenuW(m, MF_STRING | (g_audioSwitch ? MF_CHECKED : 0) | (AudioSwitchAvailable() ? 0 : MF_GRAYED),
@@ -2706,6 +2739,14 @@ static void MenuShow(int x, int y)
         DestroyWindow(g_hwnd);
         break;
     default:
+        if (cmd >= IDM_OPACITY && cmd < IDM_OPACITY + ARRAYSIZE(g_opacities)) {
+            if (g_opacities[cmd - IDM_OPACITY] == OPACITY_DEFAULT)
+                RegDeleteKeyValueW(HKEY_CURRENT_USER, SET_KEY, L"WidgetOpacity");
+            else
+                SettingSet(L"WidgetOpacity", (DWORD)g_opacities[cmd - IDM_OPACITY]);
+            g_opacity = OpacityRead();
+            WidgetPaint(FALSE);
+        }
         break;
     }
 }
@@ -2731,6 +2772,7 @@ static void SettingsFollow(void)
     if (g_widgetDrag)
         return;
     g_viewCompact = SettingGet(L"CompactView", 0) != 0;
+    g_opacity = OpacityRead();      /* WidgetTick draws it */
     if (through != g_clickThrough) {
         g_clickThrough = through;
         WidgetApplyClickThrough();
@@ -3055,6 +3097,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     TrayUpdate(TRUE);
     g_clickThrough = SettingGet(L"WidgetClickThrough", 0) != 0;
     g_wplace = PlaceRead();
+    g_opacity = OpacityRead();
     g_viewCompact = SettingGet(L"CompactView", 0) != 0;
     g_diag = SettingGet(L"DiagLog", 0) != 0;
     Diag(L"start%ls: place %ls, compact=%d, click-through=%d, saved place %ls%ld,%ld", g_autostart ? L" (logon)" : L"",
