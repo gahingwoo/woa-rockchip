@@ -98,7 +98,7 @@ the Headphones endpoint through es8323. `tools/adctest` reads any channel.
 ## NPU
 
 [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu) works on all three
-RK3576 boards, and on the TaishanPi 4M (work in progress).
+RK3576 boards and on the TaishanPi 4M: language models with charsiu.
 
 ## Load and temperatures
 

@@ -21,7 +21,6 @@ RK3576 = ("tspi3m", "cm5io", "rock4d")
 WORDS = {
     "yes": ("yes", "能用", "board-tested"),
     "part": ("partly", "部分", "board-tested, with limits"),
-    "wip": ("work in progress", "开发中", "board-tested, work in progress"),
     "untested": ("not tried", "没试过", "not tried"),
     "no": ("no", "不能", "no"),
     "none": ("-", "-", "-"),
@@ -63,7 +62,7 @@ def problems(data):
                 bad.append(f"{name}, {board}: \"part\" needs a note")
             ours = f.get("drivers", [])
             bad += [f"{name}: {d} is not in drivers.tsv" for d in ours if d not in lists]
-            if word in ("yes", "part", "wip") and ours and "inbox" not in f \
+            if word in ("yes", "part") and ours and "inbox" not in f \
                     and not any(board in lists.get(d, ()) for d in ours):
                 bad.append(f"{name}, {board}: none of {', '.join(ours)} is installed there")
     return bad + [f"note not used: {n}" for n in notes if n not in used]
@@ -84,13 +83,12 @@ def user_page(data, zh):
     notes = [f"{n}. {data['notes'][r][zh]}" for r, n in numbers.items()]
     if zh:
         top = ["# 各板能用什么", "", "[English](status.md) | 简体中文", "", MARK, "",
-               "“能用”表示在那块板上实际看到能用，每项结果都来自一块板子。“-”表示板子没有这个硬件。",
-               "TaishanPi 4M 的 NPU 驱动仍在开发中。"]
+               "“能用”表示在那块板上实际看到能用，每项结果都来自一块板子。“-”表示板子没有这个硬件。"]
         tail = ["固件要求和驱动名称见[开发者的表](dev/status.md)（英文）。"]
     else:
         top = ["# What works on which board", "", "English | [简体中文](status.zh-CN.md)", "", MARK, "",
                "\"yes\" means seen working on that board, each time on one board. \"-\" means the board",
-               "does not have it. The NPU driver of the TaishanPi 4M is work in progress."]
+               "does not have it."]
         tail = ["Driver names and measured details: [the developers' table](dev/status.md)."]
     return "\n".join(top + [""] + rows + [""] + notes + [""] + tail) + "\n"
 

@@ -2,7 +2,7 @@
 
 [English](npu.md) | 简体中文
 
-NPU 驱动在[驱动包](update.zh-CN.md)里。CM5-IO、TaishanPi 3M 和 ROCK 4D 上能用；TaishanPi 4M 上仍在开发中。TaishanPi 1M 没有 Windows 的 NPU 驱动。
+NPU 驱动在[驱动包](update.zh-CN.md)里。CM5-IO、TaishanPi 3M、ROCK 4D 和 TaishanPi 4M 上都能用。TaishanPi 1M 没有 Windows 的 NPU 驱动。
 
 **哪些程序会用它：** 目前只有 [charsiu](https://github.com/gahingwoo/charsiu)，用来跑语言模型。其他 AI 程序（包括 Copilot）不会用。
 

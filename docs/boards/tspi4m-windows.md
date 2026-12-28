@@ -3,7 +3,8 @@
 English | [简体中文](tspi4m-windows.zh-CN.md)
 
 JLCLab (LCKFB) TaishanPi 4M: RK3588. Tested with Windows 11 26H2 (build
-26300) on the eMMC. The NPU driver is work in progress.
+26300) on the eMMC. The [NPU](../npu.md) runs
+language models; other AI programs cannot use it.
 
 ## Status
 

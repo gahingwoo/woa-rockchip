@@ -65,7 +65,7 @@
 
 ## NPU
 
-[woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu) 在三块 RK3576 板子上都能用，在 TaishanPi 4M 上仍在开发中。
+[woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu) 在三块 RK3576 板子和 TaishanPi 4M 上都能用：用 charsiu 运行语言模型。
 
 ## 负载和温度
 

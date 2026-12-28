@@ -8,7 +8,6 @@
 #
 # Cells: yes       seen working on that board
 #        part      works with a limit; needs a note
-#        wip       runs, the driver is work in progress
 #        untested  not tried on that board
 #        no        does not work, or no driver
 #        none      the board does not have it
@@ -55,6 +54,7 @@ vdec4m = ["On by default with firmware v1.1-tspi4m.3: [video](video.md).", "固�
 venc4m = ["Experimental, the driver is not installed by default: [video encoder](video-encoder.md).", "实验性，默认不装驱动：[视频编码器](video-encoder.zh-CN.md)。"]
 venc3m = ["H.264, on by default with firmware newer than 0.7.0: [video encoder](video-encoder.md).", "H.264，固件比 0.7.0 新就默认打开：[视频编码器](video-encoder.zh-CN.md)。"]
 hdmiin = ["1080p60 and 4K30 as a camera in OBS, ffmpeg and Edge. Not in the Camera app, no sound. Connect only a source you trust: [known limit](../drivers/video/rk3xhdmirx/README.md#known-limit-a-source-that-changes-to-a-larger-picture).", "在 OBS、ffmpeg 和 Edge 里作为摄像头，1080p60 和 4K30。相机应用里用不了，没有声音。只接信任的信号源：[已知限制](../drivers/video/rk3xhdmirx/README.zh-CN.md#已知限制信号源切换到更大的画面)。"]
+npuuse = ["Runs language models with charsiu. Other AI programs, Copilot included, cannot use it: [NPU](npu.md).", "可以用 charsiu 运行语言模型。其他 AI 程序（包括 Copilot）用不了：[NPU](npu.zh-CN.md)。"]
 npu5 = ["Tested on Windows 10.", "在 Windows 10 上测试。"]
 pwropt = ["First turn on *Power button (experimental)* in the firmware setup.", "先在固件设置里打开 *Power button (experimental)*。"]
 reckey = ["The RECOVERY key is the power button.", "RECOVERY 键就是电源键。"]
@@ -175,7 +175,7 @@ cells = { cm5io = "none", tspi3m = "yes", rock4d = "yes", tspi1m = "none", tspi4
 [[features]]
 name = ["NPU", "NPU"]
 drivers = ["rknpu", "rknpumcdm", "rknpu-kmdf"]
-cells = { cm5io = "yes npu5", tspi3m = "yes", rock4d = "yes", tspi1m = "no", tspi4m = "wip" }
+cells = { cm5io = "yes npu5 npuuse", tspi3m = "yes npuuse", rock4d = "yes npuuse", tspi1m = "no", tspi4m = "yes npuuse v09" }
 dev = "[woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu). 4M: rknpumcdm (24H2 and later) on build 26300, three cores, in Task Manager; up to 1 GHz with firmware newer than v1.1-tspi4m.1 and package 0.9.0, 750 MHz before. ROCK 4D: the driver binds, no speed measured."
 [[features]]
 name = ["Power button", "电源键"]

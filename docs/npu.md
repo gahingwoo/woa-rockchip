@@ -3,7 +3,7 @@
 English | [简体中文](npu.zh-CN.md)
 
 The NPU driver is in the [driver package](update.md). It works on the CM5-IO,
-the TaishanPi 3M and the ROCK 4D; on the TaishanPi 4M it is work in progress.
+the TaishanPi 3M, the ROCK 4D and the TaishanPi 4M.
 The TaishanPi 1M has no NPU driver for Windows.
 
 **Which programs use it:** today only [charsiu](https://github.com/gahingwoo/charsiu),

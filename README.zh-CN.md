@@ -10,7 +10,7 @@
 | JLCLab (LCKFB) TaishanPi 3M | RK3576 | 最高 23H2 |
 | Radxa ROCK 4D | RK3576 | 最高 23H2 |
 | JLCLab (LCKFB) [TaishanPi 1M](docs/boards/tspi1m-windows.zh-CN.md) | RK3566 | 23H2 |
-| JLCLab (LCKFB) [TaishanPi 4M](docs/boards/tspi4m-windows.zh-CN.md) | RK3588 | 26H2；NPU 驱动仍在开发中 |
+| JLCLab (LCKFB) [TaishanPi 4M](docs/boards/tspi4m-windows.zh-CN.md) | RK3588 | 26H2；NPU 能运行语言模型，其他 AI 程序用不了 |
 
 ![TaishanPi 3M 的 DSI 屏上横屏显示的 Windows 11，报告 10 点触摸](docs/imgs/tspi3m-win11-touch-landscape.png)
 

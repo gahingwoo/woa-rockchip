@@ -31,7 +31,7 @@ board-tested: seen working on that board, each time on one board. not tried: not
 | HDMI sound | rk3xi2sbus, csaudiork3x, wp-rk3xi2sbus, wp-csaudiork3x | board-tested | board-tested | board-tested | no | board-tested |
 | Headphone jack or speaker | es8323, rk809codec, wp-es8323 | - | board-tested | board-tested | board-tested | board-tested |
 | Jack microphone | es8323, wp-es8323 | - | board-tested | board-tested | - | not tried |
-| NPU | rknpu, rknpumcdm, rknpu-kmdf | board-tested | board-tested | board-tested | no | board-tested, work in progress |
+| NPU | rknpu, rknpumcdm, rknpu-kmdf | board-tested | board-tested | board-tested | no | board-tested |
 | Power button | rk806pwrkey, rk3xsaradc | board-tested | board-tested | board-tested | board-tested | board-tested |
 | 40-pin header for programs | rk3xuart, rk3xspi, inbox rhproxy | board-tested | board-tested | board-tested | no | no |
 | Hibernation, Fast Startup |  | no | no | no | no | no |
@@ -64,7 +64,7 @@ board-tested: seen working on that board, each time on one board. not tried: not
 - **HDMI input.** 1080p60 and 2160p30, 60 s each with no lost frame. No 4K60, no interlaced sources. The Camera app needs D3D11 video in the GPU driver. TaishanPi 4M: 1080p60 and 4K30 as a camera in OBS, ffmpeg and Edge. Not in the Camera app, no sound. Connect only a source you trust: [known limit](../../drivers/video/rk3xhdmirx/README.md#known-limit-a-source-that-changes-to-a-larger-picture).
 - **HDMI sound.** With wddm-mali driving HDMI. 4M: worproject's RK3588 builds.
 - **Headphone jack or speaker.** 1M: the speaker (rk809codec). ROCK 4D: jack detection (rk3xsaradc) not tried. CM5-IO: only a header, CI only ([audio](audio.md)).
-- **NPU.** [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu). 4M: rknpumcdm (24H2 and later) on build 26300, three cores, in Task Manager; up to 1 GHz with firmware newer than v1.1-tspi4m.1 and package 0.9.0, 750 MHz before. ROCK 4D: the driver binds, no speed measured. ArmSoM CM5-IO: Tested on Windows 10.
+- **NPU.** [woa-rockchip-npu](https://github.com/gahingwoo/woa-rockchip-npu). 4M: rknpumcdm (24H2 and later) on build 26300, three cores, in Task Manager; up to 1 GHz with firmware newer than v1.1-tspi4m.1 and package 0.9.0, 750 MHz before. ROCK 4D: the driver binds, no speed measured. ArmSoM CM5-IO: Tested on Windows 10. ArmSoM CM5-IO, TaishanPi 3M, ROCK 4D, TaishanPi 4M: Runs language models with charsiu. Other AI programs, Copilot included, cannot use it: [NPU](../npu.md). TaishanPi 4M: Needs driver package 0.9.0 or later.
 - **Power button.** The key through the PMIC is rk806pwrkey, the RECOVERY key is rk3xsaradc. ArmSoM CM5-IO, ROCK 4D: First turn on *Power button (experimental)* in the firmware setup. TaishanPi 3M, TaishanPi 4M: The RECOVERY key is the power button.
 - **40-pin header for programs.** ArmSoM CM5-IO, TaishanPi 3M, ROCK 4D: Off by default: [40-pin header](pin40.md).
 - **Hibernation, Fast Startup.** [Sleep, hibernation and restart](power-states.md). ArmSoM CM5-IO, TaishanPi 3M, ROCK 4D, TaishanPi 1M, TaishanPi 4M: Keep hibernation and Fast Startup off (`powercfg /h off`).

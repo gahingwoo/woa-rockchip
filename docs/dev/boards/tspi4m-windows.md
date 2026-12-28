@@ -5,8 +5,8 @@ English | [简体中文](tspi4m-windows.zh-CN.md)
 For users: [Windows on the TaishanPi 4M](../../boards/tspi4m-windows.md).
 
 Windows 11 on the TaishanPi 4M (RK3588), on its eMMC, from release 0.8.0
-on. Tested on Windows 11 IoT Enterprise 26H2 (26300). The NPU driver is
-work in progress.
+on. Tested on Windows 11 IoT Enterprise 26H2 (26300). The NPU runs
+language models with charsiu; other AI programs cannot use it.
 
 ## You need
 
