@@ -49,6 +49,7 @@ wifi4m = ["RTL8852BE card in the M.2 slot. On Windows build 26100 it needs drive
 bt5 = ["The radio starts; pairing was not tried.", "射频能启动，没试过配对。"]
 btcall = ["No calls and no headset microphone.", "不能通话，耳机麦克风也不能用。"]
 two3 = ["Off by default, never tried on this board.", "默认关闭，没在这块板上试过。"]
+dp3m = ["Needs driver package 0.9.1 and firmware 0.7.2, no setting: [USB-C monitors](display.md#usb-c-monitors).", "需要驱动包 0.9.1 和固件 0.7.2，不用设置：[USB-C 显示器](display.zh-CN.md#usb-c-显示器)。"]
 dp4m = ["Works without a setting, also next to the DSI screen and HDMI: [USB-C monitors](display.md#usb-c-monitors).", "不用设置就能用，可以和 DSI 屏、HDMI 同时使用：[USB-C 显示器](display.zh-CN.md#usb-c-显示器)。"]
 vdec4m = ["Turn on *Video decoder (experimental)* in the firmware setup.", "在固件设置里打开 *Video decoder (experimental)*。"]
 venc4m = ["Experimental, off by default: [video encoder](video-encoder.md).", "实验性，默认关闭：[视频编码器](video-encoder.zh-CN.md)。"]
@@ -133,7 +134,7 @@ dev = "wddm-mali `HdmiExtend`. 4M: the DSI screen also rotates with a second dis
 [[features]]
 name = ["Monitor on USB-C", "USB-C 接显示器"]
 drivers = ["maliwddm", "rkusbcpd"]
-cells = { cm5io = "untested", tspi3m = "untested", rock4d = "none", tspi1m = "no", tspi4m = "yes dp4m v09" }
+cells = { cm5io = "untested", tspi3m = "yes dp3m", rock4d = "none", tspi1m = "no", tspi4m = "yes dp4m v09" }
 dev = "wddm-mali `UsbcDp`: 1 for an adapter plugged in before power-on, 2 for hot-plug with [rkusbcpd](usbc-pd.md) and firmware newer than v1.1-tspi4m.1."
 [[features]]
 name = ["3D: Direct3D, OpenGL", "3D：Direct3D、OpenGL"]
