@@ -201,3 +201,7 @@ edk2-rk3588 在同一个"Video decoder (experimental)"选项下把它描述为 `
 板上测试：`vdpu383test --ip 981 info`，然后 `av1-conformance.ps1 -Extra "--ip 981"`，再加 `-DxvaOnly`，
 最后 `-Extra "--ip 981 --av1-layout obu"`。`MATCH` = 与 dav1d（含胶片颗粒）一致，`GRAIN-OFF` = 与不含颗粒的一致。
 
+输出的地址、行距和行数由调用者给出（`out_stride`、`out_rows`），所以可以直接是 wddm-mali 的纹理
+（`UmdVideoAv1ZeroCopy`）。mainline 的行数总是 16 的倍数；给它 1080 行时会写到哪里，公开资料里没有，只能在板上量：
+`vdpu383test --ip 981 decode t1080.ivf --ref t1080.yuv --out-rows 1080 --out-gap 16`，再去掉 `--out-gap 16` 跑一次。
+两次都是 `SAFE` 和 `reference: MATCH` 才算安全。

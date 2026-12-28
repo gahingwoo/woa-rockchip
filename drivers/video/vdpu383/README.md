@@ -333,3 +333,17 @@ Board test: firmware with the option on, install the package, then
 over the frame's OBUs with the tile size fields as mainline's V4L2 client
 does). `MATCH` = dav1d with film grain, `GRAIN-OFF` = without.
 
+The output's address, pitch and rows are the caller's
+(`V981_Av1Input.surfaces`, `out_stride`, `out_rows`), so it can be a
+texture of wddm-mali (`UmdVideoAv1ZeroCopy`). Mainline only ever has rows in
+steps of 16; what the post-processor does with 1080 is in no public source.
+Ask a board, with 1080p streams:
+
+```
+vdpu383test --ip 981 decode t1080.ivf --ref t1080.yuv --out-rows 1080 --out-gap 16
+vdpu383test --ip 981 decode t1080.ivf --ref t1080.yuv --out-rows 1080
+```
+
+`SAFE` and `reference: MATCH` in both: no row past the 1080 is written, and
+the chroma right behind them is whole.
+
