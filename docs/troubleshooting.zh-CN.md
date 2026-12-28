@@ -5,6 +5,7 @@
 | 现象 | 怎么做 |
 |---|---|
 | Windows 初始设置停在白屏页面 | [处理办法](#初始设置停在白屏) |
+| 接 4K 显示器时，Windows 初始设置停在黑屏 | 安装时用 0.9.2 或更新的驱动包。已经停住的，换 1080p 显示器走完设置，再装驱动包 |
 | 触摸键盘卡住没反应 | [安装驱动包](update.zh-CN.md) 0.8.3 或更新，然后重启 |
 | 安装脚本停下："exactly one SD/eMMC disk" | 取出 SD 卡。固件要在 eMMC 上，不能在卡上 |
 | TaishanPi 1M 上 U 盘和 Windows 都启动不了 | 固件设置 *RK356x 平台配置*：把*系统配置表模式*（System Table Selection）改为 ACPI |

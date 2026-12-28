@@ -4,7 +4,7 @@
 
 本页的功能都需要显卡驱动，[驱动包](update.zh-CN.md)会装好它。没有它时，Windows 只有一个固定分辨率，画面由 CPU 绘制。
 
-- **分辨率和刷新率：** 设置 > 系统 > 屏幕。列表里是你的 HDMI 显示器支持的模式；TaishanPi 1M 最高 1920x1080。
+- **分辨率和刷新率：** 设置 > 系统 > 屏幕。列表里是你的 HDMI 显示器支持的模式；TaishanPi 1M 最高 1920x1080。装 0.9.2 驱动包后，Windows 默认用显示器自己的分辨率，约 60 Hz；你自己选过的不变。
 - **旋转画面：** 设置 > 系统 > 屏幕 > 显示方向。
 - **DSI 屏的亮度：** 设置里的滑块（TaishanPi 3M 和 4M）。TaishanPi 1M 以管理员身份运行：`powershell -ExecutionPolicy Bypass -File C:\woa-tools\brightness.ps1 -Percent 40`
 

@@ -5,6 +5,7 @@ English | [简体中文](troubleshooting.zh-CN.md)
 | What you see | Do this |
 |---|---|
 | The first setup of Windows stops at a white page | [The way out](#white-page-in-the-first-setup) |
+| The first setup of Windows stops at a black screen, 4K monitor | Install with driver package 0.9.2 or later. To finish a setup that stopped, use a 1080p monitor, then install the package |
 | The touch keyboard stops answering | [Install driver package](update.md) 0.8.3 or later and restart |
 | The installer stops: "exactly one SD/eMMC disk" | Take the SD card out. The firmware has to be on the eMMC, not on a card |
 | Neither the stick nor Windows starts, TaishanPi 1M | Firmware setup, *RK356x Platform Configuration*: set *System Table Selection* to ACPI |

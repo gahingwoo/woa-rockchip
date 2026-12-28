@@ -8,6 +8,8 @@ resolution and draws on the CPU.
 
 - **Resolution and refresh rate:** Settings, System, Display. The list is
   what your HDMI monitor offers. On the TaishanPi 1M it ends at 1920x1080.
+  With driver package 0.9.2 Windows starts with the monitor's own resolution
+  near 60 Hz; one you chose yourself stays.
 - **Turn the picture:** Settings, System, Display, Display orientation.
 - **Brightness of the DSI screen:** the slider in Settings (TaishanPi 3M and
   4M). TaishanPi 1M:
