@@ -33,12 +33,12 @@ function Get-View([string]$back) {
     [Win.Api]::GetWindowRect($h, $r) | Out-Null
     $b = New-Object System.Drawing.Bitmap ($r[2] - $r[0]), ($r[3] - $r[1])
     $g = [System.Drawing.Graphics]::FromImage($b)
-    $g.CopyFromScreen($r[0], $r[1], 0, 0, $b.Size, [System.Drawing.CopyPixelOperation]'SourceCopy, CaptureBlt')
+    $g.CopyFromScreen($r[0], $r[1], 0, 0, $b.Size)
     $g.Dispose()
     $b
 }
 try {
-    for ($n = 0; $n -lt 30; $n++) { Wait-Ms 500; $h = [Win.Api]::FindWindowW('Rk3576MonitorWidget', $null); if ($h -ne [IntPtr]::Zero) { break } }
+    for ($n = 0; $n -lt 30; $n++) { Wait-Ms 500; $h = [Win.Api]::FindWindowW('Rk3576MonitorWidget', [NullString]::Value); if ($h -ne [IntPtr]::Zero) { break } }
     if ($h -eq [IntPtr]::Zero) { throw 'no compact view' }
     # setting (none: the default), percent on the screen
     foreach ($t in @($null, 72), @(100, 100), @(60, 60), @(20, 20), @(5, 20), @(400, 100), @($null, 72)) {
