@@ -52,9 +52,9 @@ does not have it. The NPU driver of the TaishanPi 4M is work in progress.
 14. Off by default, never tried on this board.
 15. Needs driver package 0.9.1 and firmware 0.7.2, no setting: [USB-C monitors](display.md#usb-c-monitors).
 16. Works without a setting, also next to the DSI screen and HDMI: [USB-C monitors](display.md#usb-c-monitors).
-17. Turn on *Video decoder (experimental)* in the firmware setup.
+17. On by default with firmware v1.1-tspi4m.3: [video](video.md).
 18. H.264, on by default with firmware newer than 0.7.0: [video encoder](video-encoder.md).
-19. Experimental, off by default: [video encoder](video-encoder.md).
+19. Experimental, the driver is not installed by default: [video encoder](video-encoder.md).
 20. 1080p60 and 4K30 as a camera in OBS, ffmpeg and Edge. Not in the Camera app, no sound. Connect only a source you trust: [known limit](../drivers/video/rk3xhdmirx/README.md#known-limit-a-source-that-changes-to-a-larger-picture).
 21. Tested on Windows 10.
 22. First turn on *Power button (experimental)* in the firmware setup.

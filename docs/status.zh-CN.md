@@ -52,9 +52,9 @@ TaishanPi 4M 的 NPU 驱动仍在开发中。
 14. 默认关闭，没在这块板上试过。
 15. 需要驱动包 0.9.1 和固件 0.7.2，不用设置：[USB-C 显示器](display.zh-CN.md#usb-c-显示器)。
 16. 不用设置就能用，可以和 DSI 屏、HDMI 同时使用：[USB-C 显示器](display.zh-CN.md#usb-c-显示器)。
-17. 在固件设置里打开 *Video decoder (experimental)*。
+17. 固件 v1.1-tspi4m.3 起默认打开：[视频播放](video.zh-CN.md)。
 18. H.264，固件比 0.7.0 新就默认打开：[视频编码器](video-encoder.zh-CN.md)。
-19. 实验性，默认关闭：[视频编码器](video-encoder.zh-CN.md)。
+19. 实验性，默认不装驱动：[视频编码器](video-encoder.zh-CN.md)。
 20. 在 OBS、ffmpeg 和 Edge 里作为摄像头，1080p60 和 4K30。相机应用里用不了，没有声音。只接信任的信号源：[已知限制](../drivers/video/rk3xhdmirx/README.zh-CN.md#已知限制信号源切换到更大的画面)。
 21. 在 Windows 10 上测试。
 22. 先在固件设置里打开 *Power button (experimental)*。

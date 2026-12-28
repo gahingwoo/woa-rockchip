@@ -43,8 +43,8 @@ Tree*. Those marked * need firmware newer than v1.1-tspi4m.1.
 |---|---|---|
 | NPU (experimental) | on | the [NPU](../npu.md) |
 | NPU Clock * | 1 GHz | 750 MHz runs cooler |
-| Video decoder (experimental) | off | [video playback](../video.md) on the chip |
-| Video encoder (experimental) * | off | the [video encoder](../video-encoder.md) |
+| Video decoder (experimental) | on since v1.1-tspi4m.3 | [video playback](../video.md) on the chip |
+| Video encoder (experimental) * | on since v1.1-tspi4m.3 | the [video encoder](../video-encoder.md) |
 | CPU Frequency Scaling | off | lower CPU clocks when idle. In v1.1-tspi4m.1 they can get stuck until a restart |
 | eMMC HS200 in Windows (experimental) * | off | an eMMC about three times as fast. Back it up first; if Windows does not start, turn this off |
 | Hardware watchdog (experimental) * | off | a restart about 3 minutes after Windows hangs |

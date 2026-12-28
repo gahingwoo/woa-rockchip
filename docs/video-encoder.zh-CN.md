@@ -7,11 +7,11 @@
 | 板子 | 格式 | |
 | --- | --- | --- |
 | 泰山派 3M | H.264 | 默认打开，固件要比 0.7.0 新 |
-| 泰山派 4M | H.264、HEVC | 默认关闭 |
+| 泰山派 4M | H.264、HEVC | 默认不装驱动 |
 
 ## 打开（泰山派 4M）
 
-1. 固件设置 *Device Manager > Rockchip Platform Configuration > ACPI / Device Tree*：打开 *Video encoder (experimental)*。固件要比 v1.1-tspi4m.1 新。
+1. 固件设置 *Device Manager > Rockchip Platform Configuration > ACPI / Device Tree*：*Video encoder (experimental)*。固件 v1.1-tspi4m.3 起默认打开。
 2. 以管理员身份在[驱动包](update.zh-CN.md)的文件夹里运行，然后重启：
 
        install.cmd /online tspi4m /optional

@@ -32,8 +32,8 @@ JLCLab (LCKFB) TaishanPi 4M：RK3588。用装在 eMMC 上的 Windows 11 26H2（2
 |---|---|---|
 | NPU (experimental) | 开 | [NPU](../npu.zh-CN.md) |
 | NPU Clock * | 1 GHz | 选 750 MHz 会凉一些 |
-| Video decoder (experimental) | 关 | 用芯片[播放视频](../video.zh-CN.md) |
-| Video encoder (experimental) * | 关 | [视频编码器](../video-encoder.zh-CN.md) |
+| Video decoder (experimental) | v1.1-tspi4m.3 起默认开 | 用芯片[播放视频](../video.zh-CN.md) |
+| Video encoder (experimental) * | v1.1-tspi4m.3 起默认开 | [视频编码器](../video-encoder.zh-CN.md) |
 | CPU Frequency Scaling | 关 | 空闲时降低 CPU 频率。v1.1-tspi4m.1 里频率可能卡住，要重启才恢复 |
 | eMMC HS200 in Windows (experimental) * | 关 | eMMC 约快三倍。先备份；如果 Windows 起不来，把它关掉 |
 | Hardware watchdog (experimental) * | 关 | Windows 卡死约 3 分钟后自动重启 |

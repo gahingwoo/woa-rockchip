@@ -10,10 +10,11 @@ With the [driver package](update.md) these programs decode video on the chip:
 | TaishanPi 4M | the same | Edge, Chrome, ffmpeg |
 | TaishanPi 1M | none, the CPU decodes | |
 
-TaishanPi 4M: needs driver package 0.9.0, and in the firmware setup, *Device
-Manager > Rockchip Platform Configuration > ACPI / Device Tree*, the option
-*Video decoder (experimental)*, which is off by default. AV1 also needs
-firmware newer than v1.1-tspi4m.1.
+TaishanPi 4M: needs driver package 0.9.0 and firmware
+[v1.1-tspi4m.3](https://github.com/gahingwoo/edk2-rk3588/releases/latest) or later, where
+the decoder is on. With older firmware turn on *Video decoder (experimental)* in
+the setup: *Device Manager > Rockchip Platform Configuration > ACPI / Device
+Tree*.
 
 ## Does my video use it?
 

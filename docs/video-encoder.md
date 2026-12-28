@@ -9,13 +9,13 @@ software encoder.
 | Board | Formats | |
 | --- | --- | --- |
 | TaishanPi 3M | H.264 | on by default, with firmware newer than 0.7.0 |
-| TaishanPi 4M | H.264, HEVC | off by default |
+| TaishanPi 4M | H.264, HEVC | the driver is not installed by default |
 
 ## Turn it on (TaishanPi 4M)
 
 1. Firmware setup, *Device Manager > Rockchip Platform Configuration > ACPI /
-   Device Tree*: *Video encoder (experimental)*. Needs firmware newer than
-   v1.1-tspi4m.1.
+   Device Tree*: *Video encoder (experimental)*. It is on since firmware
+   v1.1-tspi4m.3.
 2. As administrator, in the folder of the [driver package](update.md), then
    restart:
 
