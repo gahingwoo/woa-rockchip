@@ -2951,6 +2951,10 @@ static int cmd_selftest(void)
             CHECK(13 * one10 + rest10 <= V383_MAX_PER_FILE);
             printf("av1 981: 13 surfaces of 3840x2160 take %llu MiB, at 10 bit %llu MiB\n", 13 * one8 >> 20,
                    13 * one10 >> 20);
+            /* 16 slices of a 7680x4320 NV12 texture, and its bytes in 32 bits */
+            one8 = 16ull * 7680 * 4352 * 3 / 2;
+            one10 = V383_MAX_IMPORT;
+            CHECK(one8 <= one10 && one10 <= 0x80000000u);
         }
         free(st);
     }
