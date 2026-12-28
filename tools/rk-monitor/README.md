@@ -65,7 +65,8 @@ Its background is translucent and follows light or dark mode. Drag it
 anywhere; the place is remembered per user (kept on screen if the monitor
 changed, the top right of the main screen when it is gone). **Compact view
 click-through** lets clicks pass through it. **Compact view background
-opacity** goes from 100 % down to 20 %; text and graphs stay opaque.
+opacity** goes from 100 % down to 20 %; text and graphs stay opaque, and
+below 70 % the text has an outline.
 Right-click opens the tray menu.
 
 A core Windows has parked counts as idle: use is 100 minus `% Idle Time`,

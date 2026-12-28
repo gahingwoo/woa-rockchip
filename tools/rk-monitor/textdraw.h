@@ -28,6 +28,10 @@ typedef struct TextFont {
 BOOL TextDraw(DWORD *px, int w, int h, const RECT *rc, const wchar_t *s, const TextFont *font,
               COLORREF col, BOOL centre);
 
+/* From now on TextDraw puts an outline of this many pixels under the text, for
+ * a background that hardly covers what is behind it; 0: none. */
+void TextOutline(int px, COLORREF col);
+
 /* The width of the text in pixels, rounded up; 0 on failure. */
 int TextWidth(const wchar_t *s, const TextFont *font);
 

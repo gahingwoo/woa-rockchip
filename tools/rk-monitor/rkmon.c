@@ -2182,7 +2182,10 @@ static void WidgetPaint(BOOL force)
         }
     }
 
-    /* The text goes over that, its edges with their own alpha. */
+    /* The text goes over that, its edges with their own alpha. When the
+     * background covers less than it does by itself, white text would be lost
+     * on a bright wallpaper: each letter gets an outline of its colour. */
+    TextOutline(g_opacity != OPACITY_DEFAULT && g_opacity < 70 ? WS(1) : 0, bgc);
     body.face = head.face = UI_FACE;
     body.weight = icon.weight = FW_NORMAL;
     head.weight = FW_SEMIBOLD;
@@ -2203,6 +2206,7 @@ static void WidgetPaint(BOOL force)
         SetRect(&rc, WS(WPAD) + WS(WLABEL_W), y, w - WS(WPAD) - (r->spark ? WS(WSPARK_W) + WS(6) : 0), y + WS(WROW_H));
         TextDraw(px, w, h, &rc, r->value, &body, r->warn ? warn : txt, FALSE);
     }
+    TextOutline(0, 0);
     if (!textOk)
         Diag(L"widget: DirectWrite could not draw the text");
 
