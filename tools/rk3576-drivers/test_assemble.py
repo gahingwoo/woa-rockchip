@@ -109,6 +109,8 @@ def make_inputs(top, skip_sys=None, skip_gpu_file=None, skip_filter=False):
         for ext in ('.inf', '.cat', '.sys'):
             touch(os.path.join(top, 'wp', d, d + ext))
     touch(os.path.join(top, 'wp', 'signer.cer'), b'wp')
+    for soc in ('rk3576', 'rk3588'):
+        touch(os.path.join(top, 'acpi', soc + '-gpu.aml'), b'SSDT' + (40).to_bytes(4, 'little') + bytes(32))
     npu = os.path.join(top, 'npu.zip')
     with zipfile.ZipFile(npu, 'w') as z:
         for n in ('rknpu/rknpu.inf', 'rknpu/rknpu.cat', 'rknpu/rknpu.sys', 'signer.cer'):
@@ -127,11 +129,12 @@ def run(top, woa, gpu, npu, table=TABLE, driver_files=('bcmwlwdi=' + FIRMWARE, '
            '--script', os.path.join(HERE, 'install-gpu-firmware.ps1'),
            '--script', os.path.join(HERE, 'rk3588.ps1'),
            '--script', os.path.join(HERE, 'uninstall-online.ps1'),
+           '--script', os.path.join(HERE, 'gputable.ps1'),
            '--script', FIRMWARE,
            '--script', os.path.join(HERE, '..', 'wifi-fix', 'woa-wifi-fix.ps1'),
            '--readme', os.path.join(HERE, 'README.md'),
            '--woa', woa, '--gpu', gpu, '--npu', npu,
-           '--npumcdm', os.path.join(top, 'npumcdm'), '--wp', os.path.join(top, 'wp'),
+           '--npumcdm', os.path.join(top, 'npumcdm'), '--wp', os.path.join(top, 'wp'), '--acpi', os.path.join(top, 'acpi'),
            '--version', 'ci-test', '--source', 'package=test', '--out', out]
     for f in driver_files:
         cmd += ['--driver-file', f]
@@ -184,7 +187,7 @@ class Assemble(unittest.TestCase):
             self.assertIn(['bcmwlwifi', '22000', '99999'], by)
             self.assertNotIn('rkcp0d20-ehci', lines(os.path.join(root, 'boards', 'tspi1m.txt')))
             self.assertTrue(os.path.isfile(os.path.join(root, 'drivers', 'rkcp0d20-ehci', 'rkcp0d20-ehci.inf')))
-            for f in ('install.cmd', 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'win10-nvme.cmd', 'install-firmware.ps1', 'woa-wifi-fix.ps1', 'install-gpu-firmware.ps1', 'rk3588.ps1', 'uninstall-online.ps1', 'VERSION.txt', 'SHA256SUMS.txt'):
+            for f in ('install.cmd', 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'win10-nvme.cmd', 'install-firmware.ps1', 'woa-wifi-fix.ps1', 'install-gpu-firmware.ps1', 'rk3588.ps1', 'uninstall-online.ps1', 'gputable.ps1', 'acpi/rk3576-gpu.aml', 'acpi/rk3588-gpu.aml', 'VERSION.txt', 'SHA256SUMS.txt'):
                 self.assertTrue(os.path.isfile(os.path.join(root, f)), f)
             for f in ('install.cmd', 'win10-nvme.cmd'):
                 with open(os.path.join(root, f), 'rb') as x:
@@ -439,6 +442,14 @@ class Assemble(unittest.TestCase):
             self.assertNotEqual(r.returncode, 0)
             self.assertIn('bcmwlwdi: bcmwlwdi.inf lists bwlsdflt.sys', r.stdout)
             self.assertIn('bcmwlwifi: bcmwlwifi.inf lists bwlsdflt.sys', r.stdout)
+
+    def test_a_broken_table_fails(self):
+        with tempfile.TemporaryDirectory() as top:
+            inputs = make_inputs(top)
+            touch(os.path.join(top, 'acpi', 'rk3588-gpu.aml'), b'SSDT' + (41).to_bytes(4, 'little') + bytes(32))
+            r, _ = run(top, *inputs)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn('is no SSDT', r.stderr)
 
     def test_missing_sys_fails(self):
         with tempfile.TemporaryDirectory() as top:

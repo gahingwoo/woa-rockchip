@@ -26,6 +26,13 @@ rem                                             edk2-rk3576: the drivers of the
 rem                                             SoC (drivers.tsv says which).
 rem                                             /online checks the Windows and
 rem                                             the firmware first
+rem   install.cmd /online rk3588 /gputable      the same for a firmware that
+rem   install.cmd /online rk3576 /gputable      does not describe the GPU: also
+rem                                             puts an ACPI table with it into
+rem                                             System32\acpitabl.dat, after
+rem                                             more checks (gputable.ps1)
+rem   install.cmd /uninstall rk3576             takes that table out again
+rem                                             (/uninstall rk3588 does too)
 rem
 rem Which drivers go in depends on the target's Windows build:
 rem boards\<board>-builds.txt (and -builds-optional.txt) give each driver the
@@ -99,6 +106,11 @@ if /i "%T%"=="/online" goto :online
 if /i "%T%"=="/uninstall" goto :uninstall
 if /i "%B%"=="rk3588" (
   echo Board rk3588 goes into a running Windows only: install.cmd /online rk3588.
+  exit /b 2
+)
+
+if /i "%OPTARG%"=="/gputable" (
+  echo /gputable goes into a running Windows only: install.cmd /online %B% /gputable.
   exit /b 2
 )
 
@@ -266,15 +278,18 @@ net session >nul 2>&1 || (
   exit /b 2
 )
 set OPT=
-if /i "%~3"=="/optional" set OPT=-Optional
+for %%o in ("%~3" "%~4") do (
+  if /i "%%~o"=="/optional" set OPT=!OPT! -Optional
+  if /i "%%~o"=="/gputable" set OPT=!OPT! -GpuTable
+)
 call :native_ps
 if not defined PS set PS=powershell
 "%PS%" -NoProfile -ExecutionPolicy Bypass -File "%HERE%install-online.ps1" -Board %B% %OPT%
 exit /b %errorlevel%
 
 :uninstall
-if /i not "%B%"=="rk3588" (
-  echo Only install.cmd /online rk3588 keeps a record to uninstall from.
+if /i not "%B%"=="rk3588" if /i not "%B%"=="rk3576" (
+  echo Only install.cmd /online rk3588 keeps a record to uninstall from, and /gputable.
   exit /b 2
 )
 net session >nul 2>&1 || (
@@ -283,14 +298,15 @@ net session >nul 2>&1 || (
 )
 call :native_ps
 if not defined PS set PS=powershell
-"%PS%" -NoProfile -ExecutionPolicy Bypass -File "%HERE%uninstall-online.ps1"
+"%PS%" -NoProfile -ExecutionPolicy Bypass -File "%HERE%uninstall-online.ps1" -Board %B%
 exit /b %errorlevel%
 
 :usage
 echo Usage: install.cmd W:\ ^<board^> [/optional]
 echo        install.cmd /online ^<board^> [/optional]
 echo        install.cmd /online rk3588
-echo        install.cmd /uninstall rk3588
+echo        install.cmd /online rk3588^|rk3576 /gputable
+echo        install.cmd /uninstall rk3588^|rk3576
 echo ^<board^>: tspi3m, cm5io, rock4d, tspi1m or tspi4m;
 echo          rk3576 for any other RK3576 board with firmware from edk2-rk3576;
 echo          rk3588 for any other RK3588 board, /online only

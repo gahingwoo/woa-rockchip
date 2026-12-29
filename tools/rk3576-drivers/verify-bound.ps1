@@ -64,6 +64,9 @@
 #    reads from maliwddm's trace whether the GPU has a temperature and tells
 #    the signed-in users when it has none (the driver then keeps the
 #    firmware's GPU clock). Only says so, changes nothing.
+# 3b. Boards rk3588 and rk3576: says whether the GPU came from the firmware or
+#    from the package's ACPI table (gputable.ps1; its devices have _UID 9), and
+#    tells the users when the table was written and there is no GPU.
 # 2c. The Ethernet adapter (expected.json "fallback"): when it has no driver
 #    now, or does not start on the new one, takes the new package out of
 #    the driver store (pnputil /delete-driver /uninstall), so that Windows
@@ -261,6 +264,31 @@ function Show-GpuTemp {
     if (Test-UserPresent (Get-OwnerSids)) {
         Act 'tell the signed-in users about the GPU temperature' {
             # Not on Windows Home; the log and the event have it too.
+            $msg = Join-Path $Sys 'msg.exe'
+            if (Test-Path -LiteralPath $msg) { & $msg * /time:86400 $m }
+        }
+    }
+}
+
+# 3b. Where the GPU comes from.
+function Show-GpuSource([string]$board, [bool]$table) {
+    $hw = if ($board -eq 'rk3588') { 'ACPI\RKCP7410' } else { 'ACPI\RKCP7402' }
+    $ids = if ($sim) { @($sim.devices.PSObject.Properties | ForEach-Object { $_.Name }) }
+           else { @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | ForEach-Object { $_.InstanceId }) }
+    $gpu = @($ids | Where-Object { $_ -like "$hw\*" })
+    if ($gpu.Count) {
+        if ($gpu -contains "$hw\9") { Say "GPU: from the table of the driver package (System32\acpitabl.dat), $($gpu -join ', ')" }
+        elseif ($table) { Say "GPU: from the firmware, $($gpu -join ', '); the table in System32\acpitabl.dat hides itself and may stay" }
+        else { Say "GPU: from the firmware, $($gpu -join ', ')" }
+        return
+    }
+    if (-not $table) { Say 'GPU: none, neither from the firmware nor from a table'; return }
+    $m = 'The GPU table is in Windows, but there is no GPU: it did not get power, or Windows did not load the table (test signing is off). ' +
+         "Nothing else is changed. To take the table out: install.cmd /uninstall $board, then restart."
+    Say "GPU: $m"
+    Write-Event 'WARNING' $m
+    if (Test-UserPresent (Get-OwnerSids)) {
+        Act 'tell the signed-in users about the GPU table' {
             $msg = Join-Path $Sys 'msg.exe'
             if (Test-Path -LiteralPath $msg) { & $msg * /time:86400 $m }
         }
@@ -505,6 +533,7 @@ try {
             Say 'every device took its new driver'
             Write-Event 'INFORMATION' "RK3576 drivers $($exp.package): every updated device took its new driver."
         }
+        if ($exp.board -in 'rk3588', 'rk3576') { Show-GpuSource $exp.board ([bool]($exp.PSObject.Properties['gputable'] -and $exp.gputable)) }
         if ($exp.board -eq 'rk3588') { Show-GpuTemp }
         Remove-Tasks
     } elseif ([int]$st.retries -ge [int]$st.max) {

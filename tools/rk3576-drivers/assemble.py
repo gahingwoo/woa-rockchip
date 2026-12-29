@@ -10,6 +10,7 @@
 # --npu  woa-rockchip-npu's rknpu-windows-arm64.zip
 # --npumcdm  woa-rockchip-npu's rknpumcdm-arm64 artifact of the same run
 #        (rknpumcdm\, signer.cer)
+# --acpi the compiled ACPI tables (tools/gpu-table), into acpi\
 # --wp   worproject's release, unpacked: <folder>\ per driver and signer.cer
 #        (the certificate of their catalogs); row wp-<folder> takes <folder>
 #
@@ -235,6 +236,7 @@ def main():
     ap.add_argument('--npu', required=True)
     ap.add_argument('--npumcdm', required=True)
     ap.add_argument('--wp', required=True)
+    ap.add_argument('--acpi', required=True, help='folder with rk3576-gpu.aml and rk3588-gpu.aml')
     ap.add_argument('--version', required=True)
     ap.add_argument('--source', action='append', default=[], help='key=text, into manifest.json')
     ap.add_argument('--out', required=True)
@@ -324,6 +326,15 @@ def main():
         for p in problems:
             print(f'::error::{p}')
         sys.exit(1)
+
+    os.makedirs(os.path.join(root, 'acpi'))
+    for soc in ('rk3576', 'rk3588'):
+        aml = os.path.join(a.acpi, f'{soc}-gpu.aml')
+        with open(aml, 'rb') as f:
+            head = f.read(8)
+        if head[:4] != b'SSDT' or struct.unpack('<I', head[4:])[0] != os.path.getsize(aml):
+            sys.exit(f'{aml} is no SSDT')
+        shutil.copy2(aml, os.path.join(root, 'acpi', os.path.basename(aml)))
 
     # The signers, for trusting the packages on a running Windows (install.cmd /online).
     signers = [('woa-rk3576.cer', os.path.join(woa, 'signer.cer')),

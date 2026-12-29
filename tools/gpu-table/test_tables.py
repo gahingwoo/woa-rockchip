@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+# test_tables.py - compile the two GPU tables and run them against made-up
+# registers, with iasl and acpiexec (Debian and Ubuntu: acpica-tools).
+#
+#   python3 -I tools/gpu-table/test_tables.py [--out DIR]
+#
+# --out also leaves rk3576-gpu.aml and rk3588-gpu.aml in DIR, for assemble.py.
+#
+# acpiexec keeps every SystemMemory region as plain memory, zero at first. So
+# a state of the hardware is a set of values, and what a table wrote can be
+# read back. Where the hardware has to answer, a copy of the table is built in
+# which Stall () calls a method that answers as the PMU does.
+#
+# Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+# SPDX-License-Identifier: GPL-2.0-only
+
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+G = '\\_SB.RKG0.'
+# The registers of a GPU that is off: domain off, clocks off, bus idle. What
+# its PMU does when asked, once per Stall ().
+OFF = {
+    'rk3588': {'PREP': 0, 'CGAT': 0xD2, 'PACK': 1, 'PIDL': 1},
+    'rk3576': {'PSTS': 0x02000000, 'PREP': 0, 'CGAT': 0x10A, 'PACK': 1, 'PIDL': 1},
+}
+ON = {
+    'rk3588': {'PREP': 2, 'CGAT': 0, 'PACK': 0, 'PIDL': 0, 'CSEL': 0x4000},
+    'rk3576': {'PSTS': 0, 'PREP': 0x02000000, 'CGAT': 0, 'PACK': 0, 'PIDL': 0, 'CSEL': 0x40},
+}
+PMU = {
+    'rk3588': '''If (PPWR == 0x00010000) { PREP = 2 }
+        If (PREQ == 0x00010000) { PACK = 0 If (SIM1) { PIDL = 0 } SIM1 = 1 }''',
+    # The bus answers only with the clocks and the PMU's ungate bit on.
+    'rk3576': '''If (PPWR == 0x02000000) { PSTS = 0 PREP = 0x02000000 }
+        If ((PREQ == 0x00010000) && (PUNG == 0x00010001) && (CGAT == 0x010A0000)) { PACK = 0 PIDL = 0 }''',
+}
+FIRMWARE = {
+    'none': None,
+    'name': 'Device (GPU0) { Name (_HID, "RKCP0000") Name (_STA, 0xF) }',
+    'method': 'Device (GPU0) { Name (_HID, "RKCP0000") Method (_STA) { Return (0xF) } }',
+    'no _STA': 'Device (GPU0) { Name (_HID, "RKCP0000") }',
+    'hidden': 'Device (GPU0) { Name (_HID, "RKCP0000") Name (_STA, 0) }',
+}
+
+
+def iasl(source, out):
+    r = subprocess.run(['iasl', '-we', '-p', out[:-4], source], capture_output=True, text=True)
+    if r.returncode or not os.path.isfile(out):
+        sys.exit(f'{source}:\n{r.stdout}{r.stderr}')
+
+
+class Tables(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.dir = cls.tmp.name
+        for soc in OFF:
+            src = os.path.join(HERE, f'{soc}-gpu.asl')
+            iasl(src, os.path.join(cls.dir, f'{soc}.aml'))
+            with open(src, encoding='ascii') as f:
+                t = f.read()
+            t = t.replace('Stall (100)', 'RKSM ()')
+            at = '            Name (GUPS, 0) '
+            t = t.replace(at, '''            Name (SIM1, 0)
+            Method (RKSM, 0, Serialized)
+            {
+        %s
+            }
+''' % PMU[soc] + at)
+            assert t.count('RKSM') == 4 and 'SIM1, 0' in t
+            p = os.path.join(cls.dir, f'{soc}-sim.asl')
+            with open(p, 'w', encoding='ascii') as f:
+                f.write(t)
+            iasl(p, p[:-4] + '.aml')
+        for name, body in FIRMWARE.items():
+            if body:
+                for dev in 'GPU0', 'DSP0':
+                    p = os.path.join(cls.dir, f'fw-{dev}-{name.replace(" ", "")}.asl')
+                    with open(p, 'w', encoding='ascii') as f:
+                        f.write('DefinitionBlock ("", "SSDT", 2, "RKCP  ", "FW%s", 1) { Scope (\\_SB) { %s } }' % (dev, body.replace('GPU0', dev)))
+                    iasl(p, p[:-4] + '.aml')
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def run_table(self, soc, regs, ask, sim=False, fw=()):
+        """The values of the names in ask, after the evaluations before them."""
+        ini = os.path.join(self.dir, 'init')
+        with open(ini, 'w') as f:
+            f.writelines(f'{G}{k} {v}\n' for k, v in regs.items())
+        names = [n if n.startswith('\\') else G + n for n in ask]
+        r = subprocess.run(['acpiexec', '-di', '-fi', ini, '-b', ';'.join('evaluate ' + n for n in names)] +
+                           [os.path.join(self.dir, f'fw-{d}-{n.replace(" ", "")}.aml') for d, n in fw] +
+                           [os.path.join(self.dir, soc + ('-sim' if sim else '') + '.aml')], capture_output=True, text=True)
+        self.assertNotRegex(r.stdout + r.stderr, r'AE_|Exception|Error', r.stdout + r.stderr)
+        got = [int(x, 16) for x in re.findall(r'^\s+\[Integer\] = ([0-9A-F]+)', r.stdout, re.M)]
+        self.assertEqual(len(got), len(names), r.stdout)
+        return got
+
+    WRITTEN = {'rk3588': ['CSEL', 'CGAT', 'PPWR', 'PREQ'], 'rk3576': ['CSEL', 'CGAT', 'PPWR', 'PREQ', 'PUNG']}
+
+    def test_a_gpu_that_is_on_is_left_alone(self):
+        for soc in ON:
+            got = self.run_table(soc, ON[soc], ['_STA'] + self.WRITTEN[soc])
+            self.assertEqual(got, [0xF, ON[soc]['CSEL'], 0, 0, 0] + [0] * (len(got) - 5), soc)
+
+    def test_a_gpu_that_is_off_is_powered(self):
+        want = {'rk3588': [0xF, 0x40000000, 0x00D20000, 0x00010000, 0x00010000],
+                # the PMU's ungate bit is taken back
+                'rk3576': [0xF, 0x00FF0005, 0x010A0000, 0x02000000, 0x00010000, 0x00010000]}
+        for soc in OFF:
+            self.assertEqual(self.run_table(soc, OFF[soc], ['_STA'] + self.WRITTEN[soc], sim=True), want[soc], soc)
+
+    def test_a_gpu_with_its_clocks_off_keeps_its_domain(self):
+        # Domain on, clocks off: the domain's power register is not written.
+        for soc in ON:
+            regs = dict(ON[soc], CGAT=OFF[soc]['CGAT'])
+            got = self.run_table(soc, regs, ['_STA', 'CGAT', 'PPWR'])
+            self.assertEqual(got, [0xF, OFF[soc]['CGAT'] << 16, 0], soc)
+
+    def test_every_wait_ends_and_hides_the_gpu(self):
+        # Nothing answers: the domain, the acknowledge, the idle bit.
+        for soc in OFF:
+            for stuck in ('PREP', 'PACK', 'PIDL') + (('PSTS',) if soc == 'rk3576' else ()):
+                regs = dict(ON[soc], **{stuck: OFF[soc][stuck]})
+                # asked twice: the second answer is the first one's
+                got = self.run_table(soc, regs, ['_STA', 'GUPS', '_STA'] + self.WRITTEN[soc][-1:])
+                self.assertEqual(got[:3], [0, 2, 0], f'{soc} {stuck}')
+                if soc == 'rk3576':
+                    self.assertEqual(got[3], 0x00010000, stuck)
+                    self.assertEqual(self.run_table(soc, regs, ['\\_SB.RKD0._STA']), [0])
+
+    def test_the_firmwares_own_gpu_goes_first(self):
+        for soc in ON:
+            for name in FIRMWARE:
+                fw = [('GPU0', name)] if FIRMWARE[name] else []
+                sta = 0xF if name in ('none', 'hidden') else 0
+                # one that is off is not powered for a firmware that has its own
+                got = self.run_table(soc, OFF[soc], ['_STA', 'PPWR'], sim=True, fw=fw)
+                self.assertEqual(got[0], sta, f'{soc}, firmware: {name}')
+                self.assertEqual(got[1] != 0, sta != 0, f'{soc}, firmware: {name}')
+
+    def test_rk3576_display(self):
+        for name in FIRMWARE:
+            fw = [('DSP0', name)] if FIRMWARE[name] else []
+            got = self.run_table('rk3576', ON['rk3576'], ['\\_SB.RKD0._STA', '_STA'], fw=fw)
+            self.assertEqual(got, [0xF if name in ('none', 'hidden') else 0, 0xF], name)
+        # neither is shown twice when the firmware has only the GPU
+        self.assertEqual(self.run_table('rk3576', ON['rk3576'], ['\\_SB.RKD0._STA'], fw=[('GPU0', 'name')]), [0])
+
+
+if __name__ == '__main__':
+    if len(sys.argv) > 2 and sys.argv[1] == '--out':
+        os.makedirs(sys.argv[2], exist_ok=True)
+        for s in OFF:
+            iasl(os.path.join(HERE, f'{s}-gpu.asl'), os.path.join(sys.argv[2], f'{s}-gpu.aml'))
+        del sys.argv[1:3]
+    unittest.main(verbosity=2)

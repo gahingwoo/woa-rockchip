@@ -95,8 +95,9 @@ function Get-R88System {
 
 # What stops the install, each with what to do about it; empty when nothing.
 # $g: the board id's line in $Generic; $gpu: its present GPU device (Id,
-# Service, Inf) or $null.
-function Get-GenericProblems($g, $facts, [int]$build, $gpu) {
+# Service, Inf) or $null; $table: the GPU comes with gputable.ps1, so none has
+# to be there.
+function Get-GenericProblems($g, $facts, [int]$build, $gpu, [bool]$table = $false) {
     if ($facts.Arch -ne 'ARM64') { return @("This Windows is $($facts.Arch), not ARM64: these drivers are for an $($g.Soc) board.") }
     $p = @()
     if (-not $facts.Admin) { $p += 'Not an administrator. Open the command prompt with "Run as administrator".' }
@@ -107,7 +108,11 @@ function Get-GenericProblems($g, $facts, [int]$build, $gpu) {
               "      bcdedit /set testsigning on`r`n      shutdown /r /t 0"
     }
     if (-not $gpu) {
-        $p += "The firmware does not describe the GPU (no device $($g.Gpu)), so the driver has nothing to start on. $($g.NoGpu)"
+        if (-not $table) {
+            $p += "The firmware does not describe the GPU (no device $($g.Gpu)), so the driver has nothing to start on. $($g.NoGpu)`r`n" +
+                  "    When there is no such firmware for your board, Windows can get the GPU from a table of this package (README.md, `"A firmware without the GPU`"):`r`n" +
+                  "      install.cmd /online $($g.Soc.ToLowerInvariant()) /gputable"
+        }
     } elseif ($gpu.Service -and $R88Services -notcontains $gpu.Service) {
         $p += "The GPU already has another driver ($($gpu.Service), $($gpu.Inf)). Remove it and restart, then run this again:`r`n" +
               "      pnputil /delete-driver $($gpu.Inf) /uninstall`r`n      shutdown /r /t 0"

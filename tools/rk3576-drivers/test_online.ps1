@@ -36,6 +36,10 @@
 #    word about a missing temperature.
 # 10b. Board rk3576 (any other RK3576 board): the same checks with its own GPU
 #    and Windows 10, and then a plan like that of a board with a name.
+# 10c. The GPU table (-GpuTable): each reason not to write it, with made-up
+#    facts, and the two boards that are ready for it; what /uninstall does with
+#    the file; the readers of the MADT and of BootConfig; and what the boot
+#    check says about where the GPU came from.
 # 7. The 2026-11-29 case: an audio device marked under one instance ID is
 #    absent after the restart, and the two audio devices are present under
 #    other IDs, one on the new package and one on the old. The check finds
@@ -110,7 +114,9 @@ if ($Package) {
     $pkg = Join-Path $tmp 'pkg'
     $board = 'test'
     New-Item -ItemType Directory -Path (Join-Path $pkg 'boards') | Out-Null
-    foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'rk3588.ps1') { Copy-Item (Join-Path $here $f) $pkg }
+    foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'rk3588.ps1', 'gputable.ps1') { Copy-Item (Join-Path $here $f) $pkg }
+    New-Item -ItemType Directory -Path (Join-Path $pkg 'acpi') | Out-Null
+    foreach ($s in 'rk3576', 'rk3588') { "table of $s" | Out-File (Join-Path $pkg "acpi\$s-gpu.aml") -Encoding ascii }
     'ci-test' | Out-File (Join-Path $pkg 'VERSION.txt') -Encoding ascii
     $infs = [ordered]@{
         'maliwddm'   = @('ACPI\RKCP7402', '11/27/2026,7.11.32.717')
@@ -426,11 +432,12 @@ $NPU = 'ACPI\RKCP3588\0'
 $good = @{ Arch = 'ARM64'; Admin = $true; SecureBoot = $false; TestSigning = $true }
 $gpuDev = @{ Id = $G610; Name = 'GPU'; Ids = @('ACPI\RKCP7410'); Driver = $null; Service = '' }
 $npuDev = @{ Id = $NPU; Name = 'NPU'; Ids = @('ACPI\RKCP3588'); Driver = $null; Service = '' }
-function Invoke-R88($facts, $devs, [int]$build = 26300, [string]$out = '', [string]$id = 'rk3588') {
+function Invoke-R88($facts, $devs, [int]$build = 26300, [string]$out = '', [string]$id = 'rk3588', [string[]]$more = @()) {
     Write-Json $facts (Join-Path $tmp 'sys.json')
     Write-Json @($devs) (Join-Path $tmp 'r88dev.json')
     $a = @('-Board', $id, '-Plan', '-Build', $build, '-FakeSystem', (Join-Path $tmp 'sys.json'), '-FakeDevices', (Join-Path $tmp 'r88dev.json'))
     if ($out) { $a += '-ExpectedOut', $out }
+    $a += $more
     $r = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $pkg 'install-online.ps1') @a
     $script:prc = $LASTEXITCODE
     $r | ForEach-Object { Write-Host "  | $_" }
@@ -537,6 +544,70 @@ $r = Invoke-R88 $good @($g52) 22631
 Check (Has $r 'Would stop: The firmware does not describe the GPU (no device ACPI\RKCP7410)*') 'and rk3588 stops on an RK3576'
 $r = Invoke-R88 (With (With $good 'TestSigning' $false) 'SecureBoot' $true) @($g52) 22631 '' 'rk3576'
 Check ((Has $r 'Would stop: Secure Boot is on*') -and (Has $r 'Would stop: Test signing is off*')) 'Secure Boot on and test signing off: both are named'
+
+Write-Host '--- 10c. the GPU table'
+. (Join-Path $pkg 'gputable.ps1')
+$uses = @(@{ Id = 'ACPI\RKCP0D40\0'; Start = 0xFE2E0000L; Length = 0x10000 }, @{ Id = 'ACPI\PNP0D10\0'; Start = 0x23000000L; Length = 0x400000 })
+$is88 = $good + @{ Cores = 'D05 D05 D05 D05 D0B D0B D0B D0B'; Gicd = 0xFE600000L; Uses = $uses; Table = $null; Hibernation = $false }
+$is76 = $good + @{ Cores = 'D03 D03 D03 D03 D08 D08 D08 D08'; Gicd = 0x2A701000L; Uses = $uses; Table = $null; Hibernation = $false }
+function Invoke-Gt($facts, $devs, [string]$id = 'rk3588', [string]$out = '') { Invoke-R88 $facts $devs 22631 $out $id @('-GpuTable') }
+$gtExp = Join-Path $tmp 'expected-gt.json'
+$r = Invoke-Gt $is88 @($npuDev) 'rk3588' $gtExp
+Check ($prc -eq 0 -and -not (Has $r 'Would stop:*')) "an RK3588 without a GPU in its firmware: nothing stops it (exit $prc)"
+Check ((Has $r 'GPU table: would copy acpi\rk3588-gpu.aml to System32\acpitabl.dat.') -and (Has $r 'maliwddm: would stage *') -and (Has $r 'Follow-up check (would be set up)*')) 'the driver and the table, and the check after the restart'
+Check ((Get-Content -LiteralPath $gtExp -Raw | ConvertFrom-Json).gputable -eq $true) 'expected.json says that there is a table'
+$r = Invoke-Gt $is76 @($sdDev) 'rk3576'
+Check (-not (Has $r 'Would stop:*') -and (Has $r 'GPU table: would copy acpi\rk3576-gpu.aml *')) 'an RK3576 without a GPU in its firmware: the same with its table'
+$r = Invoke-R88 $is88 @($npuDev) 22631
+Check ((Has $r 'Would stop: The firmware does not describe the GPU*') -and (Has $r '*install.cmd /online rk3588 /gputable*') -and -not (Has $r 'GPU table: would*')) 'without the switch it stops, names the switch and writes nothing'
+$ourHash = Get-GtHash (Join-Path $pkg 'acpi\rk3588-gpu.aml')
+$hub = @{ Id = 'ACPI\XYZ0001\0'; Start = 0xFB1FF000L; Length = 0x1000 }
+foreach ($c in @(
+    @{ what = 'an RK3576 is no RK3588'; f = $is76; want = 'This is no RK3588 (cores D03*0x2A701000)*' },
+    @{ what = 'the same cores with another interrupt controller'; f = (With $is88 'Gicd' 0x12340000L); want = 'This is no RK3588 *' },
+    @{ what = 'two cores less'; f = (With $is88 'Cores' 'D05 D05 D05 D05 D0B D0B'); want = 'This is no RK3588 *' },
+    @{ what = 'cores that were not read'; f = (With $is88 'Cores' ''); want = 'Windows does not say which chip this is*' },
+    @{ what = 'one core that was not read'; f = (With $is88 'Cores' '? D05 D05 D05 D0B D0B D0B D0B'); want = 'Windows does not say which chip this is*' },
+    @{ what = 'no interrupt controller in the MADT'; f = (With $is88 'Gicd' 0); want = 'Windows does not say which chip this is*' },
+    @{ what = 'registers that were not read'; f = (With $is88 'Uses' $null); want = 'Windows does not say which device uses which registers*' },
+    @{ what = 'another device on the GPU, whatever its name'; f = (With $is88 'Uses' ($uses + $hub)); want = 'The device ACPI\XYZ0001\0 already uses the registers*0xFB000000*' },
+    @{ what = 'an acpitabl.dat of others'; f = (With $is88 'Table' 'AB12'); want = 'There is a *acpitabl.dat that is not from this package*' },
+    @{ what = 'hibernation'; f = (With $is88 'Hibernation' $true); want = 'Hibernation is on*' },
+    @{ what = 'test signing off'; f = (With $is88 'TestSigning' $false); want = 'Test signing is off*' },
+    @{ what = 'Secure Boot'; f = (With $is88 'SecureBoot' $true); want = 'Secure Boot is on*' })) {
+    $r = Invoke-Gt $c.f @($npuDev)
+    Check ((Has $r "Would stop: $($c.want)") -and @($r | Where-Object { $_ -like 'Would stop:*' }).Count -eq 1) "refused: $($c.what)"
+}
+$r = Invoke-Gt (With $is76 'Uses' @(@{ Id = 'ACPI\XYZ0002\0'; Start = 0x27D00000L; Length = 0x3000 })) @($sdDev) 'rk3576'
+Check (Has $r 'Would stop: The device ACPI\XYZ0002\0 already uses the registers*0x27D00000*') 'refused: another device on the display controller of the RK3576'
+$r = Invoke-Gt $is88 @($gpuDev)
+Check (Has $r 'Would stop: The firmware describes the GPU already (ACPI\RKCP7410\0)*') 'refused: the firmware has a GPU'
+$gt9 = With $gpuDev 'Id' 'ACPI\RKCP7410\9'
+$r = Invoke-Gt (With (With $is88 'Table' $ourHash) 'Uses' ($uses + @{ Id = 'ACPI\RKCP7410\9'; Start = 0xFB000000L; Length = 0x200000 })) @($gt9)
+Check (-not (Has $r 'Would stop:*') -and (Has $r 'The GPU comes from the table of this package*')) 'a second run with our table in place goes on'
+$r = Invoke-Gt $is88 @($npuDev) $board
+Check ($prc -eq 2) 'a board with a name has no such switch'
+Check ((Get-GtFate 'AA' 'aa') -eq 'ours' -and (Get-GtFate 'AA' 'BB') -eq 'foreign' -and (Get-GtFate '' 'BB') -eq 'foreign' -and (Get-GtFate 'AA' $null) -eq 'gone') 'only the recorded file is removed'
+# A MADT with a CPU interface (type 0xB, 80 bytes) before the distributor.
+$madt = New-Object byte[] 148
+$madt[44] = 0xB; $madt[45] = 80; $madt[124] = 0xC; $madt[125] = 24
+[BitConverter]::GetBytes(0xFE600000L).CopyTo($madt, 132)
+Check ((Read-GtGicd $madt) -eq 0xFE600000L -and (Read-GtGicd (New-Object byte[] 60)) -eq 0) 'reads the interrupt controller from a MADT'
+# One interrupt and one memory range of 2 MiB at 0xFB000000.
+$hex = '01000000' + '0F000000' + '00000000' + '01000100' + '02000000' + '02000000' + '7C0000007C000000FF00000000000000' + '03000000' + '000000FB000000000000200000000000'
+$m = @(Read-GtResources $hex)
+Check ($m.Count -eq 1 -and $m[0].Start -eq 0xFB000000L -and $m[0].Length -eq 0x200000) 'reads the memory of a BootConfig'
+foreach ($c in @(@{ d = 'ACPI\RKCP7410\9'; t = $true; want = 'GPU: from the table *'; tell = $false }, @{ d = 'ACPI\RKCP7410\0'; t = $true; want = 'GPU: from the firmware, *may stay'; tell = $false },
+                 @{ d = 'ACPI\RKCP7410\0'; t = $false; want = 'GPU: from the firmware, ACPI\RKCP7410\0'; tell = $false }, @{ d = $null; t = $true; want = 'GPU: The GPU table is in Windows, but there is no GPU*'; tell = $true })) {
+    Reset-State 0
+    Write-Json ([ordered]@{ package = 'x'; board = 'rk3588'; created = 'now'; gputable = $c.t; devices = @(); match = @(); services = @(); audio = $false }) (Join-Path $stDir 'expected.json')
+    $devs = @{}
+    if ($c.d) { $devs[$c.d] = @{ inf = 'oem90.inf'; date = '2026-12-01'; version = '1.0.0.0'; problem = 0 } }
+    Write-Json @{ devices = $devs; owners = $user } (Join-Path $tmp 'sim.json')
+    $r = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $stDir 'verify-bound.ps1') -Simulate (Join-Path $tmp 'sim.json')
+    $r | ForEach-Object { Write-Host "  | $_" }
+    Check ((Has $r $c.want) -and (Has $r 'WOULD tell the signed-in users about the GPU table') -eq $c.tell -and (Has $r 'WOULD delete task rk3576-drivers-verify')) "the boot check says: $($c.want)"
+}
 
 Write-Host '--- 11. a clock behind the certificates, an SD host without a driver'
 $src = Join-Path $pkg 'install-online.ps1'

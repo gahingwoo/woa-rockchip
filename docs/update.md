@@ -25,6 +25,9 @@ drivers included. Installing and updating are the same steps.
 | any other RK3576 board with firmware built from [edk2-rk3576](https://github.com/gahingwoo/edk2-rk3576) | `rk3576`: [what it gets](../tools/rk3576-drivers/README.md#any-other-rk3576-board) |
 | any other RK3588 board | `rk3588`, after reading [this](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.md) |
 
+For the last two rows, when the firmware has no GPU:
+[the GPU from a table](../tools/rk3576-drivers/README.md#a-firmware-without-the-gpu).
+
 Nothing changes until the restart. Restart soon, and until then do not disable
 or enable the graphics adapter in Device Manager: Windows would change its
 driver at once, and the shutdown can hang. Two minutes after it the package checks

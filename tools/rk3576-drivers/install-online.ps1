@@ -1,7 +1,7 @@
 # install-online.ps1 - install.cmd /online: put the driver package for one
 # board into this running Windows without starting any of it.
 #
-#   install-online.ps1 -Board tspi3m|cm5io|rock4d|rk3576|tspi1m|tspi4m|rk3588 [-Optional] [-Plan]
+#   install-online.ps1 -Board tspi3m|cm5io|rock4d|rk3576|tspi1m|tspi4m|rk3588 [-Optional] [-GpuTable] [-Plan]
 #
 # 0. rk3588 (any other RK3588 board) only, see rk3588.ps1: checks ARM64,
 #    Windows 11, administrator, Secure Boot, test signing, the GPU's ACPI
@@ -12,6 +12,11 @@
 #    rk3576 (any other RK3576 board) has the same checks, with the GPU of
 #    that SoC and Windows from 19041, and then installs like the RK3576
 #    boards with a name: no record, no firmware to fetch.
+#    -GpuTable (install.cmd /gputable; these two ids only) is for a firmware
+#    without the GPU: gputable.ps1 checks the chip, the registers and
+#    System32\acpitabl.dat, and stops like the checks above. When every
+#    driver is staged, the package's ACPI table is copied to that file as the
+#    last step, so the restart that starts the GPU has its driver.
 # 0a. The clock. Windows refuses a driver signed after the time it believes
 #    it is ("not within its validity period"), and a board without an RTC
 #    battery can be days behind (2026-12-24, TaishanPi 4M, six days). Behind
@@ -117,7 +122,9 @@
 # "Driver": null or {"Inf", "Date", "Version"}, "Problem": 28 (without a
 # driver), "Service" (rk3588)}]),
 # -FakeSystem F.json the facts of the checks of rk3588 and rk3576 ({"Arch", "Admin",
-# "SecureBoot", "TestSigning", "Trace": {...}, "GpuClkR88"}),
+# "SecureBoot", "TestSigning", "Trace": {...}, "GpuClkR88"}) and of
+# gputable.ps1 ("Cores", "Gicd", "Uses": [{"Id", "Start", "Length"}], "Table",
+# "Hibernation"),
 # -FakeNow the time of step 0a,
 # -FakeServices F.json the services' ImagePath ({"<service>": "<path>"}),
 # -FakeStore DIR a folder standing in for DriverStore\FileRepository, and
@@ -134,6 +141,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Board,
     [switch]$Optional,
+    [switch]$GpuTable,
     [switch]$Plan,
     [string]$FakeDevices,
     [string]$ExpectedOut,
@@ -594,6 +602,8 @@ if ($Plan -and $signedFrom) {
 }
 # Step 0: the board ids that stand for any board of a SoC.
 $r88 = $Board -eq 'rk3588'
+if ($GpuTable -and -not $r88 -and $Board -ne 'rk3576') { Write-Host "/gputable is for the boards rk3588 and rk3576 only: the firmware of $Board describes its GPU."; exit 2 }
+$gtSrc = $null
 if ($r88 -or $Board -eq 'rk3576') {
     . (Join-Path $here 'rk3588.ps1')
     $gen = $Generic[$Board]
@@ -612,7 +622,25 @@ if ($r88 -or $Board -eq 'rk3576') {
         })
     }
     $gpu = $r88Devs | Where-Object { $_.Id -like "$($gen.Gpu)\*" } | Select-Object -First 1
-    $problems = @(Get-GenericProblems $gen $facts $build $gpu)
+    $problems = @(Get-GenericProblems $gen $facts $build $gpu ([bool]$GpuTable))
+    . (Join-Path $here 'gputable.ps1')
+    if ($gpu -and (Test-GtDevice $gpu.Id)) { Say 'The GPU comes from the table of this package (System32\acpitabl.dat), not from the firmware.' }
+    if ($GpuTable) {
+        $gt = $GtSoc[$Board]
+        $gtSrc = Join-Path $here $gt.Aml
+        $gtNew = Get-GtHash $gtSrc
+        if (-not $gtNew) { Write-Host "There is no $($gt.Aml) in this package."; exit 2 }
+        $gtRec = if (-not $FakeSystem) { Read-GtRecord }
+        $gtOurs = @($gtNew) + @($(if ($gtRec) { $gtRec.hash })) | Where-Object { $_ }
+        if ($gpu -and -not (Test-GtDevice $gpu.Id)) {
+            $problems += "The firmware describes the GPU already ($($gpu.Id)), so the table is not needed. Run this without /gputable."
+        } else {
+            $gtFacts = if ($FakeSystem) { $facts } else { Get-GtSystem $Sys }
+            $problems += @(Get-GtProblems $Board $gt $gtFacts $gtOurs)
+            # Whatever -SkipChecks says: a file of others is never replaced.
+            if (-not $Plan -and $gtFacts.Table -and $gtOurs -notcontains $gtFacts.Table) { $SkipChecks = $false }
+        }
+    }
     foreach ($m in $problems) { Say "$(if ($Plan) { 'Would stop: ' } else { '  - ' })$m" }
     if ($problems.Count -and -not $Plan -and -not $SkipChecks) {
         Write-Host 'Nothing was installed or changed.'
@@ -1020,7 +1048,7 @@ function Get-Expected {
     })
     $m = @($script:matchInfs | Where-Object { $_ })
     $sv = @($script:svcExpect | Where-Object { $_ })
-    $o = [ordered]@{ package = $pkgVer; board = $Board; created = (Get-Date -Format s); devices = $devs; match = $m; services = $sv; audio = [bool]$script:audioCleanup }
+    $o = [ordered]@{ package = $pkgVer; board = $Board; created = (Get-Date -Format s); gputable = [bool]$gtSrc; devices = $devs; match = $m; services = $sv; audio = [bool]$script:audioCleanup }
     ConvertTo-Json -InputObject $o -Depth 5
 }
 
@@ -1032,7 +1060,8 @@ $stayLine = if ($stay.Count) { "Drivers that stay as they are: $($stay -join '; 
 if ($Plan) {
     Say "$($mark.Count) device(s) would be marked for reinstall ($($absent.Count) of them not present)."
     Say "$($repoint.Count) service(s) would be pointed at the new package's image."
-    Say $(if ($mark.Count -or $repoint.Count -or $audioCleanup) { "Follow-up check (would be set up): $followup" } else { 'Follow-up check: none, nothing would be marked or pointed.' })
+    if ($gtSrc) { Say "GPU table: would copy $($gt.Aml) to System32\acpitabl.dat." }
+    Say $(if ($mark.Count -or $repoint.Count -or $audioCleanup -or $gtSrc) { "Follow-up check (would be set up): $followup" } else { 'Follow-up check: none, nothing would be marked or pointed.' })
     if ($ExpectedOut) { Get-Expected | Out-File -FilePath $ExpectedOut -Encoding utf8 }
     Say $stayLine
     exit $(if ($failed) { 1 } else { 0 })
@@ -1099,7 +1128,30 @@ if ($mark.Count -or $unmap.Count -or $repoint.Count) {
     }
 }
 Say "$($mark.Count) device(s) marked for reinstall ($($absent.Count) of them not present), $($repoint.Count) service(s) pointed at the new image."
-if ($mark.Count -or $repoint.Count -or $audioCleanup) {
+
+# The GPU table, last: without the drivers there is nothing to start.
+if ($gtSrc -and $failed) {
+    Say 'GPU table: not written, because a step before it failed.'
+    $gtSrc = $null
+} elseif ($gtSrc) {
+    try {
+        $top = Split-Path -Parent $GtDir
+        foreach ($dir in $top, $GtDir) {
+            if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
+            elseif ((Get-Item -LiteralPath $dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$dir is a link" }
+            Set-AdminOnly $dir
+        }
+        $gtTo = Join-Path $Sys 'acpitabl.dat'
+        $h = Get-GtHash $gtTo
+        if ($h -and $gtOurs -notcontains $h) { throw 'there is an acpitabl.dat of others now' }
+        # The record first: a file without it could not be taken out again.
+        ConvertTo-Json -InputObject ([ordered]@{ format = 1; board = $Board; package = $pkgVer; hash = $gtNew }) | Out-File -FilePath $GtFile -Encoding utf8
+        Copy-Item -LiteralPath $gtSrc -Destination $gtTo -Force
+        if ((Get-GtHash $gtTo) -ne $gtNew) { throw 'the copy is not the same' }
+        Say "GPU table: $($gt.Aml) is now System32\acpitabl.dat. Windows gets the GPU from it at the next start."
+    } catch { Say "GPU table: not written ($_)."; $failed++; $gtSrc = $null }
+}
+if ($mark.Count -or $repoint.Count -or $audioCleanup -or $gtSrc) {
     try {
         Register-Followup
         if ($repoint.Count) { Get-UndoScript $repoint $svcValues | Out-File -FilePath (Join-Path $state 'undo-storage.cmd') -Encoding ascii }
@@ -1125,10 +1177,17 @@ if ($r88) {
     Write-Host '    reg unload HKLM\S'
     Write-Host ''
 }
+if ($gtSrc) {
+    Write-Host "To take the GPU table out: install.cmd /uninstall $Board, then restart. When Windows does not start with it: switch the"
+    Write-Host 'power off and on until Automatic Repair opens, and in its command prompt, with the letter of the Windows drive:'
+    Write-Host '    del C:\Windows\System32\acpitabl.dat'
+    Write-Host 'Leave hibernation off (powercfg /h off) while the table is there.'
+    Write-Host ''
+}
 if ($failed) {
     Write-Host "$failed step(s) failed (log: $work\install-online.log)."
     exit 1
 }
 if ($mark.Count) { Write-Host 'Until that restart do not disable, enable or restart a device, the graphics adapter above all: Windows would swap its driver under the running desktop, and the shutdown can hang.' }
-Write-Host "RK3576 drivers $pkgVer staged. Restart Windows (shutdown /r /t 0): the marked devices install at the next boot$(if ($repoint.Count) { ', the storage hosts load their new image' })$(if ($mark.Count -or $repoint.Count -or $audioCleanup) { ", and $VerifyTask checks two minutes later that they took the new driver" })."
+Write-Host "RK3576 drivers $pkgVer staged. Restart Windows (shutdown /r /t 0): the marked devices install at the next boot$(if ($repoint.Count) { ', the storage hosts load their new image' })$(if ($mark.Count -or $repoint.Count -or $audioCleanup -or $gtSrc) { ", and $VerifyTask checks two minutes later that they took the new driver" })."
 exit 0

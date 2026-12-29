@@ -135,6 +135,38 @@ DISM 把驱动包放进镜像的 DriverStore。它是否会把已有的 SD/eMMC 
 固件不提供 GPU 温度时，驱动会自己保持固件设的 GPU 频率。重启两分钟后会弹出消息说明（家庭版没有），
 `%ProgramData%\RK3576\drivers\verify-bound.log` 里也有。
 
+## 固件里没有 GPU
+
+适用于 `rk3588` 和 `rk3576`：安装时提示 “The firmware does not describe the GPU”，而你的板子又没有带 GPU 的固件。
+带 GPU 的新固件仍然是更好的办法；以后换成这种固件时，这张表可以留着，它会自己隐藏。
+
+    install.cmd /online rk3588 /gputable
+    shutdown /r /t 0
+
+（或 `rk3576`）。除了驱动，它还把一张描述 GPU 的 ACPI 表放到 `System32\acpitabl.dat`，Windows 启动时会加载。
+这张表也负责给 GPU 上电；上电不成功就没有 GPU，其余一切照旧。以下情况安装会停下，不做任何改动：
+
+- 芯片和板子名不符：比较的是每个核心的型号和中断控制器的地址，不看固件写的名字；
+- 固件里已经有 GPU，或者别的设备在用 GPU 的寄存器；
+- 已有一个不是这个包放的 `acpitabl.dat`；
+- 测试签名没打开、Secure Boot 开着，或者休眠开着（`powercfg /h off`；这张表在的时候不要打开休眠）。
+
+这张表做不到的事：它不设置 GPU 的电压，也不启用过热时的硬件复位。固件已经启用的会保留。固件没有运行温度传感器时，RK3588 的 GPU
+保持低频（由这张表上电时是 198 MHz），也没有我们提供的过热保护。有传感器时驱动最高跑到 750 MHz，需要固件给出 750 mV。
+
+重启两分钟后，`verify-bound.log` 会写明 GPU 来自固件还是来自这张表。要去掉这张表：
+
+    install.cmd /uninstall rk3588
+    shutdown /r /t 0
+
+`/uninstall rk3588` 会连驱动一起删除，`/uninstall rk3576` 只删这张表。如果文件已经不是当初写入的那个，就不动它。
+
+**装了以后 Windows 启动不了：**反复断电再上电，直到出现自动修复。疑难解答 > 高级选项 > 命令提示符，找到 Windows 所在的盘（这里是 `C:`），运行后重启：
+
+    del C:\Windows\System32\acpitabl.dat
+
+源码和理由：[`tools/gpu-table`](../gpu-table/rk3588-gpu.asl)。
+
 ## Wi-Fi 固件和蓝牙 patchram
 
 Broadcom 固件不允许再分发，所以不在驱动包里。`install-firmware.ps1` 先找 U 盘（根目录或 `brcm` 文件夹），
