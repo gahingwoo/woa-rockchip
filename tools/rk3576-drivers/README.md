@@ -79,6 +79,9 @@ Into a running Windows, from an administrator prompt, then restart:
     install.cmd /online rock4d
     shutdown /r /t 0
 
+It first checks that the computer has the chip of that board, by its cores and
+its interrupt controller, and changes nothing when it has another one.
+
 Restart soon, and until then do not disable, enable or restart a device, the
 graphics adapter above all: Windows would swap its driver under the running
 desktop, and the shutdown can hang.
@@ -155,7 +158,8 @@ Windows needs the eMMC, SD and NVMe drivers before its first start.
 | USB-C with a FUSB302 (`rkusbcpd`): DisplayPort, 5 V | the FUSB302 as `RKCP7302` |
 | H.264 encoder (`rkvenc`, experimental) | `Venc.asl` |
 
-A driver without its device waits and changes nothing. Left out, because they
+A driver without its device waits and changes nothing. A device that already
+has somebody else's driver keeps it. Left out, because they
 belong to one board's own circuit: Wi-Fi and Bluetooth modules, touch screens,
 the HAT EEPROM. USB works with the drivers of Windows.
 

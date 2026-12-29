@@ -56,6 +56,9 @@ rem System32\drivers\rtw89), rtkbtusb the Bluetooth patch
 rem (drivers\rtkbtusb\install-firmware.ps1: System32\drivers\rtl_bt),
 rem downloaded the same way.
 rem
+rem /online first checks that this computer has the chip of <board>, and
+rem changes nothing when it has not (chip.ps1).
+rem
 rem <board> is tspi3m, cm5io, rock4d, tspi1m (TaishanPi 1M, RK3566) or
 rem tspi4m (TaishanPi 4M, RK3588); rk3576 is any other RK3576 board with
 rem firmware from edk2-rk3576, rk3588 any other RK3588 board, online only.

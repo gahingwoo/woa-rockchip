@@ -231,6 +231,7 @@ jobs:
             --script tools/rk3576-drivers/install-gpu-firmware.ps1 \
             --script tools/rk3576-drivers/rk3588.ps1 \
             --script tools/rk3576-drivers/uninstall-online.ps1 \
+            --script tools/rk3576-drivers/chip.ps1 \
             --driver-file bcmwlwdi=drivers/net/bcmwlsdio/install-firmware.ps1 \
             --driver-file bcmwlwifi=drivers/net/bcmwlsdio/install-firmware.ps1 \
             --driver-file gp7101=tools/gp7101/brightness.ps1 \
@@ -420,7 +421,7 @@ jobs:
         shell: powershell
         run: |
           Expand-Archive pkg\rk3576-drivers-arm64.zip -DestinationPath pkg
-          foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'install-firmware.ps1', 'woa-wifi-fix.ps1', 'install-gpu-firmware.ps1', 'rk3588.ps1', 'uninstall-online.ps1', 'drivers\rtw8852bewifi\install-firmware.ps1', 'drivers\rtkbtusb\install-firmware.ps1', 'drivers\rkvenc\encoder.ps1') {
+          foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'install-firmware.ps1', 'woa-wifi-fix.ps1', 'install-gpu-firmware.ps1', 'rk3588.ps1', 'uninstall-online.ps1', 'chip.ps1', 'drivers\rtw8852bewifi\install-firmware.ps1', 'drivers\rtkbtusb\install-firmware.ps1', 'drivers\rkvenc\encoder.ps1') {
             $tok = $null; $err = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "pkg\rk3576-drivers\$f"), [ref]$tok, [ref]$err)
             if ($err) { $err | Out-Host; throw "$f does not parse" }
@@ -1011,6 +1012,13 @@ jobs:
           $rc = $LASTEXITCODE; $o | Out-Host
           if ($rc -ne 3 -or -not ($o | Where-Object { $_ -like '*no device ACPI\RKCP7402*' })) { throw "install.cmd /online rk3576 on the runner: exit $rc, want 3" }
           Same $before (Snap) 'the refused install of rk3576'
+          # The boards with a name: this computer is an ARM one with another chip.
+          foreach ($b in 'tspi1m', 'tspi3m', 'cm5io', 'rock4d', 'tspi4m') {
+            $o = & cmd /c "$p\install.cmd /online $b"
+            $rc = $LASTEXITCODE; $o | Out-Host
+            if ($rc -ne 3 -or -not ($o | Where-Object { $_ -like "*This computer has no RK35* (cores: D*; interrupt controller: 0x*), and the drivers of $b are only for that chip*" })) { throw "install.cmd /online $b on the runner: exit $rc, want 3" }
+            Same $before (Snap) "the refused install of $b"
+          }
           & cmd /c "$p\install.cmd /uninstall rk3576"; if ($LASTEXITCODE -ne 2) { throw '/uninstall rk3576 should be refused' }
           & cmd /c "$p\install.cmd /online rk3588x"; if ($LASTEXITCODE -ne 2) { throw 'an unknown board' }
           & cmd /c "$p\install.cmd C:\ rk3588"; if ($LASTEXITCODE -ne 2) { throw 'rk3588 offline should be refused' }
@@ -1106,7 +1114,7 @@ jobs:
       - name: Parse under Windows PowerShell 5.1
         shell: powershell
         run: |
-          foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'rk3588.ps1', 'uninstall-online.ps1', 'test_online.ps1') {
+          foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'rk3588.ps1', 'uninstall-online.ps1', 'chip.ps1', 'test_online.ps1') {
             $tok = $null; $err = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "tools\rk3576-drivers\$f"), [ref]$tok, [ref]$err)
             if ($err) { $err | Out-Host; throw "$f does not parse" }
