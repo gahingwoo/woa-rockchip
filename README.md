@@ -15,7 +15,7 @@ installs Windows.
 | **Supported** | ArmSoM CM5-IO, JLCLab (LCKFB) TaishanPi 3M, Radxa ROCK 4D (RK3576); [TaishanPi 1M](docs/boards/tspi1m-windows.md) (RK3566); [TaishanPi 4M](docs/boards/tspi4m-windows.md) (RK3588) | We have the board and repair what breaks |
 | **Confirmed by a user** | Orange Pi 5 Pro (RK3588S) | We do not have it. A user runs Windows 11 25H2 with our graphics driver on it |
 | **You can try** | Other RK3588 and RK3588S boards, such as ROCK 5B, Orange Pi 5 and NanoPC-T6 | Same chip, same drivers: GPU, video decoder, NPU and USB 2.0. Nobody has told us yet how it went. The board needs UEFI firmware with the GPU first: [how](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.md) |
-| **Needs a port** | Other RK3576 boards | The drivers fit the chip, but the board needs [firmware](https://github.com/gahingwoo/edk2-rk3576) of its own first |
+| **Needs a port** | Other RK3576 boards, such as ArmSoM Sige5 and NanoPi M5 | The drivers fit the chip, but the board needs [firmware](https://github.com/gahingwoo/edk2-rk3576) of its own first |
 
 You tried a board? Send a short
 [board report](https://github.com/gahingwoo/wddm-mali/issues/new?template=board_report.yml),
@@ -71,6 +71,31 @@ runs the graphics driver on an Orange Pi 5 Pro. Try it and
 - Not in the list, but with an RK3588? It needs a
   [firmware port](https://github.com/edk2-porting/edk2-rk3588) first, then the
   same drivers fit.
+
+### Your board has an RK3576 too?
+
+The same drivers fit every RK3576. What these boards miss is firmware: Windows
+needs UEFI firmware made for the board, and today
+[ours](https://github.com/gahingwoo/edk2-rk3576) is for the CM5-IO, the TaishanPi 3M and the ROCK 4D. Do not flash the
+firmware of another board: its voltages and pins differ.
+
+| Board | GPU, 3D | Video decoder and encoder | NPU | eMMC, SD card | Ethernet |
+|---|---|---|---|---|---|
+| 100ASK DshanPi A1 | driver | driver | driver | driver: eMMC, SD | driver |
+| Anbernic RG Vita Pro | driver | driver | driver | driver: eMMC, SD | - |
+| ArmSoM Sige5 | driver | driver | driver | driver: eMMC, SD | driver |
+| Firefly ROC-RK3576-PC | driver | driver | driver | driver: eMMC, SD | driver |
+| FriendlyELEC NanoPi M5 | driver | driver | driver | driver: SD | driver |
+| FriendlyELEC NanoPi R76S | driver | driver | driver | driver: eMMC, SD | the network chip maker's driver |
+| Khadas Edge-2L | driver | driver | driver | driver: eMMC | not checked |
+| Luckfox Omni3576 | driver | driver | driver | driver: eMMC, SD | not checked |
+| Vicharak Axon Lite | driver | driver | driver | driver: eMMC, SD | driver |
+
+- What is on each board is read from its description in mainline Linux. As far as we know,
+  none of these boards has run Windows with our drivers yet.
+- Windows 11 23H2 at most. UFS storage has no driver here.
+- You have such a board and can use a serial console? We help with the port:
+  [tell us](https://github.com/gahingwoo/wddm-mali/issues/new?template=board_report.yml).
 
 ![Windows 11 on the TaishanPi 3M's DSI screen in landscape, reporting 10 touch points](docs/imgs/tspi3m-win11-touch-landscape.png)
 
