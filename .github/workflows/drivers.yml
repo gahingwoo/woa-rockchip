@@ -130,7 +130,8 @@ jobs:
       - name: The ACPI tables with the GPU
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq acpica-tools
-          python3 -I tools/gpu-table/test_tables.py --out in/acpi
+          python3 -I tools/gpu-table/test_tables.py
+          python3 -I tools/gpu-table/build_tables.py in/acpi
 
       - name: Find the builds to take the drivers from
         id: runs
@@ -1028,7 +1029,7 @@ jobs:
           foreach ($b in 'tspi1m', 'tspi3m', 'cm5io', 'rock4d', 'tspi4m') {
             $o = & cmd /c "$p\install.cmd /online $b"
             $rc = $LASTEXITCODE; $o | Out-Host
-            if ($rc -ne 3 -or -not ($o | Where-Object { $_ -like "*This computer has no RK35* (cores: D*; interrupt controller: 0x*), and the drivers of $b are only for that chip*" })) { throw "install.cmd /online $b on the runner: exit $rc, want 3" }
+            if ($rc -ne 3 -or -not ($o | Where-Object { $_ -like "*This computer has no RK35*, and the drivers of $b are only for that chip*(cores: D*; interrupt controller: 0x*)" })) { throw "install.cmd /online $b on the runner: exit $rc, want 3" }
             Same $before (Snap) "the refused install of $b"
           }
           & cmd /c "$p\install.cmd /uninstall rk3576"; if ($LASTEXITCODE -ne 2) { throw '/uninstall rk3576 without a GPU table should exit 2' }
@@ -1042,11 +1043,12 @@ jobs:
               Same $before (Snap) "the missing GPU table of $b"
               continue
             }
-            if ($rc -ne 3 -or -not ($o | Where-Object { $_ -like "*This computer has no $($b.ToUpper()) (cores: D*; interrupt controller: 0x*" })) { throw "/gputable for ${b}: exit $rc, want 3 and the chip" }
+            if ($rc -ne 3 -or -not ($o | Where-Object { $_ -like "*This computer has no $($b.ToUpper()),*(cores: D*; interrupt controller: 0x*" })) { throw "/gputable for ${b}: exit $rc, want 3 and the chip" }
             if ($o | Where-Object { $_ -like '*does not say which device*' }) { throw 'the registers of the devices were not read' }
             Same $before (Snap) "the refused GPU table of $b"
           }
           & cmd /c "$p\install.cmd /online tspi4m /gputable"; if ($LASTEXITCODE -ne 2) { throw '/gputable for a board with a name' }
+          & cmd /c "$p\install.cmd /online rk3576 /gputable /nogpu /nonpu"; if ($LASTEXITCODE -ne 2) { throw 'nothing left of the GPU table should be refused' }
           & cmd /c "$p\install.cmd C:\ rk3576 /gputable"; if ($LASTEXITCODE -ne 2) { throw '/gputable offline should be refused' }
           & cmd /c "$p\install.cmd /online rk3588x"; if ($LASTEXITCODE -ne 2) { throw 'an unknown board' }
           & cmd /c "$p\install.cmd C:\ rk3588"; if ($LASTEXITCODE -ne 2) { throw 'rk3588 offline should be refused' }
@@ -1078,7 +1080,7 @@ jobs:
           foreach ($pass in 1, 2) {
             & powershell -NoProfile -ExecutionPolicy Bypass -File "$p\install-online.ps1" -Board rk3588 -GpuTable -SkipChecks | Out-Host
             if ($LASTEXITCODE -ne 0) { throw "with the GPU table, pass ${pass}: exit $LASTEXITCODE" }
-            if ((Get-FileHash $dat).Hash -ne (Get-FileHash "$p\acpi\rk3588-gpu.aml").Hash) { throw 'acpitabl.dat is not the table' }
+            if (@(Get-ChildItem "$p\acpi\rk3588-*.aml" | Get-FileHash | ForEach-Object Hash) -notcontains (Get-FileHash $dat).Hash) { throw 'acpitabl.dat is not the table' }
           }
           if (-not (Get-Content C:\ProgramData\RK3576\drivers\expected.json -Raw | ConvertFrom-Json).gputable) { throw 'the boot check does not know of the table' }
           & cmd /c "$p\install.cmd /uninstall rk3588" | Out-Host

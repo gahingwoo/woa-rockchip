@@ -2,9 +2,7 @@
 # test_tables.py - compile the GPU tables here (<chip>-gpu.asl) and run them against made-up
 # registers, with iasl and acpiexec (Debian and Ubuntu: acpica-tools).
 #
-#   python3 -I tools/gpu-table/test_tables.py [--out DIR]
-#
-# --out also leaves <chip>-gpu.aml in DIR, for assemble.py.
+#   python3 -I tools/gpu-table/test_tables.py
 #
 # acpiexec keeps every SystemMemory region as plain memory, zero at first. So
 # a state of the hardware is a set of values, and what a table wrote can be
@@ -22,8 +20,11 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from build_tables import build, combine, compile_asl, parts_of  # noqa: E402
+
 G = '\\_SB.RKG0.'
-CHIPS = [c for c in ('rk3576', 'rk3588') if os.path.isfile(os.path.join(HERE, f'{c}-gpu.asl'))]
+CHIPS = [c for c in ('rk3576', 'rk3588') if 'gpu' in parts_of(c)]
 # The registers of a GPU that is off: domain off, clocks off, bus idle. What
 # its PMU does when asked, once per Stall ().
 OFF = {
@@ -50,12 +51,6 @@ FIRMWARE = {
 }
 
 
-def iasl(source, out):
-    r = subprocess.run(['iasl', '-we', '-p', out[:-4], source], capture_output=True, text=True)
-    if r.returncode or not os.path.isfile(out):
-        sys.exit(f'{source}:\n{r.stdout}{r.stderr}')
-
-
 class Tables(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -63,7 +58,7 @@ class Tables(unittest.TestCase):
         cls.dir = cls.tmp.name
         for soc in CHIPS:
             src = os.path.join(HERE, f'{soc}-gpu.asl')
-            iasl(src, os.path.join(cls.dir, f'{soc}.aml'))
+            compile_asl(src, os.path.join(cls.dir, f'{soc}.aml'))
             with open(src, encoding='ascii') as f:
                 t = f.read()
             t = t.replace('Stall (100)', 'RKSM ()')
@@ -78,14 +73,14 @@ class Tables(unittest.TestCase):
             p = os.path.join(cls.dir, f'{soc}-sim.asl')
             with open(p, 'w', encoding='ascii') as f:
                 f.write(t)
-            iasl(p, p[:-4] + '.aml')
+            compile_asl(p, p[:-4] + '.aml')
         for name, body in FIRMWARE.items():
             if body:
                 for dev in 'GPU0', 'DSP0':
                     p = os.path.join(cls.dir, f'fw-{dev}-{name.replace(" ", "")}.asl')
                     with open(p, 'w', encoding='ascii') as f:
                         f.write('DefinitionBlock ("", "SSDT", 2, "RKCP  ", "FW%s", 1) { Scope (\\_SB) { %s } }' % (dev, body.replace('GPU0', dev)))
-                    iasl(p, p[:-4] + '.aml')
+                    compile_asl(p, p[:-4] + '.aml')
 
     @classmethod
     def tearDownClass(cls):
@@ -148,6 +143,29 @@ class Tables(unittest.TestCase):
                 self.assertEqual(got[0], sta, f'{soc}, firmware: {name}')
                 self.assertEqual(got[1] != 0, sta != 0, f'{soc}, firmware: {name}')
 
+    def test_the_parts_go_into_one_table(self):
+        # The GPU of the RK3576 and two made-up parts: every combination, and
+        # each part keeps its own guard.
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(HERE, 'rk3576-gpu.asl'), encoding='ascii') as f:
+                gpu = f.read()
+            made = 'DefinitionBlock ("", "SSDT", 2, "X", "%s", 1)\n{\n    External (\\_SB, DeviceObj)\n    Scope (\\_SB) { Device (RK%s) { Name (_HID, "RKCP0000") Name (_UID, 9) Name (_STA, %s) } }\n}\n'
+            for part, text in (('gpu', gpu), ('video', '// a part\n' + made % ('V', 'V0', '0xF')), ('npu', made % ('N', 'N0', '0'))):
+                with open(os.path.join(d, f'rk3576-{part}.asl'), 'w', encoding='ascii') as f:
+                    f.write(text)
+            names = build('rk3576', d, d)
+            self.assertEqual(sorted(names), sorted('rk3576-' + n + '.aml' for n in ('gpu', 'video', 'npu', 'gpu-video', 'gpu-npu', 'video-npu', 'gpu-video-npu')))
+            os.replace(os.path.join(d, 'rk3576-gpu-video-npu.aml'), os.path.join(self.dir, 'all.aml'))
+            off = dict(ON['rk3576'], PREP=0)
+            self.assertEqual(self.run_table('all', off, ['_STA', '\\_SB.RKV0._STA', '\\_SB.RKN0._STA']), [0, 0xF, 0])
+            self.assertEqual(self.run_table('all', ON['rk3576'], ['_STA', '\\_SB.RKV0._STA', '\\_SB.RKN0._STA']), [0xF, 0xF, 0])
+            # the same name in two parts does not compile
+            twice = os.path.join(d, 'twice.asl')
+            with open(twice, 'w', encoding='ascii') as f:
+                f.write(combine('rk3576', [('a', gpu), ('b', gpu)]))
+            with self.assertRaises(SystemExit):
+                compile_asl(twice, twice[:-4] + '.aml')
+
     def test_the_rules_for_every_table(self):
         for soc in CHIPS:
             with open(os.path.join(HERE, f'{soc}-gpu.asl'), encoding='ascii') as f:
@@ -167,9 +185,4 @@ class Tables(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) > 2 and sys.argv[1] == '--out':
-        os.makedirs(sys.argv[2], exist_ok=True)
-        for s in CHIPS:
-            iasl(os.path.join(HERE, f'{s}-gpu.asl'), os.path.join(sys.argv[2], f'{s}-gpu.aml'))
-        del sys.argv[1:3]
     unittest.main(verbosity=2)

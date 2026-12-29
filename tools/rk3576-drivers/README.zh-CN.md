@@ -145,7 +145,7 @@ DISM 把驱动包放进镜像的 DriverStore。它是否会把已有的 SD/eMMC 
     install.cmd /online rk3588 /gputable
     shutdown /r /t 0
 
-（或 `rk3576`）。除了驱动，它还把一张描述 GPU 的 ACPI 表放到 `System32\acpitabl.dat`，Windows 启动时会加载。
+（或 `rk3576`）。后面加 `/nogpu`、`/novideo`、`/nonpu` 可以去掉表里的一部分；RK3576 的表只有 GPU。固件自己有的设备不会放进表里。除了驱动，它还把一张描述 GPU 的 ACPI 表放到 `System32\acpitabl.dat`，Windows 启动时会加载。
 这张表也负责给 GPU 上电；上电不成功就没有 GPU，其余一切照旧。以下情况安装会停下，不做任何改动：
 
 - 芯片和板子名不符，或者八个核心不全；

@@ -1,7 +1,7 @@
 # install-online.ps1 - install.cmd /online: put the driver package for one
 # board into this running Windows without starting any of it.
 #
-#   install-online.ps1 -Board tspi3m|cm5io|rock4d|rk3576|tspi1m|tspi4m|rk3588 [-Optional] [-GpuTable] [-Plan]
+#   install-online.ps1 -Board tspi3m|cm5io|rock4d|rk3576|tspi1m|tspi4m|rk3588 [-Optional] [-GpuTable [-Without gpu,video,npu]] [-Plan]
 #
 # 0. Every board: the chip of this computer must be the board's (chip.ps1).
 #    Else it stops, exit 3, nothing changed.
@@ -19,7 +19,10 @@
 #    without the GPU: gputable.ps1 checks the chip, the registers and
 #    System32\acpitabl.dat, and stops like the checks above. When every
 #    driver is staged, the package's ACPI table is copied to that file as the
-#    last step, so the restart that starts the GPU has its driver.
+#    last step, so the restart that starts the GPU has its driver. The table
+#    has the parts the package knows for the chip (GPU, video decoder, NPU)
+#    and the firmware lacks, less the ones named by -Without (install.cmd
+#    /nogpu, /novideo, /nonpu).
 # 0a. The clock. Windows refuses a driver signed after the time it believes
 #    it is ("not within its validity period"), and a board without an RTC
 #    battery can be days behind (2026-12-24, TaishanPi 4M, six days). Behind
@@ -144,6 +147,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Board,
     [switch]$Optional,
     [switch]$GpuTable,
+    [string]$Without = '',
     [switch]$Plan,
     [string]$FakeDevices,
     [string]$ExpectedOut,
@@ -586,7 +590,7 @@ if (Test-Path -LiteralPath $byBuild) {
 }
 $verFile = Join-Path $here 'VERSION.txt'
 $pkgVer = if (Test-Path -LiteralPath $verFile) { (Get-Content -LiteralPath $verFile -TotalCount 1).Trim() } else { 'unknown' }
-Say "RK3576 driver package $pkgVer, board $Board$(if ($Plan) { ', plan only (nothing is changed)' })."
+Say "Rockchip driver package $pkgVer, board $Board$(if ($Plan) { ', plan only (nothing is changed)' })."
 Say "Windows build $build$(if ($osk) { ': the Windows 10 drivers' } else { ': the Windows 11 drivers' })."
 foreach ($m in $skippedMsgs) { Say $m }
 
@@ -630,23 +634,33 @@ if ($r88 -or $Board -eq 'rk3576') {
     }
     $gpu = $r88Devs | Where-Object { $_.Id -like "$($gen.Gpu)\*" } | Select-Object -First 1
     . (Join-Path $here 'gputable.ps1')
-    $gtNew = Get-GtHash (Join-Path $here $GtSoc[$Board].Aml)
-    if ($GpuTable -and -not $gtNew) { Write-Host "This package has no GPU table for the $($gen.Soc). Nothing was installed or changed."; exit 2 }
-    $problems = @(Get-GenericProblems $gen $facts $build $gpu ([bool]$GpuTable) ([bool]$gtNew))
+    $gtParts = @(Get-GtParts $here $Board)
+    if ($GpuTable -and -not $gtParts.Count) { Write-Host "This package has no GPU table for the $($gen.Soc). Nothing was installed or changed."; exit 2 }
+    $problems = @(Get-GenericProblems $gen $facts $build $gpu ([bool]$GpuTable) ($gtParts -contains 'gpu'))
     if ($gpu -and (Test-GtDevice $gpu.Id)) { Say 'The GPU comes from the table of this package (System32\acpitabl.dat), not from the firmware.' }
     if ($GpuTable) {
-        $gt = $GtSoc[$Board]
-        $gtSrc = Join-Path $here $gt.Aml
+        $out = @($Without -split ',' | Where-Object { $_ })
+        if (@($out | Where-Object { $GtSoc['rk3588'].Parts.Keys -notcontains $_ }).Count) { Write-Host "-Without knows gpu, video and npu, not $Without."; exit 2 }
+        $want = @($gtParts | Where-Object { $out -notcontains $_ })
+        if (-not $want.Count) { Write-Host "Nothing is left of the table for the $($gen.Soc): it has $($gtParts -join ', '). Nothing was installed or changed."; exit 2 }
+        $gtFacts = if ($FakeSystem) { $facts } else { Get-GtSystem $Sys }
+        # What the firmware has itself is not in the table. Its own devices do
+        # not count as the firmware's.
+        $there = @($r88Devs | Where-Object { -not (Test-GtDevice $_.Id) } | ForEach-Object { ($_.Id -split '\\')[1] })
+        $add = @($want | Where-Object { -not @($GtSoc[$Board].Parts[$_].Ids | Where-Object { $there -contains $_ }).Count })
         $gtRec = if (-not $FakeSystem) { Read-GtRecord }
-        $gtOurs = @($gtNew) + @($(if ($gtRec) { $gtRec.hash })) | Where-Object { $_ }
-        if ($gpu -and -not (Test-GtDevice $gpu.Id)) {
-            $problems += "The firmware describes the GPU already ($($gpu.Id)), so the table is not needed. Run this without /gputable."
+        $gtOurs = @(Get-ChildItem (Join-Path $here 'acpi') -Filter *.aml | ForEach-Object { Get-GtHash $_.FullName }) + @($(if ($gtRec) { $gtRec.hash })) | Where-Object { $_ }
+        if (-not $add.Count) {
+            $problems += "The firmware describes all of this already ($($want -join ', ')), so the table is not needed. Run this without /gputable."
         } else {
-            $gtFacts = if ($FakeSystem) { $facts } else { Get-GtSystem $Sys }
-            if ($facts.Arch -eq 'ARM64') { $problems += @(Get-GtProblems $Board $gt $gtFacts $gtOurs (-not $chipBad)) }
-            # Whatever -SkipChecks says: a file of others is never replaced.
-            if (-not $Plan -and $gtFacts.Table -and $gtOurs -notcontains $gtFacts.Table) { $SkipChecks = $false }
+            $gtName = "acpi\$Board-$($add -join '-').aml"
+            $gtSrc = Join-Path $here $gtName
+            $gtNew = Get-GtHash $gtSrc
+            if (-not $gtNew) { Write-Host "There is no $gtName in this package."; exit 2 }
+            if ($facts.Arch -eq 'ARM64') { $problems += @(Get-GtProblems $Board $add $gtFacts $gtOurs (-not $chipBad)) }
         }
+        # Whatever -SkipChecks says: a file of others is never replaced.
+        if (-not $Plan -and $gtFacts.Table -and $gtOurs -notcontains $gtFacts.Table) { $SkipChecks = $false }
     }
     # An x86 computer has said so already.
     if ($chipBad -and $facts.Arch -eq 'ARM64') { $problems = @($chipBad) + $problems }
@@ -1069,7 +1083,7 @@ function Get-Expected {
     })
     $m = @($script:matchInfs | Where-Object { $_ })
     $sv = @($script:svcExpect | Where-Object { $_ })
-    $o = [ordered]@{ package = $pkgVer; board = $Board; created = (Get-Date -Format s); gputable = [bool]$gtSrc; devices = $devs; match = $m; services = $sv; audio = [bool]$script:audioCleanup }
+    $o = [ordered]@{ package = $pkgVer; board = $Board; created = (Get-Date -Format s); gputable = @($(if ($gtSrc) { $add })); devices = $devs; match = $m; services = $sv; audio = [bool]$script:audioCleanup }
     ConvertTo-Json -InputObject $o -Depth 5
 }
 
@@ -1081,7 +1095,7 @@ $stayLine = if ($stay.Count) { "Drivers that stay as they are: $($stay -join '; 
 if ($Plan) {
     Say "$($mark.Count) device(s) would be marked for reinstall ($($absent.Count) of them not present)."
     Say "$($repoint.Count) service(s) would be pointed at the new package's image."
-    if ($gtSrc) { Say "GPU table: would copy $($gt.Aml) to System32\acpitabl.dat." }
+    if ($gtSrc) { Say "GPU table: would copy $gtName to System32\acpitabl.dat." }
     Say $(if ($mark.Count -or $repoint.Count -or $audioCleanup -or $gtSrc) { "Follow-up check (would be set up): $followup" } else { 'Follow-up check: none, nothing would be marked or pointed.' })
     if ($ExpectedOut) { Get-Expected | Out-File -FilePath $ExpectedOut -Encoding utf8 }
     Say $stayLine
@@ -1169,7 +1183,7 @@ if ($gtSrc -and $failed) {
         ConvertTo-Json -InputObject ([ordered]@{ format = 1; board = $Board; package = $pkgVer; hash = $gtNew }) | Out-File -FilePath $GtFile -Encoding utf8
         Copy-Item -LiteralPath $gtSrc -Destination $gtTo -Force
         if ((Get-GtHash $gtTo) -ne $gtNew) { throw 'the copy is not the same' }
-        Say "GPU table: $($gt.Aml) is now System32\acpitabl.dat. Windows gets the GPU from it at the next start."
+        Say "GPU table: $gtName is now System32\acpitabl.dat. Windows gets its devices at the next start."
     } catch { Say "GPU table: not written ($_)."; $failed++; $gtSrc = $null }
 }
 if ($mark.Count -or $repoint.Count -or $audioCleanup -or $gtSrc) {
@@ -1210,5 +1224,5 @@ if ($failed) {
     exit 1
 }
 if ($mark.Count) { Write-Host 'Until that restart do not disable, enable or restart a device, the graphics adapter above all: Windows would swap its driver under the running desktop, and the shutdown can hang.' }
-Write-Host "RK3576 drivers $pkgVer staged. Restart Windows (shutdown /r /t 0): the marked devices install at the next boot$(if ($repoint.Count) { ', the storage hosts load their new image' })$(if ($mark.Count -or $repoint.Count -or $audioCleanup -or $gtSrc) { ", and $VerifyTask checks two minutes later that they took the new driver" })."
+Write-Host "Rockchip drivers $pkgVer staged. Restart Windows (shutdown /r /t 0): the marked devices install at the next boot$(if ($repoint.Count) { ', the storage hosts load their new image' })$(if ($mark.Count -or $repoint.Count -or $audioCleanup -or $gtSrc) { ", and $VerifyTask checks two minutes later that they took the new driver" })."
 exit 0

@@ -30,7 +30,9 @@ rem   install.cmd /online rk3588 /gputable      the same for a firmware that
 rem   install.cmd /online rk3576 /gputable      does not describe the GPU: also
 rem                                             puts an ACPI table with it into
 rem                                             System32\acpitabl.dat, after
-rem                                             more checks (gputable.ps1)
+rem                                             more checks (gputable.ps1).
+rem                                             /nogpu, /novideo and /nonpu
+rem                                             after it leave a part out
 rem   install.cmd /uninstall rk3576             takes that table out again
 rem                                             (/uninstall rk3588 does too)
 rem
@@ -103,7 +105,7 @@ if not exist "%HERE%boards\%B%.txt" (
 set OPTARG=%~3
 set VER=unknown
 if exist "%HERE%VERSION.txt" set /p VER=<"%HERE%VERSION.txt"
-echo RK3576 driver package %VER%, board %B%.
+echo Rockchip driver package %VER%, board %B%.
 
 if /i "%T%"=="/online" goto :online
 if /i "%T%"=="/uninstall" goto :uninstall
@@ -178,8 +180,8 @@ if defined FWG610 call :script_firmware "install-gpu-firmware.ps1" "Mali-G610 fi
 if defined FWRTW call :script_firmware "drivers\rtw8852bewifi\install-firmware.ps1" "RTL8852B Wi-Fi firmware"
 if defined FWRTKBT call :script_firmware "drivers\rtkbtusb\install-firmware.ps1" "RTL8852B Bluetooth patch"
 if defined ENC echo rkvenc: after the first boot, as administrator: powershell -ExecutionPolicy Bypass -File drivers\rkvenc\encoder.ps1 -On ^(needs "Video encoder (experimental)" on in the firmware setup^).
-echo RK3576 drivers %VER% added to %T%\.
-echo If %T%\ already had RK3576 drivers: after its first boot, run install.cmd /online %B% once, which moves the SD/eMMC host services to the new image if DISM did not and removes the audio devices an older package left behind.
+echo Rockchip drivers %VER% added to %T%\.
+echo If %T%\ already had Rockchip drivers: after its first boot, run install.cmd /online %B% once, which moves the SD/eMMC host services to the new image if DISM did not and removes the audio devices an older package left behind.
 echo If that Windows has started before: after its next boot, run install.cmd /online %B% once. A device that got no driver at the first start ^(code 28^) does not take one added from outside by itself.
 exit /b 0
 
@@ -281,10 +283,13 @@ net session >nul 2>&1 || (
   exit /b 2
 )
 set OPT=
-for %%o in ("%~3" "%~4") do (
+set NO=
+for %%o in ("%~3" "%~4" "%~5" "%~6" "%~7") do (
   if /i "%%~o"=="/optional" set OPT=!OPT! -Optional
   if /i "%%~o"=="/gputable" set OPT=!OPT! -GpuTable
+  for %%p in (gpu video npu) do if /i "%%~o"=="/no%%p" set NO=!NO!%%p,
 )
+if defined NO set OPT=!OPT! -Without "!NO!"
 call :native_ps
 if not defined PS set PS=powershell
 "%PS%" -NoProfile -ExecutionPolicy Bypass -File "%HERE%install-online.ps1" -Board %B% %OPT%
@@ -308,7 +313,7 @@ exit /b %errorlevel%
 echo Usage: install.cmd W:\ ^<board^> [/optional]
 echo        install.cmd /online ^<board^> [/optional]
 echo        install.cmd /online rk3588
-echo        install.cmd /online rk3588^|rk3576 /gputable
+echo        install.cmd /online rk3588^|rk3576 /gputable [/nogpu] [/novideo] [/nonpu]
 echo        install.cmd /uninstall rk3588^|rk3576
 echo ^<board^>: tspi3m, cm5io, rock4d, tspi1m or tspi4m;
 echo          rk3576 for any other RK3576 board with firmware from edk2-rk3576;

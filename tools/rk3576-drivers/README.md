@@ -220,7 +220,9 @@ it hides itself then.
     install.cmd /online rk3588 /gputable
     shutdown /r /t 0
 
-(or `rk3576`). Besides the drivers this puts an ACPI table with the GPU into
+(or `rk3576`). `/nogpu`, `/novideo` and `/nonpu` after it leave a part of the
+table out; the RK3576's has only the GPU. What the firmware has itself is never
+in the table. Besides the drivers this puts an ACPI table with the GPU into
 `System32\acpitabl.dat`, which Windows loads at its start. The table also gives
 the GPU power. When that does not work there is no GPU, and the rest runs as
 before. The install stops and changes nothing when

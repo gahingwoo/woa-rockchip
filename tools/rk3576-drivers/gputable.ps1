@@ -23,16 +23,27 @@
 
 $GtDir = Join-Path $env:ProgramData 'RK3576\gputable'
 $GtFile = Join-Path $GtDir 'installed.json'
-# Cores: as chip.ps1 reads them. Uses: the registers the table's devices have.
+# Cores: as chip.ps1 reads them. Parts: what a table can have, each a source of
+# its own (tools/gpu-table) with a guard of its own; the package has one file
+# for every combination, acpi\<chip>-<part>-<part>.aml in this order. Ids: the
+# devices of the part. Uses: their registers.
 $GtSoc = @{
-    'rk3588' = @{ Cores = 'D05 D05 D05 D05 D0B D0B D0B D0B'; Aml = 'acpi\rk3588-gpu.aml'
-        Uses = @(, @(0xFB000000L, 0x200000L)) }
-    'rk3576' = @{ Cores = 'D03 D03 D03 D03 D08 D08 D08 D08'; Aml = 'acpi\rk3576-gpu.aml'
-        Uses = @(@(0x27800000L, 0x20000L), @(0x27D00000L, 0x3000L), @(0x27D05000L, 0x1000L)) }
+    'rk3588' = @{ Cores = 'D05 D05 D05 D05 D0B D0B D0B D0B'; Parts = [ordered]@{
+        gpu   = @{ Ids = @('RKCP7410'); Uses = @(, @(0xFB000000L, 0x200000L)) }
+        video = @{ Ids = @('RKCP0381', 'RKCP0981')
+            Uses = @(@(0xFDC38000L, 0x1000L), @(0xFDC40000L, 0x1000L), @(0xFF001000L, 0xEF000L), @(0xFDC70000L, 0x800L), @(0xFDCA0000L, 0x600L)) }
+        npu   = @{ Ids = @('RKCP3588'); Uses = @(, @(0xFDAB0000L, 0x30000L)) } } }
+    'rk3576' = @{ Cores = 'D03 D03 D03 D03 D08 D08 D08 D08'; Parts = [ordered]@{
+        gpu   = @{ Ids = @('RKCP7402', 'RKCP7403'); Uses = @(@(0x27800000L, 0x20000L), @(0x27D00000L, 0x3000L), @(0x27D05000L, 0x1000L)) } } }
+}
+
+# The parts this package has a table for.
+function Get-GtParts([string]$package, [string]$board) {
+    foreach ($p in $GtSoc[$board].Parts.Keys) { if (Test-Path -LiteralPath (Join-Path $package "acpi\$board-$p.aml")) { $p } }
 }
 
 # Is this device from the table? Its devices have _UID 9.
-function Test-GtDevice([string]$id) { return $id -match '^ACPI\\RKCP74(02|03|10)\\9$' }
+function Test-GtDevice([string]$id) { return $id -match '^ACPI\\RKCP(7402|7403|7410|0381|0981|3588)\\9$' }
 
 function Get-GtHash([string]$path) {
     if (-not (Test-Path -LiteralPath $path)) { return $null }
@@ -82,17 +93,18 @@ function Get-GtSystem([string]$sys) {
     return [pscustomobject]$f
 }
 
-# What stops the table, each with what to do about it. $s: the SoC's line in
-# $GtSoc; $ours: the hashes a file of ours can have; $chipFits: chip.ps1 had
+# What stops the table, each with what to do about it. $parts: the ones that go
+# in; $ours: the hashes a file of ours can have; $chipFits: chip.ps1 had
 # nothing against it.
-function Get-GtProblems([string]$board, $s, $facts, [string[]]$ours, [bool]$chipFits) {
-    if ($chipFits -and ($facts.Cores -ne $s.Cores -or -not $facts.Gicd)) {
+function Get-GtProblems([string]$board, [string[]]$parts, $facts, [string[]]$ours, [bool]$chipFits) {
+    $uses = @(foreach ($p in $parts) { foreach ($u in $GtSoc[$board].Parts[$p].Uses) { [pscustomobject]@{ Start = $u[0]; Length = $u[1] } } })
+    if ($chipFits -and ($facts.Cores -ne $GtSoc[$board].Cores -or -not $facts.Gicd)) {
         "It is not certain that this is an $($board.ToUpperInvariant()) with all its cores (cores: $(if ($facts.Cores) { $facts.Cores } else { 'unknown' }); interrupt controller: $(if ($facts.Gicd) { 'known' } else { 'unknown' })), and the GPU table writes to fixed addresses of that chip."
     }
     if ($null -eq $facts.Uses) { 'Windows does not say which device uses which registers, so the GPU table is not used.' }
     foreach ($u in @($facts.Uses | Where-Object { $_ -and -not (Test-GtDevice $_.Id) })) {
-        $hit = @($s.Uses | Where-Object { [long]$u.Start -lt $_[0] + $_[1] -and [long]$u.Start + [long]$u.Length -gt $_[0] })
-        if ($hit.Count) { "The device $($u.Id) already uses the registers of the table (0x$('{0:X}' -f $hit[0][0])). Two devices must not share them, so the GPU table is not for this firmware."; break }
+        $hit = @($uses | Where-Object { [long]$u.Start -lt $_.Start + $_.Length -and [long]$u.Start + [long]$u.Length -gt $_.Start })
+        if ($hit.Count) { "The device $($u.Id) already uses the registers of the table (0x$('{0:X}' -f $hit[0].Start)). Two devices must not share them, so the GPU table is not for this firmware."; break }
     }
     if ($facts.Table -and $ours -notcontains $facts.Table) {
         "There is a $env:SystemRoot\System32\acpitabl.dat that is not from this package. It stays as it is, and Windows loads only one such file."
