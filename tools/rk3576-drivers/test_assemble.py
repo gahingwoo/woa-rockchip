@@ -130,6 +130,7 @@ def run(top, woa, gpu, npu, table=TABLE, driver_files=('bcmwlwdi=' + FIRMWARE, '
            '--script', os.path.join(HERE, 'rk3588.ps1'),
            '--script', os.path.join(HERE, 'uninstall-online.ps1'),
            '--script', os.path.join(HERE, 'gputable.ps1'),
+           '--script', os.path.join(HERE, 'chip.ps1'),
            '--script', FIRMWARE,
            '--script', os.path.join(HERE, '..', 'wifi-fix', 'woa-wifi-fix.ps1'),
            '--readme', os.path.join(HERE, 'README.md'),
@@ -187,7 +188,7 @@ class Assemble(unittest.TestCase):
             self.assertIn(['bcmwlwifi', '22000', '99999'], by)
             self.assertNotIn('rkcp0d20-ehci', lines(os.path.join(root, 'boards', 'tspi1m.txt')))
             self.assertTrue(os.path.isfile(os.path.join(root, 'drivers', 'rkcp0d20-ehci', 'rkcp0d20-ehci.inf')))
-            for f in ('install.cmd', 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'win10-nvme.cmd', 'install-firmware.ps1', 'woa-wifi-fix.ps1', 'install-gpu-firmware.ps1', 'rk3588.ps1', 'uninstall-online.ps1', 'gputable.ps1', 'acpi/rk3576-gpu.aml', 'acpi/rk3588-gpu.aml', 'VERSION.txt', 'SHA256SUMS.txt'):
+            for f in ('install.cmd', 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'win10-nvme.cmd', 'install-firmware.ps1', 'woa-wifi-fix.ps1', 'install-gpu-firmware.ps1', 'rk3588.ps1', 'uninstall-online.ps1', 'gputable.ps1', 'chip.ps1', 'acpi/rk3576-gpu.aml', 'acpi/rk3588-gpu.aml', 'VERSION.txt', 'SHA256SUMS.txt'):
                 self.assertTrue(os.path.isfile(os.path.join(root, f)), f)
             for f in ('install.cmd', 'win10-nvme.cmd'):
                 with open(os.path.join(root, f), 'rb') as x:
@@ -525,6 +526,15 @@ class Assemble(unittest.TestCase):
             self.assertIn(f'one takes {i}, which any board can have', problems('ACPI\\RKCP0001,' + i))
         self.assertIn('names no driver for rk3588', problems('ACPI\\RKCP0001', 'ACPI\\RKCP0001 ours all x\nACPI\\RKCP0004 ours all x\n'))
         self.assertIn('but not ours in', problems('ACPI\\RKCP0001', 'ACPI\\RKCP0001 none all x\n'))
+
+    def test_every_board_has_a_chip(self):
+        # chip.ps1 refuses the drivers of a board on another chip.
+        import re
+        sys.path.insert(0, HERE)
+        from assemble import BOARDS
+        with open(os.path.join(HERE, 'chip.ps1'), encoding='ascii') as f:
+            t = f.read()
+        self.assertEqual(sorted(re.findall(r"'(\w+)' = 'RK35\d\d'", t)), sorted(BOARDS))
 
     def test_board_ids_table(self):
         # board-ids.tsv names only boards and drivers of drivers.tsv.

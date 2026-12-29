@@ -6,10 +6,9 @@
 # signing is on. The package has one table for each SoC (acpi\*.aml, sources in
 # tools/gpu-table). A table powers the GPU at fixed addresses of its SoC, so
 # before it is written (Get-GtProblems):
-#   - it must be that SoC. What the firmware calls the board or the processor
-#     says nothing on a firmware nobody here knows. Two facts Windows itself
-#     runs on do: the type of every core, which the processor reports, and the
-#     address of the interrupt controller in the MADT. Unread is refused too;
+#   - it must be that SoC, for certain. chip.ps1 has compared the cores and the
+#     interrupt controller already; here both have to be known, and all eight
+#     cores to be there: a chip sold with fewer may have no working GPU;
 #   - no present device may use the registers, whatever its hardware ID:
 #     what Windows gave the devices, and what the firmware asks for those
 #     without a driver (LogConf\BootConfig);
@@ -24,13 +23,11 @@
 
 $GtDir = Join-Path $env:ProgramData 'RK3576\gputable'
 $GtFile = Join-Path $GtDir 'installed.json'
-# Cores: MIDR part numbers (D03 Cortex-A53, D05 A55, D08 A72, D0B A76). Gicd:
-# mainline rk3588-base.dtsi and rk3576.dtsi, interrupt-controller. Uses: the
-# registers the table's devices have.
+# Cores: as chip.ps1 reads them. Uses: the registers the table's devices have.
 $GtSoc = @{
-    'rk3588' = @{ Cores = 'D05 D05 D05 D05 D0B D0B D0B D0B'; Gicd = 0xFE600000L; Aml = 'acpi\rk3588-gpu.aml'
+    'rk3588' = @{ Cores = 'D05 D05 D05 D05 D0B D0B D0B D0B'; Aml = 'acpi\rk3588-gpu.aml'
         Uses = @(, @(0xFB000000L, 0x200000L)) }
-    'rk3576' = @{ Cores = 'D03 D03 D03 D03 D08 D08 D08 D08'; Gicd = 0x2A701000L; Aml = 'acpi\rk3576-gpu.aml'
+    'rk3576' = @{ Cores = 'D03 D03 D03 D03 D08 D08 D08 D08'; Aml = 'acpi\rk3576-gpu.aml'
         Uses = @(@(0x27800000L, 0x20000L), @(0x27D00000L, 0x3000L), @(0x27D05000L, 0x1000L)) }
 }
 
@@ -40,34 +37,6 @@ function Test-GtDevice([string]$id) { return $id -match '^ACPI\\RKCP74(02|03|10)
 function Get-GtHash([string]$path) {
     if (-not (Test-Path -LiteralPath $path)) { return $null }
     return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
-}
-
-# The part number of each core, sorted, from "ARMv8 (64-bit) Family 8 Model D0B ...".
-function Get-GtCores {
-    $p = @(Get-ChildItem 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor' | ForEach-Object {
-        if ("$($_.GetValue('Identifier'))" -match '\bModel ([0-9A-Fa-f]+)') { $Matches[1].ToUpperInvariant() } else { '?' }
-    } | Sort-Object)
-    return ($p -join ' ')
-}
-
-# The GIC distributor's address in a MADT (ACPI 6.5, 5.2.12.15: structure type
-# 0xC, the address at 8), 0 without one.
-function Read-GtGicd([byte[]]$madt) {
-    for ($at = 44; $at + 16 -le $madt.Length -and $madt[$at + 1] -ge 2; $at += $madt[$at + 1]) {
-        if ($madt[$at] -eq 0xC) { return [BitConverter]::ToInt64($madt, $at + 8) }
-    }
-    return 0L
-}
-function Get-GtGicd {
-    if (-not ('Rk3576.Fw' -as [type])) {
-        Add-Type -Namespace Rk3576 -Name Fw -MemberDefinition '[DllImport("kernel32.dll", SetLastError = true)] public static extern uint GetSystemFirmwareTable(uint provider, uint id, byte[] buf, uint len);'
-    }
-    # 'ACPI', and "APIC" as it stands in the table
-    $n = [Rk3576.Fw]::GetSystemFirmwareTable(0x41435049, 0x43495041, $null, 0)
-    if ($n -eq 0) { return 0L }
-    $b = New-Object byte[] $n
-    if ([Rk3576.Fw]::GetSystemFirmwareTable(0x41435049, 0x43495041, $b, $n) -ne $n) { return 0L }
-    return (Read-GtGicd $b)
 }
 
 # The memory of a CM_RESOURCE_LIST as reg.exe prints it: Start and Length each.
@@ -106,21 +75,19 @@ function Get-GtUses([string]$regExe) {
 # The facts for Get-GtProblems, of this Windows. Null is "could not be read".
 function Get-GtSystem([string]$sys) {
     $f = @{ Cores = ''; Gicd = 0L; Uses = $null; Table = Get-GtHash (Join-Path $sys 'acpitabl.dat'); Hibernation = $true }
-    try { $f.Cores = Get-GtCores } catch { }
-    try { $f.Gicd = Get-GtGicd } catch { }
+    $c = Get-ChipFacts
+    $f.Cores = $c.Cores; $f.Gicd = $c.Gicd
     try { $f.Uses = @(Get-GtUses (Join-Path $sys 'reg.exe')) } catch { }
     $f.Hibernation = [bool]@(Get-ChildItem -LiteralPath "$env:SystemDrive\" -Force -Filter hiberfil.sys -ErrorAction SilentlyContinue).Count
     return [pscustomobject]$f
 }
 
 # What stops the table, each with what to do about it. $s: the SoC's line in
-# $GtSoc; $ours: the hashes a file of ours can have.
-function Get-GtProblems([string]$board, $s, $facts, [string[]]$ours) {
-    $soc = $board.ToUpperInvariant()
-    if (-not $facts.Cores -or $facts.Cores -match '\?' -or -not $facts.Gicd) {
-        "Windows does not say which chip this is (cores: $(if ($facts.Cores) { $facts.Cores } else { 'unknown' })), so the GPU table is not used: it writes to fixed addresses of the $soc."
-    } elseif ($facts.Cores -ne $s.Cores -or [long]$facts.Gicd -ne $s.Gicd) {
-        "This is no $soc (cores $($facts.Cores), interrupt controller at 0x$('{0:X}' -f [long]$facts.Gicd)), so its GPU table is not for this board."
+# $GtSoc; $ours: the hashes a file of ours can have; $chipFits: chip.ps1 had
+# nothing against it.
+function Get-GtProblems([string]$board, $s, $facts, [string[]]$ours, [bool]$chipFits) {
+    if ($chipFits -and ($facts.Cores -ne $s.Cores -or -not $facts.Gicd)) {
+        "It is not certain that this is an $($board.ToUpperInvariant()) with all its cores (cores: $(if ($facts.Cores) { $facts.Cores } else { 'unknown' }); interrupt controller: $(if ($facts.Gicd) { 'known' } else { 'unknown' })), and the GPU table writes to fixed addresses of that chip."
     }
     if ($null -eq $facts.Uses) { 'Windows does not say which device uses which registers, so the GPU table is not used.' }
     foreach ($u in @($facts.Uses | Where-Object { $_ -and -not (Test-GtDevice $_.Id) })) {

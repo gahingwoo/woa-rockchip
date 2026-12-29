@@ -3,7 +3,9 @@
 #
 #   install-online.ps1 -Board tspi3m|cm5io|rock4d|rk3576|tspi1m|tspi4m|rk3588 [-Optional] [-GpuTable] [-Plan]
 #
-# 0. rk3588 (any other RK3588 board) only, see rk3588.ps1: checks ARM64,
+# 0. Every board: the chip of this computer must be the board's (chip.ps1).
+#    Else it stops, exit 3, nothing changed.
+#    rk3588 (any other RK3588 board) only, see rk3588.ps1: checks ARM64,
 #    Windows 11, administrator, Secure Boot, test signing, the GPU's ACPI
 #    device and that no other driver has it, and stops (exit 3, nothing
 #    changed) with what to do. Then fetches the GPU firmware first and
@@ -11,7 +13,8 @@
 #    uninstall-online.ps1 (install.cmd /uninstall rk3588).
 #    rk3576 (any other RK3576 board) has the same checks, with the GPU of
 #    that SoC and Windows from 19041, and then installs like the RK3576
-#    boards with a name: no record, no firmware to fetch.
+#    boards with a name: no record, no firmware to fetch. Here too a device
+#    that somebody else's driver runs keeps it.
 #    -GpuTable (install.cmd /gputable; these two ids only) is for a firmware
 #    without the GPU: gputable.ps1 checks the chip, the registers and
 #    System32\acpitabl.dat, and stops like the checks above. When every
@@ -121,10 +124,9 @@
 # false (default true), "Parent" (audio devices and endpoints, step 4a),
 # "Driver": null or {"Inf", "Date", "Version"}, "Problem": 28 (without a
 # driver), "Service" (rk3588)}]),
-# -FakeSystem F.json the facts of the checks of rk3588 and rk3576 ({"Arch", "Admin",
+# -FakeSystem F.json the facts of the checks ({"Cores", "Gicd"} and, for rk3588 and rk3576, {"Arch", "Admin",
 # "SecureBoot", "TestSigning", "Trace": {...}, "GpuClkR88"}) and of
-# gputable.ps1 ("Cores", "Gicd", "Uses": [{"Id", "Start", "Length"}], "Table",
-# "Hibernation"),
+# gputable.ps1 ("Uses": [{"Id", "Start", "Length"}], "Table", "Hibernation"),
 # -FakeNow the time of step 0a,
 # -FakeServices F.json the services' ImagePath ({"<service>": "<path>"}),
 # -FakeStore DIR a folder standing in for DriverStore\FileRepository, and
@@ -601,13 +603,18 @@ if ($Plan -and $signedFrom) {
     if ($t -lt $signedFrom) { Say "The clock is behind the signing of these drivers ($($signedFrom.ToString('yyyy-MM-dd HH:mm')) UTC): would ask a time server, or set the clock to one minute after it." }
 }
 # Step 0: the board ids that stand for any board of a SoC.
+. (Join-Path $here 'chip.ps1')
+$facts = if ($FakeSystem) { Get-Content -LiteralPath $FakeSystem -Raw | ConvertFrom-Json }
+$chipBad = $null
+if ($BoardChip.ContainsKey($Board)) { $chipBad = Get-ChipProblem $Board $(if ($FakeSystem) { $facts } else { Get-ChipFacts }) }
+elseif (-not $Plan) { Write-Host "chip.ps1 does not know the chip of $Board."; exit 2 }
 $r88 = $Board -eq 'rk3588'
 if ($GpuTable -and -not $r88 -and $Board -ne 'rk3576') { Write-Host "/gputable is for the boards rk3588 and rk3576 only: the firmware of $Board describes its GPU."; exit 2 }
 $gtSrc = $null
 if ($r88 -or $Board -eq 'rk3576') {
     . (Join-Path $here 'rk3588.ps1')
     $gen = $Generic[$Board]
-    $facts = if ($FakeSystem) { Get-Content -LiteralPath $FakeSystem -Raw | ConvertFrom-Json } else { Get-R88System }
+    if (-not $FakeSystem) { $facts = Get-R88System }
     # The present devices of our firmware, with the driver each has.
     $r88Devs = @()
     if ($FakeDevices) {
@@ -636,16 +643,30 @@ if ($r88 -or $Board -eq 'rk3576') {
             $problems += "The firmware describes the GPU already ($($gpu.Id)), so the table is not needed. Run this without /gputable."
         } else {
             $gtFacts = if ($FakeSystem) { $facts } else { Get-GtSystem $Sys }
-            $problems += @(Get-GtProblems $Board $gt $gtFacts $gtOurs)
+            if ($facts.Arch -eq 'ARM64') { $problems += @(Get-GtProblems $Board $gt $gtFacts $gtOurs (-not $chipBad)) }
             # Whatever -SkipChecks says: a file of others is never replaced.
             if (-not $Plan -and $gtFacts.Table -and $gtOurs -notcontains $gtFacts.Table) { $SkipChecks = $false }
         }
     }
-    foreach ($m in $problems) { Say "$(if ($Plan) { 'Would stop: ' } else { '  - ' })$m" }
-    if ($problems.Count -and -not $Plan -and -not $SkipChecks) {
-        Write-Host 'Nothing was installed or changed.'
-        exit 3
-    }
+    # An x86 computer has said so already.
+    if ($chipBad -and $facts.Arch -eq 'ARM64') { $problems = @($chipBad) + $problems }
+} else { $problems = @($chipBad | Where-Object { $_ }) }
+foreach ($m in $problems) { Say "$(if ($Plan) { 'Would stop: ' } else { '  - ' })$m" }
+if ($problems.Count -and -not $Plan -and -not $SkipChecks) {
+    Write-Host 'Nothing was installed or changed.'
+    exit 3
+}
+if ($Board -eq 'rk3576') {
+    # Our firmware, so our drivers; but one of somebody else stays where it is.
+    # Ours are known by their services, also those of an older package.
+    $infOf = @{}
+    foreach ($d in $dirs) { $infOf[$d] = @(Get-ChildItem (Join-Path $here "drivers\$d") -Filter *.inf -ErrorAction SilentlyContinue | ForEach-Object { Read-Inf $_.FullName }) }
+    $ourSvc = @($infOf.Values | ForEach-Object { $_ } | ForEach-Object { $_.Services } | ForEach-Object { $_.Name })
+    $dirs = @(foreach ($d in $dirs) {
+        $ids = @($infOf[$d] | ForEach-Object { $_.Ids })
+        $other = @($r88Devs | Where-Object { $ids -contains ($_.Id -replace '\\[^\\]*$', '') -and $_.Inf -like 'oem*.inf' -and $_.Service -and $ourSvc -notcontains $_.Service })
+        if ($other.Count) { Say "${d}: left out, $($other[0].Id) already has another driver ($($other[0].Service), $($other[0].Inf))." } else { $d }
+    })
 }
 if ($r88) {
     # What is there to drive. A device the firmware does not describe (its

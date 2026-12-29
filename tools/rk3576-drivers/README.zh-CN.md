@@ -52,6 +52,8 @@ Windows 10（19041 到 19045）和 Windows 11 各装适合自己版本号的驱�
     install.cmd /online rock4d
     shutdown /r /t 0
 
+它先按 CPU 核心和中断控制器检查电脑用的是不是这块板子的芯片，不是就不做任何改动。
+
 装完尽快重启。重启之前不要停用、启用或重启任何设备，尤其是显卡：Windows 会在桌面运行时换掉它的驱动，关机可能卡住。
 
 它只暂存驱动（`pnputil /add-driver`，从不加 `/install`：现在什么都不会启动），
@@ -99,7 +101,7 @@ DISM 把驱动包放进镜像的 DriverStore。它是否会把已有的 SD/eMMC 
 | 用 FUSB302 的 USB-C 口（`rkusbcpd`）：DisplayPort、5 V | FUSB302，写成 `RKCP7302` |
 | H.264 编码器（`rkvenc`，实验性） | `Venc.asl` |
 
-没有对应设备的驱动只是等着，不改变任何东西。Wi-Fi 和蓝牙模块、触摸屏、HAT EEPROM 属于某块板子自己的电路，所以不装。USB 用 Windows 自带的驱动。
+没有对应设备的驱动只是等着，不改变任何东西。已经在用别人驱动的设备保持不变。Wi-Fi 和蓝牙模块、触摸屏、HAT EEPROM 属于某块板子自己的电路，所以不装。USB 用 Windows 自带的驱动。
 
 ## 其他 RK3588 板子
 
@@ -146,7 +148,7 @@ DISM 把驱动包放进镜像的 DriverStore。它是否会把已有的 SD/eMMC 
 （或 `rk3576`）。除了驱动，它还把一张描述 GPU 的 ACPI 表放到 `System32\acpitabl.dat`，Windows 启动时会加载。
 这张表也负责给 GPU 上电；上电不成功就没有 GPU，其余一切照旧。以下情况安装会停下，不做任何改动：
 
-- 芯片和板子名不符：比较的是每个核心的型号和中断控制器的地址，不看固件写的名字；
+- 芯片和板子名不符，或者八个核心不全；
 - 固件里已经有 GPU，或者别的设备在用 GPU 的寄存器；
 - 已有一个不是这个包放的 `acpitabl.dat`；
 - 测试签名没打开、Secure Boot 开着，或者休眠开着（`powercfg /h off`；这张表在的时候不要打开休眠）。
