@@ -15,6 +15,7 @@ installs Windows.
 | Radxa ROCK 4D | RK3576 | 23H2 at most |
 | JLCLab (LCKFB) [TaishanPi 1M](docs/boards/tspi1m-windows.md) | RK3566 | 23H2 |
 | JLCLab (LCKFB) [TaishanPi 4M](docs/boards/tspi4m-windows.md) | RK3588 | 26H2; the NPU runs language models, no other AI programs |
+| [Other RK3588 and RK3588S boards](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.md), such as ROCK 5B and Orange Pi 5 | RK3588 | GPU, video, NPU and USB 2.0. The board needs UEFI firmware first. We have tested this on the TaishanPi 4M only |
 
 ![Windows 11 on the TaishanPi 3M's DSI screen in landscape, reporting 10 touch points](docs/imgs/tspi3m-win11-touch-landscape.png)
 
