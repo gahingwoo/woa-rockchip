@@ -2,6 +2,11 @@
 
 English | [简体中文](update.zh-CN.md)
 
+The easy way is [Rockchip Tools](https://github.com/gahingwoo/rockchip-tools/releases/latest),
+a program with windows and buttons: run its setup on the board, open
+**Updates**, choose **Update all**, restart. The rest of this page is the way by
+command line.
+
 One package has every driver for all five boards, the graphics and NPU
 drivers included. Installing and updating are the same steps.
 

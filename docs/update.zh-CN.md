@@ -2,6 +2,8 @@
 
 [English](update.md) | 简体中文
 
+最简单的办法是用图形工具 [Rockchip Tools](https://github.com/gahingwoo/rockchip-tools/releases/latest)：在板子上运行它的安装程序，打开**更新**，点**全部更新**，然后重启。下面是命令行的做法。
+
 一个驱动包里有五块板子的全部驱动，包括显卡和 NPU 驱动。安装和更新的步骤一样。
 
 1. 从[最新正式版](https://github.com/gahingwoo/woa-rockchip/releases/latest)下载 `rockchip-drivers-arm64-<版本>.zip`，解压。
