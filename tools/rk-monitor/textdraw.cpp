@@ -230,6 +230,42 @@ int TextWidth(const wchar_t *s, const TextFont *font)
     return w;
 }
 
+static int s_outline;
+static COLORREF s_outlineCol;
+
+void TextOutline(int px, COLORREF col)
+{
+    s_outline = px;
+    s_outlineCol = col;
+}
+
+/* col over px at (left, top), as opaque as the render target's bitmap says. */
+static void Blend(DWORD *px, int w, int h, int left, int top, const BITMAP *bm, int bw, int bh, COLORREF col)
+{
+    const DWORD r = GetRValue(col), g = GetGValue(col), b = GetBValue(col);
+
+    for (int y = 0; y < bh; y++) {
+        /* top-down, 32 bits a pixel */
+        const DWORD *cov = reinterpret_cast<const DWORD *>(static_cast<const BYTE *>(bm->bmBits) +
+                                                          (size_t)y * bm->bmWidthBytes);
+        const int ty = top + y;
+        if (ty < 0 || ty >= h)
+            continue;
+        for (int x = 0; x < bw; x++) {
+            const DWORD c = (cov[x] >> 8) & 0xFF, n = 255 - c;
+            const int tx = left + x;
+            if (!c || tx < 0 || tx >= w)
+                continue;
+            DWORD *d = &px[ty * w + tx];
+            const DWORD p = *d;
+            *d = (((255 * c + (p >> 24) * n + 127) / 255) << 24) |
+                 (((r * c + ((p >> 16) & 0xFF) * n + 127) / 255) << 16) |
+                 (((g * c + ((p >> 8) & 0xFF) * n + 127) / 255) << 8) |
+                 ((b * c + (p & 0xFF) * n + 127) / 255);
+        }
+    }
+}
+
 BOOL TextDraw(DWORD *px, int w, int h, const RECT *rc, const wchar_t *s, const TextFont *font, COLORREF col,
               BOOL centre)
 {
@@ -239,7 +275,6 @@ BOOL TextDraw(DWORD *px, int w, int h, const RECT *rc, const wchar_t *s, const T
     HDC dc;
     HRESULT hr;
     const int bw = rc->right - rc->left, bh = rc->bottom - rc->top;
-    const DWORD r = GetRValue(col), g = GetGValue(col), b = GetBValue(col);
 
     if (bw <= 0 || bh <= 0)
         return TRUE;
@@ -261,25 +296,11 @@ BOOL TextDraw(DWORD *px, int w, int h, const RECT *rc, const wchar_t *s, const T
     if (FAILED(hr) || GetObjectW(GetCurrentObject(dc, OBJ_BITMAP), sizeof(ds), &ds) != sizeof(ds) || !ds.dsBm.bmBits)
         return FALSE;
 
-    for (int y = 0; y < bh; y++) {
-        /* the render target's bitmap is top-down, 32 bits a pixel */
-        const DWORD *cov = reinterpret_cast<const DWORD *>(static_cast<const BYTE *>(ds.dsBm.bmBits) +
-                                                          (size_t)y * ds.dsBm.bmWidthBytes);
-        const int ty = rc->top + y;
-        if (ty < 0 || ty >= h)
-            continue;
-        for (int x = 0; x < bw; x++) {
-            const DWORD c = (cov[x] >> 8) & 0xFF, n = 255 - c;
-            const int tx = rc->left + x;
-            if (!c || tx < 0 || tx >= w)
-                continue;
-            DWORD *d = &px[ty * w + tx];
-            const DWORD p = *d;
-            *d = (((255 * c + (p >> 24) * n + 127) / 255) << 24) |
-                 (((r * c + ((p >> 16) & 0xFF) * n + 127) / 255) << 16) |
-                 (((g * c + ((p >> 8) & 0xFF) * n + 127) / 255) << 8) |
-                 ((b * c + (p & 0xFF) * n + 127) / 255);
-        }
-    }
+    if (s_outline)
+        for (int dy = -1; dy <= 1; dy++)
+            for (int dx = -1; dx <= 1; dx++)
+                if (dx || dy)
+                    Blend(px, w, h, rc->left + dx * s_outline, rc->top + dy * s_outline, &ds.dsBm, bw, bh, s_outlineCol);
+    Blend(px, w, h, rc->left, rc->top, &ds.dsBm, bw, bh, col);
     return TRUE;
 }

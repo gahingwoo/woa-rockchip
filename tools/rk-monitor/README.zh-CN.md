@@ -47,7 +47,7 @@ rk-monitor 每 30 秒重新查找一次，所以驱动装上或注册完成后�
 从托盘、Ctrl+Alt+R 或弹窗的箭头打开的紧凑视图在最前，切换到别的窗口后回到桌面（或关闭）。弹窗也一样。
 
 背景半透明，跟随浅色或深色模式。可以拖到任何地方，位置按用户记住（显示器变了会留在屏幕内，那台显示器不在了就回到主屏幕右上角）。
-**Compact view click-through** 让点击穿过它。右键打开托盘菜单。
+**Compact view click-through** 让点击穿过它。**Compact view background opacity** 把背景设为 100 % 到 20 %，文字和曲线始终不透明，低于 70 % 时文字带描边。右键打开托盘菜单。
 
 Windows 停放（park）的核心算作空闲：占用 = 100 减 `% Idle Time`，因为停放的核心的 `% Processor Time` 会显示 100。
 
@@ -56,7 +56,7 @@ Explorer 重启后，小部件会和托盘图标一起回来。如果桌面窗�
 
 和工具包（[../rockchip-tools](../rockchip-tools/README.zh-CN.md)）一起安装时，紧凑视图默认放在桌面上
 （`HKLM\Software\RK3576\Monitor`，`Widget` = 1）；每个用户自己的选择保存在 `HKCU\Software\RK3576\Monitor`
-（`WidgetPlace`：0 桌面、1 总在最前、2 打开时才显示；`CompactView`、`WidgetClickThrough`、`WidgetX`、`WidgetY`、`PopupX`、`PopupY`）。
+（`WidgetPlace`：0 桌面、1 总在最前、2 打开时才显示；`CompactView`、`WidgetClickThrough`、`WidgetOpacity`（百分比，20 到 100）、`WidgetX`、`WidgetY`、`PopupX`、`PopupY`）。
 
 显示设置变化后（换分辨率、插拔 HDMI），紧凑视图回到保存的位置，并留在屏幕内。`DiagLog` = 1 时，每个放置决定都记录到
 `%LOCALAPPDATA%\rk-monitor\rk-monitor.log`（满 1 MiB 后改名为 `.log.1`）。
