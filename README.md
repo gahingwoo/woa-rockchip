@@ -17,8 +17,9 @@ installs Windows.
 | **You can try** | Other RK3588 and RK3588S boards, such as ROCK 5B, Orange Pi 5 and NanoPC-T6 | Same chip, same drivers: GPU, video decoder, NPU and USB 2.0. Nobody has told us yet how it went. The board needs UEFI firmware with the GPU first: [how](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.md) |
 | **Needs a port** | Other RK3576 boards | The drivers fit the chip, but the board needs [firmware](https://github.com/gahingwoo/edk2-rk3576) of its own first |
 
-You tried a board? A short [board report](https://github.com/gahingwoo/wddm-mali/issues/new?template=board_report.yml), good or bad, moves it up in
-this table. On boards we do not have we help as far as we can, but cannot
+You tried a board? Send a short
+[board report](https://github.com/gahingwoo/wddm-mali/issues/new?template=board_report.yml),
+whether it works or not. A board that works moves up in this table. On boards we do not have we help as far as we can, but cannot
 promise a repair.
 
 | Chip | Windows 11 | Worth knowing |

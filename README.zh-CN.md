@@ -13,7 +13,7 @@
 | **可以试** | 其他 RK3588 和 RK3588S 板子，例如 ROCK 5B、Orange Pi 5、NanoPC-T6 | 同样的芯片，同样的驱动：显卡、视频解码、NPU、USB 2.0。还没有人告诉我们结果。板子要先有带显卡支持的 UEFI 固件：[怎么做](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.zh-CN.md) |
 | **需要移植** | 其他 RK3576 板子 | 驱动适合这种芯片，但板子要先有自己的[固件](https://github.com/gahingwoo/edk2-rk3576) |
 
-试过哪块板？不管成不成功，填一份简短的[板子报告](https://github.com/gahingwoo/wddm-mali/issues/new?template=board_report.yml)，它就能在这张表里升级。我们没有的板子，我们尽力帮忙，但不保证能修好。
+试过哪块板？不管成不成功，请填一份简短的[板子报告](https://github.com/gahingwoo/wddm-mali/issues/new?template=board_report.yml)。能用的板子会在这张表里升级。我们没有的板子，我们尽力帮忙，但不保证能修好。
 
 | 芯片 | Windows 11 | 说明 |
 |---|---|---|
