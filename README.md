@@ -28,6 +28,50 @@ promise a repair.
 | RK3576 | 23H2 at most | The same for the NPU |
 | RK3566 | 23H2 | No NPU driver |
 
+### Your RK3588 board is not a TaishanPi 4M? The drivers fit it too
+
+They are made for the chip, not for one board. "Driver" below means: the part is
+in the chip or on the board, and there is a driver for it. This is read from the
+firmware and the drivers. We have run them on the TaishanPi 4M only, and a user
+runs the graphics driver on an Orange Pi 5 Pro. Try it and
+[tell us](https://github.com/gahingwoo/wddm-mali/issues/new?template=board_report.yml).
+
+| Board | Chip | GPU, 3D | Video decoder | NPU | USB 2.0 | Ethernet |
+|---|---|---|---|---|---|---|
+| Radxa ROCK 5B | RK3588 | driver | driver | driver | driver | the network chip maker's driver |
+| Radxa ROCK 5B+ | RK3588 | driver | driver | driver | driver | the network chip maker's driver |
+| Radxa ROCK 5 ITX | RK3588 | driver | driver | driver | driver | the network chip maker's driver |
+| Radxa ROCK 5A | RK3588S | driver | driver | driver | driver | worproject's driver |
+| Orange Pi 5 | RK3588S | driver | driver | driver | driver | worproject's driver |
+| Orange Pi 5 Plus | RK3588 | driver | driver | driver | driver | the network chip maker's driver |
+| Orange Pi 5 Pro | RK3588S | driver | driver | driver | driver | the network chip maker's driver |
+| FriendlyELEC NanoPC-T6 | RK3588 | driver | driver | driver | driver | the network chip maker's driver |
+| FriendlyELEC NanoPi M6 | RK3588S | driver | driver | driver | driver | worproject's driver |
+| FriendlyELEC NanoPi R6C | RK3588S | driver | driver | driver | driver | worproject's driver |
+| FriendlyELEC NanoPi R6S | RK3588S | driver | driver | driver | driver | worproject's driver |
+| FriendlyELEC CM3588 NAS | RK3588 | driver | driver | - | driver | the network chip maker's driver |
+| Firefly ROC-RK3588S-PC | RK3588S | driver | driver | driver | driver | worproject's driver |
+| Firefly AIO-3588Q | RK3588 | driver | driver | - | driver | worproject's driver |
+| Firefly ITX-3588J | RK3588 | driver | driver | - | driver | worproject's driver |
+| StationPC Station M3 | RK3588S | driver | driver | driver | driver | worproject's driver |
+| ameriDroid Indiedroid Nova | RK3588S | driver | driver | driver | driver | the network chip maker's driver |
+| Khadas Edge2 | RK3588S | driver | driver | - | driver | no port |
+| Mixtile Blade 3 | RK3588 | driver | driver | - | driver | the network chip maker's driver |
+| Fydetab Duo | RK3588S | driver | driver | - | driver | no port |
+| Hinlink H88K | RK3588 | driver | driver | - | driver | worproject's driver |
+| Mekotronics R58X | RK3588 | driver | driver | - | driver | worproject's driver |
+| Mekotronics R58 Mini | RK3588 | driver | driver | - | driver | worproject's driver |
+| BuzzTV PowerStation 6 | RK3588 | driver | driver | - | driver | worproject's driver |
+
+- The GPU, the video decoder and the NPU need firmware that has them switched
+  on, and the USB 2.0 ports need Windows 11 24H2 or later: [what to do](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.md).
+- SATA and USB 3 use the drivers of Windows. So does NVMe, but on the RK3588
+  Windows can freeze with its own NVMe driver. SD cards and the eMMC use
+  [worproject's](https://github.com/worproject/Rockchip-Windows-Drivers).
+- Not in the list, but with an RK3588? It needs a
+  [firmware port](https://github.com/edk2-porting/edk2-rk3588) first, then the
+  same drivers fit.
+
 ![Windows 11 on the TaishanPi 3M's DSI screen in landscape, reporting 10 touch points](docs/imgs/tspi3m-win11-touch-landscape.png)
 
 ## Easy install
