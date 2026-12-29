@@ -4,14 +4,22 @@
 
 让 Rockchip 开发板跑 Windows on Arm：驱动，以及用来安装 Windows 的 U 盘映像。
 
-| 板子 | 芯片 | Windows 11 |
+## 支持哪些板子
+
+| 支持级别 | 板子 | 意思 |
 |---|---|---|
-| ArmSoM CM5-IO | RK3576 | 最高 23H2 |
-| JLCLab (LCKFB) TaishanPi 3M | RK3576 | 最高 23H2 |
-| Radxa ROCK 4D | RK3576 | 最高 23H2 |
-| JLCLab (LCKFB) [TaishanPi 1M](docs/boards/tspi1m-windows.zh-CN.md) | RK3566 | 23H2 |
-| JLCLab (LCKFB) [TaishanPi 4M](docs/boards/tspi4m-windows.zh-CN.md) | RK3588 | 26H2；NPU 能运行语言模型，其他 AI 程序用不了 |
-| [其他 RK3588 和 RK3588S 板子](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.zh-CN.md)，例如 ROCK 5B、Orange Pi 5 | RK3588 | 显卡、视频、NPU、USB 2.0。需要先有这块板子的 UEFI 固件。我们只在 TaishanPi 4M 上测过 |
+| **正式支持** | ArmSoM CM5-IO、JLCLab (LCKFB) TaishanPi 3M、Radxa ROCK 4D（RK3576）；[TaishanPi 1M](docs/boards/tspi1m-windows.zh-CN.md)（RK3566）；[TaishanPi 4M](docs/boards/tspi4m-windows.zh-CN.md)（RK3588） | 板子在我们手上，出问题我们修 |
+| **用户确认能用** | Orange Pi 5 Pro（RK3588S） | 我们没有这块板。有用户在上面用我们的显卡驱动运行 Windows 11 25H2 |
+| **可以试** | 其他 RK3588 和 RK3588S 板子，例如 ROCK 5B、Orange Pi 5、NanoPC-T6 | 同样的芯片，同样的驱动：显卡、视频解码、NPU、USB 2.0。还没有人告诉我们结果。板子要先有带显卡支持的 UEFI 固件：[怎么做](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.zh-CN.md) |
+| **需要移植** | 其他 RK3576 板子 | 驱动适合这种芯片，但板子要先有自己的[固件](https://github.com/gahingwoo/edk2-rk3576) |
+
+试过哪块板？不管成不成功，填一份简短的[板子报告](https://github.com/gahingwoo/wddm-mali/issues/new?template=board_report.yml)，它就能在这张表里升级。我们没有的板子，我们尽力帮忙，但不保证能修好。
+
+| 芯片 | Windows 11 | 说明 |
+|---|---|---|
+| RK3588 | 24H2 及以上，在 26H2 上测试 | NPU 能运行语言模型，其他 AI 程序用不了 |
+| RK3576 | 最高 23H2 | NPU 同上 |
+| RK3566 | 23H2 | 没有 NPU 驱动 |
 
 ![TaishanPi 3M 的 DSI 屏上横屏显示的 Windows 11，报告 10 点触摸](docs/imgs/tspi3m-win11-touch-landscape.png)
 

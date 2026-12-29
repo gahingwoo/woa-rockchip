@@ -8,14 +8,24 @@ English | [简体中文](README.zh-CN.md)
 Windows on Arm for Rockchip boards: the drivers, and a USB stick image that
 installs Windows.
 
-| Board | Chip | Windows 11 |
+## Which boards
+
+| Support | Boards | What it means |
 |---|---|---|
-| ArmSoM CM5-IO | RK3576 | 23H2 at most |
-| JLCLab (LCKFB) TaishanPi 3M | RK3576 | 23H2 at most |
-| Radxa ROCK 4D | RK3576 | 23H2 at most |
-| JLCLab (LCKFB) [TaishanPi 1M](docs/boards/tspi1m-windows.md) | RK3566 | 23H2 |
-| JLCLab (LCKFB) [TaishanPi 4M](docs/boards/tspi4m-windows.md) | RK3588 | 26H2; the NPU runs language models, no other AI programs |
-| [Other RK3588 and RK3588S boards](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.md), such as ROCK 5B and Orange Pi 5 | RK3588 | GPU, video, NPU and USB 2.0. The board needs UEFI firmware first. We have tested this on the TaishanPi 4M only |
+| **Supported** | ArmSoM CM5-IO, JLCLab (LCKFB) TaishanPi 3M, Radxa ROCK 4D (RK3576); [TaishanPi 1M](docs/boards/tspi1m-windows.md) (RK3566); [TaishanPi 4M](docs/boards/tspi4m-windows.md) (RK3588) | We have the board and repair what breaks |
+| **Confirmed by a user** | Orange Pi 5 Pro (RK3588S) | We do not have it. A user runs Windows 11 25H2 with our graphics driver on it |
+| **You can try** | Other RK3588 and RK3588S boards, such as ROCK 5B, Orange Pi 5 and NanoPC-T6 | Same chip, same drivers: GPU, video decoder, NPU and USB 2.0. Nobody has told us yet how it went. The board needs UEFI firmware with the GPU first: [how](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.md) |
+| **Needs a port** | Other RK3576 boards | The drivers fit the chip, but the board needs [firmware](https://github.com/gahingwoo/edk2-rk3576) of its own first |
+
+You tried a board? A short [board report](https://github.com/gahingwoo/wddm-mali/issues/new?template=board_report.yml), good or bad, moves it up in
+this table. On boards we do not have we help as far as we can, but cannot
+promise a repair.
+
+| Chip | Windows 11 | Worth knowing |
+|---|---|---|
+| RK3588 | 24H2 and later, tested on 26H2 | The NPU runs language models, no other AI programs |
+| RK3576 | 23H2 at most | The same for the NPU |
+| RK3566 | 23H2 | No NPU driver |
 
 ![Windows 11 on the TaishanPi 3M's DSI screen in landscape, reporting 10 touch points](docs/imgs/tspi3m-win11-touch-landscape.png)
 
