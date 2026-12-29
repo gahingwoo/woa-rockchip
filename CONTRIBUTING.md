@@ -51,8 +51,8 @@ install.cmd /online tspi3m
 shutdown /r /t 0
 ```
 
-The boards are `tspi3m`, `cm5io`, `rock4d`, `tspi1m`, `tspi4m` and `rk3588`
-(any other RK3588 board).
+The boards are `tspi3m`, `cm5io`, `rock4d`, `tspi1m`, `tspi4m`, `rk3576`
+(any other RK3576 board) and `rk3588` (any other RK3588 board).
 
 **It went wrong, but Windows starts:** Device Manager, the device, Driver,
 **Roll Back Driver**.

@@ -30,11 +30,12 @@ import struct
 import sys
 import zipfile
 
-BOARDS = ('tspi3m', 'cm5io', 'rock4d', 'tspi1m', 'tspi4m', 'rk3588')
-# "all" in drivers.tsv: the RK3576 boards. The TaishanPi 1M (RK3566), the
+BOARDS = ('tspi3m', 'cm5io', 'rock4d', 'rk3576', 'tspi1m', 'tspi4m', 'rk3588')
+# "all" in drivers.tsv: the RK3576 boards, rk3576 being any without a name
+# of its own. The TaishanPi 1M (RK3566), the
 # 4M (RK3588) and rk3588 (any other RK3588 board) take only the rows that
 # name them.
-ALL_BOARDS = ('tspi3m', 'cm5io', 'rock4d')
+ALL_BOARDS = ('tspi3m', 'cm5io', 'rock4d', 'rk3576')
 FROM = ('woa', 'gpu', 'npu', 'npumcdm', 'wp')
 # Files a driver folder may carry; symbols and documentation stay out.
 DRIVER_FILES = ('.inf', '.cat', '.sys', '.dll', '.man')

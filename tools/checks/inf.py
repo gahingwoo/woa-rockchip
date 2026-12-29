@@ -229,7 +229,7 @@ def boards(drivers_tsv, ids_tsv, folder):
 
     def on(row):
         out = set(row[1].split(','))
-        return out | {'tspi3m', 'cm5io', 'rock4d'} if 'all' in out else out
+        return out | {'tspi3m', 'cm5io', 'rock4d', 'rk3576'} if 'all' in out else out
     for l in open(drivers_tsv, encoding='utf-8'):
         f = l.split()
         if f and not l.startswith('#') and len(f) >= 4:

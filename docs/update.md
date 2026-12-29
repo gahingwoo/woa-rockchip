@@ -22,6 +22,7 @@ drivers included. Installing and updating are the same steps.
 | TaishanPi 3M | `tspi3m` |
 | TaishanPi 4M | `tspi4m` |
 | Radxa ROCK 4D | `rock4d` |
+| any other RK3576 board with firmware built from [edk2-rk3576](https://github.com/gahingwoo/edk2-rk3576) | `rk3576`: [what it gets](../tools/rk3576-drivers/README.md#any-other-rk3576-board) |
 | any other RK3588 board | `rk3588`, after reading [this](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.md) |
 
 Nothing changes until the restart. Restart soon, and until then do not disable

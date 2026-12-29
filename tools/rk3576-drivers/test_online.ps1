@@ -34,6 +34,8 @@
 #    says what to do, with made-up facts (-FakeSystem); another driver on
 #    the NPU leaves ours out; the GPU temperature line; the boot check's
 #    word about a missing temperature.
+# 10b. Board rk3576 (any other RK3576 board): the same checks with its own GPU
+#    and Windows 10, and then a plan like that of a board with a name.
 # 7. The 2026-11-29 case: an audio device marked under one instance ID is
 #    absent after the restart, and the two audio devices are present under
 #    other IDs, one on the new package and one on the old. The check finds
@@ -141,6 +143,8 @@ if ($Package) {
         "binary of $d" | Out-File (Join-Path $dir "$d.sys") -Encoding ascii
     }
     $boardDirs | Out-File (Join-Path $pkg "boards\$board.txt") -Encoding ascii
+    $boardDirs | ForEach-Object { "$_`t0`t99999" } | Out-File (Join-Path $pkg 'boards\rk3576-builds.txt') -Encoding ascii
+    $boardDirs | Out-File (Join-Path $pkg 'boards\rk3576.txt') -Encoding ascii
 }
 
 # 1. The plan.
@@ -422,10 +426,10 @@ $NPU = 'ACPI\RKCP3588\0'
 $good = @{ Arch = 'ARM64'; Admin = $true; SecureBoot = $false; TestSigning = $true }
 $gpuDev = @{ Id = $G610; Name = 'GPU'; Ids = @('ACPI\RKCP7410'); Driver = $null; Service = '' }
 $npuDev = @{ Id = $NPU; Name = 'NPU'; Ids = @('ACPI\RKCP3588'); Driver = $null; Service = '' }
-function Invoke-R88($facts, $devs, [int]$build = 26300, [string]$out = '') {
+function Invoke-R88($facts, $devs, [int]$build = 26300, [string]$out = '', [string]$id = 'rk3588') {
     Write-Json $facts (Join-Path $tmp 'sys.json')
     Write-Json @($devs) (Join-Path $tmp 'r88dev.json')
-    $a = @('-Board', 'rk3588', '-Plan', '-Build', $build, '-FakeSystem', (Join-Path $tmp 'sys.json'), '-FakeDevices', (Join-Path $tmp 'r88dev.json'))
+    $a = @('-Board', $id, '-Plan', '-Build', $build, '-FakeSystem', (Join-Path $tmp 'sys.json'), '-FakeDevices', (Join-Path $tmp 'r88dev.json'))
     if ($out) { $a += '-ExpectedOut', $out }
     $r = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $pkg 'install-online.ps1') @a
     $script:prc = $LASTEXITCODE
@@ -511,6 +515,28 @@ foreach ($case in @(@{ t = @{ GpuClkR88TempValid = 0; GpuClkR88NoTemp = 1 }; wan
     Check ((Has $r 'WOULD tell the signed-in users about the GPU temperature') -eq $case.tell) "and $(if ($case.tell) { 'tells' } else { 'does not bother' }) the user"
     Check (Has $r 'WOULD delete task rk3576-drivers-verify') 'and removes its task'
 }
+
+Write-Host '--- 10b. any other RK3576 board'
+$g52 = @{ Id = $GPU; Name = 'GPU'; Ids = @('ACPI\RKCP7402'); Driver = $null; Service = '' }
+$sdDev = @{ Id = $SD; Name = 'SD'; Ids = @('ACPI\RKCPFE2C'); Driver = $null; Service = ''; Problem = 'CM_PROB_NONE' }
+$ethDev = @{ Id = $ETH; Name = 'Ethernet'; Ids = @('ACPI\RKCP6543'); Driver = $null; Service = '' }
+$r76Exp = Join-Path $tmp 'expected-r76.json'
+$r = Invoke-R88 $good @($g52, $sdDev, $ethDev) 22631 $r76Exp 'rk3576'
+Check ($prc -eq 0 -and -not (Has $r 'Would stop:*')) "a board that is ready: nothing stops it (exit $prc)"
+Check ((Has $r "    $GPU *: marked for reinstall") -and (Has $r "    $ETH *: marked for reinstall")) 'the GPU and the Ethernet adapter are marked'
+Check (Has $r "    $SD *not marked (SD/SDIO host*") 'the SD host is staged only'
+Check (-not (Has $r '*GPU temperature*') -and -not (Has $r '*install-gpu-firmware*') -and -not (Has $r '*install-firmware.ps1*')) 'nothing of the RK3588, and no firmware to fetch'
+Check ((Get-Content -LiteralPath $r76Exp -Raw | ConvertFrom-Json).board -eq 'rk3576') 'expected.json is for rk3576'
+$r = Invoke-R88 $good @($g52) 19045 '' 'rk3576'
+Check (-not (Has $r 'Would stop:*')) 'Windows 10: goes on'
+$r = Invoke-R88 $good @($g52) 18363 '' 'rk3576'
+Check (Has $r 'Would stop: Windows build 18363*19041*') 'before 19041: stops'
+$r = Invoke-R88 $good @($gpuDev) 22631 '' 'rk3576'
+Check (Has $r 'Would stop: The firmware does not describe the GPU (no device ACPI\RKCP7402)*edk2-rk3576*') 'an RK3588: stops'
+$r = Invoke-R88 $good @($g52) 22631
+Check (Has $r 'Would stop: The firmware does not describe the GPU (no device ACPI\RKCP7410)*') 'and rk3588 stops on an RK3576'
+$r = Invoke-R88 (With (With $good 'TestSigning' $false) 'SecureBoot' $true) @($g52) 22631 '' 'rk3576'
+Check ((Has $r 'Would stop: Secure Boot is on*') -and (Has $r 'Would stop: Test signing is off*')) 'Secure Boot on and test signing off: both are named'
 
 Write-Host '--- 11. a clock behind the certificates, an SD host without a driver'
 $src = Join-Path $pkg 'install-online.ps1'

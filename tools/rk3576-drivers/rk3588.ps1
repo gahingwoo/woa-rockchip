@@ -1,9 +1,10 @@
 # rk3588.ps1 - what install-online.ps1 -Board rk3588 and uninstall-online.ps1
-# share. Dot-sourced by both; does nothing by itself.
+# share. Dot-sourced by both; does nothing by itself. -Board rk3576 uses the
+# checks too (Get-GenericProblems), and none of the rest.
 #
 # rk3588 is any RK3588 or RK3588S board, so unlike the other board ids
 # nothing is known about its firmware or what else is installed. Before it
-# changes anything the install checks (Get-R88Problems):
+# changes anything the install checks (Get-GenericProblems):
 #   - ARM64, Windows 11, administrator, Secure Boot off, test signing on in
 #     the running Windows (it prints the command, it never runs it);
 #   - the firmware describes the GPU (ACPI\RKCP7410 is present);
@@ -28,6 +29,14 @@ $R88State = Join-Path $env:ProgramData 'RK3576\rk3588'
 $R88File = Join-Path $R88State 'installed.json'
 $R88Guide = 'https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.md'
 $R88Gpu = 'ACPI\RKCP7410'
+# The two board ids that stand for any board of a SoC: the first build its
+# drivers are for, its GPU, and what to do when the firmware has none.
+$Generic = @{
+    'rk3588' = @{ Soc = 'RK3588'; From = 22000; Gpu = $R88Gpu
+        NoGpu = "Use an edk2-rk3588 build with the GPU switched on for your board, with `"Config Table Mode`" set to ACPI or Both in its setup: $R88Guide" }
+    'rk3576' = @{ Soc = 'RK3576'; From = 19041; Gpu = 'ACPI\RKCP7402'
+        NoGpu = 'These drivers need firmware built from edk2-rk3576, with ACPI and the GPU switched on in its setup: https://github.com/gahingwoo/edk2-rk3576' }
+}
 $R88Scheduler = 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers\Scheduler'
 # The devices of each driver and the services that are ours. A device with
 # another driver keeps it: the install stops for the GPU and leaves the
@@ -53,7 +62,14 @@ function Test-R88Ours($dev, [string[]]$names) {
 # Test signing in the running Windows: NtQuerySystemInformation,
 # SystemCodeIntegrityInformation (103), CODEINTEGRITY_OPTION_TESTSIGN (2).
 # Not bcdedit: its Yes and No are translated, and it shows the next boot.
+# When the call is refused (the x86 PowerShell of Windows 10 on Arm may not
+# get it), the options the loader started this Windows with say the same.
 function Test-R88TestSigning {
+    try { return Get-R88CiOption } catch { }
+    $o = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name SystemStartOptions -ErrorAction SilentlyContinue
+    return [bool]($o -and $o.SystemStartOptions -match '(^|\s)TESTSIGNING(\s|$)')
+}
+function Get-R88CiOption {
     if (-not ('Rk3576.Ci' -as [type])) {
         Add-Type -Namespace Rk3576 -Name Ci -MemberDefinition '[DllImport("ntdll.dll")] public static extern int NtQuerySystemInformation(int cls, uint[] buf, int len, out int ret);'
     }
@@ -78,20 +94,20 @@ function Get-R88System {
 }
 
 # What stops the install, each with what to do about it; empty when nothing.
-# $gpu: the present ACPI\RKCP7410 device (Id, Service, Inf) or $null.
-function Get-R88Problems($facts, [int]$build, $gpu) {
-    if ($facts.Arch -ne 'ARM64') { return @("This Windows is $($facts.Arch), not ARM64: these drivers are for an RK3588 board.") }
+# $g: the board id's line in $Generic; $gpu: its present GPU device (Id,
+# Service, Inf) or $null.
+function Get-GenericProblems($g, $facts, [int]$build, $gpu) {
+    if ($facts.Arch -ne 'ARM64') { return @("This Windows is $($facts.Arch), not ARM64: these drivers are for an $($g.Soc) board.") }
     $p = @()
     if (-not $facts.Admin) { $p += 'Not an administrator. Open the command prompt with "Run as administrator".' }
-    if ($build -lt 22000) { $p += "Windows build ${build}: the RK3588 GPU driver needs Windows 11." }
+    if ($build -lt $g.From) { $p += "Windows build ${build}: the $($g.Soc) GPU driver needs $(if ($g.From -ge 22000) { 'Windows 11' } else { "build $($g.From) or later" })." }
     if ($facts.SecureBoot) { $p += 'Secure Boot is on, so Windows refuses test-signed drivers. Turn it off in the firmware setup, then run this again.' }
     if (-not $facts.TestSigning) {
         $p += "Test signing is off, so Windows refuses these drivers. Turn it on and restart, then run this again:`r`n" +
               "      bcdedit /set testsigning on`r`n      shutdown /r /t 0"
     }
     if (-not $gpu) {
-        $p += "The firmware does not describe the GPU (no device $R88Gpu), so the driver has nothing to start on. " +
-              "Use an edk2-rk3588 build with the GPU switched on for your board, with `"Config Table Mode`" set to ACPI or Both in its setup: $R88Guide"
+        $p += "The firmware does not describe the GPU (no device $($g.Gpu)), so the driver has nothing to start on. $($g.NoGpu)"
     } elseif ($gpu.Service -and $R88Services -notcontains $gpu.Service) {
         $p += "The GPU already has another driver ($($gpu.Service), $($gpu.Inf)). Remove it and restart, then run this again:`r`n" +
               "      pnputil /delete-driver $($gpu.Inf) /uninstall`r`n      shutdown /r /t 0"

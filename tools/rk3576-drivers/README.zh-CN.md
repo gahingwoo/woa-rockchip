@@ -35,6 +35,7 @@ Maskrom Studio 按所选的板子安装它。从[最新正式版](https://github
   只有加 `/optional` 才装的：实验性的[视频编码器](../../docs/video-encoder.zh-CN.md)（`rkvenc`）。
 - 泰山派 3M：另有 RK3576 编码器用的 `rkvenc`（H.264）。CM5-IO 和 ROCK 4D 要加 `/optional`。
 - 泰山派 3M 和 CM5-IO：另有 `rkusbcpd`，管 USB-C 口上的显示器和这个口的 5 V，固件要声明这个接口（"USB-C DisplayPort" 打开）。
+- 其他任何 RK3576 板子，固件用 edk2-rk3576 构建（`rk3576`）：芯片自身的驱动，见[下文](#其他-rk3576-板子)。
 - 其他任何 RK3588 或 RK3588S 板子（`rk3588`）：GPU、视频解码、NPU 和 USB 2.0 口，见[下文](#其他-rk3588-板子)。
 
 Windows 10（19041 到 19045）和 Windows 11 各装适合自己版本号的驱动：Windows 10 上以太网用
@@ -76,7 +77,29 @@ Windows 10（19041 到 19045）和 Windows 11 各装适合自己版本号的驱�
 DISM 把驱动包放进镜像的 DriverStore。它是否会把已有的 SD/eMMC 主控服务切到新映像，还没在板子上确认过：
 首次启动后运行一次 `install.cmd /online <board>`，没切过去它就切，已经切过去则什么也不做。它还会删除旧的音频设备（见上）。
 
-板子写 `tspi3m`、`cm5io`、`rock4d`、`tspi1m` 或 `tspi4m`；其他 RK3588 板子写 `rk3588`。
+板子写 `tspi3m`、`cm5io`、`rock4d`、`tspi1m` 或 `tspi4m`；其他 RK3576 板子写 `rk3576`，其他 RK3588 板子写 `rk3588`。
+
+## 其他 RK3576 板子
+
+适用于固件用 [edk2-rk3576](https://github.com/gahingwoo/edk2-rk3576#from-a-new-board-to-windows-or-linux) 构建的板子，Windows 10（19041 起）或 Windows 11（到 23H2）。
+
+    install.cmd /online rk3576
+    install.cmd W:\ rk3576
+
+第一行用于正在运行的 Windows：先检查 ARM64、管理员权限、Secure Boot、测试签名，以及固件是否描述了 GPU（`ACPI\RKCP7402`）。
+缺什么就告诉你怎么做，并且不做任何改动。第二行用于 WinPE，不检查板子：新装的 Windows 第一次启动前就需要 eMMC、SD 和 NVMe 驱动。
+
+| 安装的驱动 | 固件描述了什么就能用 |
+|---|---|
+| eMMC、SD 和 SDIO、GPIO、I2C、DMA、SPI、以太网、视频解码、GPU、显示、NPU | 对应的模块，公用的表里已有 |
+| Windows 10 上的 NVMe（`rk3xnvme`） | PCIe |
+| HDMI 音频、ES8388 codec（`es8323`） | 音频总线；I2C 上的 codec |
+| ADC 按键和耳机检测（`rk3xsaradc`）、40-pin UART、LED（`rkled`） | 板子自己的表 |
+| RK806 的电源键（`rk806pwrkey`） | `PwrKey.asl` |
+| 用 FUSB302 的 USB-C 口（`rkusbcpd`）：DisplayPort、5 V | FUSB302，写成 `RKCP7302` |
+| H.264 编码器（`rkvenc`，实验性） | `Venc.asl` |
+
+没有对应设备的驱动只是等着，不改变任何东西。Wi-Fi 和蓝牙模块、触摸屏、HAT EEPROM 属于某块板子自己的电路，所以不装。USB 用 Windows 自带的驱动。
 
 ## 其他 RK3588 板子
 
@@ -154,4 +177,4 @@ Windows 10 on Arm 的 Windows PowerShell 是 x86 程序；这时脚本经 `Sysna
 `.github/workflows/drivers.yml` 用同一个提交构建并签名本仓库的驱动（`build-woa.ps1`），
 从 wddm-mali 和 woa-rockchip-npu 最近一次成功的构建取 maliwddm 和 rknpu（rknpumcdm 取自同一次构建），按 SHA-256 取 worproject 的 v0.2 正式版，再运行 `assemble.py`；Windows 10 会装到的驱动若要求高于 KMDF 1.31，它会报错（GPU 和 NPU 只警告）。
 `test_assemble.py` 测试它；工作流还会在 Windows runner 上为每块板子规划一次在线安装，
-并用 `test_online.ps1` 拿虚构的设备跑一遍重启后的检查。`rk3588` 还会在 Windows on ARM runner 上（没有对应硬件）真正安装并卸载一次。
+并用 `test_online.ps1` 拿虚构的设备跑一遍重启后的检查。`rk3576` 还会在 Windows on ARM runner 上暂存一遍，`rk3588` 真正安装并卸载一次，都没有对应硬件。

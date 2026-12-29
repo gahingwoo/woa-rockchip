@@ -20,6 +20,12 @@ rem                                             It checks the Windows and the
 rem                                             firmware first (rk3588.ps1)
 rem   install.cmd /uninstall rk3588             removes what that installed
 rem                                             (uninstall-online.ps1)
+rem   install.cmd W:\ rk3576                    any other RK3576 board whose
+rem   install.cmd /online rk3576                firmware is built from
+rem                                             edk2-rk3576: the drivers of the
+rem                                             SoC (drivers.tsv says which).
+rem                                             /online checks the Windows and
+rem                                             the firmware first
 rem
 rem Which drivers go in depends on the target's Windows build:
 rem boards\<board>-builds.txt (and -builds-optional.txt) give each driver the
@@ -51,8 +57,8 @@ rem (drivers\rtkbtusb\install-firmware.ps1: System32\drivers\rtl_bt),
 rem downloaded the same way.
 rem
 rem <board> is tspi3m, cm5io, rock4d, tspi1m (TaishanPi 1M, RK3566) or
-rem tspi4m (TaishanPi 4M, RK3588); rk3588 is any other RK3588 board, online
-rem only.
+rem tspi4m (TaishanPi 4M, RK3588); rk3576 is any other RK3576 board with
+rem firmware from edk2-rk3576, rk3588 any other RK3588 board, online only.
 rem boards\<board>.txt lists the driver
 rem folders installed by default, boards\<board>-optional.txt the ones added
 rem with /optional (untested on that board). manifest.json says what each is.
@@ -285,5 +291,7 @@ echo Usage: install.cmd W:\ ^<board^> [/optional]
 echo        install.cmd /online ^<board^> [/optional]
 echo        install.cmd /online rk3588
 echo        install.cmd /uninstall rk3588
-echo ^<board^>: tspi3m, cm5io, rock4d, tspi1m or tspi4m; rk3588 for any other RK3588 board
+echo ^<board^>: tspi3m, cm5io, rock4d, tspi1m or tspi4m;
+echo          rk3576 for any other RK3576 board with firmware from edk2-rk3576;
+echo          rk3588 for any other RK3588 board, /online only
 exit /b 2

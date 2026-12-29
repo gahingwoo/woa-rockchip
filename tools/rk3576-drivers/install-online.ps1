@@ -1,7 +1,7 @@
 # install-online.ps1 - install.cmd /online: put the driver package for one
 # board into this running Windows without starting any of it.
 #
-#   install-online.ps1 -Board tspi3m|cm5io|rock4d|tspi1m|tspi4m|rk3588 [-Optional] [-Plan]
+#   install-online.ps1 -Board tspi3m|cm5io|rock4d|rk3576|tspi1m|tspi4m|rk3588 [-Optional] [-Plan]
 #
 # 0. rk3588 (any other RK3588 board) only, see rk3588.ps1: checks ARM64,
 #    Windows 11, administrator, Secure Boot, test signing, the GPU's ACPI
@@ -9,6 +9,9 @@
 #    changed) with what to do. Then fetches the GPU firmware first and
 #    stops if that fails, and records everything it adds for
 #    uninstall-online.ps1 (install.cmd /uninstall rk3588).
+#    rk3576 (any other RK3576 board) has the same checks, with the GPU of
+#    that SoC and Windows from 19041, and then installs like the RK3576
+#    boards with a name: no record, no firmware to fetch.
 # 0a. The clock. Windows refuses a driver signed after the time it believes
 #    it is ("not within its validity period"), and a board without an RTC
 #    battery can be days behind (2026-12-24, TaishanPi 4M, six days). Behind
@@ -113,13 +116,13 @@
 # false (default true), "Parent" (audio devices and endpoints, step 4a),
 # "Driver": null or {"Inf", "Date", "Version"}, "Problem": 28 (without a
 # driver), "Service" (rk3588)}]),
-# -FakeSystem F.json the facts of rk3588's checks ({"Arch", "Admin",
+# -FakeSystem F.json the facts of the checks of rk3588 and rk3576 ({"Arch", "Admin",
 # "SecureBoot", "TestSigning", "Trace": {...}, "GpuClkR88"}),
 # -FakeNow the time of step 0a,
 # -FakeServices F.json the services' ImagePath ({"<service>": "<path>"}),
 # -FakeStore DIR a folder standing in for DriverStore\FileRepository, and
 # -ExpectedOut F writes the expected.json step 4 would write.
-# -SkipChecks goes on past step 0's checks (rk3588; CI installs on a runner
+# -SkipChecks goes on past step 0's checks (CI installs on a runner
 # without the hardware).
 # Log: install-online.log in a new %SystemRoot%\Temp\rk3576-drivers-<id>
 # folder (made here, so only administrators can write to it: the SYSTEM
@@ -589,12 +592,13 @@ if ($Plan -and $signedFrom) {
     $t = if ($FakeNow) { ([DateTimeOffset]::Parse($FakeNow, [Globalization.CultureInfo]::InvariantCulture)).UtcDateTime } else { [DateTime]::UtcNow }
     if ($t -lt $signedFrom) { Say "The clock is behind the signing of these drivers ($($signedFrom.ToString('yyyy-MM-dd HH:mm')) UTC): would ask a time server, or set the clock to one minute after it." }
 }
-# Step 0: rk3588 only.
+# Step 0: the board ids that stand for any board of a SoC.
 $r88 = $Board -eq 'rk3588'
-if ($r88) {
+if ($r88 -or $Board -eq 'rk3576') {
     . (Join-Path $here 'rk3588.ps1')
+    $gen = $Generic[$Board]
     $facts = if ($FakeSystem) { Get-Content -LiteralPath $FakeSystem -Raw | ConvertFrom-Json } else { Get-R88System }
-    # The present devices of this board's drivers, with the driver each has.
+    # The present devices of our firmware, with the driver each has.
     $r88Devs = @()
     if ($FakeDevices) {
         foreach ($f in $fake.Values) {
@@ -607,13 +611,15 @@ if ($r88) {
             [pscustomobject]@{ Id = $_.InstanceId; Service = "$($_.Service)"; Inf = $(if ($b) { $b.Inf } else { '' }) }
         })
     }
-    $gpu = $r88Devs | Where-Object { $_.Id -like "$R88Gpu\*" } | Select-Object -First 1
-    $problems = @(Get-R88Problems $facts $build $gpu)
+    $gpu = $r88Devs | Where-Object { $_.Id -like "$($gen.Gpu)\*" } | Select-Object -First 1
+    $problems = @(Get-GenericProblems $gen $facts $build $gpu)
     foreach ($m in $problems) { Say "$(if ($Plan) { 'Would stop: ' } else { '  - ' })$m" }
     if ($problems.Count -and -not $Plan -and -not $SkipChecks) {
         Write-Host 'Nothing was installed or changed.'
         exit 3
     }
+}
+if ($r88) {
     # What is there to drive. A device the firmware does not describe (its
     # setup option is off) gets its driver from the DriverStore when it
     # comes; one that has somebody else's driver keeps it.

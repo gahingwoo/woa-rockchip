@@ -57,6 +57,8 @@ has the untested build of `main`).
   and the ROCK 4D it comes with `/optional`.
 - TaishanPi 3M and CM5-IO: also `rkusbcpd`, monitors on USB-C and the port's
   5 V, for firmware that declares the port ("USB-C DisplayPort" on).
+- Any other RK3576 board with firmware built from edk2-rk3576 (`rk3576`):
+  the drivers of the chip, see [below](#any-other-rk3576-board).
 - Any other RK3588 or RK3588S board (`rk3588`): the GPU, the video decoders,
   the NPU and the USB 2.0 ports, see [below](#any-other-rk3588-board).
 
@@ -125,8 +127,37 @@ board: after the first boot, `install.cmd /online <board>` points it there
 if it is not (and does nothing if it is), and removes the old audio
 devices (see above).
 
-The board is `tspi3m`, `cm5io`, `rock4d`, `tspi1m` or `tspi4m`, or `rk3588`
-for any other RK3588 board.
+The board is `tspi3m`, `cm5io`, `rock4d`, `tspi1m` or `tspi4m`; `rk3576` for
+any other RK3576 board and `rk3588` for any other RK3588 board.
+
+## Any other RK3576 board
+
+For a board whose firmware is built from
+[edk2-rk3576](https://github.com/gahingwoo/edk2-rk3576#from-a-new-board-to-windows-or-linux).
+Windows 10 (19041 and later) or Windows 11 up to 23H2.
+
+    install.cmd /online rk3576
+    install.cmd W:\ rk3576
+
+The first line is for the running Windows: it checks ARM64, administrator
+rights, Secure Boot, test signing and that the firmware describes the GPU
+(`ACPI\RKCP7402`). If something is missing it says what to do and changes
+nothing. The second is for WinPE, where it checks nothing of the board: a new
+Windows needs the eMMC, SD and NVMe drivers before its first start.
+
+| Installed | Works when the firmware describes |
+|---|---|
+| eMMC, SD and SDIO, GPIO, I2C, DMA, SPI, Ethernet, video decoder, GPU, display, NPU | the block; the shared tables do |
+| NVMe on Windows 10 (`rk3xnvme`) | PCIe |
+| audio over HDMI, ES8388 codec (`es8323`) | the audio bus; the codec on its I2C bus |
+| keys on the ADC, headphone detect (`rk3xsaradc`), 40-pin UART, LEDs (`rkled`) | the board's own table for it |
+| power button of the RK806 (`rk806pwrkey`) | `PwrKey.asl` |
+| USB-C with a FUSB302 (`rkusbcpd`): DisplayPort, 5 V | the FUSB302 as `RKCP7302` |
+| H.264 encoder (`rkvenc`, experimental) | `Venc.asl` |
+
+A driver without its device waits and changes nothing. Left out, because they
+belong to one board's own circuit: Wi-Fi and Bluetooth modules, touch screens,
+the HAT EEPROM. USB works with the drivers of Windows.
 
 ## Any other RK3588 board
 
@@ -239,5 +270,6 @@ the same run), worproject's v0.2 release by SHA-256, and runs
 `assemble.py`, which fails if a driver Windows 10 gets asks for more than
 KMDF 1.31 (a warning for the GPU and NPU). `test_assemble.py` tests it; the workflow also plans an
 online install of each board on a Windows runner, and `test_online.ps1`
-runs the follow-up check against made-up devices. `rk3588` is also installed
-and uninstalled for real on a Windows on ARM runner, without the hardware.
+runs the follow-up check against made-up devices. `rk3576` is also staged on a
+Windows on ARM runner, `rk3588` installed
+and uninstalled there, both without the hardware.

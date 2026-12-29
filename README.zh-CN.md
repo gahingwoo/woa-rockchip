@@ -9,6 +9,7 @@
 | ArmSoM CM5-IO | RK3576 | 最高 23H2 |
 | JLCLab (LCKFB) TaishanPi 3M | RK3576 | 最高 23H2 |
 | Radxa ROCK 4D | RK3576 | 最高 23H2 |
+| 其他 RK3576 板子，[固件用 edk2-rk3576 构建](https://github.com/gahingwoo/edk2-rk3576#from-a-new-board-to-windows-or-linux) | RK3576 | 最高 23H2；有[芯片自身的驱动](tools/rk3576-drivers/README.zh-CN.md#其他-rk3576-板子)，没有 Wi-Fi、蓝牙和触摸屏 |
 | JLCLab (LCKFB) [TaishanPi 1M](docs/boards/tspi1m-windows.zh-CN.md) | RK3566 | 23H2 |
 | JLCLab (LCKFB) [TaishanPi 4M](docs/boards/tspi4m-windows.zh-CN.md) | RK3588 | 26H2；NPU 能运行语言模型，其他 AI 程序用不了 |
 | [其他 RK3588 和 RK3588S 板子](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.zh-CN.md)，例如 ROCK 5B、Orange Pi 5 | RK3588 | 显卡、视频、NPU、USB 2.0。需要先有这块板子的 UEFI 固件。我们只在 TaishanPi 4M 上测过 |
