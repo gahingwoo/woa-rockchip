@@ -212,7 +212,7 @@ Windows Home); it is in `%ProgramData%\RK3576\drivers\verify-bound.log` too.
 
 ## A firmware without the GPU
 
-For `rk3588` and `rk3576` when the install says "The firmware does not describe
+For `rk3576`, and `rk3588` in packages that have `acpi\rk3588-gpu.aml`, when the install says "The firmware does not describe
 the GPU" and there is no firmware for your board that does. Newer firmware with
 the GPU in it is still the better way; the table can stay when it comes, since
 it hides itself then.
@@ -234,7 +234,7 @@ before. The install stops and changes nothing when
 What a table cannot do: it does not set the GPU's voltage, and it does not arm
 a hardware reset at a too high temperature. A firmware that has one armed keeps
 it. When the firmware runs no temperature sensor, the RK3588's GPU stays at a
-low clock (198 MHz when the table turned it on) and has no such protection of ours.
+low clock and has no such protection of ours.
 With a sensor the driver goes up to 750 MHz, which needs 750 mV from the firmware.
 
 Two minutes after the restart `verify-bound.log` says whether the GPU came from
@@ -252,7 +252,7 @@ of Windows (here `C:`), then restart:
 
     del C:\Windows\System32\acpitabl.dat
 
-Sources and the reasons: [`tools/gpu-table`](../gpu-table/rk3588-gpu.asl).
+Sources and the reasons: [`tools/gpu-table`](../gpu-table/rk3576-gpu.asl).
 
 ## Wi-Fi firmware and Bluetooth patchram
 

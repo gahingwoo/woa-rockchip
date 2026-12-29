@@ -629,14 +629,14 @@ if ($r88 -or $Board -eq 'rk3576') {
         })
     }
     $gpu = $r88Devs | Where-Object { $_.Id -like "$($gen.Gpu)\*" } | Select-Object -First 1
-    $problems = @(Get-GenericProblems $gen $facts $build $gpu ([bool]$GpuTable))
     . (Join-Path $here 'gputable.ps1')
+    $gtNew = Get-GtHash (Join-Path $here $GtSoc[$Board].Aml)
+    if ($GpuTable -and -not $gtNew) { Write-Host "This package has no GPU table for the $($gen.Soc). Nothing was installed or changed."; exit 2 }
+    $problems = @(Get-GenericProblems $gen $facts $build $gpu ([bool]$GpuTable) ([bool]$gtNew))
     if ($gpu -and (Test-GtDevice $gpu.Id)) { Say 'The GPU comes from the table of this package (System32\acpitabl.dat), not from the firmware.' }
     if ($GpuTable) {
         $gt = $GtSoc[$Board]
         $gtSrc = Join-Path $here $gt.Aml
-        $gtNew = Get-GtHash $gtSrc
-        if (-not $gtNew) { Write-Host "There is no $($gt.Aml) in this package."; exit 2 }
         $gtRec = if (-not $FakeSystem) { Read-GtRecord }
         $gtOurs = @($gtNew) + @($(if ($gtRec) { $gtRec.hash })) | Where-Object { $_ }
         if ($gpu -and -not (Test-GtDevice $gpu.Id)) {

@@ -597,6 +597,21 @@ $good = $good88
 
 Write-Host '--- 10c. the GPU table'
 . (Join-Path $pkg 'gputable.ps1')
+# A chip without a table in the package is refused; the checks below run for
+# both chips, with a made-up table where there is none.
+$made = @()
+foreach ($c in @(@('rk3588', 'RK3588', 'RKCP7410'), @('rk3576', 'RK3576', 'RKCP7402'))) {
+    $f = Join-Path $pkg "acpi\$($c[0])-gpu.aml"
+    $was = Test-Path $f
+    if ($was) { Move-Item $f "$f.away" }
+    $sys = $good + @{ Uses = @(); Table = $null; Hibernation = $false }
+    $sys.Cores = $chip[$c[1]].Cores; $sys.Gicd = $chip[$c[1]].Gicd
+    $r = Invoke-R88 $sys @($npuDev) 22631 '' $c[0] @('-GpuTable')
+    Check ($prc -eq 2 -and (Has $r "This package has no GPU table for the $($c[1])*")) "no table for the $($c[1]): refused"
+    $r = Invoke-R88 $sys @($npuDev) 22631 '' $c[0]
+    Check ((Has $r "Would stop: The firmware does not describe the GPU (no device ACPI\$($c[2]))*") -and -not (Has $r '*/gputable*')) 'and not offered'
+    if ($was) { Move-Item "$f.away" $f } else { "made up for $($c[0])" | Out-File $f -Encoding ascii; $made += $f }
+}
 $uses = @(@{ Id = 'ACPI\RKCP0D40\0'; Start = 0xFE2E0000L; Length = 0x10000 }, @{ Id = 'ACPI\PNP0D10\0'; Start = 0x23000000L; Length = 0x400000 })
 $is88 = $good + @{ Uses = $uses; Table = $null; Hibernation = $false }
 $is76 = With (With $is88 'Cores' $chip.RK3576.Cores) 'Gicd' $chip.RK3576.Gicd
@@ -622,7 +637,7 @@ foreach ($c in @(
     @{ what = 'registers that were not read'; f = (With $is88 'Uses' $null); want = 'Windows does not say which device uses which registers*' },
     @{ what = 'another device on the GPU, whatever its name'; f = (With $is88 'Uses' ($uses + $hub)); want = 'The device ACPI\XYZ0001\0 already uses the registers*0xFB000000*' },
     @{ what = 'an acpitabl.dat of others'; f = (With $is88 'Table' 'AB12'); want = 'There is a *acpitabl.dat that is not from this package*' },
-    @{ what = 'hibernation'; f = (With $is88 'Hibernation' $true); want = 'Hibernation is on*' },
+    @{ what = 'hibernation'; f = (With $is88 'Hibernation' $true); want = 'Hibernation is on*powercfg /h off*run this again.' },
     @{ what = 'test signing off'; f = (With $is88 'TestSigning' $false); want = 'Test signing is off*' },
     @{ what = 'Secure Boot'; f = (With $is88 'SecureBoot' $true); want = 'Secure Boot is on*' })) {
     $r = Invoke-Gt $c.f @($npuDev)
@@ -653,6 +668,8 @@ foreach ($c in @(@{ d = 'ACPI\RKCP7410\9'; t = $true; want = 'GPU: from the tabl
     $r | ForEach-Object { Write-Host "  | $_" }
     Check ((Has $r $c.want) -and (Has $r 'WOULD tell the signed-in users about the GPU table') -eq $c.tell -and (Has $r 'WOULD delete task rk3576-drivers-verify')) "the boot check says: $($c.want)"
 }
+
+foreach ($f in $made) { Remove-Item $f }
 
 Write-Host '--- 11. a clock behind the certificates, an SD host without a driver'
 $src = Join-Path $pkg 'install-online.ps1'

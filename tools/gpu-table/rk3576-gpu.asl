@@ -1,7 +1,28 @@
 /*
  * rk3576-gpu.asl - the display controller and the Mali-G52 of the RK3576 for
- * a firmware that does not describe them. How it gets into Windows, why the
- * power is turned on in _STA and what a table cannot do: rk3588-gpu.asl.
+ * a firmware that does not describe them. The driver package puts the
+ * compiled table into Windows as System32\acpitabl.dat, on request only
+ * (install.cmd /online rk3576 /gputable); Windows loads that file at its
+ * start when test signing is on. There is one table for each chip here,
+ * <chip>-gpu.asl; a chip without one is refused by the installer.
+ *
+ * Rules for every table (gputable.ps1 and test_tables.py rely on them):
+ *   - _UID 9 for each device, the hardware IDs of our firmware;
+ *   - names of its own, RKxx, and a device hides when the firmware has the
+ *     same block: GPU0 and DSP0 here;
+ *   - no register of a block is touched before its power domain is known to
+ *     be on: an access to one that is off is a fatal bus error. A block that
+ *     can be used already is left as it is;
+ *   - every wait ends, and a step that failed hides the device.
+ *
+ * The power is turned on in _STA, the first time it is asked, and not in _INI
+ * or _PS0: Windows runs _INI only after _STA has said that the device is
+ * there, and _PS0 when it already is. Here the answer of _STA is the result.
+ * After a hibernation the domain is off again and Windows does not ask _STA
+ * first, so the installer refuses the table while hibernation is on.
+ *
+ * What a table cannot do: set a voltage (vdd_gpu_s0 comes from the PMIC, and
+ * only the firmware knows the board), and call the SCMI clocks.
  *
  * Resources: edk2-rk3576 Silicon/Rockchip/RK3576/AcpiTables/Display.asl and
  * Gpu.asl, from mainline rk3576.dtsi vop@27d00000 and gpu@27800000 (GIC_SPI

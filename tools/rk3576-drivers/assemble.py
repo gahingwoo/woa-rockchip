@@ -236,7 +236,7 @@ def main():
     ap.add_argument('--npu', required=True)
     ap.add_argument('--npumcdm', required=True)
     ap.add_argument('--wp', required=True)
-    ap.add_argument('--acpi', required=True, help='folder with rk3576-gpu.aml and rk3588-gpu.aml')
+    ap.add_argument('--acpi', required=True, help='folder with rk3576-gpu.aml, rk3588-gpu.aml')
     ap.add_argument('--version', required=True)
     ap.add_argument('--source', action='append', default=[], help='key=text, into manifest.json')
     ap.add_argument('--out', required=True)
@@ -327,9 +327,12 @@ def main():
             print(f'::error::{p}')
         sys.exit(1)
 
+    # A chip without a table has none here, and install.cmd says so.
     os.makedirs(os.path.join(root, 'acpi'))
     for soc in ('rk3576', 'rk3588'):
         aml = os.path.join(a.acpi, f'{soc}-gpu.aml')
+        if not os.path.isfile(aml):
+            continue
         with open(aml, 'rb') as f:
             head = f.read(8)
         if head[:4] != b'SSDT' or struct.unpack('<I', head[4:])[0] != os.path.getsize(aml):

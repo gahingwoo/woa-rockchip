@@ -344,7 +344,7 @@ jobs:
                                 'rk3xspi', 'vdpu383', 'rk3xsaradc', 'rk3xuart', 'rk806pwrkey', 'rkled', 'rk3xi2sbus',
                                 'csaudiork3x', 'es8323', 'rk3576-null', 'rkvenc', 'rkusbcpd', 'maliwddm', 'malivop', 'rknpu']), t76
           assert not [d['dir'] for d in m['drivers'] if 'rk3576' in d['optional']]
-          assert sorted(os.listdir('acpi')) == ['rk3576-gpu.aml', 'rk3588-gpu.aml'] and os.path.isfile('gputable.ps1')
+          assert sorted(os.listdir('acpi')) == sorted(os.listdir(os.environ['GITHUB_WORKSPACE'] + '/in/acpi')) and 'rk3576-gpu.aml' in os.listdir('acpi') and os.path.isfile('gputable.ps1')
           # Any other RK3588 board: GPU, video decoders, NPU, USB 2.0 hosts,
           # nothing that depends on the board's wiring (check_ids.py below).
           t88 = sorted(d['dir'] for d in m['drivers'] if 'rk3588' in d['default'])
@@ -1037,6 +1037,11 @@ jobs:
           foreach ($b in 'rk3588', 'rk3576') {
             $o = & cmd /c "$p\install.cmd /online $b /gputable"
             $rc = $LASTEXITCODE; $o | Out-Host
+            if (-not (Test-Path "$p\acpi\$b-gpu.aml")) {
+              if ($rc -ne 2 -or -not ($o | Where-Object { $_ -like '*no GPU table for the*' })) { throw "/gputable without a table for ${b}: exit $rc, want 2" }
+              Same $before (Snap) "the missing GPU table of $b"
+              continue
+            }
             if ($rc -ne 3 -or -not ($o | Where-Object { $_ -like "*This computer has no $($b.ToUpper()) (cores: D*; interrupt controller: 0x*" })) { throw "/gputable for ${b}: exit $rc, want 3 and the chip" }
             if ($o | Where-Object { $_ -like '*does not say which device*' }) { throw 'the registers of the devices were not read' }
             Same $before (Snap) "the refused GPU table of $b"
@@ -1066,8 +1071,9 @@ jobs:
           & cmd /c "$p\install.cmd /uninstall rk3588" | Out-Host
           if ($LASTEXITCODE -ne 0) { throw "uninstall: exit $LASTEXITCODE" }
           Same $before (Snap) 'install and uninstall together'
-          # The same with the GPU table. The runner does not restart, so
-          # Windows never loads it here.
+          # The same with the GPU table, a made-up one where the package has
+          # none. The runner does not restart, so Windows never loads it.
+          if (-not (Test-Path "$p\acpi\rk3588-gpu.aml")) { Copy-Item "$p\acpi\rk3576-gpu.aml" "$p\acpi\rk3588-gpu.aml" }
           $dat = 'C:\Windows\System32\acpitabl.dat'
           foreach ($pass in 1, 2) {
             & powershell -NoProfile -ExecutionPolicy Bypass -File "$p\install-online.ps1" -Board rk3588 -GpuTable -SkipChecks | Out-Host

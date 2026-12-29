@@ -96,8 +96,8 @@ function Get-R88System {
 # What stops the install, each with what to do about it; empty when nothing.
 # $g: the board id's line in $Generic; $gpu: its present GPU device (Id,
 # Service, Inf) or $null; $table: the GPU comes with gputable.ps1, so none has
-# to be there.
-function Get-GenericProblems($g, $facts, [int]$build, $gpu, [bool]$table = $false) {
+# to be there; $offer: the package has a table for this chip.
+function Get-GenericProblems($g, $facts, [int]$build, $gpu, [bool]$table = $false, [bool]$offer = $false) {
     if ($facts.Arch -ne 'ARM64') { return @("This Windows is $($facts.Arch), not ARM64: these drivers are for an $($g.Soc) board.") }
     $p = @()
     if (-not $facts.Admin) { $p += 'Not an administrator. Open the command prompt with "Run as administrator".' }
@@ -109,9 +109,11 @@ function Get-GenericProblems($g, $facts, [int]$build, $gpu, [bool]$table = $fals
     }
     if (-not $gpu) {
         if (-not $table) {
-            $p += "The firmware does not describe the GPU (no device $($g.Gpu)), so the driver has nothing to start on. $($g.NoGpu)`r`n" +
-                  "    When there is no such firmware for your board, Windows can get the GPU from a table of this package (README.md, `"A firmware without the GPU`"):`r`n" +
-                  "      install.cmd /online $($g.Soc.ToLowerInvariant()) /gputable"
+            $p += "The firmware does not describe the GPU (no device $($g.Gpu)), so the driver has nothing to start on. $($g.NoGpu)"
+            if ($offer) {
+                $p[-1] += "`r`n    When there is no such firmware for your board, Windows can get the GPU from a table of this package (README.md, `"A firmware without the GPU`"):`r`n" +
+                          "      install.cmd /online $($g.Soc.ToLowerInvariant()) /gputable"
+            }
         }
     } elseif ($gpu.Service -and $R88Services -notcontains $gpu.Service) {
         $p += "The GPU already has another driver ($($gpu.Service), $($gpu.Inf)). Remove it and restart, then run this again:`r`n" +

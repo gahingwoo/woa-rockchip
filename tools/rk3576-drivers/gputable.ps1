@@ -98,7 +98,7 @@ function Get-GtProblems([string]$board, $s, $facts, [string[]]$ours, [bool]$chip
         "There is a $env:SystemRoot\System32\acpitabl.dat that is not from this package. It stays as it is, and Windows loads only one such file."
     }
     if ($facts.Hibernation) {
-        "Hibernation is on. After it the GPU has no power, and Windows would stop. Turn it off, then run this again:`r`n      powercfg /h off"
+        'Hibernation is on, and after it the GPU of the table would have no power: run "powercfg /h off" as administrator, then run this again.'
     }
 }
 

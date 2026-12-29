@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-# test_tables.py - compile the two GPU tables and run them against made-up
+# test_tables.py - compile the GPU tables here (<chip>-gpu.asl) and run them against made-up
 # registers, with iasl and acpiexec (Debian and Ubuntu: acpica-tools).
 #
 #   python3 -I tools/gpu-table/test_tables.py [--out DIR]
 #
-# --out also leaves rk3576-gpu.aml and rk3588-gpu.aml in DIR, for assemble.py.
+# --out also leaves <chip>-gpu.aml in DIR, for assemble.py.
 #
 # acpiexec keeps every SystemMemory region as plain memory, zero at first. So
 # a state of the hardware is a set of values, and what a table wrote can be
@@ -23,6 +23,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 G = '\\_SB.RKG0.'
+CHIPS = [c for c in ('rk3576', 'rk3588') if os.path.isfile(os.path.join(HERE, f'{c}-gpu.asl'))]
 # The registers of a GPU that is off: domain off, clocks off, bus idle. What
 # its PMU does when asked, once per Stall ().
 OFF = {
@@ -60,7 +61,7 @@ class Tables(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.dir = cls.tmp.name
-        for soc in OFF:
+        for soc in CHIPS:
             src = os.path.join(HERE, f'{soc}-gpu.asl')
             iasl(src, os.path.join(cls.dir, f'{soc}.aml'))
             with open(src, encoding='ascii') as f:
@@ -107,7 +108,7 @@ class Tables(unittest.TestCase):
     WRITTEN = {'rk3588': ['CSEL', 'CGAT', 'PPWR', 'PREQ'], 'rk3576': ['CSEL', 'CGAT', 'PPWR', 'PREQ', 'PUNG']}
 
     def test_a_gpu_that_is_on_is_left_alone(self):
-        for soc in ON:
+        for soc in CHIPS:
             got = self.run_table(soc, ON[soc], ['_STA'] + self.WRITTEN[soc])
             self.assertEqual(got, [0xF, ON[soc]['CSEL'], 0, 0, 0] + [0] * (len(got) - 5), soc)
 
@@ -115,19 +116,19 @@ class Tables(unittest.TestCase):
         want = {'rk3588': [0xF, 0x40000000, 0x00D20000, 0x00010000, 0x00010000],
                 # the PMU's ungate bit is taken back
                 'rk3576': [0xF, 0x00FF0005, 0x010A0000, 0x02000000, 0x00010000, 0x00010000]}
-        for soc in OFF:
+        for soc in CHIPS:
             self.assertEqual(self.run_table(soc, OFF[soc], ['_STA'] + self.WRITTEN[soc], sim=True), want[soc], soc)
 
     def test_a_gpu_with_its_clocks_off_keeps_its_domain(self):
         # Domain on, clocks off: the domain's power register is not written.
-        for soc in ON:
+        for soc in CHIPS:
             regs = dict(ON[soc], CGAT=OFF[soc]['CGAT'])
             got = self.run_table(soc, regs, ['_STA', 'CGAT', 'PPWR'])
             self.assertEqual(got, [0xF, OFF[soc]['CGAT'] << 16, 0], soc)
 
     def test_every_wait_ends_and_hides_the_gpu(self):
         # Nothing answers: the domain, the acknowledge, the idle bit.
-        for soc in OFF:
+        for soc in CHIPS:
             for stuck in ('PREP', 'PACK', 'PIDL') + (('PSTS',) if soc == 'rk3576' else ()):
                 regs = dict(ON[soc], **{stuck: OFF[soc][stuck]})
                 # asked twice: the second answer is the first one's
@@ -138,7 +139,7 @@ class Tables(unittest.TestCase):
                     self.assertEqual(self.run_table(soc, regs, ['\\_SB.RKD0._STA']), [0])
 
     def test_the_firmwares_own_gpu_goes_first(self):
-        for soc in ON:
+        for soc in CHIPS:
             for name in FIRMWARE:
                 fw = [('GPU0', name)] if FIRMWARE[name] else []
                 sta = 0xF if name in ('none', 'hidden') else 0
@@ -146,6 +147,15 @@ class Tables(unittest.TestCase):
                 got = self.run_table(soc, OFF[soc], ['_STA', 'PPWR'], sim=True, fw=fw)
                 self.assertEqual(got[0], sta, f'{soc}, firmware: {name}')
                 self.assertEqual(got[1] != 0, sta != 0, f'{soc}, firmware: {name}')
+
+    def test_the_rules_for_every_table(self):
+        for soc in CHIPS:
+            with open(os.path.join(HERE, f'{soc}-gpu.asl'), encoding='ascii') as f:
+                t = re.sub(r'/\*.*?\*/|//[^\n]*', '', f.read(), flags=re.S)
+            devices = re.findall(r'Device \((\w+)\)', t)
+            self.assertTrue(devices and all(d.startswith('RK') for d in devices), devices)
+            self.assertEqual(re.findall(r'_UID, (\w+)', t), ['9'] * len(devices), soc)
+            self.assertIn('External (\\_SB.GPU0, DeviceObj)', t)
 
     def test_rk3576_display(self):
         for name in FIRMWARE:
@@ -159,7 +169,7 @@ class Tables(unittest.TestCase):
 if __name__ == '__main__':
     if len(sys.argv) > 2 and sys.argv[1] == '--out':
         os.makedirs(sys.argv[2], exist_ok=True)
-        for s in OFF:
+        for s in CHIPS:
             iasl(os.path.join(HERE, f'{s}-gpu.asl'), os.path.join(sys.argv[2], f'{s}-gpu.aml'))
         del sys.argv[1:3]
     unittest.main(verbosity=2)
