@@ -93,6 +93,16 @@ function Get-GtSystem([string]$sys) {
     return [pscustomobject]$f
 }
 
+# What to know before it goes in.
+function Get-GtWarning([string]$board, [string[]]$parts) {
+    "Windows will get this from a table of the package, because the firmware has none: $($parts -join ', '). Firmware that has it is still the better way."
+    if ($parts -contains 'gpu') {
+        if ($board -eq 'rk3588') { 'The GPU stays near 297 MHz when the firmware runs no temperature sensor, which is so with the edk2-rk3588 releases.' }
+        'Nothing in the table resets the board when the chip gets too hot. Fit a heatsink.'
+    }
+    'When Windows does not start afterwards: in the command prompt of Automatic Repair delete Windows\System32\acpitabl.dat on the drive of Windows.'
+}
+
 # What stops the table, each with what to do about it. $parts: the ones that go
 # in; $ours: the hashes a file of ours can have; $chipFits: chip.ps1 had
 # nothing against it.

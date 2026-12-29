@@ -62,13 +62,13 @@ class Tables(unittest.TestCase):
             with open(src, encoding='ascii') as f:
                 t = f.read()
             t = t.replace('Stall (100)', 'RKSM ()')
-            at = '            Name (GUPS, 0) '
-            t = t.replace(at, '''            Name (SIM1, 0)
+            t, n = re.subn(r'(?=\n *Name \(GUPS, 0\))', lambda m: '''
+            Name (SIM1, 0)
             Method (RKSM, 0, Serialized)
             {
         %s
-            }
-''' % PMU[soc] + at)
+            }''' % PMU[soc], t)
+            assert n == 1
             assert t.count('RKSM') == 4 and 'SIM1, 0' in t
             p = os.path.join(cls.dir, f'{soc}-sim.asl')
             with open(p, 'w', encoding='ascii') as f:
@@ -168,12 +168,25 @@ class Tables(unittest.TestCase):
 
     def test_the_rules_for_every_table(self):
         for soc in CHIPS:
-            with open(os.path.join(HERE, f'{soc}-gpu.asl'), encoding='ascii') as f:
-                t = re.sub(r'/\*.*?\*/|//[^\n]*', '', f.read(), flags=re.S)
-            devices = re.findall(r'Device \((\w+)\)', t)
-            self.assertTrue(devices and all(d.startswith('RK') for d in devices), devices)
-            self.assertEqual(re.findall(r'_UID, (\w+)', t), ['9'] * len(devices), soc)
-            self.assertIn('External (\\_SB.GPU0, DeviceObj)', t)
+            ids = []
+            for part in parts_of(soc):
+                with open(os.path.join(HERE, f'{soc}-{part}.asl'), encoding='ascii') as f:
+                    t = re.sub(r'/\*.*?\*/|//[^\n]*', '', f.read(), flags=re.S)
+                devices = re.findall(r'\bDevice \((\w+)\)', t)
+                self.assertTrue(devices and all(d.startswith('RK') for d in devices), devices)
+                hids, uids = re.findall(r'_HID, "(\w+)"', t), re.findall(r'_UID, ([^)]*)\)', t)
+                self.assertEqual((len(hids), len(uids)), (len(devices), len(devices)), soc)
+                # Windows stops with 0xA5 at its start when two devices with
+                # one _HID have the same _UID, or one that is no plain number.
+                self.assertTrue(all(re.fullmatch(r'\d+', u) for u in uids), uids)
+                self.assertIn('9', uids)
+                ids += zip(hids, uids)
+                # The firmware's own block: its _STA is asked before its name,
+                # a hidden one is none.
+                for own in re.findall(r'External \(\\_SB\.(\w+), DeviceObj\)', t):
+                    self.assertRegex(t, r'CondRefOf \(\\_SB\.%s\._STA\)[^\n]*\n\s*If \(CondRefOf \(\\_SB\.%s\)\)' % (own, own))
+            self.assertEqual(len(set(ids)), len(ids), ids)
+            self.assertNotIn(('RKCP0000', '9'), ids)
 
     def test_rk3576_display(self):
         for name in FIRMWARE:

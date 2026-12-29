@@ -1155,6 +1155,10 @@ jobs:
           # Its GPU table, and only that, goes with /uninstall; not when the
           # file is another one by then.
           $dat = 'C:\Windows\System32\acpitabl.dat'
+          # Without an answer to the question nothing changes; -SkipChecks does
+          # not ask. (The question comes after the checks, so the chip's says no here.)
+          'no' | & powershell -NoProfile -ExecutionPolicy Bypass -File "$p\install-online.ps1" -Board rk3576 -GpuTable | Out-Host
+          if ($LASTEXITCODE -ne 3 -or (Test-Path $dat)) { throw "rk3576 with the GPU table, not confirmed: exit $LASTEXITCODE" }
           foreach ($foreign in $false, $true) {
             & powershell -NoProfile -ExecutionPolicy Bypass -File "$p\install-online.ps1" -Board rk3576 -GpuTable -SkipChecks | Out-Host
             if ($LASTEXITCODE -ne 0 -or (Get-FileHash $dat).Hash -ne (Get-FileHash "$p\acpi\rk3576-gpu.aml").Hash) { throw "rk3576 with the GPU table: exit $LASTEXITCODE" }

@@ -615,6 +615,7 @@ $is76 = With (With $is88 'Cores' $chip.RK3576.Cores) 'Gicd' $chip.RK3576.Gicd
 function Invoke-Gt($facts, $devs, [string]$id = 'rk3588', [string]$out = '', [string[]]$more = @()) { Invoke-R88 $facts $devs 22631 $out $id (@('-GpuTable') + $more) }
 $gtExp = Join-Path $tmp 'expected-gt.json'
 $r = Invoke-Gt $is88 @($npuDev) 'rk3588' $gtExp
+Check ((Has $r 'The GPU stays near 297 MHz *') -and (Has $r '*resets the board*Fit a heatsink.') -and (Has $r '*acpitabl.dat on the drive of Windows.')) 'says first what the table does not do'
 Check ($prc -eq 0 -and -not (Has $r 'Would stop:*')) "an RK3588 without a GPU in its firmware: nothing stops it (exit $prc)"
 Check ((Has $r 'GPU table: would copy acpi\rk3588-gpu-video.aml to System32\acpitabl.dat.') -and (Has $r 'maliwddm: would stage *') -and (Has $r 'Follow-up check (would be set up)*')) 'the driver and the table without the NPU, which the firmware has; and the check after the restart'
 Check ((@((Get-Content -LiteralPath $gtExp -Raw | ConvertFrom-Json).gputable) -join ',') -eq 'gpu,video') 'expected.json says what the table has'

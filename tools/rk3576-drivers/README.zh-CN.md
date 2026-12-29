@@ -139,7 +139,7 @@ DISM 把驱动包放进镜像的 DriverStore。它是否会把已有的 SD/eMMC 
 
 ## 固件里没有 GPU
 
-适用于 `rk3576`，以及包里有 `acpi\rk3588-gpu.aml` 时的 `rk3588`：安装时提示 “The firmware does not describe the GPU”，而你的板子又没有带 GPU 的固件。
+适用于 `rk3588` 和 `rk3576`：安装时提示 “The firmware does not describe the GPU”，而你的板子又没有带 GPU 的固件。
 带 GPU 的新固件仍然是更好的办法；以后换成这种固件时，这张表可以留着，它会自己隐藏。
 
     install.cmd /online rk3588 /gputable
@@ -153,8 +153,12 @@ DISM 把驱动包放进镜像的 DriverStore。它是否会把已有的 SD/eMMC 
 - 已有一个不是这个包放的 `acpitabl.dat`；
 - 测试签名没打开、Secure Boot 开着，或者休眠开着（`powercfg /h off`；这张表在的时候不要打开休眠）。
 
-这张表做不到的事：它不设置 GPU 的电压，也不启用过热时的硬件复位。固件已经启用的会保留。固件没有运行温度传感器时，RK3588 的 GPU
-保持低频，也没有我们提供的过热保护。有传感器时驱动最高跑到 750 MHz，需要固件给出 750 mV。
+安装时会先说明以下几点，得到确认后才改动（`/yes` 表示直接同意）：
+
+- 这张表不设置 GPU 的电压，芯片过热时也不会让板子复位。**请装散热片。**固件已经启用的过热复位会保留。
+- 固件没有运行温度传感器时（edk2-rk3588 的正式版就是这样），RK3588 的 GPU 保持在约 297 MHz。有传感器时驱动最高跑到 750 MHz，需要固件给出 750 mV。
+
+RK3588 的表里有 GPU。视频解码和 NPU 需要固件描述它们。
 
 重启两分钟后，`verify-bound.log` 会写明 GPU 来自固件还是来自这张表。要去掉这张表：
 

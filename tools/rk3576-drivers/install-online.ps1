@@ -1,7 +1,7 @@
 # install-online.ps1 - install.cmd /online: put the driver package for one
 # board into this running Windows without starting any of it.
 #
-#   install-online.ps1 -Board tspi3m|cm5io|rock4d|rk3576|tspi1m|tspi4m|rk3588 [-Optional] [-GpuTable [-Without gpu,video,npu]] [-Plan]
+#   install-online.ps1 -Board tspi3m|cm5io|rock4d|rk3576|tspi1m|tspi4m|rk3588 [-Optional] [-GpuTable [-Without gpu,video,npu] [-Yes]] [-Plan]
 #
 # 0. Every board: the chip of this computer must be the board's (chip.ps1).
 #    Else it stops, exit 3, nothing changed.
@@ -22,7 +22,8 @@
 #    last step, so the restart that starts the GPU has its driver. The table
 #    has the parts the package knows for the chip (GPU, video decoder, NPU)
 #    and the firmware lacks, less the ones named by -Without (install.cmd
-#    /nogpu, /novideo, /nonpu).
+#    /nogpu, /novideo, /nonpu). It says what the table does not do and asks
+#    before anything changes; -Yes (/yes) answers that.
 # 0a. The clock. Windows refuses a driver signed after the time it believes
 #    it is ("not within its validity period"), and a board without an RTC
 #    battery can be days behind (2026-12-24, TaishanPi 4M, six days). Behind
@@ -148,6 +149,7 @@ param(
     [switch]$Optional,
     [switch]$GpuTable,
     [string]$Without = '',
+    [switch]$Yes,
     [switch]$Plan,
     [string]$FakeDevices,
     [string]$ExpectedOut,
@@ -669,6 +671,14 @@ foreach ($m in $problems) { Say "$(if ($Plan) { 'Would stop: ' } else { '  - ' }
 if ($problems.Count -and -not $Plan -and -not $SkipChecks) {
     Write-Host 'Nothing was installed or changed.'
     exit 3
+}
+if ($gtSrc) {
+    foreach ($m in Get-GtWarning $Board $add) { Say $m }
+    if (-not $Plan -and -not $Yes -and -not $SkipChecks) {
+        $a = ''
+        try { $a = Read-Host 'Type YES to go on' } catch { }
+        if ("$a".Trim() -ne 'YES') { Write-Host 'Nothing was installed or changed.'; exit 3 }
+    }
 }
 if ($Board -eq 'rk3576') {
     # Our firmware, so our drivers; but one of somebody else stays where it is.

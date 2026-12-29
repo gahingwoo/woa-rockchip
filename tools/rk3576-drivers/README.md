@@ -212,7 +212,7 @@ Windows Home); it is in `%ProgramData%\RK3576\drivers\verify-bound.log` too.
 
 ## A firmware without the GPU
 
-For `rk3576`, and `rk3588` in packages that have `acpi\rk3588-gpu.aml`, when the install says "The firmware does not describe
+For `rk3588` and `rk3576`, when the install says "The firmware does not describe
 the GPU" and there is no firmware for your board that does. Newer firmware with
 the GPU in it is still the better way; the table can stay when it comes, since
 it hides itself then.
@@ -233,11 +233,16 @@ before. The install stops and changes nothing when
 - test signing is off, Secure Boot is on, or hibernation is on
   (`powercfg /h off`; leave it off while the table is there).
 
-What a table cannot do: it does not set the GPU's voltage, and it does not arm
-a hardware reset at a too high temperature. A firmware that has one armed keeps
-it. When the firmware runs no temperature sensor, the RK3588's GPU stays at a
-low clock and has no such protection of ours.
-With a sensor the driver goes up to 750 MHz, which needs 750 mV from the firmware.
+It says this first, and asks before it changes anything (`/yes` answers that):
+
+- The table does not set the GPU's voltage, and nothing in it resets the board
+  when the chip gets too hot. **Fit a heatsink.** A reset the firmware has armed stays.
+- When the firmware runs no temperature sensor, as the edk2-rk3588 releases, the
+  RK3588's GPU stays near 297 MHz. With one the driver goes up to 750 MHz, which
+  needs 750 mV from the firmware.
+
+The RK3588's table has the GPU. The video decoder and the NPU need firmware
+that describes them.
 
 Two minutes after the restart `verify-bound.log` says whether the GPU came from
 the firmware or from the table. To take the table out:
