@@ -2396,7 +2396,7 @@ V383ImportRevoke(
  * (0: a new import), LastImportPid, ImportFailures, Imports. Written for
  * the first 16 failures and every 64th after; PASSIVE_LEVEL, no lock held.
  */
-#define V383_IMPORT_STAGE_PARAMS        1   /* IOMMU off, token 0, pages 0 or over 256 MiB */
+#define V383_IMPORT_STAGE_PARAMS        1   /* IOMMU off, token 0, pages 0 or over V383_MAX_IMPORT */
 #define V383_IMPORT_STAGE_NOMEM         2   /* the PFN array or the record */
 #define V383_IMPORT_STAGE_HANDLE        3   /* refresh: no such import, another size, another token */
 #define V383_IMPORT_STAGE_IOVA          4   /* no free run of IO addresses */
@@ -2479,7 +2479,7 @@ V383Import(
         V383ImportNote(Ctx, stage, STATUS_NOT_SUPPORTED, pages, handle, &r);
         return STATUS_NOT_SUPPORTED;
     }
-    if (token == 0 || pages == 0 || pages > ((256u * 1024 * 1024) >> PAGE_SHIFT)) {
+    if (token == 0 || pages == 0 || pages > (V383_MAX_IMPORT >> PAGE_SHIFT)) {
         V383ImportNote(Ctx, stage, STATUS_INVALID_PARAMETER, pages, handle, &r);
         return STATUS_INVALID_PARAMETER;
     }

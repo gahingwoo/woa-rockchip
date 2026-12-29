@@ -52,6 +52,12 @@
  *                   VDPU381 VP9 A/B (lib/vdpu381_vp9.h V381_VP9_OPT_*)
  *   --vp9-dump-aux DIR  VP9: the auxiliary buffer (probability tables,
  *                   counts) after every frame, DIR/auxNNNN.bin
+ *   --out-rows N    (--ip 981) the output as in a texture of N rows, N less
+ *                   than the picture rounded up to 16 (1080 of 1088): the
+ *                   post-processor is told N, the chroma starts there; guard
+ *                   rows show whether it writes more. With --out-gap 16 the
+ *                   chroma starts 16 rows later and the rows between are
+ *                   guards too.
  *   --ip 381|383    the decoder (default: what the driver reports, else 383):
  *                   the RK3588's VDPU381 decodes H.264, HEVC Main and VP9
  *                   profile 0
@@ -477,6 +483,9 @@ typedef struct Dec {
     V981_Av1State *av1_981;
     V981_Av1Surface as981[AV1_MAX_SLOTS];
     unsigned pic_w, pic_h, out_size, p010, av1_layout_obu, fake_cdf, tsb_mismatch, er_mismatch;
+    /* --out-rows, --out-gap: the output as a texture with other rows than a
+     * multiple of 16 has it, and what was written past its rows */
+    unsigned out_rows, out_gap, over_luma, over_chroma, over_pics;
 } Dec;
 
 static unsigned popcount(unsigned v)
@@ -1624,6 +1633,46 @@ static int decode_cb_av1(void *ctx, const Av1Picture *pic)
  * decoder's own reference picture and motion vectors. One auxiliary
  * buffer for the tables and the column buffers.
  */
+#define GUARD_ROWS 32
+#define GUARD_BYTE 0xA5
+
+/* The rows the post-processor must leave alone: between the luma's last
+ * row and the chroma (--out-gap), and behind the chroma. */
+static void guard_981(Dec *d, unsigned cur)
+{
+    uint8_t *s = d->surf[cur].cpu;
+
+    memset(s + (size_t)d->hor * d->out_rows, GUARD_BYTE, (size_t)d->hor * d->out_gap);
+    memset(s + (size_t)d->hor * (d->ver + d->out_rows / 2), GUARD_BYTE, (size_t)d->hor * GUARD_ROWS);
+}
+
+static unsigned written_rows(const uint8_t *p, unsigned stride, unsigned rows)
+{
+    unsigned r, i;
+
+    for (r = rows; r; r--)
+        for (i = 0; i < stride; i++)
+            if (p[(size_t)(r - 1) * stride + i] != GUARD_BYTE)
+                return r;
+    return 0;
+}
+
+static void check_guard_981(Dec *d, unsigned cur, unsigned pic)
+{
+    const uint8_t *s = d->surf[cur].cpu;
+    unsigned l = written_rows(s + (size_t)d->hor * d->out_rows, d->hor, d->out_gap);
+    unsigned c = written_rows(s + (size_t)d->hor * (d->ver + d->out_rows / 2), d->hor, GUARD_ROWS);
+
+    if (!l && !c)
+        return;
+    if (d->over_pics++ < 10)
+        printf("    frame %u: written past the %u rows: %u of luma, %u of chroma\n", pic, d->out_rows, l, c);
+    if (l > d->over_luma)
+        d->over_luma = l;
+    if (c > d->over_chroma)
+        d->over_chroma = c;
+}
+
 static int setup_surfaces_981(Dec *d, unsigned width, unsigned height, unsigned bit_depth)
 {
     unsigned i, ref;
@@ -1640,7 +1689,16 @@ static int setup_surfaces_981(Dec *d, unsigned width, unsigned height, unsigned 
      * video/vdec.c); mainline uses the picture width */
     d->hor = align_up(d->pic_w * (d->p010 ? 2 : 1), 64);
     d->ver = d->pic_h;
-    d->out_size = v981_av1_out_size(d->hor, d->pic_h);
+    if (d->out_rows) {
+        if (d->out_rows > d->pic_h || d->out_rows < height || (d->out_rows & 1)) {
+            fprintf(stderr, "--out-rows %u: even, from the picture's %u rows to %u\n", d->out_rows, height, d->pic_h);
+            return -1;
+        }
+        d->ver = d->out_rows + d->out_gap;
+    }
+    /* behind the chroma always as many guard rows as a picture of whole
+     * blocks could need, and some */
+    d->out_size = align_up(d->hor * (d->ver + (d->out_rows ? d->out_rows / 2 + GUARD_ROWS : d->ver / 2)), 4096);
     ref = v981_av1_ref_size(d->pic_w, d->pic_h, bit_depth);
     d->surf_size = d->out_size + ref;
     for (i = 0; i < AV1_MAX_SLOTS; i++) {
@@ -1778,6 +1836,9 @@ static int decode_cb_981(void *ctx, const Av1Picture *pic)
     bi.pic_width = d->pic_w;
     bi.pic_height = d->pic_h;
     bi.out_stride = d->hor;
+    bi.out_rows = d->out_rows;
+    if (d->out_rows)
+        guard_981(d, cur);
 
     /* how far the DXVA-only guesses are off (only counted) */
     if (pic->num_tiles > 1) {
@@ -1831,6 +1892,8 @@ static int decode_cb_981(void *ctx, const Av1Picture *pic)
            pic->error_resilient, pic->num_tiles, len, run_result_name(out.result), out.irq,
            (out.irq & V981_INT_RDY) ? "ready" : "not ready", (out.irq & V981_INT_ERROR_MASK) ? ", error bits" : "",
            out.elapsed_us);
+    if (d->out_rows)
+        check_guard_981(d, cur, pic->decode_index);
     if (out.result != VDPU383_RUN_OK) {
         d->hw_errors++;
         v981_av1_failed(d->av1_981);
@@ -1935,6 +1998,8 @@ static int cmd_decode(int argc, char **argv)
         }
         else if (!strcmp(argv[i], "--av1-layout") && i + 1 < argc) d.av1_layout_obu = !strcmp(argv[++i], "obu");
         else if (!strcmp(argv[i], "--fake-cdf-out")) d.fake_cdf = 1;
+        else if (!strcmp(argv[i], "--out-rows") && i + 1 < argc) d.out_rows = (unsigned)atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--out-gap") && i + 1 < argc) d.out_gap = (unsigned)atoi(argv[++i]) & ~1u;
         else if (!strcmp(argv[i], "--vp9-mpp-intra")) d.vp9_options |= V383_VP9_OPT_MPP_INTRA_RESET;
         else if (!strcmp(argv[i], "--vp9-mpp-update")) d.vp9_options |= V383_VP9_OPT_MPP_UPDATE_BUF;
         else if (!strcmp(argv[i], "--vp9-mpp")) d.vp9_options |= V383_VP9_OPT_MPP_INTRA_RESET | V383_VP9_OPT_MPP_UPDATE_BUF;
@@ -1955,6 +2020,8 @@ static int cmd_decode(int argc, char **argv)
         fprintf(stderr, "decode: no input file\n");
         return 1;
     }
+    if (d.out_gap > 64)
+        d.out_gap = 64;
     data = read_file(in_path, &len);
     if (!data) {
         fprintf(stderr, "cannot read %s\n", in_path);
@@ -2054,6 +2121,11 @@ static int cmd_decode(int argc, char **argv)
                (double)d.tm_wake / d.tm_n, d.tm_wake_max, (double)d.tm_drv / d.tm_n,
                d.hw_ms * 1000.0 / d.pictures);
     printf("output md5 %s\n", hex);
+    if (d.out_rows)
+        printf("output rows: told %u (chroma from row %u); %u pictures written past them, at most %u rows of luma%s "
+               "and %u of chroma: %s\n", d.out_rows, d.ver, d.over_pics, d.over_luma,
+               d.out_gap ? "" : " (not looked at without --out-gap)", d.over_chroma,
+               dev_is_null() ? "no decoder ran" : d.over_pics ? "NOT SAFE" : "SAFE");
     if (d.ref && codec >= 3) {
         printf("reference: %s", (d.mismatches || d.ref_off != d.ref_len) ? "MISMATCH" : "MATCH");
         if (d.mismatches)
@@ -2824,6 +2896,27 @@ static int cmd_selftest(void)
         md5_hex(rf.regs, sizeof(rf.regs), hex);
         printf("av1 981: register file md5 %s\n", hex);
         CHECK(!strcmp(hex, V981_SELFTEST_MD5));
+        /* out_rows: a texture of 720 rows for a decoder of 736 */
+        {
+            static unsigned char aux2[0x200000];
+            const V981_Av1Input as_before = bi;
+            unsigned bad_rows;
+            V383_RegFile rf2;
+
+            CHECK((rf.regs[332] & 0xFFFF) == 720);
+            bi.pic_height = 736;
+            bi.aux_cpu = aux2;
+            bi.aux_size = v981_av1_aux_size(1280, 736, 8);
+            CHECK(bi.aux_size <= sizeof(aux2));
+            CHECK(v981_av1_build(&bi, &rf2) == V383_OK && (rf2.regs[332] & 0xFFFF) == 736);
+            bi.out_rows = 720;
+            CHECK(v981_av1_build(&bi, &rf2) == V383_OK && (rf2.regs[332] & 0xFFFF) == 720);
+            for (bad_rows = 0; bad_rows < 3; bad_rows++) {
+                bi.out_rows = bad_rows == 0 ? 721 : bad_rows == 1 ? 718 : 738;  /* odd, too few, too many */
+                CHECK(v981_av1_build(&bi, &rf2) == V383_E_UNSUPPORTED);
+            }
+            bi = as_before;
+        }
         /* reference rows: the row's bits rounded up to 128 (MPP); 10 bit at
          * 352 wide is 448 bytes, not 440 (board: mismatched until then) */
         CHECK(v981_av1_ref_row_bytes(320, 10) == 400 && v981_av1_ref_row_bytes(352, 10) == 448 &&
@@ -2858,6 +2951,10 @@ static int cmd_selftest(void)
             CHECK(13 * one10 + rest10 <= V383_MAX_PER_FILE);
             printf("av1 981: 13 surfaces of 3840x2160 take %llu MiB, at 10 bit %llu MiB\n", 13 * one8 >> 20,
                    13 * one10 >> 20);
+            /* 16 slices of a 7680x4320 NV12 texture, and its bytes in 32 bits */
+            one8 = 16ull * 7680 * 4352 * 3 / 2;
+            one10 = V383_MAX_IMPORT;
+            CHECK(one8 <= one10 && one10 <= 0x80000000u);
         }
         free(st);
     }
@@ -3327,7 +3424,8 @@ static void usage(void)
            "                   decode IN.264 [-o out.yuv] [--ref ref.yuv] [-n N] [--frame-md5]\n"
            "                          [--dump DIR] [--readback] [--regs] [--dxva-only]\n"
            "                          [--stride mpp] [--link-vendor] [--vp9-mpp[-intra|-update]] [--av1-synth 0|1]\n"
-           "                          [--ip 981] [--av1-layout packed|obu] [--fake-cdf-out] |\n"
+           "                          [--ip 981] [--av1-layout packed|obu] [--fake-cdf-out]\n"
+           "                          [--out-rows N [--out-gap N]] |\n"
            "                   replay DIR/replay.txt | selftest | --null sessiontest\n"
            "       --session (with --null): decode as a session of the driver\n");
 }
