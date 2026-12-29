@@ -69,8 +69,8 @@ function Get-ChipProblem([string]$board, $facts) {
     $read = $cores.Count -and $cores -notcontains '?'
     $gicd = [long]$facts.Gicd
     $seen = "cores: $(if ($read) { $facts.Cores } else { 'unknown' }); interrupt controller: $(if ($gicd) { '0x{0:X}' -f $gicd } else { 'unknown' })"
-    if (-not $read -and -not $gicd) { return "Windows does not say that this computer has an $chip ($seen), and the drivers of $board are only for that chip." }
+    if (-not $read -and -not $gicd) { return "Windows does not say which chip this computer has, and the drivers of $board are only for the $chip. ($seen)" }
     if (($read -and @($cores | Where-Object { $want.Cores -notcontains $_ }).Count) -or ($gicd -and $gicd -ne $want.Gicd)) {
-        return "This computer has no $chip ($seen), and the drivers of $board are only for that chip. Use the name of your own board."
+        return "This computer has no $chip, and the drivers of $board are only for that chip: use the name of your own board. ($seen)"
     }
 }

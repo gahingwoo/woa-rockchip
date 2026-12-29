@@ -1016,7 +1016,7 @@ jobs:
           foreach ($b in 'tspi1m', 'tspi3m', 'cm5io', 'rock4d', 'tspi4m') {
             $o = & cmd /c "$p\install.cmd /online $b"
             $rc = $LASTEXITCODE; $o | Out-Host
-            if ($rc -ne 3 -or -not ($o | Where-Object { $_ -like "*This computer has no RK35* (cores: D*; interrupt controller: 0x*), and the drivers of $b are only for that chip*" })) { throw "install.cmd /online $b on the runner: exit $rc, want 3" }
+            if ($rc -ne 3 -or -not ($o | Where-Object { $_ -like "*This computer has no RK35*, and the drivers of $b are only for that chip*(cores: D*; interrupt controller: 0x*)" })) { throw "install.cmd /online $b on the runner: exit $rc, want 3" }
             Same $before (Snap) "the refused install of $b"
           }
           & cmd /c "$p\install.cmd /uninstall rk3576"; if ($LASTEXITCODE -ne 2) { throw '/uninstall rk3576 should be refused' }

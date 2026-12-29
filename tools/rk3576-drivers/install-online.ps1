@@ -579,7 +579,7 @@ if (Test-Path -LiteralPath $byBuild) {
 }
 $verFile = Join-Path $here 'VERSION.txt'
 $pkgVer = if (Test-Path -LiteralPath $verFile) { (Get-Content -LiteralPath $verFile -TotalCount 1).Trim() } else { 'unknown' }
-Say "RK3576 driver package $pkgVer, board $Board$(if ($Plan) { ', plan only (nothing is changed)' })."
+Say "Rockchip driver package $pkgVer, board $Board$(if ($Plan) { ', plan only (nothing is changed)' })."
 Say "Windows build $build$(if ($osk) { ': the Windows 10 drivers' } else { ': the Windows 11 drivers' })."
 foreach ($m in $skippedMsgs) { Say $m }
 
@@ -1152,5 +1152,5 @@ if ($failed) {
     exit 1
 }
 if ($mark.Count) { Write-Host 'Until that restart do not disable, enable or restart a device, the graphics adapter above all: Windows would swap its driver under the running desktop, and the shutdown can hang.' }
-Write-Host "RK3576 drivers $pkgVer staged. Restart Windows (shutdown /r /t 0): the marked devices install at the next boot$(if ($repoint.Count) { ', the storage hosts load their new image' })$(if ($mark.Count -or $repoint.Count -or $audioCleanup) { ", and $VerifyTask checks two minutes later that they took the new driver" })."
+Write-Host "Rockchip drivers $pkgVer staged. Restart Windows (shutdown /r /t 0): the marked devices install at the next boot$(if ($repoint.Count) { ', the storage hosts load their new image' })$(if ($mark.Count -or $repoint.Count -or $audioCleanup) { ", and $VerifyTask checks two minutes later that they took the new driver" })."
 exit 0

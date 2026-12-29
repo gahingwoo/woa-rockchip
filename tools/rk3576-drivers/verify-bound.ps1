@@ -108,7 +108,7 @@ if ($Notice) {
     if (Test-Path -LiteralPath $noticeFile) {
         Add-Type -AssemblyName PresentationFramework
         $t = (Get-Content -LiteralPath $noticeFile) -join "`r`n"
-        [void][System.Windows.MessageBox]::Show($t, 'RK3576 drivers')
+        [void][System.Windows.MessageBox]::Show($t, 'Rockchip drivers')
     }
     exit 0
 }
@@ -463,7 +463,7 @@ try {
         Say "${tag}: done, BINARY_PATH_NAME $now, from the $($sv.inf) $($sv.date),$($sv.version) package$fv"
     }
     if ($svcBad.Count) {
-        Write-Event 'WARNING' "RK3576 drivers $($exp.package): the service(s) $($svcBad -join ', ') do not run the image this package set up. See $logFile."
+        Write-Event 'WARNING' "Rockchip drivers $($exp.package): the service(s) $($svcBad -join ', ') do not run the image this package set up. See $logFile."
     }
 
     if ($exp.PSObject.Properties['audio'] -and $exp.audio) {
@@ -489,7 +489,7 @@ try {
             Say "$($e.id) ($($e.dir)): does not work with $wtext, has [$btext]"
             $ok = Restore-Old $e
             $back += $e.dir
-            $t = "RK3576 drivers $($exp.package): the network adapter did not start with the new $($e.dir) $($e.version). $(if ($ok) { 'It is back on the driver it had.' } else { 'Going back to the old driver did not work: run install.cmd /online again.' }) See $logFile."
+            $t = "Rockchip drivers $($exp.package): the network adapter did not start with the new $($e.dir) $($e.version). $(if ($ok) { 'It is back on the driver it had.' } else { 'Going back to the old driver did not work: run install.cmd /online again.' }) See $logFile."
             Write-Event 'WARNING' $t
             continue
         }
@@ -503,12 +503,12 @@ try {
         if ($back.Count) { Say "every device but the network adapter ($($back -join ', ')) took its new driver" }
         else {
             Say 'every device took its new driver'
-            Write-Event 'INFORMATION' "RK3576 drivers $($exp.package): every updated device took its new driver."
+            Write-Event 'INFORMATION' "Rockchip drivers $($exp.package): every updated device took its new driver."
         }
         if ($exp.board -eq 'rk3588') { Show-GpuTemp }
         Remove-Tasks
     } elseif ([int]$st.retries -ge [int]$st.max) {
-        $t = "RK3576 drivers $($exp.package): $($bad.Count) device(s) still on the old driver after $($st.retries) retry: $($bad -join ', '). See $logFile."
+        $t = "Rockchip drivers $($exp.package): $($bad.Count) device(s) still on the old driver after $($st.retries) retry: $($bad -join ', '). See $logFile."
         Say "giving up: $t"
         Write-Event 'WARNING' $t
         Remove-Tasks
@@ -522,7 +522,7 @@ try {
             & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here 'mark-reinstall.ps1')
             Get-Content -LiteralPath $ml | ForEach-Object { Say "  $_" }
         }
-        $t = "RK3576 drivers $($exp.package): $($bad.Count) device(s) did not take the new driver at this boot ($($bad -join ', ')). They are marked again; one more restart of Windows finishes the update."
+        $t = "Rockchip drivers $($exp.package): $($bad.Count) device(s) did not take the new driver at this boot ($($bad -join ', ')). They are marked again; one more restart of Windows finishes the update."
         Say "retry $($st.retries) of $($st.max): marked again"
         Write-Event 'WARNING' $t
         $short = "One more restart of Windows finishes the Rockchip driver update: $($bad.Count) device(s) did not take the new driver at this boot and are marked again."
@@ -550,7 +550,7 @@ try {
             }
         } else {
             Say 'nobody is signed in: restarting in 60 seconds'
-            Act 'restart in 60 seconds' { & shutdown /r /t 60 /d p:2:4 /c 'RK3576 drivers: restarting once to finish a driver update.' }
+            Act 'restart in 60 seconds' { & shutdown /r /t 60 /d p:2:4 /c 'Rockchip drivers: restarting once to finish a driver update.' }
         }
     }
 } catch {

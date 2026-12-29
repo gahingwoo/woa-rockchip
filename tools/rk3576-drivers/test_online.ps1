@@ -549,7 +549,7 @@ foreach ($c in @(
 foreach ($c in @(@('tspi3m', 'RK3588', 'RK3576'), @('tspi4m', 'RK3576', 'RK3588'), @('rk3576', 'RK3588', 'RK3576'), @('rk3588', 'RK3576', 'RK3588'), @('tspi1m', 'RK3588', 'RK3566'), @('tspi3m', 'RK3576', $null))) {
     $f = @{ Arch = 'ARM64'; Admin = $true; SecureBoot = $false; TestSigning = $true } + $chip[$c[1]]
     $r = Invoke-R88 $f @($npuDev) 22631 '' $c[0]
-    if ($c[2]) { Check (Has $r "Would stop: This computer has no $($c[2]) (cores: D0*; interrupt controller: 0x*), and the drivers of $($c[0]) are only for that chip.*") "$($c[0]) on an $($c[1]): stops" }
+    if ($c[2]) { Check (Has $r "Would stop: This computer has no $($c[2]), and the drivers of $($c[0]) are only for that chip: use the name of your own board. (cores: D0*; interrupt controller: 0x*)") "$($c[0]) on an $($c[1]): stops" }
     else { Check (-not (Has $r 'Would stop:*')) "$($c[0]) on an $($c[1]): goes on" }
 }
 # A MADT with a CPU interface (type 0xB, 80 bytes) before the distributor.
