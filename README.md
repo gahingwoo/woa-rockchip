@@ -49,34 +49,9 @@ first. No Windows on the board yet: [install Windows](docs/INSTALL.md).
 | **To use it every day** | [Our firmware for your board](https://github.com/gahingwoo/edk2-rk3588/releases/latest) | The GPU at full speed and its temperature, protection against overheating, the video decoder, USB 2.0, and on 15 boards the NPU |
 | **A first look, nothing flashed** | [The no-flash way](tools/rk3576-drivers/README.md#a-firmware-without-the-gpu): keep your edk2-rk3588 firmware and install only in Windows | The GPU at 297 MHz (desktop at 60 frames a second, 3D at about half speed), the video decoder and USB 2.0. No NPU, no GPU temperature and no protection against overheating, so fit a heatsink |
 
-### Easy install on another RK3588 board
-
-Windows 11 24H2 or later is running on the board, and you have a way to write
-your old firmware back if you flash ours.
-
-1. Only for everyday use: [flash our firmware for your board](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.md#2-get-the-firmware-for-your-board).
-   Without flashing, skip this step.
-2. On the board, download `rockchip-drivers-arm64-<version>.zip` from the
-   [latest release](https://github.com/gahingwoo/woa-rockchip/releases/latest) and unpack it.
-3. Once only: the drivers are test-signed. Secure Boot has to be off in the
-   firmware. Open a Command Prompt as administrator, run
-   `bcdedit /set testsigning on` and restart.
-4. Open a Command Prompt as administrator in the unpacked folder and run one line:
-
-   | You have | Run |
-   |---|---|
-   | our firmware | `install.cmd /online rk3588` |
-   | another firmware, nothing flashed | `install.cmd /online rk3588 /gputable` |
-
-   Without flashing run `powercfg /h off` first, and leave it so: hibernation
-   and fast startup have to stay off.
-
-5. Restart Windows.
-
-The installer checks the board first, and without flashing it says what to
-expect and asks. `install.cmd /uninstall rk3588` takes everything out again. You
-can change to our firmware later: Windows stays. We ran both ways on the
-TaishanPi 4M only.
+Windows 11 24H2 or later has to run on the board. You can begin without flashing
+and change to our firmware later: Windows stays. We ran both ways on the
+TaishanPi 4M only. [Step by step](docs/other-boards.md#install-by-hand-on-another-rk3588-board).
 
 ## Which boards
 

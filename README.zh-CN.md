@@ -31,25 +31,7 @@
 | **长期用，求稳定** | [刷你那块板的我们的固件](https://github.com/gahingwoo/edk2-rk3588/releases/latest) | 显卡全速、显卡温度、过热保护、视频解码、USB 2.0，15 块板还有 NPU |
 | **先体验，不刷固件** | [免刷版](tools/rk3576-drivers/README.zh-CN.md#固件里没有-gpu)：保留现在的 edk2-rk3588 固件，只在 Windows 里装 | 显卡 297 MHz（桌面每秒 60 帧，3D 大约一半速度）、视频解码、USB 2.0。没有 NPU、显卡温度和过热保护，请装散热片 |
 
-### 其他 RK3588 板子也能轻松安装
-
-板子上要已经有 Windows 11 24H2 或更新的版本。如果要刷我们的固件，先确认自己能把原来的固件写回去。
-
-1. 打算长期用：[刷你那块板的我们的固件](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.zh-CN.md#2-下载你的板子的固件)。不刷固件就跳过这一步。
-2. 在板子上从[最新版](https://github.com/gahingwoo/woa-rockchip/releases/latest)下载 `rockchip-drivers-arm64-<版本>.zip` 并解压。
-3. 只需做一次：驱动是测试签名的，固件里的安全启动（Secure Boot）要关闭。以管理员身份打开命令提示符，运行 `bcdedit /set testsigning on`，然后重启。
-4. 在解压出的文件夹里以管理员身份打开命令提示符，运行一行命令：
-
-   | 你的固件 | 运行 |
-   |---|---|
-   | 我们的固件 | `install.cmd /online rk3588` |
-   | 别的固件，不刷 | `install.cmd /online rk3588 /gputable` |
-
-   不刷固件时，先运行 `powercfg /h off`，以后也不要再打开：休眠和快速启动必须一直关着。
-
-5. 重启 Windows。
-
-安装程序会先检查板子；不刷固件时，它会说明能得到什么，再请你确认。`install.cmd /uninstall rk3588` 会全部删除。以后再换成我们的固件也可以，不用重装 Windows。这两种装法我们都只在 TaishanPi 4M 上运行过。
+板子上要已经有 Windows 11 24H2 或更新的版本。可以先不刷固件，以后再换成我们的固件，不用重装 Windows。这两种装法我们都只在 TaishanPi 4M 上运行过。[一步一步来](docs/other-boards.zh-CN.md#在其他-rk3588-板子上手动安装)。
 
 ## 支持哪些板子
 

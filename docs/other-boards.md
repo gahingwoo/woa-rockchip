@@ -6,6 +6,35 @@ Boards that we do not have, and which of their parts there is a driver for.
 Our own five boards: [what works](status.md). How to begin:
 [two ways to use the drivers](../README.md#another-rk3588-board-two-ways-to-use-the-drivers).
 
+## Install by hand on another RK3588 board
+
+Windows 11 24H2 or later is running on the board, and you have a way to write
+your old firmware back if you flash ours.
+
+1. Only for everyday use: [flash our firmware for your board](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.md#2-get-the-firmware-for-your-board).
+   Without flashing, skip this step.
+2. On the board, download `rockchip-drivers-arm64-<version>.zip` from the
+   [latest release](https://github.com/gahingwoo/woa-rockchip/releases/latest) and unpack it.
+3. Once only: the drivers are test-signed. Secure Boot has to be off in the
+   firmware. Open a Command Prompt as administrator, run
+   `bcdedit /set testsigning on` and restart.
+4. Open a Command Prompt as administrator in the unpacked folder and run one line:
+
+   | You have | Run |
+   |---|---|
+   | our firmware | `install.cmd /online rk3588` |
+   | another firmware, nothing flashed | `install.cmd /online rk3588 /gputable` |
+
+   Without flashing run `powercfg /h off` first, and leave it so: hibernation
+   and fast startup have to stay off.
+
+5. Restart Windows.
+
+The installer checks the board first, and without flashing it says what to
+expect and asks. `install.cmd /uninstall rk3588` takes everything out again. You
+can change to our firmware later: Windows stays. We ran both ways on the
+TaishanPi 4M only.
+
 ## RK3588 and RK3588S
 
 The drivers are made for the chip, not for one board. "Driver" below means: the part is
