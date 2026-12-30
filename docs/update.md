@@ -42,6 +42,9 @@ Windows needs test signing for these drivers. Our installers turn it on. If
 yours is off: `bcdedit /set testsigning on`, then restart. Secure Boot has to
 be off.
 
+Leave test signing on. A Windows that starts from a disk with one of our
+drivers (NVMe on the RK3588, for example) stops in Automatic Repair without it.
+
 ## Which version
 
 Take the latest release. 0.7.0 and 0.8.0 have a security problem in the
