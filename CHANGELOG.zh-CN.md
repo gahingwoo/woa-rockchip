@@ -4,6 +4,14 @@
 
 对用户有影响的改动，新版本在前。0.9.4 之前的版本见[发布页](https://github.com/gahingwoo/woa-rockchip/releases)。
 
+## 0.9.5
+
+新增：
+
+- RK3588 和 RK3588S 板子的安装程序：用 U 盘把 Windows 11 24H2 或更新的版本装到 eMMC、SD 卡或 NVMe 硬盘上，盘上的固件会保留。
+  [一步一步来](docs/install-rk3588.zh-CN.md)。
+- `install.cmd W:\ rk3588` 可以把驱动装进没有运行的 Windows。
+
 ## 0.9.4
 
 新增：

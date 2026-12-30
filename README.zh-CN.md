@@ -54,7 +54,8 @@
 
 - [我们的固件](https://github.com/gahingwoo/edk2-rk3588/releases/latest)已经打开了这些功能，表里每块板都有自己的镜像。USB 2.0 需要 Windows 11 24H2 及以上：[一步一步来](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.zh-CN.md)。
 - 想保留现在的固件，而它没有显卡支持？用[驱动包里的一张表](tools/rk3576-drivers/README.zh-CN.md#固件里没有-gpu)也能用上显卡和视频解码，但速度较慢，也没有 NPU。
-- SATA 和 USB 3 用 Windows 自带的驱动。NVMe 也是，但在 RK3588 上，Windows 用自带的 NVMe 驱动可能会卡死。SD 卡和 eMMC 用 [worproject 的驱动](https://github.com/worproject/Rockchip-Windows-Drivers)。
+- 板子上还没有 Windows？[我们的安装程序](docs/install-rk3588.zh-CN.md)可以把它装到 eMMC、SD 卡或 NVMe 硬盘上，并带上这些盘的驱动。
+- USB 3 用 Windows 自带的驱动。SATA 硬盘不能用：Windows 自带的 SATA 驱动在这颗芯片上会卡死。
 - 表里没有，但也是 RK3588？先要有这块板子的[固件移植](https://github.com/edk2-porting/edk2-rk3588)，然后同样的驱动就能用。
 
 ### 你的板子也是 RK3576？
@@ -87,7 +88,7 @@
 2. 打开 Rockchip Tools，进入**更新**，先点**立即检查**，再点**全部更新**。
 3. 重启 Windows。
 
-它会自己认出是五块板子里的哪一块，装上对应的驱动，以后有新版也会提示。其他 RK3588 板子请先看[这一页](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.zh-CN.md)。板子上还没有 Windows：[安装 Windows](docs/INSTALL.zh-CN.md)。
+它会自己认出是五块板子里的哪一块，装上对应的驱动，以后有新版也会提示。其他 RK3588 板子请先看[这一页](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.zh-CN.md)。板子上还没有 Windows：[安装 Windows](docs/INSTALL.zh-CN.md)，其他 RK3588 板子用[这个安装程序](docs/install-rk3588.zh-CN.md)。
 
 ## 使用
 

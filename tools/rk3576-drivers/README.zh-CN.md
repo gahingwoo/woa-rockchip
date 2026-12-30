@@ -128,7 +128,18 @@ DISM 把驱动包放进镜像的 DriverStore。它是否会把已有的 SD/eMMC 
 | `rkcp0d20-ehci`（24H2 起） | USB 2.0 口，`RKCP0D20` | |
 | `rkohci` | 接在这些口上的 USB 1.1 键盘和鼠标，`RKCP0D21` | |
 
-选项没打开时，驱动先等着，设备出现后会自动装上。已经在用 worproject 驱动的 USB 口保持不变。其余驱动是有意不装的：
+选项没打开时，驱动先等着，设备出现后会自动装上。已经在用 worproject 驱动的 USB 口保持不变。
+
+在 WinPE 里装进没有运行的 Windows：
+
+    install.cmd W:\ rk3588
+    install.cmd W:\ rk3588 /base
+
+第一行装上面这些驱动，再加上新装的 Windows 启动所需的：eMMC、SD 卡、NVMe、GPIO、I2C、DMA 和以太网。
+第二行只装启动所需的和 USB 2.0 口的驱动，并停用 Windows 自带的 SATA 驱动，它在这颗芯片上会卡死；
+[安装程序](../../docs/install-rk3588.zh-CN.md)用的就是它。这两行都不检查板子。
+
+在正在运行的 Windows 里，其余驱动是有意不装的：
 
 - SD、eMMC、以太网、I2C、GPIO、DMA 和音频：这些板子大多已经在用 worproject 的
   [驱动](https://github.com/worproject/Rockchip-Windows-Drivers)。同一个设备有两个驱动会互相顶替，而 Windows 可能正从那块盘运行。

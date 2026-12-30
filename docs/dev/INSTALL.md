@@ -190,4 +190,57 @@ Installed with 23H2 (22631) by the deploy script, then upgraded to 26H2
   stick, and WinPE installs by itself.
 - After the first boot: `install.cmd /online tspi4m` from the driver package.
 
+## Other RK3588 boards
+
+For users: [Install Windows on an RK3588 board](../install-rk3588.md). Its
+stick is another one than the one above. `drivers.yml` builds it from the driver
+package: [tools/woa-deploy/rk3588](../../tools/woa-deploy/rk3588), and
+[tools/woadisk](../../tools/woadisk) for the disks.
+
+**Why its own stick.** Our RK3576 SD driver binds the RK3588's SD slot and
+refuses it. WinPE needs `rk3xnvme11` in place of `stornvme` there. And the RK3588
+can start a WinPE of 24H2, whose DISM matches the Windows it installs and in
+which the USB 2.0 ports work.
+
+**The firmware.** An edk2-rk3588 image has the loader at sector 64, the FIT at
+sector 2048 and the UEFI variables at 0x7C0000, all below 8 MiB. `woadisk`
+looks for these on every disk:
+
+| Found | Then |
+|---|---|
+| loader, FIT and UEFI in it | kept, with the partitions that begin below 8 MiB. Windows starts behind them, at 16 MiB or later |
+| nothing | the whole disk is used, Windows starts at 16 MiB |
+| a loader without the rest (U-Boot of a Linux) | erased: the running UEFI did not come from this disk |
+| anything else, or a partition of more than 128 MiB on top of the firmware | refused |
+
+It writes only the partition table, reads the first 8 MiB again and puts
+them back if a byte differs. `diskpart clean` would erase the loader.
+
+**The drivers.** The list `rk3588-base` of
+[drivers.tsv](../../tools/rk3576-drivers/drivers.tsv), for a Windows that is not
+running:
+
+| Driver | On an unknown board |
+|---|---|
+| `dwcsdhc` (eMMC), `wp-dwcmshc` (SD), `rk3xgpio`, `rk3xi2c`, `pl330dma`, `rkohci`, `rkcp0d20-ehci` | blocks of the SoC, the same registers on every board |
+| `dwc_eqos` (Ethernet) | the same; the PHY's delays come from the firmware's table |
+| `rk3xnvme11` | uses only the registers of the drive itself |
+| Not in it: audio, touch, Wi-Fi, Bluetooth, USB-C, keys, LEDs, HDMI IN | wiring of one board |
+
+`stornvme` and `storahci` are switched off: both hang Windows on this SoC with a
+drive on them. So a SATA drive is just not there. GPU, video and NPU drivers come
+with `/online rk3588` after the first start, because it checks the firmware first
+and has a way back.
+
+**No 23H2 first.** 24H2 and later run on this SoC. The TaishanPi 4M got 23H2
+first only because that was the image the script had been tried with; on 23H2 its
+USB 2.0 ports do not work.
+
+**USB drives** are not offered: we have not started Windows from one.
+`deploy-rk3588.cmd /usb` offers them.
+
+**Without a keyboard:** `AUTODEPLOY.txt` beside `deploy-rk3588.cmd` on the stick,
+with the edition's index and `nvme`, `sd` or `emmc`, for example `6 nvme`. It
+installs without asking.
+
 If it does not boot: [troubleshooting](troubleshooting.md).

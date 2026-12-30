@@ -5,6 +5,15 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 What changed for users, newest first. Versions before 0.9.4 are on the
 [releases page](https://github.com/gahingwoo/woa-rockchip/releases).
 
+## 0.9.5
+
+New:
+
+- An installer for RK3588 and RK3588S boards: Windows 11 24H2 or later from a USB
+  stick onto an eMMC, an SD card or an NVMe drive. A firmware on that disk stays.
+  [Step by step](docs/install-rk3588.md).
+- `install.cmd W:\ rk3588` puts the drivers into a Windows that is not running.
+
 ## 0.9.4
 
 New:

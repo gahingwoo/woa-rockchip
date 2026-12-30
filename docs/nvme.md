@@ -7,6 +7,7 @@ English | [简体中文](nvme.zh-CN.md)
 | ROCK 4D | Windows is installed on it and starts from it |
 | ArmSoM CM5-IO | as a data drive |
 | TaishanPi 4M | as a data drive, with driver package 0.9.0 or later. Windows can start from it too |
+| Other RK3588 boards | [Windows can be installed on it](install-rk3588.md) |
 
 ## TaishanPi 4M
 
@@ -18,8 +19,8 @@ matters:
 2. Shut down, disconnect power, put the drive in, start.
 3. A new drive has to be set up once in Disk Management.
 
-Windows 24H2 has started from an NVMe drive here, but our installer writes
-only to the eMMC. Keep hibernation off, it is not tested with NVMe:
+Windows 24H2 has started from an NVMe drive here; the
+[installer for RK3588 boards](install-rk3588.md) can put it there. Keep hibernation off, it is not tested with NVMe:
 `powercfg /h off`. Take a data drive out before a large Windows update; the
 update may start without our driver.
 

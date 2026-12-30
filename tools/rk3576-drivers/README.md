@@ -196,8 +196,19 @@ than ten minutes, press RESET or switch the power off and on.
 | `rkohci` | USB 1.1 keyboards and mice on those ports, `RKCP0D21` | |
 
 Without its option a driver waits; it installs by itself when the device
-appears. A USB port that already has worproject's driver keeps it. Everything
-else is left out on purpose:
+appears. A USB port that already has worproject's driver keeps it.
+
+Into a Windows that is not running, from WinPE:
+
+    install.cmd W:\ rk3588
+    install.cmd W:\ rk3588 /base
+
+The first adds the same drivers, and those a new Windows needs to start: eMMC, SD
+card, NVMe, GPIO, I2C, DMA and Ethernet. The second adds only these and the
+USB 2.0 ports, and switches Windows' SATA driver off, which hangs on this chip. The
+[installer](../../docs/install-rk3588.md) uses it. Neither looks at the board.
+
+In a running Windows everything else is left out on purpose:
 
 - SD, eMMC, Ethernet, I2C, GPIO, DMA and audio: most of these boards already
   run worproject's

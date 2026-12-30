@@ -69,9 +69,10 @@ runs the graphics driver on an Orange Pi 5 Pro. Try it and
 - You want to keep the firmware you have, and it knows no GPU? The GPU and the
   video decoder also work [with a table of the driver package](tools/rk3576-drivers/README.md#a-firmware-without-the-gpu),
   more slowly and without the NPU.
-- SATA and USB 3 use the drivers of Windows. So does NVMe, but on the RK3588
-  Windows can freeze with its own NVMe driver. SD cards and the eMMC use
-  [worproject's](https://github.com/worproject/Rockchip-Windows-Drivers).
+- No Windows on the board yet? [Our installer](docs/install-rk3588.md) puts it on an
+  eMMC, an SD card or an NVMe drive, with the drivers for them.
+- USB 3 uses the driver of Windows. SATA drives do not work: Windows freezes with
+  its own SATA driver on this chip.
 - Not in the list, but with an RK3588? It needs a
   [firmware port](https://github.com/edk2-porting/edk2-rk3588) first, then the
   same drivers fit.
@@ -118,7 +119,8 @@ command line.
 It finds out which of our five boards it runs on, takes the right drivers and
 tells you later when there are newer ones. For another RK3588 board, read
 [this page](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.md)
-first. No Windows on the board yet: [install Windows](docs/INSTALL.md).
+first. No Windows on the board yet: [install Windows](docs/INSTALL.md), on another
+RK3588 board [with this installer](docs/install-rk3588.md).
 
 ## Use it
 
