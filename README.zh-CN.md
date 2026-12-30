@@ -16,6 +16,16 @@
 
 ![TaishanPi 3M 的 DSI 屏上横屏显示的 Windows 11，报告 10 点触摸](docs/imgs/tspi3m-win11-touch-landscape.png)
 
+## 轻松安装
+
+板子上已经有 Windows 了？推荐用 [Rockchip Tools](https://github.com/gahingwoo/rockchip-tools/releases/latest)：图形界面，点按钮就能装，不用命令行。
+
+1. 在板子上下载 `rockchip-tools-<版本>-windows-arm64-setup.exe` 并运行。
+2. 打开 Rockchip Tools，进入**更新**，先点**立即检查**，再点**全部更新**。
+3. 重启 Windows。
+
+它会自己认出是五块板子里的哪一块，装上对应的驱动，以后有新版也会提示。其他 RK3588 板子请先看[这一页](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.zh-CN.md)。板子上还没有 Windows：[安装 Windows](docs/INSTALL.zh-CN.md)。
+
 ## 使用
 
 - **[各板能用什么](docs/status.zh-CN.md)**

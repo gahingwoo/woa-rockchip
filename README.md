@@ -20,6 +20,23 @@ installs Windows.
 
 ![Windows 11 on the TaishanPi 3M's DSI screen in landscape, reporting 10 touch points](docs/imgs/tspi3m-win11-touch-landscape.png)
 
+## Easy install
+
+Windows is already running on your board? We recommend
+[Rockchip Tools](https://github.com/gahingwoo/rockchip-tools/releases/latest): a program with windows and buttons, no
+command line.
+
+1. On the board, download `rockchip-tools-<version>-windows-arm64-setup.exe`
+   and run it.
+2. Open Rockchip Tools, go to **Updates**, choose **Check now** and then
+   **Update all**.
+3. Restart Windows.
+
+It finds out which of our five boards it runs on, takes the right drivers and
+tells you later when there are newer ones. For another RK3588 board, read
+[this page](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.md)
+first. No Windows on the board yet: [install Windows](docs/INSTALL.md).
+
 ## Use it
 
 - **[What works on which board](docs/status.md)**
