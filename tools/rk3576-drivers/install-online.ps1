@@ -767,7 +767,7 @@ if ($r88) {
     # What is there to drive. A device the firmware does not describe (its
     # setup option is off) gets its driver from the DriverStore when it
     # comes; one that has somebody else's driver keeps it.
-    $keep = @()
+    $drive = @()
     $r88Names = @((Read-R88Record).packages | ForEach-Object { $_.name })
     foreach ($d in $dirs) {
         $w = $R88Devices[$d]
@@ -775,9 +775,9 @@ if ($r88) {
         $other = @($have | Where-Object { -not (Test-R88Ours $_ $r88Names) })
         if ($d -ne 'maliwddm' -and $other.Count) { Say "${d}: left out, the $($w.What) already has another driver ($($other[0].Service), $($other[0].Inf))."; continue }
         if (-not $have.Count) { Detail "${d}: the firmware does not describe the $($w.What) ($($w.Ids -join ', ')); the driver waits until it does." }
-        $keep += $d
+        $drive += $d
     }
-    $dirs = $keep
+    $dirs = $drive
     $trace = $null; $clk = $null
     if ($FakeSystem) { $trace = $facts.Trace; $clk = $facts.GpuClkR88 }
     elseif ($gpu) {
