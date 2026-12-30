@@ -1,4 +1,4 @@
-# woa-rockchip
+# woa-rockchip: Windows 11 on Arm drivers for RK3588, RK3576 and RK3566 boards
 
 English | [简体中文](README.zh-CN.md)
 
@@ -14,7 +14,7 @@ installs Windows.
 |---|---|---|
 | **Supported** | ArmSoM CM5-IO, JLCLab (LCKFB) TaishanPi 3M, Radxa ROCK 4D (RK3576); [TaishanPi 1M](docs/boards/tspi1m-windows.md) (RK3566); [TaishanPi 4M](docs/boards/tspi4m-windows.md) (RK3588) | We have the board and repair what breaks |
 | **Confirmed by a user** | Orange Pi 5 Pro (RK3588S) | We do not have it. A user runs Windows 11 25H2 with our graphics driver on it |
-| **You can try** | Other RK3588 and RK3588S boards, such as ROCK 5B, Orange Pi 5 and NanoPC-T6 | Same chip, same drivers: GPU, video decoder, NPU and USB 2.0. Nobody has told us yet how it went. The board needs UEFI firmware; one [without the GPU](tools/rk3576-drivers/README.md#a-firmware-without-the-gpu) will do for GPU, video and USB 2.0. [How](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.md) |
+| **You can try** | Other RK3588 and RK3588S boards, such as ROCK 5B, Orange Pi 5 and NanoPC-T6 | Same chip, same drivers: GPU, video decoder, NPU and USB 2.0. Nobody has told us yet how it went. Download the [firmware for your board](https://github.com/gahingwoo/edk2-rk3588/releases/latest) first: [step by step](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.md) |
 | **Needs a port** | Other RK3576 boards, such as ArmSoM Sige5 and NanoPi M5 | The drivers fit the chip, but the board needs [firmware](https://github.com/gahingwoo/edk2-rk3576) of its own first. Then install the drivers with [`rk3576`](tools/rk3576-drivers/README.md#any-other-rk3576-board) |
 
 You tried a board? Send a short
@@ -63,9 +63,12 @@ runs the graphics driver on an Orange Pi 5 Pro. Try it and
 | Mekotronics R58 Mini | RK3588 | driver | driver | - | driver | worproject's driver |
 | BuzzTV PowerStation 6 | RK3588 | driver | driver | - | driver | worproject's driver |
 
-- The GPU and the video decoder need firmware that has them switched on, or
-  [a table of the driver package](tools/rk3576-drivers/README.md#a-firmware-without-the-gpu) for firmware that knows
-  nothing of them. The NPU needs the firmware. The USB 2.0 ports need Windows 11 24H2 or later: [what to do](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.md).
+- [Our firmware](https://github.com/gahingwoo/edk2-rk3588/releases/latest) has all
+  of it switched on, one image for each board of this table. The USB 2.0 ports
+  need Windows 11 24H2 or later: [step by step](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.md).
+- You want to keep the firmware you have, and it knows no GPU? The GPU and the
+  video decoder also work [with a table of the driver package](tools/rk3576-drivers/README.md#a-firmware-without-the-gpu),
+  more slowly and without the NPU.
 - SATA and USB 3 use the drivers of Windows. So does NVMe, but on the RK3588
   Windows can freeze with its own NVMe driver. SD cards and the eMMC use
   [worproject's](https://github.com/worproject/Rockchip-Windows-Drivers).

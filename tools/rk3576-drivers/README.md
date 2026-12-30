@@ -246,7 +246,7 @@ It says this first, and asks before it changes anything (`/yes` answers that):
 
 What no table gives an RK3588 board: the NPU, whose supply is a regulator of
 the board, and USB 1.1 devices on the USB 2.0 ports (keyboard, mouse). They
-need [our firmware](https://github.com/gahingwoo/edk2-rk3588).
+need [our firmware](https://github.com/gahingwoo/edk2-rk3588/releases/latest).
 
 Two minutes after the restart `verify-bound.log` says whether the GPU came from
 the firmware or from the table. To take the table out:

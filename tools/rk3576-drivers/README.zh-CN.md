@@ -159,7 +159,7 @@ DISM 把驱动包放进镜像的 DriverStore。它是否会把已有的 SD/eMMC 
 - 固件没有运行温度传感器时（edk2-rk3588 的正式版就是这样），RK3588 的 GPU 保持在约 297 MHz：桌面仍有每秒 60 帧，3D 大约是一半的速度。有传感器时驱动最高跑到 750 MHz，需要固件给出 750 mV。
 - 这张表在的时候，休眠和快速启动必须一直关着。
 
-表给不了 RK3588 板子的：NPU（供电来自板子上的稳压器），以及 USB 2.0 口上的 USB 1.1 设备（键盘、鼠标）。它们需要[我们的固件](https://github.com/gahingwoo/edk2-rk3588)。
+表给不了 RK3588 板子的：NPU（供电来自板子上的稳压器），以及 USB 2.0 口上的 USB 1.1 设备（键盘、鼠标）。它们需要[我们的固件](https://github.com/gahingwoo/edk2-rk3588/releases/latest)。
 
 重启两分钟后，`verify-bound.log` 会写明 GPU 来自固件还是来自这张表。要去掉这张表：
 
