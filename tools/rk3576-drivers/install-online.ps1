@@ -1,7 +1,7 @@
 # install-online.ps1 - install.cmd /online: put the driver package for one
 # board into this running Windows without starting any of it.
 #
-#   install-online.ps1 -Board tspi3m|cm5io|rock4d|rk3576|tspi1m|tspi4m|rk3588 [-Optional] [-GpuTable [-Without gpu,video] [-Yes]] [-Plan]
+#   install-online.ps1 -Board tspi3m|cm5io|rock4d|rk3576|tspi1m|tspi4m|rk3588 [-Optional] [-GpuTable [-Without gpu,video] [-Yes]] [-Keep] [-Window] [-Plan]
 #
 # 0. Every board: the chip of this computer must be the board's (chip.ps1).
 #    Else it stops, exit 3, nothing changed.
@@ -24,6 +24,13 @@
 #    firmware lacks, less the ones named by -Without (install.cmd /nogpu,
 #    /novideo). It says what the table does not do and asks
 #    before anything changes; -Yes (/yes) answers that.
+#    -Keep (/keep; these two ids only) installs like the last time: with the
+#    table and its parts when ours is in place and the firmware still has no
+#    GPU, else without. So an update never brings a table by itself.
+#    -Window (/window; these two ids only) is for a program that asked its
+#    user already: no question, test signing on (then state "restart": only
+#    after a restart does this go on) and, for the table, hibernation off, and
+#    one last line "##result {...}" (rk3588.ps1, Get-ResultLine).
 # 0a. The clock. Windows refuses a driver signed after the time it believes
 #    it is ("not within its validity period"), and a board without an RTC
 #    battery can be days behind (2026-12-24, TaishanPi 4M, six days). Behind
@@ -153,6 +160,8 @@ param(
     [switch]$GpuTable,
     [string]$Without = '',
     [switch]$Yes,
+    [switch]$Keep,
+    [switch]$Window,
     [switch]$Plan,
     [string]$FakeDevices,
     [string]$ExpectedOut,
@@ -618,10 +627,15 @@ foreach ($m in $skippedMsgs) { Say $m }
 
 $failed = 0
 $signedFrom = Get-SignedFrom
+# With -Window the last line says how it ended; without it nothing is said.
+function Result([string]$state, [string[]]$codes = @()) {
+    if ($Window) { Write-Host (Get-ResultLine $Board $state $codes @($(if ($gtSrc) { $add }))) }
+}
 function Step-Clock {
     if (-not $signedFrom) { return }
     if (Repair-Clock $signedFrom { [DateTime]::UtcNow } $SyncClock { param($t) Set-Date -Date $t.ToLocalTime() -ErrorAction Stop }) { return }
     Write-Host "Set the date and time of this Windows (it is before $($signedFrom.ToString('yyyy-MM-dd')), when these drivers were signed) and run this again. Nothing was installed."
+    Result 'refused' 'clock'
     exit 1
 }
 if ($Plan -and $signedFrom) {
@@ -636,6 +650,8 @@ if ($BoardChip.ContainsKey($Board)) { $chipBad = Get-ChipProblem $Board $(if ($F
 elseif (-not $Plan) { Write-Host "chip.ps1 does not know the chip of $Board."; exit 2 }
 $r88 = $Board -eq 'rk3588'
 if ($GpuTable -and -not $r88 -and $Board -ne 'rk3576') { Write-Host "/gputable is for the boards rk3588 and rk3576 only: the firmware of $Board describes its GPU."; exit 2 }
+if (($Keep -or $Window) -and -not $r88 -and $Board -ne 'rk3576') { Write-Host "/keep and /window are for the boards rk3588 and rk3576 only."; exit 2 }
+if ($Window) { $Yes = $true }
 $gtSrc = $null
 if ($r88 -or $Board -eq 'rk3576') {
     . (Join-Path $here 'rk3588.ps1')
@@ -657,6 +673,19 @@ if ($r88 -or $Board -eq 'rk3576') {
     $gpu = $r88Devs | Where-Object { $_.Id -like "$($gen.Gpu)\*" } | Select-Object -First 1
     . (Join-Path $here 'gputable.ps1')
     $gtParts = @(Get-GtParts $here $Board)
+    if ($chipBad) { $chipBad = New-Problem 'wrong_chip' $chipBad }
+    if ($Keep -and -not $GpuTable) {
+        $had = @(if ($FakeSystem) { Get-GtKept $facts.Record $facts.Table $Board @($r88Devs | ForEach-Object { $_.Id }) }
+                 else { Get-GtKept (Read-GtRecord) (Get-GtHash (Join-Path $Sys 'acpitabl.dat')) $Board @($r88Devs | ForEach-Object { $_.Id }) })
+        # What the firmware has by now needs no table; its own devices hide it.
+        $own = @($r88Devs | Where-Object { -not (Test-GtDevice $_.Id) } | ForEach-Object { ($_.Id -split '\\')[1] })
+        $had = @($had | Where-Object { $gtParts -contains $_ -and -not @($GtSoc[$Board].Parts[$_].Ids | Where-Object { $own -contains $_ }).Count })
+        if ($had.Count) {
+            $GpuTable = $true; $Yes = $true
+            $Without = @($GtSoc[$Board].Parts.Keys | Where-Object { $had -notcontains $_ }) -join ','
+            Say "The table of the package stays in use: $($had -join ', ')."
+        }
+    }
     if ($GpuTable -and -not $gtParts.Count) { Write-Host "This package has no GPU table for the $($gen.Soc). Nothing was installed or changed."; exit 2 }
     $problems = @(Get-GenericProblems $gen $facts $build $gpu ([bool]$GpuTable) ($gtParts -contains 'gpu'))
     if ($gpu -and (Test-GtDevice $gpu.Id)) { Say 'The GPU comes from the table of this package (System32\acpitabl.dat), not from the firmware.' }
@@ -673,7 +702,7 @@ if ($r88 -or $Board -eq 'rk3576') {
         $gtRec = if (-not $FakeSystem) { Read-GtRecord }
         $gtOurs = @(Get-ChildItem (Join-Path $here 'acpi') -Filter *.aml | ForEach-Object { Get-GtHash $_.FullName }) + @($(if ($gtRec) { $gtRec.hash })) | Where-Object { $_ }
         if (-not $add.Count) {
-            $problems += "The firmware describes all of this already ($($want -join ', ')), so the table is not needed. Run this without /gputable."
+            $problems += New-Problem 'table_not_needed' "The firmware describes all of this already ($($want -join ', ')), so the table is not needed. Run this without /gputable."
         } else {
             $gtName = "acpi\$Board-$($add -join '-').aml"
             $gtSrc = Join-Path $here $gtName
@@ -687,9 +716,31 @@ if ($r88 -or $Board -eq 'rk3576') {
     # An x86 computer has said so already.
     if ($chipBad -and $facts.Arch -eq 'ARM64') { $problems = @($chipBad) + $problems }
 } else { $problems = @($chipBad | Where-Object { $_ }) }
+# Asked in the window: what this can put right itself, once nothing else is in
+# the way. Test signing first; it counts from the next start of Windows.
+if ($Window -and $problems.Count -and -not @($problems | Where-Object { @('test_signing', 'hibernation') -notcontains $_.Code }).Count) {
+    $codes = @($problems | ForEach-Object { $_.Code })
+    if ($codes -contains 'hibernation') {
+        Say "$(if ($Plan) { 'Would turn' } else { 'Turning' }) hibernation and fast startup off (powercfg /h off)."
+        if (-not $Plan) { & (Native 'powercfg.exe') /h off | Out-Null; $gtFacts.Hibernation = [bool](Test-Path -LiteralPath "$env:SystemDrive\hiberfil.sys") }
+        if ($Plan -or -not $gtFacts.Hibernation) { $problems = @($problems | Where-Object { $_.Code -ne 'hibernation' }) }
+    }
+    if ($codes -contains 'test_signing' -and $problems.Count -eq 1) {
+        Say "$(if ($Plan) { 'Would turn' } else { 'Turning' }) test signing on (bcdedit /set testsigning on)."
+        $ok = $true
+        if (-not $Plan) { $o = & (Native 'bcdedit.exe') /set testsigning on 2>&1; $ok = $LASTEXITCODE -eq 0; Tell $o (-not $ok) }
+        if ($ok) {
+            Say 'Restart Windows, then run this again: no driver was installed yet.'
+            Result 'restart' 'test_signing'
+            exit $(if ($Plan) { 0 } else { 4 })
+        }
+    }
+}
 foreach ($m in $problems) { Say "$(if ($Plan) { 'Would stop: ' } else { '  - ' })$m" }
+if ($Plan -and $problems.Count) { Result 'refused' @($problems | ForEach-Object { $_.Code }) }
 if ($problems.Count -and -not $Plan -and -not $SkipChecks) {
     Write-Host 'Nothing was installed or changed.'
+    Result 'refused' @($problems | ForEach-Object { $_.Code })
     exit 3
 }
 if ($gtSrc) {
@@ -769,6 +820,7 @@ if ($r88) {
         Tell $o ($rc -ne 0)
         if ($rc -ne 0) {
             Write-Host "The GPU firmware is not installed, so nothing else was. Connect the board to a network and run this again, or copy mali_csffw.bin onto it and run: powershell -ExecutionPolicy Bypass -File `"$(Join-Path $here 'install-gpu-firmware.ps1')`" -Dir <folder>, then this again."
+            Result 'failed' 'gpu_firmware'
             exit 1
         }
         ($rec.files | Where-Object { $_.name -eq 'drivers\mali_csffw.bin' }).installed = Get-R88Hash (Join-Path $Sys 'drivers\mali_csffw.bin')
@@ -1211,7 +1263,7 @@ if ($gtSrc -and $failed) {
         $h = Get-GtHash $gtTo
         if ($h -and $gtOurs -notcontains $h) { throw 'there is an acpitabl.dat of others now' }
         # The record first: a file without it could not be taken out again.
-        ConvertTo-Json -InputObject ([ordered]@{ format = 1; board = $Board; package = $pkgVer; hash = $gtNew }) | Out-File -FilePath $GtFile -Encoding utf8
+        ConvertTo-Json -InputObject ([ordered]@{ format = 1; board = $Board; package = $pkgVer; hash = $gtNew; parts = @($add) }) | Out-File -FilePath $GtFile -Encoding utf8
         Copy-Item -LiteralPath $gtSrc -Destination $gtTo -Force
         if ((Get-GtHash $gtTo) -ne $gtNew) { throw 'the copy is not the same' }
         Say "GPU table: $gtName is now System32\acpitabl.dat. Windows gets its devices at the next start."
@@ -1255,6 +1307,7 @@ function Show-WayBack {
 if ($failed) {
     Show-WayBack
     Write-Host "$failed step(s) failed (log: $work\install-online.log)."
+    Result 'failed' 'step_failed'
     exit 1
 }
 Write-Host ''
@@ -1264,4 +1317,5 @@ if ($mark.Count -or $repoint.Count -or $audioCleanup -or $gtSrc) { Write-Host 'T
 Write-Host ''
 Show-WayBack
 Write-Host "All details: $work\install-online.log"
+Result 'done'
 exit 0

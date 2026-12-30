@@ -265,6 +265,34 @@ of Windows (here `C:`), then restart:
 
 Sources and the reasons: [`tools/gpu-table`](../gpu-table/rk3576-gpu.asl).
 
+## From another program
+
+A program that has asked its user already adds `/window`:
+
+    install.cmd /online rk3588 /gputable /window
+    install.cmd /online rk3588 /keep /window
+    install.cmd /uninstall rk3588 /window
+
+Only for `rk3588` and `rk3576`, as administrator. It asks nothing, turns hibernation off for
+the table and test signing on when they are the only things in the way, and ends
+with one line, `##result ` and JSON:
+
+    ##result {"format":1,"board":"rk3588","state":"refused","codes":["other_table"],"table":["gpu","video"]}
+
+| `state` | Exit | |
+|---|---|---|
+| `done` | 0 | restart Windows |
+| `restart` | 4 | test signing is on from the next start. Nothing was installed: restart, then the same again |
+| `refused` | 1 to 3 | nothing was changed. `codes` says why |
+| `failed` | 1 | a step failed: `/uninstall` takes out what is in |
+
+`codes`: `wrong_chip`, `chip_unsure`, `not_arm64`, `not_admin`, `windows_old`, `secure_boot`,
+`test_signing`, `no_gpu`, `other_gpu_driver`, `other_table`, `registers_used`,
+`registers_unknown`, `hibernation`, `table_not_needed`, `clock`, `gpu_firmware`, `step_failed`,
+`no_record`. The names stay; new ones may come. `/keep` is for a newer package: a table of
+ours that is in place stays with its parts, and none comes by itself. `"interface": 1` in
+`manifest.json` says that a package knows all this.
+
 ## Wi-Fi firmware and Bluetooth patchram
 
 The Broadcom firmware may not be redistributed, so it is not in the

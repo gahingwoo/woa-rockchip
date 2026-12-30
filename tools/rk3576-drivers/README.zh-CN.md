@@ -174,6 +174,29 @@ DISM 把驱动包放进镜像的 DriverStore。它是否会把已有的 SD/eMMC 
 
 源码和理由：[`tools/gpu-table`](../gpu-table/rk3576-gpu.asl)。
 
+## 从其他程序调用
+
+已经问过用户的程序加上 `/window`：
+
+    install.cmd /online rk3588 /gputable /window
+    install.cmd /online rk3588 /keep /window
+    install.cmd /uninstall rk3588 /window
+
+只用于 `rk3588` 和 `rk3576`，需要管理员权限。它什么都不问；如果只差这两样，它会为这张表关闭休眠、打开测试签名；
+最后输出一行 `##result ` 加 JSON：
+
+    ##result {"format":1,"board":"rk3588","state":"refused","codes":["other_table"],"table":["gpu","video"]}
+
+| `state` | 退出码 | |
+|---|---|---|
+| `done` | 0 | 重启 Windows |
+| `restart` | 4 | 测试签名从下次启动起生效。什么都还没装：重启后再运行一次 |
+| `refused` | 1 到 3 | 没有任何改动，原因在 `codes` 里 |
+| `failed` | 1 | 有一步失败：用 `/uninstall` 删掉已经装进去的 |
+
+`codes` 的名字见[英文版](README.md#from-another-program)，不会改名，以后可能增加。`/keep` 用于更新的包：
+已经在用的我们的表会保留，各部分不变，也不会自己加上表。`manifest.json` 里的 `"interface": 1` 表示这个包支持这些。
+
 ## Wi-Fi 固件和蓝牙 patchram
 
 Broadcom 固件不允许再分发，所以不在驱动包里。`install-firmware.ps1` 先找 U 盘（根目录或 `brcm` 文件夹），

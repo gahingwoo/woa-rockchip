@@ -1047,6 +1047,16 @@ jobs:
             if ($o | Where-Object { $_ -like '*does not say which device*' }) { throw 'the registers of the devices were not read' }
             Same $before (Snap) "the refused GPU table of $b"
           }
+          # For a program: one last line that says why, and nothing changed.
+          foreach ($a in 'rk3588 /gputable /window', 'rk3588 /keep /window', 'rk3576 /window') {
+            $o = @(& cmd /c "$p\install.cmd /online $a"); $rc = $LASTEXITCODE; $o | Out-Host
+            $j = $o[-1] -replace '^##result ' | ConvertFrom-Json
+            if ($rc -ne 3 -or $j.state -ne 'refused' -or $j.codes -notcontains 'wrong_chip') { throw "/online ${a}: exit $rc, $($o[-1])" }
+            Same $before (Snap) "the refused /online $a"
+          }
+          $o = @(& cmd /c "$p\install.cmd /uninstall rk3588 /window")
+          if ($LASTEXITCODE -ne 2 -or $o[-1] -notlike '##result *"codes":`["no_record"`]*') { throw "/uninstall /window without a record: $($o[-1])" }
+          & cmd /c "$p\install.cmd /online tspi4m /window"; if ($LASTEXITCODE -ne 2) { throw '/window for a board with a name' }
           & cmd /c "$p\install.cmd /online tspi4m /gputable"; if ($LASTEXITCODE -ne 2) { throw '/gputable for a board with a name' }
           & cmd /c "$p\install.cmd /online rk3576 /gputable /nogpu /novideo"; if ($LASTEXITCODE -ne 2) { throw 'nothing left of the GPU table should be refused' }
           & cmd /c "$p\install.cmd C:\ rk3576 /gputable"; if ($LASTEXITCODE -ne 2) { throw '/gputable offline should be refused' }
