@@ -38,9 +38,8 @@ command line.
 3. Restart Windows.
 
 It finds out which of our five boards it runs on, takes the right drivers and
-tells you later when there are newer ones. For another RK3588 board, read
-[this page](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.md)
-first. No Windows on the board yet: [install Windows](docs/INSTALL.md), on another
+tells you later when there are newer ones. Another RK3588 board has
+[its own card](#another-rk3588-board-two-ways-to-use-the-drivers) in the same window. No Windows on the board yet: [install Windows](docs/INSTALL.md), on another
 RK3588 board [with this installer](docs/install-rk3588.md).
 
 ## Another RK3588 board: two ways to use the drivers
@@ -50,10 +49,19 @@ RK3588 board [with this installer](docs/install-rk3588.md).
 | **To use it every day** | [Our firmware for your board](https://github.com/gahingwoo/edk2-rk3588/releases/latest) | The GPU at full speed and its temperature, protection against overheating, the video decoder, USB 2.0, and on 15 boards the NPU |
 | **A first look, nothing flashed** | [The no-flash way](tools/rk3576-drivers/README.md#a-firmware-without-the-gpu): keep your edk2-rk3588 firmware and install only in Windows | The GPU at 297 MHz (desktop at 60 frames a second, 3D at about half speed), the video decoder and USB 2.0. No NPU, no GPU temperature and no protection against overheating, so fit a heatsink |
 
+Both ways are three steps in a window:
+
+1. On the board, install [Rockchip Tools](https://github.com/gahingwoo/rockchip-tools/releases/latest).
+2. Open **Overview**. The card says what your firmware has. Choose **Install the
+   drivers** (with our firmware) or **Set up** (nothing flashed). If the card asks
+   for something else first, do that.
+3. Choose **Restart Windows**.
+
 Windows 11 24H2 or later has to run on the board. None there yet? [Our
 installer](docs/install-rk3588.md) puts it on an eMMC, an SD card or an NVMe drive. You can begin without flashing
 and change to our firmware later: Windows stays. We ran both ways on the
-TaishanPi 4M only. [Step by step](docs/other-boards.md#install-by-hand-on-another-rk3588-board).
+TaishanPi 4M only. [More about the card](https://github.com/gahingwoo/rockchip-tools/blob/main/docs/use.md#another-rk3588-board),
+or [install by hand](docs/other-boards.md#install-by-hand-on-another-rk3588-board).
 
 ## Which boards
 
