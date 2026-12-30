@@ -1,0 +1,19 @@
+# 更新记录
+
+[English](CHANGELOG.md) | 简体中文
+
+对用户有影响的改动，新版本在前。0.9.4 之前的版本见[发布页](https://github.com/gahingwoo/woa-rockchip/releases)。
+
+## 0.9.4
+
+新增：
+
+- 其他 RK3588 和 RK3588S 板子：固件里没有 GPU 和视频解码时也能用上它们，不用刷固件：
+  `install.cmd /online rk3588 /gputable`。[它能做什么、不能做什么](tools/rk3576-drivers/README.zh-CN.md#固件里没有-gpu)。
+- 其他 RK3576 板子，固件用 edk2-rk3576 构建：板子名写 `rk3576` 就能安装这种芯片的驱动，在 Windows 里和 WinPE 里都可以。
+  [装哪些驱动](tools/rk3576-drivers/README.zh-CN.md#其他-rk3576-板子)。
+
+改动：
+
+- `install.cmd /online` 会先看芯片。写成了别的芯片的板子名时，它会停下，不做任何改动。
+- `install.cmd /online` 只显示做了什么、接下来做什么和怎么退回，细节写进日志。
