@@ -72,6 +72,14 @@ try {
     foreach ($t in 'diskpart', 'dism', 'bcdboot', 'bcdedit', 'reg', 'find', 'xcopy', 'pnputil', 'ping', 'wpeutil') {
         if (-not (Test-Path "$m\Windows\System32\$t.exe")) { throw "this WinPE has no $t.exe, which the installer uses" }
     }
+    # rkcp0d20-ehci is Windows' own usbehci with one setting. A usbehci that
+    # does not know it crashes on the first USB 2.0 port.
+    $inf = Get-ChildItem "$m\Windows\System32\DriverStore\FileRepository" -Directory -Filter 'usbport.inf_arm64_*' | Select-Object -First 1
+    if (-not $inf -or -not (Test-Path "$m\Windows\INF\usbport.inf")) { throw 'this WinPE has no usbport.inf for the USB 2.0 ports' }
+    $knows = @(Get-ChildItem $inf.FullName, "$m\Windows\System32\drivers" -Recurse -Include usbehci.sys, usbport.sys | Where-Object {
+        [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($_.FullName)).Contains('NoInterlockedOpOnCommonBuffers') })
+    $knows | ForEach-Object { Write-Host "   knows NoInterlockedOpOnCommonBuffers: $($_.FullName)" }
+    if (-not $knows) { throw 'the usbehci of this WinPE does not know NoInterlockedOpOnCommonBuffers: it would crash' }
     Copy-Item "$here\startnet.cmd" "$m\Windows\System32\startnet.cmd" -Force
     reg load HKLM\RKPE "$m\Windows\System32\config\SYSTEM" | Out-Null
     $s = @{}
