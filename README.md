@@ -68,6 +68,9 @@ your old firmware back if you flash ours.
    | our firmware | `install.cmd /online rk3588` |
    | another firmware, nothing flashed | `install.cmd /online rk3588 /gputable` |
 
+   Without flashing run `powercfg /h off` first, and leave it so: hibernation
+   and fast startup have to stay off.
+
 5. Restart Windows.
 
 The installer checks the board first, and without flashing it says what to

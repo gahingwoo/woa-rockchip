@@ -45,6 +45,8 @@
    | 我们的固件 | `install.cmd /online rk3588` |
    | 别的固件，不刷 | `install.cmd /online rk3588 /gputable` |
 
+   不刷固件时，先运行 `powercfg /h off`，以后也不要再打开：休眠和快速启动必须一直关着。
+
 5. 重启 Windows。
 
 安装程序会先检查板子；不刷固件时，它会说明能得到什么，再请你确认。`install.cmd /uninstall rk3588` 会全部删除。以后再换成我们的固件也可以，不用重装 Windows。这两种装法我们都只在 TaishanPi 4M 上运行过。
