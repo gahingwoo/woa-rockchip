@@ -12,7 +12,7 @@ head -c 300000 /dev/urandom > winpe.img
 mkdir -p rk3576-drivers tools/files
 printf '9.8.7\r\n' > rk3576-drivers/VERSION.txt
 echo x > rk3576-drivers/install.cmd
-xz -0 -c winpe.img > rk3588.img.xz
+head -c 200000 /dev/urandom | xz -0 -c > rk3588.img.xz
 zip -q -r drivers.zip rk3576-drivers
 echo x > tools/offline-install.cmd
 printf '9.8.7\r\nwoa-rockchip %s\r\n' "$sha" > tools/files/VERSION.txt
