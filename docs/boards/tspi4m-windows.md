@@ -17,8 +17,8 @@ Windows build 26100 (24H2).
 
 ## Install
 
-1. Write the newest `tspi4m`
-   [firmware](https://github.com/gahingwoo/edk2-rk3588/releases) to the eMMC.
+1. Write the `tspi-4m` image of the
+   [newest firmware](https://github.com/gahingwoo/edk2-rk3588/releases/latest) to the eMMC.
 2. Follow [Install Windows](../INSTALL.md) with Windows 11 23H2. Only one
    USB-A port works in the installer. Without a keyboard: write the number of
    the Windows edition into `woa-deploy\AUTODEPLOY.txt` on the stick, and it
