@@ -48,6 +48,12 @@ foreach ($s in 'maliwddm', 'vdpu383', 'rknpumcdm') { Check "no $s yet" (-not (Te
 $tz = (Get-ItemProperty 'HKLM:\RKCHK\ControlSet001\Control\TimeZoneInformation').RealTimeIsUniversal
 Check 'the clock holds UTC' ($tz -eq 1)
 [gc]::Collect(); [gc]::WaitForPendingFinalizers(); reg unload HKLM\RKCHK | Out-Null
+reg load HKLM\RKCHK W:\Windows\System32\config\SOFTWARE | Out-Null
+$zdp = (Get-ItemProperty 'HKLM:\RKCHK\Microsoft\Windows\CurrentVersion\OOBE\TestHooks' -ErrorAction SilentlyContinue).TestZDPScanTimeoutSeconds
+$pol = (Get-ItemProperty 'HKLM:\RKCHK\Policies\Microsoft\Windows\OOBE' -ErrorAction SilentlyContinue).AllowOOBEUpdates
+Check 'the first setup does not look for updates' ($zdp -eq 1 -and $pol -eq 0)
+[gc]::Collect(); [gc]::WaitForPendingFinalizers(); reg unload HKLM\RKCHK | Out-Null
+Check 'and the way back is in place' ((Test-Path W:\Windows\Setup\Scripts\oobe-back.ps1) -and (Get-Content W:\Windows\Setup\Scripts\SetupComplete.cmd -Raw) -like '*rockchip-oobe-back*')
 $tools = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $chk = "$tools\checks\real-image.ps1"
 $ids = "$tools\rk3576-drivers\board-ids.tsv"

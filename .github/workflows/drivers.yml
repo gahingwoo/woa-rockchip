@@ -947,6 +947,8 @@ jobs:
           if ($LASTEXITCODE) { throw 'download' }
           powershell -NoProfile -ExecutionPolicy Bypass -File tools\woa-deploy\tests\rk3588-disks.ps1 -Woadisk "$PWD\out\x64\woadisk.exe" -Firmware C:\fw.img
           if ($LASTEXITCODE) { throw 'rk3588-disks.ps1 failed' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\woa-deploy\tests\rk3588-oobe.ps1
+          if ($LASTEXITCODE) { throw 'rk3588-oobe.ps1 failed' }
       - uses: actions/upload-artifact@v4
         with:
           name: woadisk
@@ -1043,7 +1045,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'download of Windows' }
           if ((Get-FileHash C:\st\sources\install.esd -Algorithm SHA1).Hash -ne 'c78fd344e845d3b17cb91c40bf4a856459da1b6c') { throw 'not the image Microsoft lists' }
           Expand-Archive pkg\rk3576-drivers-arm64.zip -DestinationPath C:\st
-          Copy-Item tools\woa-deploy\rk3588\deploy-rk3588.cmd, woadisk\x64\woadisk.exe C:\st\woa-deploy
+          Copy-Item tools\woa-deploy\rk3588\deploy-rk3588.cmd, tools\woa-deploy\rk3588\oobe-*, woadisk\x64\woadisk.exe C:\st\woa-deploy
           powershell -NoProfile -ExecutionPolicy Bypass -File tools\woa-deploy\tests\rk3588-install.ps1 -Stick C:\st -Firmware C:\fw.img
           if ($LASTEXITCODE) { throw 'rk3588-install.ps1 failed' }
 

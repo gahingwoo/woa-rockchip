@@ -236,6 +236,10 @@ and has a way back.
 first only because that was the image the script had been tried with; on 23H2 its
 USB 2.0 ports do not work.
 
+**No updates in the first setup.** `oobe-updates.cmd` keeps Windows from looking for updates
+while its setup pages run, and `oobe-back.ps1` takes those values out again at the first
+sign-in. Windows Update itself is not changed.
+
 **USB drives** are not offered: we have not started Windows from one.
 `deploy-rk3588.cmd /usb` offers them.
 

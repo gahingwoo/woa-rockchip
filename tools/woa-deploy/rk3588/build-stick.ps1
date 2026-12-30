@@ -103,11 +103,11 @@ foreach ($o in 'testsigning', 'nointegritychecks') { Run "BCD $o" { bcdedit /sto
 bcdedit /store $bcd /enum '{default}' | Out-Host
 
 New-Item -ItemType Directory -Force "$Out\woa-deploy", "$Out\woa-licenses" | Out-Null
-Copy-Item "$here\deploy-rk3588.cmd" "$Out\woa-deploy\"
+Copy-Item "$here\deploy-rk3588.cmd", "$here\oobe-updates.cmd", "$here\oobe-back.ps1" "$Out\woa-deploy\"
 Copy-Item $Woadisk "$Out\woa-deploy\woadisk.exe"
 Copy-Item $Package "$Out\rk3576-drivers" -Recurse
 Copy-Item "$repo\LICENSE", "$repo\LICENSES.txt", "$repo\THIRD_PARTY.md" "$Out\woa-licenses\"
-foreach ($f in 'EFI\Boot\bootaa64.efi', 'sources\boot.wim', 'woa-deploy\woadisk.exe', 'woa-deploy\deploy-rk3588.cmd') {
+foreach ($f in 'EFI\Boot\bootaa64.efi', 'sources\boot.wim', 'woa-deploy\woadisk.exe', 'woa-deploy\deploy-rk3588.cmd', 'woa-deploy\oobe-updates.cmd', 'woa-deploy\oobe-back.ps1') {
     if (-not (Test-Path "$Out\$f")) { throw "$f is missing" }
 }
 '{0:N0} MB' -f ((Get-ChildItem $Out -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)

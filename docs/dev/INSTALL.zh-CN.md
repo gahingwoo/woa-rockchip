@@ -155,6 +155,9 @@ GPU、视频和 NPU 驱动在第一次启动后用 `/online rk3588` 装，因为
 **不用先装 23H2。** 24H2 及以后的版本能在这颗芯片上运行。TaishanPi 4M 先装 23H2，只是因为当时脚本是用那个映像试的；
 23H2 上它的 USB 2.0 口不能用。
 
+**初始设置时不找更新。** `oobe-updates.cmd` 让 Windows 在初始设置的页面里不去找更新，`oobe-back.ps1` 在第一次登录时把这些值取回。
+Windows 更新本身没有改动。
+
 **USB 硬盘**不会列为可选：我们没有从 USB 硬盘启动过 Windows。`deploy-rk3588.cmd /usb` 会把它们列出来。
 
 **没有键盘时：** 在 U 盘上 `deploy-rk3588.cmd` 旁边放 `AUTODEPLOY.txt`，写上版本编号和 `nvme`、`sd` 或 `emmc`，例如 `6 nvme`。它会不经询问直接安装。

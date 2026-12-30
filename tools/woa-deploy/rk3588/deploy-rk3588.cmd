@@ -21,7 +21,8 @@ rem      disks, buses, Ethernet and USB 2.0. The GPU, the video decoders and the
 rem      NPU come after the first start, with install.cmd /online rk3588, which
 rem      checks the firmware first and can take them out again. The package is
 rem      copied to C:\rockchip-drivers for that;
-rem   6. boot files, test signing, and a few settings in the new registry.
+rem   6. boot files, test signing, and a few settings in the new registry: also
+rem      that the first setup does not look for updates (oobe-updates.cmd).
 rem
 rem Usage:  deploy-rk3588.cmd [/usb]
 rem   /usb  shows USB drives as targets too
@@ -285,6 +286,8 @@ if defined BAD goto :fail
 reg load HKLM\WOAOFF W:\Windows\System32\config\SOFTWARE >> "%LOG%" 2>&1 || goto :faillog
 rem The first setup can be finished without a network.
 reg add HKLM\WOAOFF\Microsoft\Windows\CurrentVersion\OOBE /v BypassNRO /t REG_DWORD /d 1 /f >> "%LOG%" 2>&1
+rem And it does not look for updates; the first sign-in takes that back.
+call "%HERE%oobe-updates.cmd" HKLM\WOAOFF W:\Windows >> "%LOG%" 2>&1 || echo Windows may look for updates in its first setup. That takes longer and does no harm.
 reg unload HKLM\WOAOFF >> "%LOG%" 2>&1
 
 %DISKTOOL% finish %DISK% >> "%LOG%" 2>&1 || goto :faillog
