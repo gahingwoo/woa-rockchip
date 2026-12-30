@@ -1,4 +1,4 @@
-# woa-rockchip
+# woa-rockchip: Windows 11 on Arm drivers for RK3588, RK3576 and RK3566 boards
 
 English | [简体中文](README.zh-CN.md)
 
