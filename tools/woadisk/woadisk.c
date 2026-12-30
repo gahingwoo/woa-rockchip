@@ -314,16 +314,6 @@ static void Look(DWORD n, DISK *d, uint8_t *head)
     CloseHandle(h);
 }
 
-static const char *FwText(FW_KIND k)
-{
-    switch (k) {
-    case FwUefi:    return "the UEFI firmware";
-    case FwLoader:  return "another boot loader";
-    case FwUnclear: return "parts of a firmware";
-    default:        return "no firmware";
-    }
-}
-
 static void PrintDisk(const DISK *d)
 {
     printf("  %lu   %-8s %5llu GB   %s\n", d->Number, BusName(d->Bus),
@@ -395,8 +385,7 @@ static int Check(DWORD n)
     printf("id=%08x\n", d.Id);
     printf("bus=%s\n", BusName(d.Bus));
     printf("fw=%s\n", d.Plan.Fw == FwUefi ? "uefi" : d.Plan.Fw == FwLoader ? "loader" : "none");
-    printf("name=%s, %llu GB, %s, %s\n", BusName(d.Bus), (unsigned long long)(d.Bytes / 1000000000ull),
-           d.Name, FwText(d.Plan.Fw));
+    printf("name=%s, %llu GB, %s\n", BusName(d.Bus), (unsigned long long)(d.Bytes / 1000000000ull), d.Name);
     return 0;
 }
 

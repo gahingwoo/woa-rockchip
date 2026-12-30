@@ -25,7 +25,7 @@ $env:WOA_PLAN_CPU = 'Rockchip RK3588S'
 $env:WOA_DEPLOY_CONFIRM = 'ERASE'
 $env:WOA_DEPLOY_TARGET = 'virtual'
 $env:WOA_DEPLOY_INDEX = "$((Get-WindowsImage -ImagePath "$Stick\sources\install.esd" | Where-Object ImageName -eq $Edition).ImageIndex)"
-cmd /c 'K:\woa-deploy\deploy-rk3588.cmd < nul 2>&1' | ForEach-Object { if ($_ -notmatch '^\[?[= ]*\d*\.?\d%') { Write-Host "   | $_" } }
+cmd /c 'K:\woa-deploy\deploy-rk3588.cmd < nul 2>&1' | ForEach-Object { if ("$_".Trim() -and $_ -notmatch '^\[') { Write-Host "   | $_" } }
 $rc = $LASTEXITCODE
 Check "deploy-rk3588.cmd: exit $rc" ($rc -eq 0)
 if ($rc) { Get-Content K:\woa-deploy\deploy.log -Tail 60; exit 1 }
@@ -48,13 +48,15 @@ foreach ($s in 'maliwddm', 'vdpu383', 'rknpumcdm') { Check "no $s yet" (-not (Te
 $tz = (Get-ItemProperty 'HKLM:\RKCHK\ControlSet001\Control\TimeZoneInformation').RealTimeIsUniversal
 Check 'the clock holds UTC' ($tz -eq 1)
 [gc]::Collect(); [gc]::WaitForPendingFinalizers(); reg unload HKLM\RKCHK | Out-Null
-$chk = Join-Path $PSScriptRoot '..\..\checks\real-image.ps1'
-powershell -NoProfile -ExecutionPolicy Bypass -File $chk -Image W:\ -Package "$Stick\rk3576-drivers" -Board rk3588-base
+$tools = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$chk = "$tools\checks\real-image.ps1"
+$ids = "$tools\rk3576-drivers\board-ids.tsv"
+powershell -NoProfile -ExecutionPolicy Bypass -File $chk -Image W:\ -Package "$Stick\rk3576-drivers" -Board rk3588-base -Ids $ids
 Check 'every base driver is where Windows looks for it' ($LASTEXITCODE -eq 0)
 # The whole offline list on top: what a user with an image of his own does.
 cmd /c "$Stick\rk3576-drivers\install.cmd W:\ rk3588"
 Check 'install.cmd W:\ rk3588' ($LASTEXITCODE -eq 0)
-powershell -NoProfile -ExecutionPolicy Bypass -File $chk -Image W:\ -Package "$Stick\rk3576-drivers" -Board rk3588
+powershell -NoProfile -ExecutionPolicy Bypass -File $chk -Image W:\ -Package "$Stick\rk3576-drivers" -Board rk3588 -Ids $ids
 Check 'every driver of rk3588 too' ($LASTEXITCODE -eq 0)
 Check 'the GPU firmware' (Test-Path W:\Windows\System32\drivers\mali_csffw.bin)
 # For docs: which network adapters Windows itself drives.
