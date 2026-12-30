@@ -32,7 +32,7 @@ $GtSoc = @{
         gpu   = @{ Ids = @('RKCP7410'); Uses = @(, @(0xFB000000L, 0x200000L)) }
         video = @{ Ids = @('RKCP0381', 'RKCP0981')
             Uses = @(@(0xFDC38000L, 0x1000L), @(0xFDC40000L, 0x1000L), @(0xFF001000L, 0xEF000L), @(0xFDC70000L, 0x800L), @(0xFDCA0000L, 0x600L)) }
-        npu   = @{ Ids = @('RKCP3588'); Uses = @(, @(0xFDAB0000L, 0x30000L)) } } }
+    } }
     'rk3576' = @{ Cores = 'D03 D03 D03 D03 D08 D08 D08 D08'; Parts = [ordered]@{
         gpu   = @{ Ids = @('RKCP7402', 'RKCP7403'); Uses = @(@(0x27800000L, 0x20000L), @(0x27D00000L, 0x3000L), @(0x27D05000L, 0x1000L)) } } }
 }
@@ -43,7 +43,7 @@ function Get-GtParts([string]$package, [string]$board) {
 }
 
 # Is this device from the table? Its devices have _UID 9.
-function Test-GtDevice([string]$id) { return $id -match '^ACPI\\RKCP(7402|7403|7410|0381|0981|3588)\\9$' }
+function Test-GtDevice([string]$id) { return $id -match '^ACPI\\RKCP(7402|7403|7410|0381|0981)\\9$' }
 
 function Get-GtHash([string]$path) {
     if (-not (Test-Path -LiteralPath $path)) { return $null }
@@ -97,9 +97,10 @@ function Get-GtSystem([string]$sys) {
 function Get-GtWarning([string]$board, [string[]]$parts) {
     "Windows will get this from a table of the package, because the firmware has none: $($parts -join ', '). Firmware that has it is still the better way."
     if ($parts -contains 'gpu') {
-        if ($board -eq 'rk3588') { 'The GPU stays near 297 MHz when the firmware runs no temperature sensor, which is so with the edk2-rk3588 releases.' }
+        if ($board -eq 'rk3588') { 'The GPU stays near 297 MHz when the firmware runs no temperature sensor, which is so with the edk2-rk3588 releases. The desktop is fast enough with that, games are not.' }
         'Nothing in the table resets the board when the chip gets too hot. Fit a heatsink.'
     }
+    'Keep hibernation and fast startup off (powercfg /h off) as long as the table is there.'
     'When Windows does not start afterwards: in the command prompt of Automatic Repair delete Windows\System32\acpitabl.dat on the drive of Windows.'
 }
 

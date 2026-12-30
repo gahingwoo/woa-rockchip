@@ -31,9 +31,9 @@ rem   install.cmd /online rk3576 /gputable      does not describe the GPU: also
 rem                                             puts an ACPI table with it into
 rem                                             System32\acpitabl.dat, after
 rem                                             more checks (gputable.ps1).
-rem                                             /nogpu, /novideo and /nonpu
-rem                                             after it leave a part out,
-rem                                             /yes answers its question
+rem                                             /nogpu and /novideo after it
+rem                                             leave a part out, /yes answers
+rem                                             its question
 rem   install.cmd /uninstall rk3576             takes that table out again
 rem                                             (/uninstall rk3588 does too)
 rem
@@ -289,7 +289,7 @@ for %%o in ("%~3" "%~4" "%~5" "%~6" "%~7" "%~8") do (
   if /i "%%~o"=="/optional" set OPT=!OPT! -Optional
   if /i "%%~o"=="/gputable" set OPT=!OPT! -GpuTable
   if /i "%%~o"=="/yes" set OPT=!OPT! -Yes
-  for %%p in (gpu video npu) do if /i "%%~o"=="/no%%p" set NO=!NO!%%p,
+  for %%p in (gpu video) do if /i "%%~o"=="/no%%p" set NO=!NO!%%p,
 )
 if defined NO set OPT=!OPT! -Without "!NO!"
 call :native_ps
@@ -315,7 +315,7 @@ exit /b %errorlevel%
 echo Usage: install.cmd W:\ ^<board^> [/optional]
 echo        install.cmd /online ^<board^> [/optional]
 echo        install.cmd /online rk3588
-echo        install.cmd /online rk3588^|rk3576 /gputable [/nogpu] [/novideo] [/nonpu] [/yes]
+echo        install.cmd /online rk3588^|rk3576 /gputable [/nogpu] [/novideo] [/yes]
 echo        install.cmd /uninstall rk3588^|rk3576
 echo ^<board^>: tspi3m, cm5io, rock4d, tspi1m or tspi4m;
 echo          rk3576 for any other RK3576 board with firmware from edk2-rk3576;

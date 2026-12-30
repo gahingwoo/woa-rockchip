@@ -68,7 +68,7 @@ Windows 10（19041 到 19045）和 Windows 11 各装适合自己版本号的驱�
 
 从 0.6.1 之前的驱动包升级时，旧的音频设备（`CSAUDIO\RK&CLTR\0` 等）会留下来，Windows 会在它们之后给新端点编号（“Microphone (4- Rockchip I2S Audio (WDM))”）。同一个任务会删除这些不在线的旧实例及其端点，并重新编号；名字在下次重启后生效。
 
-想先看会标记哪些设备（不做任何改动）：
+屏幕上只显示每个驱动和接下来要做什么；设备、服务和文件的细节都在最后给出的日志里。想先看全部内容而不做任何改动：
 
     powershell -ExecutionPolicy Bypass -File install-online.ps1 -Board rock4d -Plan
 
@@ -145,7 +145,7 @@ DISM 把驱动包放进镜像的 DriverStore。它是否会把已有的 SD/eMMC 
     install.cmd /online rk3588 /gputable
     shutdown /r /t 0
 
-（或 `rk3576`）。后面加 `/nogpu`、`/novideo`、`/nonpu` 可以去掉表里的一部分；RK3576 的表只有 GPU。固件自己有的设备不会放进表里。除了驱动，它还把一张描述 GPU 的 ACPI 表放到 `System32\acpitabl.dat`，Windows 启动时会加载。
+（或 `rk3576`）。RK3588 的表里有 GPU 和视频解码，RK3576 的只有 GPU；加 `/nogpu` 或 `/novideo` 可以去掉其中一项。固件自己有的设备不会放进表里。除了驱动，它还把一张描述 GPU 的 ACPI 表放到 `System32\acpitabl.dat`，Windows 启动时会加载。
 这张表也负责给 GPU 上电；上电不成功就没有 GPU，其余一切照旧。以下情况安装会停下，不做任何改动：
 
 - 芯片和板子名不符，或者八个核心不全；
@@ -156,9 +156,10 @@ DISM 把驱动包放进镜像的 DriverStore。它是否会把已有的 SD/eMMC 
 安装时会先说明以下几点，得到确认后才改动（`/yes` 表示直接同意）：
 
 - 这张表不设置 GPU 的电压，芯片过热时也不会让板子复位。**请装散热片。**固件已经启用的过热复位会保留。
-- 固件没有运行温度传感器时（edk2-rk3588 的正式版就是这样），RK3588 的 GPU 保持在约 297 MHz。有传感器时驱动最高跑到 750 MHz，需要固件给出 750 mV。
+- 固件没有运行温度传感器时（edk2-rk3588 的正式版就是这样），RK3588 的 GPU 保持在约 297 MHz：桌面仍有每秒 60 帧，3D 大约是一半的速度。有传感器时驱动最高跑到 750 MHz，需要固件给出 750 mV。
+- 这张表在的时候，休眠和快速启动必须一直关着。
 
-RK3588 的表里有 GPU。视频解码和 NPU 需要固件描述它们。
+表给不了 RK3588 板子的：NPU（供电来自板子上的稳压器），以及 USB 2.0 口上的 USB 1.1 设备（键盘、鼠标）。它们需要[我们的固件](https://github.com/gahingwoo/edk2-rk3588)。
 
 重启两分钟后，`verify-bound.log` 会写明 GPU 来自固件还是来自这张表。要去掉这张表：
 

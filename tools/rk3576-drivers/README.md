@@ -116,7 +116,8 @@ endpoints after them ("Microphone (4- Rockchip I2S Audio (WDM))"). The same
 task removes the old non-present instances and their endpoints and
 renumbers the names; they show at the next restart.
 
-To see what would be marked, without changing anything:
+The console shows each driver and what to do next; every device, service and
+file is in the log it names at the end. To see all of it without changing anything:
 
     powershell -ExecutionPolicy Bypass -File install-online.ps1 -Board rock4d -Plan
 
@@ -220,8 +221,8 @@ it hides itself then.
     install.cmd /online rk3588 /gputable
     shutdown /r /t 0
 
-(or `rk3576`). `/nogpu`, `/novideo` and `/nonpu` after it leave a part of the
-table out; the RK3576's has only the GPU. What the firmware has itself is never
+(or `rk3576`). The RK3588's table has the GPU and the video
+decoder, the RK3576's the GPU; `/nogpu` and `/novideo` leave one out. What the firmware has itself is never
 in the table. Besides the drivers this puts an ACPI table with the GPU into
 `System32\acpitabl.dat`, which Windows loads at its start. The table also gives
 the GPU power. When that does not work there is no GPU, and the rest runs as
@@ -238,11 +239,14 @@ It says this first, and asks before it changes anything (`/yes` answers that):
 - The table does not set the GPU's voltage, and nothing in it resets the board
   when the chip gets too hot. **Fit a heatsink.** A reset the firmware has armed stays.
 - When the firmware runs no temperature sensor, as the edk2-rk3588 releases, the
-  RK3588's GPU stays near 297 MHz. With one the driver goes up to 750 MHz, which
-  needs 750 mV from the firmware.
+  RK3588's GPU stays near 297 MHz: the desktop runs at 60 frames a second, 3D at
+  about half the speed. With one the driver goes up to 750 MHz, which needs
+  750 mV from the firmware.
+- Hibernation and fast startup must stay off while the table is there.
 
-The RK3588's table has the GPU. The video decoder and the NPU need firmware
-that describes them.
+What no table gives an RK3588 board: the NPU, whose supply is a regulator of
+the board, and USB 1.1 devices on the USB 2.0 ports (keyboard, mouse). They
+need [our firmware](https://github.com/gahingwoo/edk2-rk3588).
 
 Two minutes after the restart `verify-bound.log` says whether the GPU came from
 the firmware or from the table. To take the table out:

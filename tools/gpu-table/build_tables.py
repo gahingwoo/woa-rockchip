@@ -4,7 +4,8 @@
 #   python3 -I tools/gpu-table/build_tables.py DIR
 #
 # Windows loads one table from System32\acpitabl.dat. What it can have comes
-# in parts, one source each: <chip>-gpu.asl, <chip>-video.asl, <chip>-npu.asl.
+# in parts, one source each: <chip>-gpu.asl and <chip>-video.asl. (No NPU: the
+# supply of the RK3588's is a regulator of the board, which no table can check.)
 # This makes a table of every combination of the parts a chip has,
 # DIR/<chip>-<part>-<part>.aml: the bodies of their DefinitionBlocks one after
 # the other in a new one. Two parts must not use a name twice; iasl says so,
@@ -21,7 +22,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CHIPS = ('rk3576', 'rk3588')
-PARTS = ('gpu', 'video', 'npu')     # the order in the file names (gputable.ps1)
+PARTS = ('gpu', 'video')    # the order in the file names (gputable.ps1)
 
 
 def source(chip, part, folder=HERE):

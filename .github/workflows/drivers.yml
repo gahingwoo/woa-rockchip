@@ -1048,7 +1048,7 @@ jobs:
             Same $before (Snap) "the refused GPU table of $b"
           }
           & cmd /c "$p\install.cmd /online tspi4m /gputable"; if ($LASTEXITCODE -ne 2) { throw '/gputable for a board with a name' }
-          & cmd /c "$p\install.cmd /online rk3576 /gputable /nogpu /nonpu"; if ($LASTEXITCODE -ne 2) { throw 'nothing left of the GPU table should be refused' }
+          & cmd /c "$p\install.cmd /online rk3576 /gputable /nogpu /novideo"; if ($LASTEXITCODE -ne 2) { throw 'nothing left of the GPU table should be refused' }
           & cmd /c "$p\install.cmd C:\ rk3576 /gputable"; if ($LASTEXITCODE -ne 2) { throw '/gputable offline should be refused' }
           & cmd /c "$p\install.cmd /online rk3588x"; if ($LASTEXITCODE -ne 2) { throw 'an unknown board' }
           & cmd /c "$p\install.cmd C:\ rk3588"; if ($LASTEXITCODE -ne 2) { throw 'rk3588 offline should be refused' }
@@ -1078,8 +1078,16 @@ jobs:
           if (-not (Test-Path "$p\acpi\rk3588-gpu.aml")) { Copy-Item "$p\acpi\rk3576-gpu.aml" "$p\acpi\rk3588-gpu.aml" }
           $dat = 'C:\Windows\System32\acpitabl.dat'
           foreach ($pass in 1, 2) {
-            & powershell -NoProfile -ExecutionPolicy Bypass -File "$p\install-online.ps1" -Board rk3588 -GpuTable -SkipChecks | Out-Host
-            if ($LASTEXITCODE -ne 0) { throw "with the GPU table, pass ${pass}: exit $LASTEXITCODE" }
+            $o = & powershell -NoProfile -ExecutionPolicy Bypass -File "$p\install-online.ps1" -Board rk3588 -GpuTable -SkipChecks 2>&1
+            $rc = $LASTEXITCODE; $o | Out-Host
+            if ($rc -ne 0) { throw "with the GPU table, pass ${pass}: exit $rc" }
+            # The console is for a user: what was done, what to do, the way back. The rest is in the log.
+            if (@($o | Where-Object { "$_" -match 'ImagePath|ConfigFlags|IDs: |WARN' }).Count) { throw 'details or a warning on the console' }
+            foreach ($w in 'Done: the Rockchip drivers *', 'Now: restart Windows *', 'To take the GPU table out:*', 'All details: *install-online.log') {
+              if (-not @($o | Where-Object { "$_" -like $w }).Count) { throw "the console does not say: $w" }
+            }
+            $l = ("$(@($o | Where-Object { "$_" -like 'All details: *' })[0])" -split ': ', 2)[1]
+            if (-not (Select-String -LiteralPath $l -Pattern 'IDs: ' -Quiet)) { throw 'the log has no details' }
             if (@(Get-ChildItem "$p\acpi\rk3588-*.aml" | Get-FileHash | ForEach-Object Hash) -notcontains (Get-FileHash $dat).Hash) { throw 'acpitabl.dat is not the table' }
           }
           if (-not (Get-Content C:\ProgramData\RK3576\drivers\expected.json -Raw | ConvertFrom-Json).gputable) { throw 'the boot check does not know of the table' }

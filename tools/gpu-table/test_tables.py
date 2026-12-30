@@ -86,11 +86,11 @@ class Tables(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def run_table(self, soc, regs, ask, sim=False, fw=()):
+    def run_table(self, soc, regs, ask, sim=False, fw=(), at=G):
         """The values of the names in ask, after the evaluations before them."""
         ini = os.path.join(self.dir, 'init')
         with open(ini, 'w') as f:
-            f.writelines(f'{G}{k} {v}\n' for k, v in regs.items())
+            f.writelines(f'{at}{k} {v}\n' for k, v in regs.items())
         names = [n if n.startswith('\\') else G + n for n in ask]
         r = subprocess.run(['acpiexec', '-di', '-fi', ini, '-b', ';'.join('evaluate ' + n for n in names)] +
                            [os.path.join(self.dir, f'fw-{d}-{n.replace(" ", "")}.aml') for d, n in fw] +
@@ -144,21 +144,21 @@ class Tables(unittest.TestCase):
                 self.assertEqual(got[1] != 0, sta != 0, f'{soc}, firmware: {name}')
 
     def test_the_parts_go_into_one_table(self):
-        # The GPU of the RK3576 and two made-up parts: every combination, and
-        # each part keeps its own guard.
+        # The GPU of the RK3576 and a made-up part: every combination, and each
+        # part keeps its own guard.
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(HERE, 'rk3576-gpu.asl'), encoding='ascii') as f:
                 gpu = f.read()
             made = 'DefinitionBlock ("", "SSDT", 2, "X", "%s", 1)\n{\n    External (\\_SB, DeviceObj)\n    Scope (\\_SB) { Device (RK%s) { Name (_HID, "RKCP0000") Name (_UID, 9) Name (_STA, %s) } }\n}\n'
-            for part, text in (('gpu', gpu), ('video', '// a part\n' + made % ('V', 'V0', '0xF')), ('npu', made % ('N', 'N0', '0'))):
+            for part, text in (('gpu', gpu), ('video', '// a part\n' + made % ('V', 'V0', '0xF'))):
                 with open(os.path.join(d, f'rk3576-{part}.asl'), 'w', encoding='ascii') as f:
                     f.write(text)
             names = build('rk3576', d, d)
-            self.assertEqual(sorted(names), sorted('rk3576-' + n + '.aml' for n in ('gpu', 'video', 'npu', 'gpu-video', 'gpu-npu', 'video-npu', 'gpu-video-npu')))
-            os.replace(os.path.join(d, 'rk3576-gpu-video-npu.aml'), os.path.join(self.dir, 'all.aml'))
+            self.assertEqual(sorted(names), sorted('rk3576-' + n + '.aml' for n in ('gpu', 'video', 'gpu-video')))
+            os.replace(os.path.join(d, 'rk3576-gpu-video.aml'), os.path.join(self.dir, 'all.aml'))
             off = dict(ON['rk3576'], PREP=0)
-            self.assertEqual(self.run_table('all', off, ['_STA', '\\_SB.RKV0._STA', '\\_SB.RKN0._STA']), [0, 0xF, 0])
-            self.assertEqual(self.run_table('all', ON['rk3576'], ['_STA', '\\_SB.RKV0._STA', '\\_SB.RKN0._STA']), [0xF, 0xF, 0])
+            self.assertEqual(self.run_table('all', off, ['_STA', '\\_SB.RKV0._STA']), [0, 0xF])
+            self.assertEqual(self.run_table('all', ON['rk3576'], ['_STA', '\\_SB.RKV0._STA']), [0xF, 0xF])
             # the same name in two parts does not compile
             twice = os.path.join(d, 'twice.asl')
             with open(twice, 'w', encoding='ascii') as f:
@@ -182,11 +182,66 @@ class Tables(unittest.TestCase):
                 self.assertIn('9', uids)
                 ids += zip(hids, uids)
                 # The firmware's own block: its _STA is asked before its name,
-                # a hidden one is none.
+                # a hidden one is none; or the name alone is enough.
                 for own in re.findall(r'External \(\\_SB\.(\w+), DeviceObj\)', t):
-                    self.assertRegex(t, r'CondRefOf \(\\_SB\.%s\._STA\)[^\n]*\n\s*If \(CondRefOf \(\\_SB\.%s\)\)' % (own, own))
+                    self.assertRegex(t, r'If \(CondRefOf \(\\_SB\.%s\)\)' % own)
+                    if f'External (\\_SB.{own}._STA' in t:
+                        self.assertRegex(t, r'CondRefOf \(\\_SB\.%s\._STA\)[^\n]*\n\s*If \(CondRefOf \(\\_SB\.%s\)\)' % (own, own))
             self.assertEqual(len(set(ids)), len(ids), ids)
             self.assertNotIn(('RKCP0000', '9'), ids)
+
+    # The decoders of the RK3588. Off: the core domains off, their memories off,
+    # clocks on and at the rates of the reset.
+    VOFF = {'PSTA': 0, 'PREP': 0, 'PMST': 0x170000, 'SL89': 0x8100, 'SL90': 0x1801, 'SL91': 1, 'SL93': 0x300, 'SL94': 0xE0, 'S163': 2}
+    VWRITTEN = ['PPWR', 'GW40', 'PREQ']
+
+    @unittest.skipUnless('video' in parts_of('rk3588'), 'no table')
+    def test_rk3588_decoders(self):
+        with open(os.path.join(HERE, 'rk3588-video.asl'), encoding='ascii') as f:
+            src = f.read()
+        # A PMU that answers: each domain has its repair bit after its power bit.
+        sim = src.replace('          Stall (100)\n', '          VSIM ()\n').replace('      Name (VUPS, 0) ', '''      Method (VSIM, 0, Serialized) {
+        If (PPWR == 0x04000000) { PREP = 0x200 }
+        If (PPWR == 0x01000000) { PREP = 0x280 }
+        If (PPWR == 0x02000000) { PREP = 0x380 }
+        If (PPWR == 0x10000000) { PREP = 0xB80 }
+      }
+      Name (VUPS, 0) ''')
+        self.assertEqual(sim.count('VSIM'), 2)
+        for name, text in (('v', src), ('v-sim', sim)):
+            p = os.path.join(self.dir, name + '.asl')
+            with open(p, 'w', encoding='ascii') as f:
+                f.write(text)
+            compile_asl(p, p[:-4] + '.aml')
+        V = '\\_SB.RKV0.'
+        ask = [V + '_STA'] + [V + n for n in self.VWRITTEN]
+
+        def run(table, regs, names=ask, fw=()):
+            return self.run_table(table, regs, names, fw=fw, at=V)
+        # powered, the AV1 domain last
+        self.assertEqual(run('v-sim', self.VOFF), [0xF, 0x10000000, 0x03FF0000, 0x02000000])
+        # nothing answers: closed again, no device, and not tried twice
+        self.assertEqual(run('v', self.VOFF, [V + '_STA', V + 'VUPS', V + '_STA', V + 'PPWR']), [0, 1, 0, 0x04000400])
+        # clocks nobody here chose, or resets that are held: nothing is written
+        for odd in ({'SL89': 0}, {'SL94': 0x81}, {'S163': 0}, {'SR40': 0x8}):
+            self.assertEqual(run('v-sim', dict(self.VOFF, **odd)), [0, 0, 0, 0], odd)
+        # usable already: left as it is
+        self.assertEqual(run('v', dict(self.VOFF, PREP=0x380)), [0xF, 0, 0, 0])
+        # a firmware that describes a decoder, hidden or not, has it
+        for body in ('Name (_STA, 0xF)', 'Name (_STA, 0)', ''):
+            for dev in 'VDEC', 'AV1D':
+                p = os.path.join(self.dir, 'fw-VID-x.asl')
+                with open(p, 'w', encoding='ascii') as f:
+                    f.write('DefinitionBlock ("", "SSDT", 2, "RKCP  ", "FWVID", 1) { Scope (\\_SB) { Device (%s) { Name (_HID, "RKCP0000") %s } } }' % (dev, body))
+                compile_asl(p, p[:-4] + '.aml')
+                self.assertEqual(run('v-sim', self.VOFF, fw=[('VID', 'x')]), [0, 0, 0, 0], (dev, body))
+
+    @unittest.skipUnless('video' in parts_of('rk3588'), 'no table')
+    def test_a_decoder_that_fails_leaves_the_gpu(self):
+        with tempfile.TemporaryDirectory() as d:
+            build('rk3588', d)
+            os.replace(os.path.join(d, 'rk3588-gpu-video.aml'), os.path.join(self.dir, 'both.aml'))
+            self.assertEqual(self.run_table('both', ON['rk3588'], ['\\_SB.RKV0._STA', '\\_SB.RKV1._STA', '_STA']), [0, 0, 0xF])
 
     def test_rk3576_display(self):
         for name in FIRMWARE:

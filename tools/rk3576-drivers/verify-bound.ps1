@@ -273,7 +273,7 @@ function Show-GpuTemp {
 
 # 3b. Where the devices of the table come from. $parts: what was put into it.
 $TableDevices = @{
-    'rk3588' = @(@('gpu', 'RKCP7410', 'GPU'), @('video', 'RKCP0381', 'video decoder'), @('video', 'RKCP0981', 'AV1 decoder'), @('npu', 'RKCP3588', 'NPU'))
+    'rk3588' = @(@('gpu', 'RKCP7410', 'GPU'), @('video', 'RKCP0381', 'video decoder'), @('video', 'RKCP0981', 'AV1 decoder'))
     'rk3576' = @(, @('gpu', 'RKCP7402', 'GPU'))
 }
 function Show-TableDevices([string]$board, [string[]]$parts) {

@@ -596,7 +596,7 @@ $good = $good88
 Write-Host '--- 10c. the GPU table'
 . (Join-Path $pkg 'gputable.ps1')
 # The tables of the package are put aside for made-up ones: first none, then
-# one for the RK3576 and every combination of the RK3588's three parts.
+# one for the RK3576 and every combination of the RK3588's two parts.
 $acpi = Join-Path $pkg 'acpi'
 if (Test-Path $acpi) { Move-Item $acpi "$acpi.away" }
 New-Item -ItemType Directory -Path $acpi | Out-Null
@@ -608,25 +608,25 @@ foreach ($c in @(@('rk3588', 'RK3588', 'RKCP7410'), @('rk3576', 'RK3576', 'RKCP7
     $r = Invoke-R88 $sys @($npuDev) 22631 '' $c[0]
     Check ((Has $r "Would stop: The firmware does not describe the GPU (no device ACPI\$($c[2]))*") -and -not (Has $r '*/gputable*')) 'and not offered'
 }
-foreach ($n in 'rk3576-gpu', 'rk3588-gpu', 'rk3588-video', 'rk3588-npu', 'rk3588-gpu-video', 'rk3588-gpu-npu', 'rk3588-video-npu', 'rk3588-gpu-video-npu') { "made up: $n" | Out-File (Join-Path $acpi "$n.aml") -Encoding ascii }
+foreach ($n in 'rk3576-gpu', 'rk3588-gpu', 'rk3588-video', 'rk3588-gpu-video') { "made up: $n" | Out-File (Join-Path $acpi "$n.aml") -Encoding ascii }
 $uses = @(@{ Id = 'ACPI\RKCP0D40\0'; Start = 0xFE2E0000L; Length = 0x10000 }, @{ Id = 'ACPI\PNP0D10\0'; Start = 0x23000000L; Length = 0x400000 })
 $is88 = $good + @{ Uses = $uses; Table = $null; Hibernation = $false }
 $is76 = With (With $is88 'Cores' $chip.RK3576.Cores) 'Gicd' $chip.RK3576.Gicd
 function Invoke-Gt($facts, $devs, [string]$id = 'rk3588', [string]$out = '', [string[]]$more = @()) { Invoke-R88 $facts $devs 22631 $out $id (@('-GpuTable') + $more) }
 $gtExp = Join-Path $tmp 'expected-gt.json'
 $r = Invoke-Gt $is88 @($npuDev) 'rk3588' $gtExp
-Check ((Has $r 'The GPU stays near 297 MHz *') -and (Has $r '*resets the board*Fit a heatsink.') -and (Has $r '*acpitabl.dat on the drive of Windows.')) 'says first what the table does not do'
+Check ((Has $r 'The GPU stays near 297 MHz *') -and (Has $r '*resets the board*Fit a heatsink.') -and (Has $r 'Keep hibernation and fast startup off*') -and (Has $r '*acpitabl.dat on the drive of Windows.')) 'says first what the table does not do'
 Check ($prc -eq 0 -and -not (Has $r 'Would stop:*')) "an RK3588 without a GPU in its firmware: nothing stops it (exit $prc)"
-Check ((Has $r 'GPU table: would copy acpi\rk3588-gpu-video.aml to System32\acpitabl.dat.') -and (Has $r 'maliwddm: would stage *') -and (Has $r 'Follow-up check (would be set up)*')) 'the driver and the table without the NPU, which the firmware has; and the check after the restart'
+Check ((Has $r 'GPU table: would copy acpi\rk3588-gpu-video.aml to System32\acpitabl.dat.') -and (Has $r 'maliwddm: would stage *') -and (Has $r 'Follow-up check (would be set up)*')) 'the driver and the table, and the check after the restart'
 Check ((@((Get-Content -LiteralPath $gtExp -Raw | ConvertFrom-Json).gputable) -join ',') -eq 'gpu,video') 'expected.json says what the table has'
 $vdec = @{ Id = 'ACPI\RKCP0381\0'; Name = 'Video'; Ids = @('ACPI\RKCP0381'); Driver = $null; Service = '' }
-foreach ($c in @(@{ d = @($ethDev); no = ''; want = 'rk3588-gpu-video-npu' }, @{ d = @($ethDev); no = 'npu'; want = 'rk3588-gpu-video' }, @{ d = @($ethDev); no = 'video,npu,'; want = 'rk3588-gpu' },
-                 @{ d = @($gpuDev); no = ''; want = 'rk3588-video-npu' }, @{ d = @($gpuDev, $vdec); no = ''; want = 'rk3588-npu' }, @{ d = @($ethDev); no = 'gpu'; want = 'rk3588-video-npu' })) {
+foreach ($c in @(@{ d = @($ethDev); no = ''; want = 'rk3588-gpu-video' }, @{ d = @($ethDev); no = 'video,'; want = 'rk3588-gpu' }, @{ d = @($ethDev); no = 'gpu'; want = 'rk3588-video' },
+                 @{ d = @($gpuDev); no = ''; want = 'rk3588-video' }, @{ d = @($vdec); no = ''; want = 'rk3588-gpu' })) {
     $m = @(if ($c.no) { '-Without', $c.no })
     $r = Invoke-Gt $is88 $c.d 'rk3588' '' $m
     Check (-not (Has $r 'Would stop:*') -and (Has $r "GPU table: would copy acpi\$($c.want).aml *")) "firmware with $(@($c.d | ForEach-Object { $_.Name }) -join ', '), without '$($c.no)': $($c.want)"
 }
-foreach ($m in 'gpu,video,npu', 'sound') { $r = Invoke-Gt $is88 @($ethDev) 'rk3588' '' @('-Without', $m); Check ($prc -eq 2 -and -not (Has $r 'GPU table: would*')) "without '$m': refused" }
+foreach ($m in 'gpu,video', 'sound', 'npu') { $r = Invoke-Gt $is88 @($ethDev) 'rk3588' '' @('-Without', $m); Check ($prc -eq 2 -and -not (Has $r 'GPU table: would*')) "without '$m': refused" }
 $r = Invoke-Gt $is76 @($sdDev) 'rk3576'
 Check (-not (Has $r 'Would stop:*') -and (Has $r 'GPU table: would copy acpi\rk3576-gpu.aml *')) 'an RK3576 without a GPU in its firmware: the same with its table'
 $r = Invoke-R88 $is88 @($npuDev) 22631
@@ -651,11 +651,11 @@ foreach ($c in @(
 }
 $r = Invoke-Gt (With $is76 'Uses' @(@{ Id = 'ACPI\XYZ0002\0'; Start = 0x27D00000L; Length = 0x3000 })) @($sdDev) 'rk3576'
 Check (Has $r 'Would stop: The device ACPI\XYZ0002\0 already uses the registers*0x27D00000*') 'refused: another device on the display controller of the RK3576'
-$r = Invoke-Gt $is88 @($gpuDev, $vdec, $npuDev)
-Check (Has $r 'Would stop: The firmware describes all of this already (gpu, video, npu)*') 'refused: the firmware has everything'
+$r = Invoke-Gt $is88 @($gpuDev, $vdec)
+Check (Has $r 'Would stop: The firmware describes all of this already (gpu, video)*') 'refused: the firmware has everything'
 $r = Invoke-Gt $is76 @($g52) 'rk3576'
 Check (Has $r 'Would stop: The firmware describes all of this already (gpu)*') 'refused: the firmware of an RK3576 has a GPU'
-$r = Invoke-Gt (With $is88 'Uses' @(@{ Id = 'ACPI\XYZ0003\0'; Start = 0xFDAB0000L; Length = 0x1000 })) @($ethDev) 'rk3588' '' @('-Without', 'npu')
+$r = Invoke-Gt (With $is88 'Uses' @(@{ Id = 'ACPI\XYZ0003\0'; Start = 0xFDC40000L; Length = 0x1000 })) @($ethDev) 'rk3588' '' @('-Without', 'video')
 Check (-not (Has $r 'Would stop:*')) 'a device on the registers of a part that is left out does not matter'
 $gt9 = With $gpuDev 'Id' 'ACPI\RKCP7410\9'
 $r = Invoke-Gt (With (With $is88 'Table' $ourHash) 'Uses' ($uses + @{ Id = 'ACPI\RKCP7410\9'; Start = 0xFB000000L; Length = 0x200000 })) @($gt9)
@@ -670,7 +670,7 @@ Check ($m.Count -eq 1 -and $m[0].Start -eq 0xFB000000L -and $m[0].Length -eq 0x2
 foreach ($c in @(@{ d = @('ACPI\RKCP7410\9'); t = @('gpu'); want = 'GPU: from the table *'; tell = $false }, @{ d = @('ACPI\RKCP7410\0'); t = @('gpu'); want = 'GPU: from the firmware, *may stay'; tell = $false },
                  @{ d = @('ACPI\RKCP7410\0'); t = @(); want = 'GPU: from the firmware, ACPI\RKCP7410\0'; tell = $false }, @{ d = @(); t = @(); want = 'GPU: none, neither *'; tell = $false },
                  @{ d = @(); t = @('gpu'); want = 'The GPU table is in Windows, but this is not there: GPU.*'; tell = $true },
-                 @{ d = @('ACPI\RKCP7410\9', 'ACPI\RKCP0381\9', 'ACPI\RKCP3588\0'); t = @('gpu', 'video'); want = 'The GPU table is in Windows, but this is not there: AV1 decoder.*'; tell = $true })) {
+                 @{ d = @('ACPI\RKCP7410\9', 'ACPI\RKCP0381\9'); t = @('gpu', 'video'); want = 'The GPU table is in Windows, but this is not there: AV1 decoder.*'; tell = $true })) {
     Reset-State 0
     Write-Json ([ordered]@{ package = 'x'; board = 'rk3588'; created = 'now'; gputable = $c.t; devices = @(); match = @(); services = @(); audio = $false }) (Join-Path $stDir 'expected.json')
     $devs = @{}

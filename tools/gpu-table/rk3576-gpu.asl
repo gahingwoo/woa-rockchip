@@ -4,7 +4,7 @@
  * compiled table into Windows as System32\acpitabl.dat, on request only
  * (install.cmd /online rk3576 /gputable); Windows loads that file at its
  * start when test signing is on. Each chip has a source for each part here,
- * <chip>-gpu.asl, -video.asl and -npu.asl, and build_tables.py puts them
+ * <chip>-gpu.asl and <chip>-video.asl, and build_tables.py puts them
  * together; a chip without any is refused by the installer.
  *
  * Rules for every table (gputable.ps1 and test_tables.py rely on them):

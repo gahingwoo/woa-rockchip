@@ -1,7 +1,7 @@
 # install-online.ps1 - install.cmd /online: put the driver package for one
 # board into this running Windows without starting any of it.
 #
-#   install-online.ps1 -Board tspi3m|cm5io|rock4d|rk3576|tspi1m|tspi4m|rk3588 [-Optional] [-GpuTable [-Without gpu,video,npu] [-Yes]] [-Plan]
+#   install-online.ps1 -Board tspi3m|cm5io|rock4d|rk3576|tspi1m|tspi4m|rk3588 [-Optional] [-GpuTable [-Without gpu,video] [-Yes]] [-Plan]
 #
 # 0. Every board: the chip of this computer must be the board's (chip.ps1).
 #    Else it stops, exit 3, nothing changed.
@@ -20,9 +20,9 @@
 #    System32\acpitabl.dat, and stops like the checks above. When every
 #    driver is staged, the package's ACPI table is copied to that file as the
 #    last step, so the restart that starts the GPU has its driver. The table
-#    has the parts the package knows for the chip (GPU, video decoder, NPU)
-#    and the firmware lacks, less the ones named by -Without (install.cmd
-#    /nogpu, /novideo, /nonpu). It says what the table does not do and asks
+#    has the parts the package knows for the chip (GPU, video decoder) and the
+#    firmware lacks, less the ones named by -Without (install.cmd /nogpu,
+#    /novideo). It says what the table does not do and asks
 #    before anything changes; -Yes (/yes) answers that.
 # 0a. The clock. Windows refuses a driver signed after the time it believes
 #    it is ("not within its validity period"), and a board without an RTC
@@ -137,6 +137,9 @@
 # -ExpectedOut F writes the expected.json step 4 would write.
 # -SkipChecks goes on past step 0's checks (CI installs on a runner
 # without the hardware).
+# The console has what a user needs: each driver, what went wrong, what to do
+# now and the way back. Every detail (devices, services, images) is in the log;
+# with -Plan it is on the console too.
 # Log: install-online.log in a new %SystemRoot%\Temp\rk3576-drivers-<id>
 # folder (made here, so only administrators can write to it: the SYSTEM
 # task runs the copy of mark-reinstall.ps1 in it).
@@ -180,6 +183,10 @@ $state = Join-Path $env:ProgramData 'RK3576\drivers'
 $VerifyTask = 'rk3576-drivers-verify'
 $log = @()
 function Say([string]$t) { $script:log += $t; Write-Host $t }
+# For the log only.
+function Detail([string]$t) { $script:log += $t; if ($Plan) { Write-Host $t } }
+# What a script of ours printed: on the console only when it failed.
+function Tell($lines, [bool]$bad) { foreach ($l in @($lines)) { if ($bad) { Say "    $l" } else { Detail "    $l" } } }
 
 # Drivers whose devices are never marked, and why.
 $NeverMark = @{
@@ -431,15 +438,15 @@ function Invoke-MarkTask([string]$dir) {
     $mlog = Join-Path $dir 'mark-reinstall.log'
     Remove-Item -LiteralPath $mlog -ErrorAction SilentlyContinue
     $task = 'rk3576-drivers-mark'
-    # schtasks warns on stderr about a start time in the past; with stderr
-    # redirected (ssh, 2>&1) 'Stop' would end the script there.
-    $ErrorActionPreference = 'Continue'
-    $tr = "powershell -NoProfile -ExecutionPolicy Bypass -File $dir\mark-reinstall.ps1"
-    & (Native 'schtasks.exe') /create /tn $task /ru SYSTEM /sc once /st 00:00 /f /tr $tr | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "schtasks /create failed (exit $LASTEXITCODE)" }
-    & (Native 'schtasks.exe') /run /tn $task | Out-Null
+    # Not schtasks: it wants a start time and warns, in the language of
+    # Windows, that one in the past may never come.
+    $a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File $dir\mark-reinstall.ps1"
+    $p = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+    $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    Register-ScheduledTask -TaskName $task -Action $a -Principal $p -Settings $s -Force | Out-Null
+    Start-ScheduledTask -TaskName $task
     for ($n = 0; $n -lt 90 -and -not (Test-Path -LiteralPath $mlog); $n++) { Start-Sleep -Seconds 1 }
-    & (Native 'schtasks.exe') /delete /tn $task /f | Out-Null
+    Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
     if (-not (Test-Path -LiteralPath $mlog)) { return $null }
     @(Get-Content -LiteralPath $mlog)
 }
@@ -642,7 +649,7 @@ if ($r88 -or $Board -eq 'rk3576') {
     if ($gpu -and (Test-GtDevice $gpu.Id)) { Say 'The GPU comes from the table of this package (System32\acpitabl.dat), not from the firmware.' }
     if ($GpuTable) {
         $out = @($Without -split ',' | Where-Object { $_ })
-        if (@($out | Where-Object { $GtSoc['rk3588'].Parts.Keys -notcontains $_ }).Count) { Write-Host "-Without knows gpu, video and npu, not $Without."; exit 2 }
+        if (@($out | Where-Object { $GtSoc['rk3588'].Parts.Keys -notcontains $_ }).Count) { Write-Host "-Without knows gpu and video, not $Without."; exit 2 }
         $want = @($gtParts | Where-Object { $out -notcontains $_ })
         if (-not $want.Count) { Write-Host "Nothing is left of the table for the $($gen.Soc): it has $($gtParts -join ', '). Nothing was installed or changed."; exit 2 }
         $gtFacts = if ($FakeSystem) { $facts } else { Get-GtSystem $Sys }
@@ -703,7 +710,7 @@ if ($r88) {
         $have = @($r88Devs | Where-Object { $w.Ids -contains ($_.Id -replace '\\[^\\]*$', '') })
         $other = @($have | Where-Object { -not (Test-R88Ours $_ $r88Names) })
         if ($d -ne 'maliwddm' -and $other.Count) { Say "${d}: left out, the $($w.What) already has another driver ($($other[0].Service), $($other[0].Inf))."; continue }
-        if (-not $have.Count) { Say "${d}: the firmware does not describe the $($w.What) ($($w.Ids -join ', ')); the driver waits until it does." }
+        if (-not $have.Count) { Detail "${d}: the firmware does not describe the $($w.What) ($($w.Ids -join ', ')); the driver waits until it does." }
         $keep += $d
     }
     $dirs = $keep
@@ -746,7 +753,7 @@ if ($r88) {
         $o = & (Native 'WindowsPowerShell\v1.0\powershell.exe') -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here 'install-gpu-firmware.ps1') 2>&1
         $rc = $LASTEXITCODE
         $ErrorActionPreference = 'Stop'
-        $o | ForEach-Object { Say "    $_" }
+        Tell $o ($rc -ne 0)
         if ($rc -ne 0) {
             Write-Host "The GPU firmware is not installed, so nothing else was. Connect the board to a network and run this again, or copy mali_csffw.bin onto it and run: powershell -ExecutionPolicy Bypass -File `"$(Join-Path $here 'install-gpu-firmware.ps1')`" -Dir <folder>, then this again."
             exit 1
@@ -788,7 +795,7 @@ if (-not $Plan) {
     }
 }
 
-Say 'Devices (present, and the ones Windows knows that are not present now)...'
+Detail 'Devices (present, and the ones Windows knows that are not present now)...'
 if ($FakeDevices) {
     $devices = @($fake.Values | ForEach-Object {
         $pr = $true
@@ -808,7 +815,7 @@ if ($FakeDevices) {
         [pscustomobject]@{ Id = $_.InstanceId; Name = $_.FriendlyName; Ids = @($ids); Present = [bool]$_.Present; Parent = $par; Problem = "$($_.Problem)" }
     })
 }
-Say "  $(@($devices | Where-Object { $_.Present }).Count) present, $(@($devices | Where-Object { -not $_.Present }).Count) not present."
+Detail "  $(@($devices | Where-Object { $_.Present }).Count) present, $(@($devices | Where-Object { -not $_.Present }).Count) not present."
 
 $mark = New-Object System.Collections.ArrayList
 # Per marked device, the package INF it should be on after the restart.
@@ -862,7 +869,8 @@ foreach ($d in $dirs) {
             }
         }
         $vtext = if ($pkg.Date) { '{0:MM/dd/yyyy},{1}' -f $pkg.Date, $pkg.Version } else { 'no DriverVer' }
-        Say "${d}: $(if ($Plan) { 'would stage' } else { 'staged' }) $($i.Name) ($vtext; IDs: $($pkg.Ids -join ' '))"
+        if ($Plan) { Say "${d}: would stage $($i.Name) ($vtext; IDs: $($pkg.Ids -join ' '))" }
+        else { Say "${d}: staged $($i.Name) $($pkg.Version)"; Detail "    $vtext; IDs: $($pkg.Ids -join ' ')" }
         if (-not $NeverMark.ContainsKey($d) -and $pkg.Date) {
             [void]$matchInfs.Add([ordered]@{ dir = $d; inf = $i.Name; date = $pkg.Date.ToString('yyyy-MM-dd'); version = $pkg.Version.ToString(); ids = @($pkg.Ids) })
         }
@@ -914,7 +922,7 @@ foreach ($d in $dirs) {
                     }
                 }
             }
-            Say "    $($dev.Id) [$now]: $what"
+            Detail "    $($dev.Id) [$now]: $what"
         }
     }
 }
@@ -930,14 +938,14 @@ foreach ($r in $images) {
     $tag = "$($r.Dir): service $($r.Service)"
     $nv = '{0:MM/dd/yyyy},{1}' -f $r.Pkg.Date, $r.Pkg.Version
     $cur = Get-ServiceImage $r.Service
-    if (-not $cur) { Say "${tag}: not installed here, nothing to point (its device's first install sets it up)."; continue }
+    if (-not $cur) { Detail "${tag}: not installed here, nothing to point (its device's first install sets it up)."; continue }
     $oldInf = Join-Path (Split-Path -Parent (Resolve-ImageFile $cur)) $r.Inf.Name
-    if (-not (Test-Path -LiteralPath $oldInf)) { Say "${tag}: ImagePath $cur is not in a $($r.Inf.Name) package; left alone (an offline install, install.cmd W:\ from WinPE, updates it)."; Add-Stay $r.Dir 'its file is not from such a package, install it from WinPE'; continue }
+    if (-not (Test-Path -LiteralPath $oldInf)) { Detail "${tag}: ImagePath $cur is not in a $($r.Inf.Name) package; left alone (an offline install, install.cmd W:\ from WinPE, updates it)."; Add-Stay $r.Dir 'its file is not from such a package, install it from WinPE'; continue }
     $old = Read-Inf $oldInf
     $ov = if ($old.Date) { '{0:MM/dd/yyyy},{1}' -f $old.Date, $old.Version } else { 'no DriverVer' }
-    if (-not $r.Pkg.Date -or ($old.Date -and -not (Test-Newer $r.Pkg $old))) { Say "${tag}: up to date (ImagePath $cur, $ov)."; continue }
+    if (-not $r.Pkg.Date -or ($old.Date -and -not (Test-Newer $r.Pkg $old))) { Detail "${tag}: up to date (ImagePath $cur, $ov)."; continue }
     $chg = Get-InfChange $oldInf $r.Inf.FullName $r.Service
-    if ($chg.Stop) { Say "${tag}: left on $cur ($ov): the new INF installs something else ($($chg.Stop)); an offline install (install.cmd W:\ from WinPE) updates it."; Add-Stay $r.Dir "on $($old.Version): the new one needs an install from WinPE"; continue }
+    if ($chg.Stop) { Detail "${tag}: left on $cur ($ov): the new INF installs something else ($($chg.Stop)); an offline install (install.cmd W:\ from WinPE) updates it."; Add-Stay $r.Dir "on $($old.Version): the new one needs an install from WinPE"; continue }
     $src = Join-Path $r.Inf.DirectoryName $r.Binary
     if (-not (Test-Path -LiteralPath $src)) { Say "${tag}: no $($r.Binary) in drivers\$($r.Dir)."; $failed++; continue }
     $to = $null
@@ -953,12 +961,12 @@ foreach ($r in $images) {
         $sig = Get-AuthenticodeSignature -LiteralPath $to.File
         if ($sig.Status -eq 'NotSigned' -or $sig.Status -eq 'HashMismatch') { Say "${tag}: $($to.File) signature: $($sig.Status); left on $cur."; Add-Stay $r.Dir "on $($old.Version): the new file has no good signature"; $failed++; continue }
     }
-    if ($cur -ieq $to.ImagePath) { Say "${tag}: up to date (ImagePath $cur)."; continue }
-    Say "${tag}: $(if ($Plan) { 'would point' } else { 'points' }) ImagePath at the new package's $($r.Binary): $($to.ImagePath) (now $cur, $ov; new $nv; the INFs install the same). At the next boot every device of $($r.Service) loads it."
+    if ($cur -ieq $to.ImagePath) { Detail "${tag}: up to date (ImagePath $cur)."; continue }
+    Detail "${tag}: $(if ($Plan) { 'would point' } else { 'points' }) ImagePath at the new package's $($r.Binary): $($to.ImagePath) (now $cur, $ov; new $nv; the INFs install the same). At the next boot every device of $($r.Service) loads it."
     foreach ($v in $chg.Values) {
         $was = Get-ServiceValue $r.Service $v.Key $v.Name
         if ($v.Keep -and $null -ne $was) { continue }
-        Say "    $(if ($Plan) { 'would set' } else { 'sets' }) $($r.Service)\$($v.Key)\$($v.Name) = $($v.Value), as the new INF does"
+        Detail "    $(if ($Plan) { 'would set' } else { 'sets' }) $($r.Service)\$($v.Key)\$($v.Name) = $($v.Value), as the new INF does"
         $svcValues += [pscustomobject]@{ Service = $r.Service; Key = $v.Key; Name = $v.Name; Value = $v.Value; Previous = $was }
     }
     $repoint += [pscustomobject]@{ Service = $r.Service; Image = $to.ImagePath; Previous = $cur }
@@ -992,7 +1000,7 @@ foreach ($fw in $firmware) {
     $o = & $ps -NoProfile -ExecutionPolicy Bypass -File $fwScript -Chip $chip 2>&1
     $rc = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
-    $o | ForEach-Object { Say "    $_" }
+    Tell $o ($rc -ne 0)
     if ($rc -ne 0) {
         Say "${d}: the firmware is not installed (exit $rc). The drivers are staged; Wi-Fi starts and Bluetooth loads its patchram once the files are in place: with a network, run $later and restart."
     }
@@ -1012,7 +1020,7 @@ if ($BoardFirmware.ContainsKey($Board)) {
         $o = & $ps -NoProfile -ExecutionPolicy Bypass -File $fwScript 2>&1
         $rc = $LASTEXITCODE
         $ErrorActionPreference = 'Stop'
-        $o | ForEach-Object { Say "    $_" }
+        Tell $o ($rc -ne 0)
         if ($rc -ne 0) {
             Say "${d}: the $($f.What) is not installed (exit $rc). The driver is staged; with a network, run $later and restart."
         }
@@ -1028,31 +1036,31 @@ if ($dirs -contains 'rkvenc') {
         else {
             $o = & (Join-Path $enc 'rkvencmft-tool.exe') register
             $rc = $LASTEXITCODE
-            $o | ForEach-Object { Say "    $_" }
+            Tell $o ($rc -ne 0)
             if ($rc -ne 0) { Say "rkvenc: the Media Foundation encoder was not updated (exit $rc)."; $failed++ }
         }
     }
-    Say "rkvenc: experimental. H.264 encoding is on after the restart if the firmware shows the encoder (`"Video encoder (experimental)`" in its setup). To turn it off: powershell -ExecutionPolicy Bypass -File `"$(Join-Path $enc 'encoder.ps1')`" -Off"
+    Detail "rkvenc: experimental. H.264 encoding is on after the restart if the firmware shows the encoder (`"Video encoder (experimental)`" in its setup). To turn it off: powershell -ExecutionPolicy Bypass -File `"$(Join-Path $enc 'encoder.ps1')`" -Off"
 }
 
 $unmap = @()
 foreach ($d in $dirs) { if ($UnmapInbox.ContainsKey($d)) { $unmap += $UnmapInbox[$d] } }
 foreach ($u in $unmap) {
     $f = $u -split ' '
-    Say "$(if ($Plan) { 'Would remove' } else { 'Removing' }) $($f[1]) from the DriverDatabase entry for $($f[0]) (the package's driver takes that ID)."
+    Detail "$(if ($Plan) { 'Would remove' } else { 'Removing' }) $($f[1]) from the DriverDatabase entry for $($f[0]) (the package's driver takes that ID)."
 }
 foreach ($d in @($dirs | Where-Object { $DisableInbox.ContainsKey($_) })) {
     $s = $DisableInbox[$d]
     $id = ($UnmapInbox[$d] -split ' ')[0]
     $inUse = @($devices | Where-Object { $_.Present -and $_.Ids -contains $id } | Where-Object { $c = Get-DriverOf $_.Id; $c -and (Split-Path $c.Inf -Leaf) -ieq "$s.inf" })
-    if ($inUse.Count) { Say "${d}: a drive runs on $s now ($($inUse[0].Id)), so its service stays enabled."; continue }
+    if ($inUse.Count) { Detail "${d}: a drive runs on $s now ($($inUse[0].Id)), so its service stays enabled."; continue }
     if ($Plan) { Say "${d}: would disable the service $s (it hangs Windows on this board)."; continue }
     $k = "HKLM:\SYSTEM\CurrentControlSet\Services\$s"
-    if (-not (Test-Path -LiteralPath $k)) { Say "${d}: no service $s here."; continue }
+    if (-not (Test-Path -LiteralPath $k)) { Detail "${d}: no service $s here."; continue }
     try {
         if (Test-Path -LiteralPath "$k\StartOverride") { Remove-Item -LiteralPath "$k\StartOverride" -Recurse -Force }
         Set-ItemProperty -LiteralPath $k -Name Start -Value 4 -Type DWord
-        Say "${d}: disabled the service $s (it hangs Windows on this board; to undo: Start 0 in $k)."
+        Detail "${d}: disabled the service $s (it hangs Windows on this board; to undo: Start 0 in $k)."
     } catch { Say "${d}: could not disable the service ${s}: $_"; $failed++ }
 }
 
@@ -1066,10 +1074,10 @@ if ($dirs -contains 'csaudiork3x' -or $dirs -contains 'rk3xi2sbus') {
         $leaf = ($a.Id -split '\\')[-1]
         if (-not $a.Present -and $a.Parent -and $live.ContainsKey($a.Parent.ToUpperInvariant())) {
             $ne = @($devices | Where-Object { -not $_.Present -and $_.Parent -ieq $a.Id -and $_.Id.StartsWith('SWD\MMDEVAPI\', [StringComparison]::OrdinalIgnoreCase) }).Count
-            Say "audio: $($a.Id) is not present, $($live[$a.Parent.ToUpperInvariant()]) replaced it on $($a.Parent): the boot check removes it and its $ne non-present endpoint(s) and renumbers the endpoint names."
+            Detail "audio: $($a.Id) is not present, $($live[$a.Parent.ToUpperInvariant()]) replaced it on $($a.Parent): the boot check removes it and its $ne non-present endpoint(s) and renumbers the endpoint names."
             $audioCleanup = $true
         } elseif ($a.Present -and $leaf -notmatch '^[0-9A-Fa-f]{8}$') {
-            Say "audio: $($a.Id) has an instance ID from before rk3xi2sbus named the audio devices after the SAI: after the restart it comes back as CSAUDIO\RK&CLTR\<SAI base>, and the boot check removes the old instance and its endpoints and renumbers the endpoint names."
+            Detail "audio: $($a.Id) has an instance ID from before rk3xi2sbus named the audio devices after the SAI: after the restart it comes back as CSAUDIO\RK&CLTR\<SAI base>, and the boot check removes the old instance and its endpoints and renumbers the endpoint names."
             $audioCleanup = $true
         }
     }
@@ -1150,7 +1158,7 @@ if ($mark.Count -or $unmap.Count -or $repoint.Count) {
     try { $ml = Invoke-MarkTask $work } catch { Say "$_."; $failed++; $ml = @() }
     if ($null -eq $ml) { Say 'mark-reinstall.ps1 did not run (no log after 90 s).'; $failed++ }
     elseif ($ml.Count) {
-        $ml | ForEach-Object { Say "  $_" }
+        $ml | ForEach-Object { Detail "  $_" }
         foreach ($id in $mark) {
             $k = "HKLM:\SYSTEM\CurrentControlSet\Enum\$id"
             $cf = 0
@@ -1168,11 +1176,11 @@ if ($mark.Count -or $unmap.Count -or $repoint.Count) {
         foreach ($r in $repoint) {
             $now = Get-ServiceImage $r.Service
             if ($now -ine $r.Image) { Say "service $($r.Service): ImagePath is $now, not $($r.Image)."; $failed++; continue }
-            Say "service $($r.Service): ImagePath $($r.Image), before $($r.Previous). If Windows does not start with it, from WinPE: W:\ProgramData\RK3576\drivers\undo-storage.cmd W: puts it back. Do not delete the old package, and do not delete the new package from the DriverStore while no device is bound to it: the service runs from it."
+            Detail "service $($r.Service): ImagePath $($r.Image), before $($r.Previous). If Windows does not start with it, from WinPE: W:\ProgramData\RK3576\drivers\undo-storage.cmd W: puts it back. Do not delete the old package, and do not delete the new package from the DriverStore while no device is bound to it: the service runs from it."
         }
     }
 }
-Say "$($mark.Count) device(s) marked for reinstall ($($absent.Count) of them not present), $($repoint.Count) service(s) pointed at the new image."
+Detail "$($mark.Count) device(s) marked for reinstall ($($absent.Count) of them not present), $($repoint.Count) service(s) pointed at the new image."
 
 # The GPU table, last: without the drivers there is nothing to start.
 if ($gtSrc -and $failed) {
@@ -1200,12 +1208,12 @@ if ($mark.Count -or $repoint.Count -or $audioCleanup -or $gtSrc) {
     try {
         Register-Followup
         if ($repoint.Count) { Get-UndoScript $repoint $svcValues | Out-File -FilePath (Join-Path $state 'undo-storage.cmd') -Encoding ascii }
-        Say "Follow-up check set up: $followup"
+        Detail "Follow-up check set up: $followup"
     }
     catch { Say "Could not set up the follow-up check ($_): if a device keeps its old driver after the restart, run install.cmd /online again."; $failed++ }
 }
 
-Say $stayLine
+if ($stay.Count) { Say $stayLine } else { Detail $stayLine }
 try {
     New-Item -ItemType Directory -Force -Path $work | Out-Null
     $log | Out-File -FilePath (Join-Path $work 'install-online.log') -Encoding utf8
@@ -1233,6 +1241,10 @@ if ($failed) {
     Write-Host "$failed step(s) failed (log: $work\install-online.log)."
     exit 1
 }
-if ($mark.Count) { Write-Host 'Until that restart do not disable, enable or restart a device, the graphics adapter above all: Windows would swap its driver under the running desktop, and the shutdown can hang.' }
-Write-Host "Rockchip drivers $pkgVer staged. Restart Windows (shutdown /r /t 0): the marked devices install at the next boot$(if ($repoint.Count) { ', the storage hosts load their new image' })$(if ($mark.Count -or $repoint.Count -or $audioCleanup -or $gtSrc) { ", and $VerifyTask checks two minutes later that they took the new driver" })."
+Write-Host ''
+Write-Host "Done: the Rockchip drivers $pkgVer for $Board are in Windows and start with the next restart."
+Write-Host 'Now: restart Windows (shutdown /r /t 0). Until then do not disable, enable or restart a device, the graphics adapter above all.'
+if ($mark.Count -or $repoint.Count -or $audioCleanup -or $gtSrc) { Write-Host 'Two minutes after it a check runs by itself, and tells you when one more restart is needed.' }
+if ($repoint.Count) { Write-Host 'The way back, when Windows does not start: from WinPE, W:\ProgramData\RK3576\drivers\undo-storage.cmd W: (W: is the drive of Windows).' }
+Write-Host "All details: $work\install-online.log"
 exit 0
