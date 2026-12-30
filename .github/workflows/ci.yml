@@ -2558,6 +2558,7 @@ jobs:
           - { name: rkvencrun, proj: tools/rkvencrun/rkvencrun.vcxproj }
           - { name: saradc, proj: drivers/adc/rk3xsaradc/rk3xsaradc.vcxproj }
           - { name: adctest, proj: tools/adctest/adctest.vcxproj }
+          - { name: woadisk, proj: tools/woadisk/woadisk.vcxproj }
           - { name: pwrkey, proj: drivers/input/rk806pwrkey/rk806pwrkey.vcxproj }
           - { name: leds, proj: drivers/leds/rkled/rkled.vcxproj }
           - { name: eeprom, proj: drivers/misc/rkeeprom/rkeeprom.vcxproj }

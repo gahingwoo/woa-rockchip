@@ -37,6 +37,10 @@ BOARDS = ('tspi3m', 'cm5io', 'rock4d', 'rk3576', 'tspi1m', 'tspi4m', 'rk3588')
 # 4M (RK3588) and rk3588 (any other RK3588 board) take only the rows that
 # name them.
 ALL_BOARDS = ('tspi3m', 'cm5io', 'rock4d', 'rk3576')
+# <board>-base: what a Windows needs to start on that board, only for one
+# that is not running (drivers.tsv says why). No board of its own: it is in
+# the manifest as "base" and in boards\<board>-base-builds.txt.
+BASE = ('rk3588',)
 FROM = ('woa', 'gpu', 'npu', 'npumcdm', 'wp')
 # Files a driver folder may carry; symbols and documentation stay out.
 DRIVER_FILES = ('.inf', '.cat', '.sys', '.dll', '.man')
@@ -116,7 +120,8 @@ def boards(field, line):
         if b == 'all':
             out += [x for x in ALL_BOARDS if x not in out]
         elif b not in BOARDS:
-            sys.exit(f'drivers.tsv line {line}: unknown board {b}')
+            if not (b.endswith('-base') and b[:-5] in BASE):
+                sys.exit(f'drivers.tsv line {line}: unknown board {b}')
         elif b not in out:
             out.append(b)
     return out
@@ -142,11 +147,15 @@ def read_table(path):
                 osv, rng, what = first, os_range(first), rest.strip()
             if frm not in FROM:
                 sys.exit(f'drivers.tsv line {n}: unknown source {frm}')
+            named = dflt.split(',')
+            base = [b for b in BASE if b + '-base' in named]
+            if '-base' in opt:
+                sys.exit(f'drivers.tsv line {n}: a base driver is not optional')
             de, op = boards(dflt, n), boards(opt, n)
             if set(de) & set(op):
                 sys.exit(f'drivers.tsv line {n}: a board is both default and optional')
             rows.append({'dir': d, 'what': what, 'from': frm, 'default': de, 'optional': op,
-                         'os': osv, 'builds': [rng[0], rng[1]], 'of': rng[2]})
+                         'base': base, 'os': osv, 'builds': [rng[0], rng[1]], 'of': rng[2]})
     names = [r['dir'] for r in rows]
     if len(set(names)) != len(names):
         sys.exit('drivers.tsv names a folder twice')
@@ -388,6 +397,11 @@ def main():
                     for r in mine:
                         if covers(r, build):
                             f.write(r['dir'] + '\n')
+    for b in BASE:
+        with open(os.path.join(bd, f'{b}-base-builds.txt'), 'w', newline='\r\n') as f:
+            for r in rows:
+                if b in r['base']:
+                    f.write(f"{r['dir']}\t{r['builds'][0]}\t{r['builds'][1]}\n")
     missing = gaps(rows)
     with open(os.path.join(bd, 'skipped.txt'), 'w', newline='\r\n') as f:
         for r, lo, hi, on in missing:
@@ -407,7 +421,7 @@ def main():
         'version': a.version,
         'boards': list(BOARDS),
         'sources': sources,
-        'drivers': [{k: r[k] for k in ('dir', 'what', 'from', 'default', 'optional', 'os', 'builds', 'of', 'infs')} for r in rows],
+        'drivers': [{k: r[k] for k in ('dir', 'what', 'from', 'default', 'optional', 'base', 'os', 'builds', 'of', 'infs')} for r in rows],
     }
     with open(os.path.join(root, 'manifest.json'), 'w', newline='\n') as f:
         json.dump(manifest, f, indent=2)

@@ -9,3 +9,4 @@ tools/rockchip-tools/**/*.cmd -text
 tools/woa-debug/*.cmd -text
 tools/woa-deploy/*.cmd -text
 tools/woa-deploy/soc-drivers.cmd text eol=crlf
+tools/woa-deploy/rk3588/*.cmd text eol=crlf

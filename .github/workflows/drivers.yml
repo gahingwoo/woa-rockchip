@@ -45,6 +45,9 @@ on:
       - 'tools/rk3576-drivers/**'
       - 'tools/rkvencmft/**'
       - 'tools/gpu-table/**'
+      - 'tools/woa-deploy/rk3588/**'
+      - 'tools/woa-deploy/tests/rk3588-*'
+      - 'tools/woadisk/**'
       - '.github/workflows/drivers.yml'
   pull_request:
     paths:
@@ -53,6 +56,9 @@ on:
       - 'tools/rk3576-drivers/**'
       - 'tools/rkvencmft/**'
       - 'tools/gpu-table/**'
+      - 'tools/woa-deploy/rk3588/**'
+      - 'tools/woa-deploy/tests/rk3588-*'
+      - 'tools/woadisk/**'
       - '.github/workflows/drivers.yml'
   # The GPU and NPU drivers live in other repositories: pick up their new
   # builds once a day.
@@ -80,6 +86,8 @@ permissions:
 env:
   # Same pin as ci.yml and winpe.yml.
   WDK_VERSION: '10.0.26100.0'
+  # A released firmware image, for the tests of the RK3588 installer.
+  RK3588_FIRMWARE: https://github.com/gahingwoo/edk2-rk3588/releases/download/v1.1-woa.1/rock-5b_UEFI_Release_v1.1-woa.1.img
 
 jobs:
   woa:
@@ -650,7 +658,7 @@ jobs:
           $n = 0
           foreach ($c in @(@(26300, 'tspi4m', $true, 0, $false, 4), @(22621, 'tspi4m', $true, 0, $false, 4), @(26300, 'tspi4m', $false, 1, $false, 0),
                            @(22631, 'cm5io', $true, 0, $true, 0), @(22631, '', $true, 0, $true, 0), @(19045, 'rock4d', $true, 0, $false, 0),
-                           @(22631, 'rk3576', $true, 0, $true, 0), @(19045, 'rk3576', $true, 0, $false, 0),
+                           @(26100, 'rk3588', $true, 0, $false, 4), @(22631, 'rk3576', $true, 0, $true, 0), @(19045, 'rk3576', $true, 0, $false, 0),
                            @(22621, 'tspi4m', $true, 0, $false, 4, 'SY'), @(26300, 'tspi4m', $true, 0, $false, 4, @('DB', 'SY')),
                            @(19045, 'rock4d', $true, 0, $false, 0, @('DB', 'SY')))) {     # which hives list NVMe; DB (DRIVERS) when not said
             $n++
@@ -913,6 +921,132 @@ jobs:
           if ($LASTEXITCODE -or -not ($o -match '^READY')) { throw "Reset: exit $LASTEXITCODE" }
           $global:LASTEXITCODE = 0
 
+  rk3588-tools:
+    name: woadisk.exe, and the RK3588 installer on made-up disks
+    # Virtual disks with nothing, a released firmware image, another boot
+    # loader or half a firmware on them: what the installer takes, what it
+    # refuses, and that no byte of a firmware changes.
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build
+        shell: pwsh
+        run: |
+          foreach ($p in 'ARM64', 'x64') {
+            msbuild tools\woadisk\woadisk.vcxproj /p:Configuration=Release /p:Platform=$p /m /nologo /v:minimal
+            if ($LASTEXITCODE) { throw "woadisk $p" }
+            New-Item -ItemType Directory -Force "out\$p" | Out-Null
+            Copy-Item "tools\woadisk\$p\Release\woadisk.exe" "out\$p\"
+          }
+      - name: The installer's disk part
+        shell: powershell
+        run: |
+          curl.exe -sSfL --retry 5 -o C:\fw.img ${{ env.RK3588_FIRMWARE }}
+          if ($LASTEXITCODE) { throw 'download' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\woa-deploy\tests\rk3588-disks.ps1 -Woadisk "$PWD\out\x64\woadisk.exe" -Firmware C:\fw.img
+          if ($LASTEXITCODE) { throw 'rk3588-disks.ps1 failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: woadisk
+          path: out/
+          retention-days: 7
+          if-no-files-found: error
+
+  rk3588-stick:
+    name: RK3588 installer, WinPE
+    needs: [package, rk3588-tools]
+    if: ${{ github.event_name != 'schedule' && github.event_name != 'pull_request' }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: rk3576-drivers-arm64
+          path: pkg
+      - uses: actions/download-artifact@v4
+        with:
+          name: woadisk
+          path: woadisk
+      - name: Build the stick's files
+        shell: powershell
+        run: |
+          Expand-Archive pkg\rk3576-drivers-arm64.zip -DestinationPath C:\p
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\woa-deploy\rk3588\build-stick.ps1 -Package C:\p\rk3576-drivers -Woadisk "$PWD\woadisk\ARM64\woadisk.exe" -Out "$PWD\media"
+          if ($LASTEXITCODE) { throw 'build-stick.ps1 failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rk3588-installer-media
+          path: media/
+          retention-days: 3
+          if-no-files-found: error
+
+  rk3588-image:
+    name: RK3588 installer, the image
+    needs: rk3588-stick
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools/woa-deploy
+      - uses: actions/download-artifact@v4
+        with:
+          name: rk3588-installer-media
+          path: media
+      - name: Image
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq dosfstools gdisk exfatprogs >/dev/null
+          sudo tools/woa-deploy/rk3588/make-image.sh media rk3588-installer.img
+          sudo chown "$(id -u)" rk3588-installer.img
+          mkdir out
+          # Etcher and Raspberry Pi Imager write an .img.xz as it is.
+          xz -T0 -6 -c rk3588-installer.img > out/rk3588-installer.img.xz
+          (cd out && sha256sum rk3588-installer.img.xz | tee rk3588-installer.img.xz.sha256 && ls -l)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rk3588-installer-img
+          path: out/
+          retention-days: 14
+          compression-level: 0
+          if-no-files-found: error
+
+  rk3588-install:
+    name: The RK3588 installer, Windows 11 26100 onto a disk with firmware
+    # deploy-rk3588.cmd from its first line to its last, with Microsoft's own
+    # ARM64 image, on a virtual disk that a released firmware image is on.
+    needs: [package, rk3588-tools]
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.real_images }}
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: rk3576-drivers-arm64
+          path: pkg
+      - uses: actions/download-artifact@v4
+        with:
+          name: woadisk
+          path: woadisk
+      - name: Install
+        shell: powershell
+        run: |
+          curl.exe -sSfL --retry 5 -o C:\fw.img ${{ env.RK3588_FIRMWARE }}
+          if ($LASTEXITCODE) { throw 'download of the firmware' }
+          New-Item -ItemType Directory -Force C:\st\woa-deploy, C:\st\sources | Out-Null
+          curl.exe -sSfL --retry 5 -o C:\st\sources\install.esd http://dl.delivery.mp.microsoft.com/filestreamingservice/files/37acc189-7f4f-4e07-976c-1cf0a099ec79/26100.4349.250607-1500.ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_en-us.esd
+          if ($LASTEXITCODE) { throw 'download of Windows' }
+          if ((Get-FileHash C:\st\sources\install.esd -Algorithm SHA1).Hash -ne 'c78fd344e845d3b17cb91c40bf4a856459da1b6c') { throw 'not the image Microsoft lists' }
+          Expand-Archive pkg\rk3576-drivers-arm64.zip -DestinationPath C:\st
+          Copy-Item tools\woa-deploy\rk3588\deploy-rk3588.cmd, woadisk\x64\woadisk.exe C:\st\woa-deploy
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\woa-deploy\tests\rk3588-install.ps1 -Stick C:\st -Firmware C:\fw.img
+          if ($LASTEXITCODE) { throw 'rk3588-install.ps1 failed' }
+
   online-rk3588:
     name: install.cmd /online rk3588 and /uninstall, for real on Windows on ARM
     # The runner has none of the devices, so the plain
@@ -1051,7 +1185,7 @@ jobs:
           & cmd /c "$p\install.cmd /online rk3576 /gputable /nogpu /novideo"; if ($LASTEXITCODE -ne 2) { throw 'nothing left of the GPU table should be refused' }
           & cmd /c "$p\install.cmd C:\ rk3576 /gputable"; if ($LASTEXITCODE -ne 2) { throw '/gputable offline should be refused' }
           & cmd /c "$p\install.cmd /online rk3588x"; if ($LASTEXITCODE -ne 2) { throw 'an unknown board' }
-          & cmd /c "$p\install.cmd C:\ rk3588"; if ($LASTEXITCODE -ne 2) { throw 'rk3588 offline should be refused' }
+          & cmd /c "$p\install.cmd C:\ tspi4m /base"; if ($LASTEXITCODE -ne 2) { throw '/base for a board without such a list' }
           & cmd /c "$p\install.cmd /uninstall tspi4m"; if ($LASTEXITCODE -ne 2) { throw '/uninstall tspi4m should be refused' }
           & cmd /c "$p\install.cmd /uninstall rk3588"; if ($LASTEXITCODE -ne 2) { throw '/uninstall without a record should exit 2' }
           # twice: the second run finds everything there and keeps the record

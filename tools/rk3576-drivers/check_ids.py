@@ -11,10 +11,15 @@
 # A driver on a board's list that no line of the board names fails too:
 # either the board does not need it or its device is missing in the table.
 #
+# <board>-base in the table is what goes into a Windows that is not running
+# ("base" in the manifest).
+#
 # rk3588-ids.tsv is for the board id rk3588, any board nobody here has. No
 # driver of that list may take a device the table does not give to us, on
 # any build, nor an ID that could be on a board without us knowing: every ID
-# of its INFs is in the table or an ACPI one of another Rockchip SoC.
+# of its INFs is in the table or an ACPI one of another Rockchip SoC. The
+# base drivers may take the devices that are "wp" there too, and one of
+# them every NVMe drive.
 #
 # Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
 # SPDX-License-Identifier: GPL-2.0-only
@@ -83,12 +88,17 @@ def read_table(path):
     return rows
 
 
+def has(r, board):
+    return board[:-5] in r.get('base', []) if board.endswith('-base') else board in r['default']
+
+
 def check(root, table):
     with open(os.path.join(root, 'manifest.json'), encoding='utf-8') as f:
         m = json.load(f)
     drivers = {d['dir']: d for d in m['drivers']}
     infs = {d: [read_inf(os.path.join(root, 'drivers', d, i)) for i in drivers[d]['infs']] for d in drivers}
-    problems, named = [], {b: set() for b in m['boards']}
+    base = {b + '-base' for r in drivers.values() for b in r.get('base', [])}
+    problems, named = [], {b: set() for b in m['boards'] + sorted(base)}
     for n, boards, hwid, lo, hi, want in read_table(table):
         for b in boards:
             if b not in named:
@@ -96,14 +106,14 @@ def check(root, table):
                 continue
             named[b].update(want)
             for build in (x for x in BUILDS if lo <= x <= hi):
-                got = [d for d, r in drivers.items() if b in r['default']
+                got = [d for d, r in drivers.items() if has(r, b)
                        and r['builds'][0] <= build <= r['builds'][1] and takes(infs[d], hwid, build)]
                 if len(got) != 1 or got[0] not in want:
                     problems.append(f"{b}, build {build}: {hwid} should be taken by {' or '.join(want)}, "
                                     f"the package has {' and '.join(got) or 'nothing'}")
     for b in named:
         for d, r in drivers.items():
-            if b in r['default'] and d not in named[b]:
+            if has(r, b) and d not in named[b]:
                 problems.append(f'{b}: {d} is on its list, but {os.path.basename(table)} has no device for it')
     return problems
 
@@ -134,11 +144,15 @@ def check_generic(root, table, generic, board='rk3588'):
     for i in sorted(want - ours):
         problems.append(f'{board}: {i} is in {os.path.basename(table)}, but not ours in {os.path.basename(generic)}')
     for r in m['drivers']:
-        if board not in r['default'] + r.get('optional', []):
+        base = board in r.get('base', [])
+        if not base and board not in r['default'] + r.get('optional', []):
             continue
+        both = board in r['default'] + r.get('optional', [])
         # Every models section, whatever build it is for.
         taken = {i for inf in r['infs'] for s in read_inf(os.path.join(root, 'drivers', r['dir'], inf)).values() for i in s}
         for i in sorted(taken):
+            if base and not both and (ids.get(i) == 'wp' or i == 'PCI\\CC_010802'):
+                continue
             if i in ids and ids[i] != 'ours':
                 problems.append(f"{board}: {r['dir']} takes {i}, which is {ids[i]} in {os.path.basename(generic)}")
             elif i not in ids and not i.startswith('ACPI\\RKCP'):
