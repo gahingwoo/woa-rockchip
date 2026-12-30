@@ -10,7 +10,7 @@
 | TaishanPi 4M | 同上 | Edge、Chrome、ffmpeg |
 | TaishanPi 1M | 没有，由 CPU 解码 | |
 
-TaishanPi 4M：需要 0.9.0 驱动包和 [v1.1-tspi4m.3](https://github.com/gahingwoo/edk2-rk3588/releases/latest) 或更新的固件，里面解码器默认打开。固件较旧时，在设置 *Device Manager > Rockchip Platform Configuration > ACPI / Device Tree* 里打开 *Video decoder (experimental)*。
+TaishanPi 4M：需要 0.9.0 驱动包和 [v1.1-tspi4m.3](https://github.com/gahingwoo/edk2-rk3588/releases) 或更新的固件，里面解码器默认打开。固件较旧时，在设置 *Device Manager > Rockchip Platform Configuration > ACPI / Device Tree* 里打开 *Video decoder (experimental)*。
 
 ## 我的视频用上了吗？
 

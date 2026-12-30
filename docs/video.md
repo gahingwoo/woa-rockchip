@@ -11,7 +11,7 @@ With the [driver package](update.md) these programs decode video on the chip:
 | TaishanPi 1M | none, the CPU decodes | |
 
 TaishanPi 4M: needs driver package 0.9.0 and firmware
-[v1.1-tspi4m.3](https://github.com/gahingwoo/edk2-rk3588/releases/latest) or later, where
+[v1.1-tspi4m.3](https://github.com/gahingwoo/edk2-rk3588/releases) or later, where
 the decoder is on. With older firmware turn on *Video decoder (experimental)* in
 the setup: *Device Manager > Rockchip Platform Configuration > ACPI / Device
 Tree*.

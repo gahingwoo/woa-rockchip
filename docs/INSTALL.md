@@ -13,7 +13,7 @@ USB stick made from our WinPE image. Installing erases Windows' target disk.
 | CM5-IO, TaishanPi 3M | 11 23H2 (22631) or 10 22H2 | [edk2-rk3576 0.6.2](https://github.com/gahingwoo/edk2-rk3576/releases/latest) |
 | ROCK 4D | 11 23H2 | the same, 0.5.0 or later |
 | [TaishanPi 1M](boards/tspi1m-windows.md) | 11 23H2 | [quartz64_uefi v2.3-tspi1m.4](https://github.com/gahingwoo/quartz64_uefi/releases/latest) |
-| [TaishanPi 4M](boards/tspi4m-windows.md) | 11 23H2, then upgrade to 26H2 | [edk2-rk3588, newest `tspi4m` release](https://github.com/gahingwoo/edk2-rk3588/releases) |
+| [TaishanPi 4M](boards/tspi4m-windows.md) | 11 23H2, then upgrade to 26H2 | [edk2-rk3588](https://github.com/gahingwoo/edk2-rk3588/releases/latest), the `tspi-4m` image |
 
 Windows 11 24H2 and later cannot start on the CM5-IO, the TaishanPi 3M and
 the ROCK 4D. Windows' own Setup does not work: it does not see the eMMC.

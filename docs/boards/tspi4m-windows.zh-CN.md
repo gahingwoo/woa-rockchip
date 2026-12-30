@@ -14,7 +14,7 @@ JLCLab (LCKFB) TaishanPi 4M：RK3588。用装在 eMMC 上的 Windows 11 26H2（2
 
 ## 安装
 
-1. 把最新的 `tspi4m` [固件](https://github.com/gahingwoo/edk2-rk3588/releases)写到 eMMC。
+1. 把[最新固件](https://github.com/gahingwoo/edk2-rk3588/releases/latest)里的 `tspi-4m` 镜像写到 eMMC。
 2. 按[安装 Windows](../INSTALL.zh-CN.md) 装 Windows 11 23H2。安装环境里只有一个 USB-A 口能用。没有键盘时：在 U 盘的 `woa-deploy\AUTODEPLOY.txt` 里写上 Windows 版本的编号，它会自己安装。**这时它不会询问，直接清空 eMMC。**
 3. 插着网线安装[驱动包](../update.zh-CN.md)，板子名是 `tspi4m`。
 4. 升级到 26H2：在 23H2 上 USB 2.0 口不能用，键盘只能插下面那个蓝色口。板子没有 TPM，所以先以管理员身份运行一次：
