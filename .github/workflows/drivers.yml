@@ -44,6 +44,7 @@ on:
       - 'build/**'
       - 'tools/rk3576-drivers/**'
       - 'tools/rkvencmft/**'
+      - 'tools/gpu-table/**'
       - '.github/workflows/drivers.yml'
   pull_request:
     paths:
@@ -51,6 +52,7 @@ on:
       - 'build/**'
       - 'tools/rk3576-drivers/**'
       - 'tools/rkvencmft/**'
+      - 'tools/gpu-table/**'
       - '.github/workflows/drivers.yml'
   # The GPU and NPU drivers live in other repositories: pick up their new
   # builds once a day.
@@ -122,6 +124,14 @@ jobs:
 
       - name: Test assemble.py
         run: python3 -I tools/rk3576-drivers/test_assemble.py
+
+      # tools/gpu-table: iasl compiles with warnings as errors, acpiexec runs
+      # the tables against made-up registers.
+      - name: The ACPI tables with the GPU
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq acpica-tools
+          python3 -I tools/gpu-table/test_tables.py
+          python3 -I tools/gpu-table/build_tables.py in/acpi
 
       - name: Find the builds to take the drivers from
         id: runs
@@ -231,6 +241,8 @@ jobs:
             --script tools/rk3576-drivers/install-gpu-firmware.ps1 \
             --script tools/rk3576-drivers/rk3588.ps1 \
             --script tools/rk3576-drivers/uninstall-online.ps1 \
+            --script tools/rk3576-drivers/gputable.ps1 \
+            --script tools/rk3576-drivers/chip.ps1 \
             --driver-file bcmwlwdi=drivers/net/bcmwlsdio/install-firmware.ps1 \
             --driver-file bcmwlwifi=drivers/net/bcmwlsdio/install-firmware.ps1 \
             --driver-file gp7101=tools/gp7101/brightness.ps1 \
@@ -242,7 +254,7 @@ jobs:
             --readme tools/rk3576-drivers/README.zh-CN.md \
             --readme LICENSE --readme THIRD_PARTY.md --readme LICENSES.txt \
             --woa in/woa --gpu "$gpuin" --npu in/npu/rknpu-windows-arm64.zip \
-            --npumcdm in/npumcdm --wp in/wp \
+            --npumcdm in/npumcdm --wp in/wp --acpi in/acpi \
             --version "$version" \
             --source "package=$GITHUB_REPOSITORY@$GITHUB_SHA run $GITHUB_RUN_ID" \
             --source "woa-rk3576=$GITHUB_REPOSITORY@$GITHUB_SHA built in run $GITHUB_RUN_ID" \
@@ -326,6 +338,14 @@ jobs:
               print(d, n, 'dc civac')
               assert n, f'{d}: no dc civac in the driver'
           assert sorted(os.listdir('drivers/rkvenc')) == ['encoder.ps1', 'rkvenc.cat', 'rkvenc.inf', 'rkvenc.sys', 'rkvencmft-tool.exe', 'rkvencmft.dll']
+          # Any other RK3576 board: the SoC's own blocks and what the shared
+          # tables of edk2-rk3576 describe, nothing of one board's circuit.
+          t76 = sorted(d['dir'] for d in m['drivers'] if 'rk3576' in d['default'])
+          assert t76 == sorted(['dwcsdhc', 'dwcmshc', 'rk3xnvme', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', 'dwc_eqos10',
+                                'rk3xspi', 'vdpu383', 'rk3xsaradc', 'rk3xuart', 'rk806pwrkey', 'rkled', 'rk3xi2sbus',
+                                'csaudiork3x', 'es8323', 'rk3576-null', 'rkvenc', 'rkusbcpd', 'maliwddm', 'malivop', 'rknpu']), t76
+          assert not [d['dir'] for d in m['drivers'] if 'rk3576' in d['optional']]
+          assert sorted(os.listdir('acpi')) == sorted(os.listdir(os.environ['GITHUB_WORKSPACE'] + '/in/acpi')) and 'rk3576-gpu.aml' in os.listdir('acpi') and os.path.isfile('gputable.ps1')
           # Any other RK3588 board: GPU, video decoders, NPU, USB 2.0 hosts,
           # nothing that depends on the board's wiring (check_ids.py below).
           t88 = sorted(d['dir'] for d in m['drivers'] if 'rk3588' in d['default'])
@@ -413,7 +433,7 @@ jobs:
         shell: powershell
         run: |
           Expand-Archive pkg\rk3576-drivers-arm64.zip -DestinationPath pkg
-          foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'install-firmware.ps1', 'woa-wifi-fix.ps1', 'install-gpu-firmware.ps1', 'rk3588.ps1', 'uninstall-online.ps1', 'drivers\rtw8852bewifi\install-firmware.ps1', 'drivers\rtkbtusb\install-firmware.ps1', 'drivers\rkvenc\encoder.ps1') {
+          foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'install-firmware.ps1', 'woa-wifi-fix.ps1', 'install-gpu-firmware.ps1', 'rk3588.ps1', 'uninstall-online.ps1', 'gputable.ps1', 'chip.ps1', 'drivers\rtw8852bewifi\install-firmware.ps1', 'drivers\rtkbtusb\install-firmware.ps1', 'drivers\rkvenc\encoder.ps1') {
             $tok = $null; $err = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "pkg\rk3576-drivers\$f"), [ref]$tok, [ref]$err)
             if ($err) { $err | Out-Host; throw "$f does not parse" }
@@ -428,7 +448,7 @@ jobs:
             'rk3576-null' = 'ACPI\AMZN0001'
             'dwcmshc'     = 'ACPI\RKCPFE2C'
           }
-          foreach ($b in 'tspi3m', 'cm5io', 'rock4d') {
+          foreach ($b in 'tspi3m', 'cm5io', 'rock4d', 'rk3576') {
             $o = & powershell -NoProfile -ExecutionPolicy Bypass -File pkg\rk3576-drivers\install-online.ps1 -Board $b -Plan
             $rc = $LASTEXITCODE
             $o | Out-Host
@@ -460,9 +480,9 @@ jobs:
           }
           # NVMe: rk3xnvme and the stornvme.inf removal on Windows 10 only
           # (builds 19041 to 21999), stornvme left alone from 22000.
-          foreach ($case in @(@(19045, $true), @(22631, $false))) {
-            $o = & powershell -NoProfile -ExecutionPolicy Bypass -File pkg\rk3576-drivers\install-online.ps1 -Board rock4d -Plan -Build $case[0]
-            if ($LASTEXITCODE -ne 0) { $o | Out-Host; throw "rock4d plan for $($case[0]): exit $LASTEXITCODE" }
+          foreach ($case in @(@(19045, $true, 'rock4d'), @(22631, $false, 'rock4d'), @(19045, $true, 'rk3576'), @(22631, $false, 'rk3576'))) {
+            $o = & powershell -NoProfile -ExecutionPolicy Bypass -File pkg\rk3576-drivers\install-online.ps1 -Board $case[2] -Plan -Build $case[0]
+            if ($LASTEXITCODE -ne 0) { $o | Out-Host; throw "$($case[2]) plan for $($case[0]): exit $LASTEXITCODE" }
             $stage = [bool]($o | Where-Object { $_ -like 'rk3xnvme: would stage *PCI\CC_010802*' })
             $unmap = [bool]($o | Where-Object { $_ -like 'Would remove stornvme.inf from the DriverDatabase entry for PCI\CC_010802*' })
             if ($stage -ne $case[1] -or $unmap -ne $case[1]) { $o | Out-Host; throw "build $($case[0]): rk3xnvme staged $stage, stornvme.inf removal $unmap, want $($case[1])" }
@@ -470,12 +490,13 @@ jobs:
           # Wi-Fi: bcmwlwdi and its firmware step on Windows 10, bcmwlwifi
           # and its firmware step on Windows 11, for the TaishanPi 3M
           # (BCM43456), the CM5-IO (BCM43752) and the TaishanPi 1M (BCM43430,
-          # 24H2 there); nothing on the ROCK 4D. Each case: board, build,
+          # 24H2 there); nothing on the ROCK 4D and rk3576. Each case: board, build,
           # chip (empty: no Wi-Fi), driver, an SDIO ID the plan names.
           foreach ($case in @(@('tspi3m', 19045, '43456', 'bcmwlwdi', 'A9BF'), @('cm5io', 19045, '43752', 'bcmwlwdi', 'A9BF'),
                               @('tspi3m', 22631, '43456', 'bcmwlwifi', 'A9BF'), @('cm5io', 22621, '43752', 'bcmwlwifi', 'A9BF'),
                               @('tspi1m', 19045, '43430', 'bcmwlwdi', 'A9A6'), @('tspi1m', 26100, '43430', 'bcmwlwifi', 'A9A6'),
-                              @('rock4d', 19045, '', '', ''), @('rock4d', 22631, '', '', ''))) {
+                              @('rock4d', 19045, '', '', ''), @('rock4d', 22631, '', '', ''),
+                              @('rk3576', 19045, '', '', ''), @('rk3576', 22631, '', '', ''))) {
             $o = & powershell -NoProfile -ExecutionPolicy Bypass -File pkg\rk3576-drivers\install-online.ps1 -Board $case[0] -Plan -Build $case[1]
             if ($LASTEXITCODE -ne 0) { $o | Out-Host; throw "$($case[0]) plan for $($case[1]): exit $LASTEXITCODE" }
             foreach ($d in 'bcmwlwdi', 'bcmwlwifi') {
@@ -574,6 +595,19 @@ jobs:
             # the runner is no ARM64 board: the check says so
             if (-not ($o | Where-Object { $_ -like 'Would stop: This Windows is *, not ARM64*' })) { $o | Out-Host; throw "rk3588 $($case[0]): the ARM64 check did not stop" }
           }
+          # Any other RK3576 board: exactly its list, and the same checks.
+          foreach ($build in 19045, 22631) {
+            $o = & powershell -NoProfile -ExecutionPolicy Bypass -File pkg\rk3576-drivers\install-online.ps1 -Board rk3576 -Plan -Build $build
+            if ($LASTEXITCODE -ne 0) { $o | Out-Host; throw "rk3576 plan for ${build}: exit $LASTEXITCODE" }
+            $staged = @($o | Where-Object { $_ -match '^([\w-]+): would stage ' } | ForEach-Object { ($_ -split ':')[0] } | Sort-Object -Unique)
+            $list = if ($build -lt 22000) { 'rk3576-win10.txt' } else { 'rk3576.txt' }
+            $want = @(Get-Content "pkg\rk3576-drivers\boards\$list" | Where-Object { $_ } | Sort-Object -Unique)
+            if (($staged -join ' ') -ne ($want -join ' ')) { $o | Out-Host; throw "rk3576 ${build}: staged $staged, want $want" }
+            foreach ($d in @(@('rkusbcpd', 'RKCP7302'), @('rkvenc', 'RKCP0510'), @('rk806pwrkey', 'RKCP806B'), @('maliwddm', 'RKCP7402'), @('rknpu', 'RKCP3576'))) {
+              if (-not ($o | Where-Object { $_ -like "$($d[0]): would stage *ACPI\$($d[1])*" })) { $o | Out-Host; throw "rk3576 ${build}: $($d[0]) not planned for ACPI\$($d[1])" }
+            }
+            if (-not ($o | Where-Object { $_ -like 'Would stop: This Windows is *, not ARM64*' })) { $o | Out-Host; throw "rk3576 ${build}: the ARM64 check did not stop" }
+          }
           $o = & powershell -NoProfile -ExecutionPolicy Bypass -File pkg\rk3576-drivers\install-online.ps1 -Board nosuch -Plan
           if ($LASTEXITCODE -ne 2) { throw "an unknown board should exit 2, got $LASTEXITCODE" }
           $global:LASTEXITCODE = 0
@@ -616,6 +650,7 @@ jobs:
           $n = 0
           foreach ($c in @(@(26300, 'tspi4m', $true, 0, $false, 4), @(22621, 'tspi4m', $true, 0, $false, 4), @(26300, 'tspi4m', $false, 1, $false, 0),
                            @(22631, 'cm5io', $true, 0, $true, 0), @(22631, '', $true, 0, $true, 0), @(19045, 'rock4d', $true, 0, $false, 0),
+                           @(22631, 'rk3576', $true, 0, $true, 0), @(19045, 'rk3576', $true, 0, $false, 0),
                            @(22621, 'tspi4m', $true, 0, $false, 4, 'SY'), @(26300, 'tspi4m', $true, 0, $false, 4, @('DB', 'SY')),
                            @(19045, 'rock4d', $true, 0, $false, 0, @('DB', 'SY')))) {     # which hives list NVMe; DB (DRIVERS) when not said
             $n++
@@ -712,7 +747,8 @@ jobs:
     name: install.cmd on Windows ${{ matrix.build }} (a real image)
     # Microsoft's own ARM64 image, applied to a folder: the board's drivers go
     # in, and stornvme must be gone from both driver databases. Windows 11 for
-    # the TaishanPi 4M (rk3xnvme11), Windows 10 for the ROCK 4D (rk3xnvme).
+    # the TaishanPi 4M (rk3xnvme11), Windows 10 for any other RK3576 board
+    # (rk3xnvme, the ROCK 4D's list has the same one).
     needs: package
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.real_images }}
     runs-on: windows-2025
@@ -722,7 +758,7 @@ jobs:
       matrix:
         include:
           - build: 19045
-            board: rock4d
+            board: rk3576
             driver: rk3xnvme
             edition: Windows 10 Pro
             kb: KB5066791
@@ -963,6 +999,7 @@ jobs:
             foreach ($k in 'maliwddm', 'vdpu383', 'rknpumcdm', 'rkohci') { if (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$k") { $s += "service $k" } }
             $s += "EnablePreemption $((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers\Scheduler' -ErrorAction SilentlyContinue).EnablePreemption)"
             $s += "ProgramData $(Test-Path C:\ProgramData\RK3576)"
+            if (Test-Path C:\Windows\System32\acpitabl.dat) { $s += "acpitabl.dat $((Get-FileHash C:\Windows\System32\acpitabl.dat).Hash)" }
             $s += @(Get-ChildItem C:\Windows\Temp -Filter rk3576-drivers-* | ForEach-Object { $_.Name })
             $s | Sort-Object
           }
@@ -983,6 +1020,36 @@ jobs:
           $offered = [bool]($o | Where-Object { $_ -like '*bcdedit /set testsigning on*' })
           if ($offered -eq $on) { throw "test signing is $on in SystemStartOptions, but the command was offered: $offered" }
           Same $before (Snap) 'the refused install'
+          # Any other RK3576 board: the same, for its own GPU.
+          $o = & cmd /c "$p\install.cmd /online rk3576"
+          $rc = $LASTEXITCODE; $o | Out-Host
+          if ($rc -ne 3 -or -not ($o | Where-Object { $_ -like '*no device ACPI\RKCP7402*' })) { throw "install.cmd /online rk3576 on the runner: exit $rc, want 3" }
+          Same $before (Snap) 'the refused install of rk3576'
+          # The boards with a name: this computer is an ARM one with another chip.
+          foreach ($b in 'tspi1m', 'tspi3m', 'cm5io', 'rock4d', 'tspi4m') {
+            $o = & cmd /c "$p\install.cmd /online $b"
+            $rc = $LASTEXITCODE; $o | Out-Host
+            if ($rc -ne 3 -or -not ($o | Where-Object { $_ -like "*This computer has no RK35*, and the drivers of $b are only for that chip*(cores: D*; interrupt controller: 0x*)" })) { throw "install.cmd /online $b on the runner: exit $rc, want 3" }
+            Same $before (Snap) "the refused install of $b"
+          }
+          & cmd /c "$p\install.cmd /uninstall rk3576"; if ($LASTEXITCODE -ne 2) { throw '/uninstall rk3576 without a GPU table should exit 2' }
+          # The GPU table: this computer has neither chip, so it is refused; and it is
+          # for these two ids and a running Windows only.
+          foreach ($b in 'rk3588', 'rk3576') {
+            $o = & cmd /c "$p\install.cmd /online $b /gputable"
+            $rc = $LASTEXITCODE; $o | Out-Host
+            if (-not (Test-Path "$p\acpi\$b-gpu.aml")) {
+              if ($rc -ne 2 -or -not ($o | Where-Object { $_ -like '*no GPU table for the*' })) { throw "/gputable without a table for ${b}: exit $rc, want 2" }
+              Same $before (Snap) "the missing GPU table of $b"
+              continue
+            }
+            if ($rc -ne 3 -or -not ($o | Where-Object { $_ -like "*This computer has no $($b.ToUpper()),*(cores: D*; interrupt controller: 0x*" })) { throw "/gputable for ${b}: exit $rc, want 3 and the chip" }
+            if ($o | Where-Object { $_ -like '*does not say which device*' }) { throw 'the registers of the devices were not read' }
+            Same $before (Snap) "the refused GPU table of $b"
+          }
+          & cmd /c "$p\install.cmd /online tspi4m /gputable"; if ($LASTEXITCODE -ne 2) { throw '/gputable for a board with a name' }
+          & cmd /c "$p\install.cmd /online rk3576 /gputable /nogpu /novideo"; if ($LASTEXITCODE -ne 2) { throw 'nothing left of the GPU table should be refused' }
+          & cmd /c "$p\install.cmd C:\ rk3576 /gputable"; if ($LASTEXITCODE -ne 2) { throw '/gputable offline should be refused' }
           & cmd /c "$p\install.cmd /online rk3588x"; if ($LASTEXITCODE -ne 2) { throw 'an unknown board' }
           & cmd /c "$p\install.cmd C:\ rk3588"; if ($LASTEXITCODE -ne 2) { throw 'rk3588 offline should be refused' }
           & cmd /c "$p\install.cmd /uninstall tspi4m"; if ($LASTEXITCODE -ne 2) { throw '/uninstall tspi4m should be refused' }
@@ -1006,6 +1073,34 @@ jobs:
           & cmd /c "$p\install.cmd /uninstall rk3588" | Out-Host
           if ($LASTEXITCODE -ne 0) { throw "uninstall: exit $LASTEXITCODE" }
           Same $before (Snap) 'install and uninstall together'
+          # The same with the GPU table, a made-up one where the package has
+          # none. The runner does not restart, so Windows never loads it.
+          if (-not (Test-Path "$p\acpi\rk3588-gpu.aml")) { Copy-Item "$p\acpi\rk3576-gpu.aml" "$p\acpi\rk3588-gpu.aml" }
+          $dat = 'C:\Windows\System32\acpitabl.dat'
+          foreach ($pass in 1, 2) {
+            $o = & powershell -NoProfile -ExecutionPolicy Bypass -File "$p\install-online.ps1" -Board rk3588 -GpuTable -SkipChecks 2>&1
+            $rc = $LASTEXITCODE; $o | Out-Host
+            if ($rc -ne 0) { throw "with the GPU table, pass ${pass}: exit $rc" }
+            # The console is for a user: what was done, what to do, the way back. The rest is in the log.
+            if (@($o | Where-Object { "$_" -match 'ImagePath|ConfigFlags|IDs: |WARN' }).Count) { throw 'details or a warning on the console' }
+            foreach ($w in 'Done: the Rockchip drivers *', 'Now: restart Windows *', 'To go back: install.cmd /uninstall rk3588*', '*del C:\Windows\System32\acpitabl.dat', 'All details: *install-online.log') {
+              if (-not @($o | Where-Object { "$_" -like $w }).Count) { throw "the console does not say: $w" }
+            }
+            $l = ("$(@($o | Where-Object { "$_" -like 'All details: *' })[0])" -split ': ', 2)[1]
+            if (-not (Select-String -LiteralPath $l -Pattern 'IDs: ' -Quiet)) { throw 'the log has no details' }
+            if (@(Get-ChildItem "$p\acpi\rk3588-*.aml" | Get-FileHash | ForEach-Object Hash) -notcontains (Get-FileHash $dat).Hash) { throw 'acpitabl.dat is not the table' }
+          }
+          if (-not (Get-Content C:\ProgramData\RK3576\drivers\expected.json -Raw | ConvertFrom-Json).gputable) { throw 'the boot check does not know of the table' }
+          & cmd /c "$p\install.cmd /uninstall rk3588" | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "uninstall with the GPU table: exit $LASTEXITCODE" }
+          Same $before (Snap) 'install and uninstall with the GPU table'
+          # One of others is neither replaced nor removed.
+          'of others' | Set-Content $dat -Encoding ascii
+          $mine = Snap
+          & powershell -NoProfile -ExecutionPolicy Bypass -File "$p\install-online.ps1" -Board rk3588 -GpuTable -SkipChecks | Out-Host
+          if ($LASTEXITCODE -ne 3) { throw "over an acpitabl.dat of others: exit $LASTEXITCODE, want 3" }
+          Same $mine (Snap) 'the refusal beside an acpitabl.dat of others'
+          Remove-Item $dat
           $global:LASTEXITCODE = 0
       - name: The optional video encoder, on, off and removed (Windows PowerShell 5.1)
         shell: powershell
@@ -1053,6 +1148,38 @@ jobs:
             Remove-Item "Cert:\LocalMachine\$s\$tp" -Force -ErrorAction SilentlyContinue
           }
           $global:LASTEXITCODE = 0
+      - name: Every driver of rk3576 goes into the store (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          # Last: nothing takes these out again.
+          $p = 'C:\rkpkg\rk3576-drivers'
+          $o = & powershell -NoProfile -ExecutionPolicy Bypass -File "$p\install-online.ps1" -Board rk3576 -SkipChecks
+          $rc = $LASTEXITCODE; $o | Out-Host
+          if ($rc -ne 0) { throw "install-online.ps1 -Board rk3576: exit $rc" }
+          $staged = @($o | Where-Object { $_ -match '^([\w-]+): staged ' } | ForEach-Object { ($_ -split ':')[0] } | Sort-Object -Unique)
+          $want = @(Get-Content "$p\boards\rk3576.txt" | Where-Object { $_ } | Sort-Object -Unique)
+          if (($staged -join ' ') -ne ($want -join ' ')) { throw "staged $staged, want $want" }
+          if (Test-Path C:\ProgramData\RK3576\rk3588) { throw 'a record of rk3588 was made' }
+          # Its GPU table, and only that, goes with /uninstall; not when the
+          # file is another one by then.
+          $dat = 'C:\Windows\System32\acpitabl.dat'
+          # Without an answer to the question nothing changes; -SkipChecks does
+          # not ask. (The question comes after the checks, so the chip's says no here.)
+          'no' | & powershell -NoProfile -ExecutionPolicy Bypass -File "$p\install-online.ps1" -Board rk3576 -GpuTable | Out-Host
+          if ($LASTEXITCODE -ne 3 -or (Test-Path $dat)) { throw "rk3576 with the GPU table, not confirmed: exit $LASTEXITCODE" }
+          foreach ($foreign in $false, $true) {
+            & powershell -NoProfile -ExecutionPolicy Bypass -File "$p\install-online.ps1" -Board rk3576 -GpuTable -SkipChecks | Out-Host
+            if ($LASTEXITCODE -ne 0 -or (Get-FileHash $dat).Hash -ne (Get-FileHash "$p\acpi\rk3576-gpu.aml").Hash) { throw "rk3576 with the GPU table: exit $LASTEXITCODE" }
+            if ($foreign) { 'of others' | Set-Content $dat -Encoding ascii }
+            $n = @(Get-ChildItem C:\Windows\INF -Filter oem*.inf).Count
+            & cmd /c "$p\install.cmd /uninstall rk3576" | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "/uninstall rk3576: exit $LASTEXITCODE" }
+            if ((Test-Path $dat) -ne $foreign) { throw "acpitabl.dat after /uninstall, of others: $foreign" }
+            if (Test-Path C:\ProgramData\RK3576\gputable) { throw 'the record of the table is left' }
+            if (@(Get-ChildItem C:\Windows\INF -Filter oem*.inf).Count -ne $n) { throw '/uninstall rk3576 removed drivers' }
+          }
+          Remove-Item $dat
+          $global:LASTEXITCODE = 0
 
   online-verify:
     name: install.cmd /online follow-up check, simulated on a Windows runner
@@ -1064,7 +1191,7 @@ jobs:
       - name: Parse under Windows PowerShell 5.1
         shell: powershell
         run: |
-          foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'rk3588.ps1', 'uninstall-online.ps1', 'test_online.ps1') {
+          foreach ($f in 'install-online.ps1', 'mark-reinstall.ps1', 'verify-bound.ps1', 'rk3588.ps1', 'uninstall-online.ps1', 'gputable.ps1', 'chip.ps1', 'test_online.ps1') {
             $tok = $null; $err = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "tools\rk3576-drivers\$f"), [ref]$tok, [ref]$err)
             if ($err) { $err | Out-Host; throw "$f does not parse" }

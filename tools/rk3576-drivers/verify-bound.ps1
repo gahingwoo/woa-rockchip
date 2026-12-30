@@ -64,6 +64,10 @@
 #    reads from maliwddm's trace whether the GPU has a temperature and tells
 #    the signed-in users when it has none (the driver then keeps the
 #    firmware's GPU clock). Only says so, changes nothing.
+# 3b. Boards rk3588 and rk3576: says whether the GPU, and what else the
+#    package's ACPI table can have (gputable.ps1; its devices have _UID 9), came
+#    from the firmware or from the table, and tells the users when something of
+#    the table is not there.
 # 2c. The Ethernet adapter (expected.json "fallback"): when it has no driver
 #    now, or does not start on the new one, takes the new package out of
 #    the driver store (pnputil /delete-driver /uninstall), so that Windows
@@ -108,7 +112,7 @@ if ($Notice) {
     if (Test-Path -LiteralPath $noticeFile) {
         Add-Type -AssemblyName PresentationFramework
         $t = (Get-Content -LiteralPath $noticeFile) -join "`r`n"
-        [void][System.Windows.MessageBox]::Show($t, 'RK3576 drivers')
+        [void][System.Windows.MessageBox]::Show($t, 'Rockchip drivers')
     }
     exit 0
 }
@@ -261,6 +265,36 @@ function Show-GpuTemp {
     if (Test-UserPresent (Get-OwnerSids)) {
         Act 'tell the signed-in users about the GPU temperature' {
             # Not on Windows Home; the log and the event have it too.
+            $msg = Join-Path $Sys 'msg.exe'
+            if (Test-Path -LiteralPath $msg) { & $msg * /time:86400 $m }
+        }
+    }
+}
+
+# 3b. Where the devices of the table come from. $parts: what was put into it.
+$TableDevices = @{
+    'rk3588' = @(@('gpu', 'RKCP7410', 'GPU'), @('video', 'RKCP0381', 'video decoder'), @('video', 'RKCP0981', 'AV1 decoder'))
+    'rk3576' = @(, @('gpu', 'RKCP7402', 'GPU'))
+}
+function Show-TableDevices([string]$board, [string[]]$parts) {
+    $ids = if ($sim) { @($sim.devices.PSObject.Properties | ForEach-Object { $_.Name }) }
+           else { @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | ForEach-Object { $_.InstanceId }) }
+    $gone = @()
+    foreach ($d in $TableDevices[$board]) {
+        $have = @($ids | Where-Object { $_ -like "ACPI\$($d[1])\*" })
+        $mine = $parts -contains $d[0]
+        if ($have -contains "ACPI\$($d[1])\9") { Say "$($d[2]): from the table of the driver package (System32\acpitabl.dat), $($have -join ', ')" }
+        elseif ($have.Count) { Say "$($d[2]): from the firmware, $($have -join ', ')$(if ($mine) { '; the table in System32\acpitabl.dat hides its own and may stay' })" }
+        elseif ($mine) { Say "$($d[2]): in the table, but not there"; $gone += $d[2] }
+        elseif ($d[0] -eq 'gpu') { Say "$($d[2]): none, neither from the firmware nor from a table" }
+    }
+    if (-not $gone.Count) { return }
+    $m = "The GPU table is in Windows, but this is not there: $($gone -join ', '). It did not get power, or Windows did not load the table (test signing is off). " +
+         "Nothing else is changed. To take the table out: install.cmd /uninstall $board, then restart."
+    Say $m
+    Write-Event 'WARNING' $m
+    if (Test-UserPresent (Get-OwnerSids)) {
+        Act 'tell the signed-in users about the GPU table' {
             $msg = Join-Path $Sys 'msg.exe'
             if (Test-Path -LiteralPath $msg) { & $msg * /time:86400 $m }
         }
@@ -463,7 +497,7 @@ try {
         Say "${tag}: done, BINARY_PATH_NAME $now, from the $($sv.inf) $($sv.date),$($sv.version) package$fv"
     }
     if ($svcBad.Count) {
-        Write-Event 'WARNING' "RK3576 drivers $($exp.package): the service(s) $($svcBad -join ', ') do not run the image this package set up. See $logFile."
+        Write-Event 'WARNING' "Rockchip drivers $($exp.package): the service(s) $($svcBad -join ', ') do not run the image this package set up. See $logFile."
     }
 
     if ($exp.PSObject.Properties['audio'] -and $exp.audio) {
@@ -489,7 +523,7 @@ try {
             Say "$($e.id) ($($e.dir)): does not work with $wtext, has [$btext]"
             $ok = Restore-Old $e
             $back += $e.dir
-            $t = "RK3576 drivers $($exp.package): the network adapter did not start with the new $($e.dir) $($e.version). $(if ($ok) { 'It is back on the driver it had.' } else { 'Going back to the old driver did not work: run install.cmd /online again.' }) See $logFile."
+            $t = "Rockchip drivers $($exp.package): the network adapter did not start with the new $($e.dir) $($e.version). $(if ($ok) { 'It is back on the driver it had.' } else { 'Going back to the old driver did not work: run install.cmd /online again.' }) See $logFile."
             Write-Event 'WARNING' $t
             continue
         }
@@ -503,12 +537,13 @@ try {
         if ($back.Count) { Say "every device but the network adapter ($($back -join ', ')) took its new driver" }
         else {
             Say 'every device took its new driver'
-            Write-Event 'INFORMATION' "RK3576 drivers $($exp.package): every updated device took its new driver."
+            Write-Event 'INFORMATION' "Rockchip drivers $($exp.package): every updated device took its new driver."
         }
+        if ($exp.board -in 'rk3588', 'rk3576') { Show-TableDevices $exp.board @($exp.gputable | Where-Object { $_ }) }
         if ($exp.board -eq 'rk3588') { Show-GpuTemp }
         Remove-Tasks
     } elseif ([int]$st.retries -ge [int]$st.max) {
-        $t = "RK3576 drivers $($exp.package): $($bad.Count) device(s) still on the old driver after $($st.retries) retry: $($bad -join ', '). See $logFile."
+        $t = "Rockchip drivers $($exp.package): $($bad.Count) device(s) still on the old driver after $($st.retries) retry: $($bad -join ', '). See $logFile."
         Say "giving up: $t"
         Write-Event 'WARNING' $t
         Remove-Tasks
@@ -522,7 +557,7 @@ try {
             & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here 'mark-reinstall.ps1')
             Get-Content -LiteralPath $ml | ForEach-Object { Say "  $_" }
         }
-        $t = "RK3576 drivers $($exp.package): $($bad.Count) device(s) did not take the new driver at this boot ($($bad -join ', ')). They are marked again; one more restart of Windows finishes the update."
+        $t = "Rockchip drivers $($exp.package): $($bad.Count) device(s) did not take the new driver at this boot ($($bad -join ', ')). They are marked again; one more restart of Windows finishes the update."
         Say "retry $($st.retries) of $($st.max): marked again"
         Write-Event 'WARNING' $t
         $short = "One more restart of Windows finishes the Rockchip driver update: $($bad.Count) device(s) did not take the new driver at this boot and are marked again."
@@ -550,7 +585,7 @@ try {
             }
         } else {
             Say 'nobody is signed in: restarting in 60 seconds'
-            Act 'restart in 60 seconds' { & shutdown /r /t 60 /d p:2:4 /c 'RK3576 drivers: restarting once to finish a driver update.' }
+            Act 'restart in 60 seconds' { & shutdown /r /t 60 /d p:2:4 /c 'Rockchip drivers: restarting once to finish a driver update.' }
         }
     }
 } catch {

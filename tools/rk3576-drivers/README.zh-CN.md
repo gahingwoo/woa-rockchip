@@ -35,6 +35,7 @@ Maskrom Studio 按所选的板子安装它。从[最新正式版](https://github
   只有加 `/optional` 才装的：实验性的[视频编码器](../../docs/video-encoder.zh-CN.md)（`rkvenc`）。
 - 泰山派 3M：另有 RK3576 编码器用的 `rkvenc`（H.264）。CM5-IO 和 ROCK 4D 要加 `/optional`。
 - 泰山派 3M 和 CM5-IO：另有 `rkusbcpd`，管 USB-C 口上的显示器和这个口的 5 V，固件要声明这个接口（"USB-C DisplayPort" 打开）。
+- 其他任何 RK3576 板子，固件用 edk2-rk3576 构建（`rk3576`）：芯片自身的驱动，见[下文](#其他-rk3576-板子)。
 - 其他任何 RK3588 或 RK3588S 板子（`rk3588`）：GPU、视频解码、NPU 和 USB 2.0 口，见[下文](#其他-rk3588-板子)。
 
 Windows 10（19041 到 19045）和 Windows 11 各装适合自己版本号的驱动：Windows 10 上以太网用
@@ -51,6 +52,8 @@ Windows 10（19041 到 19045）和 Windows 11 各装适合自己版本号的驱�
     install.cmd /online rock4d
     shutdown /r /t 0
 
+它先按 CPU 核心和中断控制器检查电脑用的是不是这块板子的芯片，不是就不做任何改动。
+
 装完尽快重启。重启之前不要停用、启用或重启任何设备，尤其是显卡：Windows 会在桌面运行时换掉它的驱动，关机可能卡住。
 
 它只暂存驱动（`pnputil /add-driver`，从不加 `/install`：现在什么都不会启动），
@@ -65,7 +68,7 @@ Windows 10（19041 到 19045）和 Windows 11 各装适合自己版本号的驱�
 
 从 0.6.1 之前的驱动包升级时，旧的音频设备（`CSAUDIO\RK&CLTR\0` 等）会留下来，Windows 会在它们之后给新端点编号（“Microphone (4- Rockchip I2S Audio (WDM))”）。同一个任务会删除这些不在线的旧实例及其端点，并重新编号；名字在下次重启后生效。
 
-想先看会标记哪些设备（不做任何改动）：
+屏幕上只显示每个驱动和接下来要做什么；设备、服务和文件的细节都在最后给出的日志里。想先看全部内容而不做任何改动：
 
     powershell -ExecutionPolicy Bypass -File install-online.ps1 -Board rock4d -Plan
 
@@ -76,7 +79,29 @@ Windows 10（19041 到 19045）和 Windows 11 各装适合自己版本号的驱�
 DISM 把驱动包放进镜像的 DriverStore。它是否会把已有的 SD/eMMC 主控服务切到新映像，还没在板子上确认过：
 首次启动后运行一次 `install.cmd /online <board>`，没切过去它就切，已经切过去则什么也不做。它还会删除旧的音频设备（见上）。
 
-板子写 `tspi3m`、`cm5io`、`rock4d`、`tspi1m` 或 `tspi4m`；其他 RK3588 板子写 `rk3588`。
+板子写 `tspi3m`、`cm5io`、`rock4d`、`tspi1m` 或 `tspi4m`；其他 RK3576 板子写 `rk3576`，其他 RK3588 板子写 `rk3588`。
+
+## 其他 RK3576 板子
+
+适用于固件用 [edk2-rk3576](https://github.com/gahingwoo/edk2-rk3576#from-a-new-board-to-windows-or-linux) 构建的板子，Windows 10（19041 起）或 Windows 11（到 23H2）。
+
+    install.cmd /online rk3576
+    install.cmd W:\ rk3576
+
+第一行用于正在运行的 Windows：先检查 ARM64、管理员权限、Secure Boot、测试签名，以及固件是否描述了 GPU（`ACPI\RKCP7402`）。
+缺什么就告诉你怎么做，并且不做任何改动。第二行用于 WinPE，不检查板子：新装的 Windows 第一次启动前就需要 eMMC、SD 和 NVMe 驱动。
+
+| 安装的驱动 | 固件描述了什么就能用 |
+|---|---|
+| eMMC、SD 和 SDIO、GPIO、I2C、DMA、SPI、以太网、视频解码、GPU、显示、NPU | 对应的模块，公用的表里已有 |
+| Windows 10 上的 NVMe（`rk3xnvme`） | PCIe |
+| HDMI 音频、ES8388 codec（`es8323`） | 音频总线；I2C 上的 codec |
+| ADC 按键和耳机检测（`rk3xsaradc`）、40-pin UART、LED（`rkled`） | 板子自己的表 |
+| RK806 的电源键（`rk806pwrkey`） | `PwrKey.asl` |
+| 用 FUSB302 的 USB-C 口（`rkusbcpd`）：DisplayPort、5 V | FUSB302，写成 `RKCP7302` |
+| H.264 编码器（`rkvenc`，实验性） | `Venc.asl` |
+
+没有对应设备的驱动只是等着，不改变任何东西。已经在用别人驱动的设备保持不变。Wi-Fi 和蓝牙模块、触摸屏、HAT EEPROM 属于某块板子自己的电路，所以不装。USB 用 Windows 自带的驱动。
 
 ## 其他 RK3588 板子
 
@@ -111,6 +136,43 @@ DISM 把驱动包放进镜像的 DriverStore。它是否会把已有的 SD/eMMC 
 
 固件不提供 GPU 温度时，驱动会自己保持固件设的 GPU 频率。重启两分钟后会弹出消息说明（家庭版没有），
 `%ProgramData%\RK3576\drivers\verify-bound.log` 里也有。
+
+## 固件里没有 GPU
+
+适用于 `rk3588` 和 `rk3576`：安装时提示 “The firmware does not describe the GPU”，而你的板子又没有带 GPU 的固件。
+带 GPU 的新固件仍然是更好的办法；以后换成这种固件时，这张表可以留着，它会自己隐藏。
+
+    install.cmd /online rk3588 /gputable
+    shutdown /r /t 0
+
+（或 `rk3576`）。RK3588 的表里有 GPU 和视频解码，RK3576 的只有 GPU；加 `/nogpu` 或 `/novideo` 可以去掉其中一项。固件自己有的设备不会放进表里。除了驱动，它还把一张描述 GPU 的 ACPI 表放到 `System32\acpitabl.dat`，Windows 启动时会加载。
+这张表也负责给 GPU 上电；上电不成功就没有 GPU，其余一切照旧。以下情况安装会停下，不做任何改动：
+
+- 芯片和板子名不符，或者八个核心不全；
+- 固件里已经有 GPU，或者别的设备在用 GPU 的寄存器；
+- 已有一个不是这个包放的 `acpitabl.dat`；
+- 测试签名没打开、Secure Boot 开着，或者休眠开着（`powercfg /h off`；这张表在的时候不要打开休眠）。
+
+安装时会先说明以下几点，得到确认后才改动（`/yes` 表示直接同意）：
+
+- 这张表不设置 GPU 的电压，芯片过热时也不会让板子复位。**请装散热片。**固件已经启用的过热复位会保留。
+- 固件没有运行温度传感器时（edk2-rk3588 的正式版就是这样），RK3588 的 GPU 保持在约 297 MHz：桌面仍有每秒 60 帧，3D 大约是一半的速度。有传感器时驱动最高跑到 750 MHz，需要固件给出 750 mV。
+- 这张表在的时候，休眠和快速启动必须一直关着。
+
+表给不了 RK3588 板子的：NPU（供电来自板子上的稳压器），以及 USB 2.0 口上的 USB 1.1 设备（键盘、鼠标）。它们需要[我们的固件](https://github.com/gahingwoo/edk2-rk3588/releases/latest)。
+
+重启两分钟后，`verify-bound.log` 会写明 GPU 来自固件还是来自这张表。要去掉这张表：
+
+    install.cmd /uninstall rk3588
+    shutdown /r /t 0
+
+`/uninstall rk3588` 会连驱动一起删除，`/uninstall rk3576` 只删这张表。如果文件已经不是当初写入的那个，就不动它。
+
+**装了以后 Windows 启动不了：**反复断电再上电，直到出现自动修复。疑难解答 > 高级选项 > 命令提示符，找到 Windows 所在的盘（这里是 `C:`），运行后重启：
+
+    del C:\Windows\System32\acpitabl.dat
+
+源码和理由：[`tools/gpu-table`](../gpu-table/rk3576-gpu.asl)。
 
 ## Wi-Fi 固件和蓝牙 patchram
 
@@ -154,4 +216,4 @@ Windows 10 on Arm 的 Windows PowerShell 是 x86 程序；这时脚本经 `Sysna
 `.github/workflows/drivers.yml` 用同一个提交构建并签名本仓库的驱动（`build-woa.ps1`），
 从 wddm-mali 和 woa-rockchip-npu 最近一次成功的构建取 maliwddm 和 rknpu（rknpumcdm 取自同一次构建），按 SHA-256 取 worproject 的 v0.2 正式版，再运行 `assemble.py`；Windows 10 会装到的驱动若要求高于 KMDF 1.31，它会报错（GPU 和 NPU 只警告）。
 `test_assemble.py` 测试它；工作流还会在 Windows runner 上为每块板子规划一次在线安装，
-并用 `test_online.ps1` 拿虚构的设备跑一遍重启后的检查。`rk3588` 还会在 Windows on ARM runner 上（没有对应硬件）真正安装并卸载一次。
+并用 `test_online.ps1` 拿虚构的设备跑一遍重启后的检查。`rk3576` 还会在 Windows on ARM runner 上暂存一遍，`rk3588` 真正安装并卸载一次，都没有对应硬件。

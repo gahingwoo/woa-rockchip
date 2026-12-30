@@ -1,8 +1,11 @@
 # uninstall-online.ps1 - install.cmd /uninstall rk3588: remove what
 # install.cmd /online rk3588 added to this Windows, and nothing else.
+# /uninstall rk3576: only the GPU table of /gputable; the drivers stay.
 #
-#   uninstall-online.ps1 [-Plan]
+#   uninstall-online.ps1 [-Board rk3588|rk3576] [-Plan]
 #
+# 0. The GPU table (gputable.ps1): System32\acpitabl.dat goes when it still is
+#    the file that was written, by its SHA-256; another file is left alone.
 # Works from the record of that install (rk3588.ps1 says what is in it):
 # 1. removes the after-restart check, if it is this board's;
 # 2. removes the driver packages (pnputil /delete-driver /uninstall), the
@@ -20,10 +23,11 @@
 # Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
 # SPDX-License-Identifier: GPL-2.0-only
 
-param([switch]$Plan)
+param([string]$Board = 'rk3588', [switch]$Plan)
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $here 'rk3588.ps1')
+. (Join-Path $here 'gputable.ps1')
 $Sys = Join-Path $env:SystemRoot 'System32'
 if (-not [Environment]::Is64BitProcess) {
     $n = Join-Path $env:SystemRoot 'Sysnative'
@@ -37,7 +41,32 @@ function Do-Step([string]$what, [scriptblock]$do) {
 
 $me = New-Object Security.Principal.WindowsPrincipal ([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { Write-Host 'Run this from an administrator command prompt.'; exit 2 }
+
+# 0. The GPU table.
+$gt = Read-GtRecord
+$gtDone = $gt -and $gt.board -eq $Board
+if ($gtDone) {
+    $at = Join-Path $Sys 'acpitabl.dat'
+    switch (Get-GtFate $gt.hash (Get-GtHash $at)) {
+        'ours' { Do-Step 'remove the GPU table, System32\acpitabl.dat' { Remove-Item -LiteralPath $at -Force } }
+        'gone' { Write-Host 'The GPU table, System32\acpitabl.dat, is already gone.' }
+        'foreign' { Write-Host 'System32\acpitabl.dat is another file now, left alone.' }
+    }
+    if (-not $left) { Do-Step 'remove its record' { Remove-Item -LiteralPath $GtDir -Recurse -Force } }
+} elseif ($gt) { Write-Host "There is a GPU table for $($gt.board): install.cmd /uninstall $($gt.board) removes it." }
+if ($Board -ne 'rk3588') {
+    if (-not $gtDone) { Write-Host "There is no GPU table of install.cmd /online $Board /gputable on this Windows, so nothing was removed."; exit 2 }
+    if ($left) { Write-Host "$left step(s) failed. Run install.cmd /uninstall $Board again."; exit 1 }
+    if (-not $Plan) {
+        $top = Split-Path -Parent $GtDir
+        if (-not @(Get-ChildItem -LiteralPath $top -Force).Count) { Remove-Item -LiteralPath $top -Force }
+        Write-Host 'Done. The drivers stay. Restart Windows now (shutdown /r /t 0): without a GPU in the firmware the picture comes back through Basic Display.'
+    }
+    exit 0
+}
+
 if (-not (Test-R88State) -or -not (Test-Path -LiteralPath $R88File)) {
+    if ($gtDone) { exit $(if ($left) { 1 } else { 0 }) }
     Write-Host "There is no record of install.cmd /online rk3588 on this Windows ($R88File), so nothing was removed."
     Write-Host 'Drivers installed by hand: pnputil /enum-drivers lists them, pnputil /delete-driver oemNN.inf /uninstall removes one.'
     exit 2

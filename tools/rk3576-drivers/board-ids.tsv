@@ -7,6 +7,8 @@
 # v2.3-tspi1m.4, edk2-rk3588 for the TaishanPi 4M and other RK3588 boards).
 # When the firmware gets a new device, add its line here. What the boards
 # behind the id rk3588 have, and what may not be on its list: rk3588-ids.tsv.
+# rk3576 (any other board with firmware from edk2-rk3576) has the IDs of the
+# shared tables, and those a board of its kind may describe (drivers.tsv).
 #
 #   boards   comma list of board ids
 #   id       hardware ID (ACPI, or the bus ID of a card on the board)
@@ -17,40 +19,40 @@
 #
 # boards                    id                        builds  drivers
 # ROCK 4D: the firmware publishes no eMMC today; the driver waits there.
-tspi3m,cm5io,rock4d         ACPI\RKCP0D40             RK3576  dwcsdhc
-tspi3m,cm5io,rock4d         ACPI\RKCPFE2C             RK3576  dwcmshc
-tspi3m,cm5io                ACPI\RKCPFE2D             RK3576  dwcmshc
-cm5io,rock4d                PCI\CC_010802             19041-21999 rk3xnvme
-tspi3m,cm5io,rock4d         ACPI\RKCP3002             RK3576  rk3xgpio
-tspi3m,cm5io,rock4d         ACPI\RKCP3001             RK3576  rk3xi2c
-tspi3m,cm5io,rock4d         ACPI\ARMH0330             RK3576  pl330dma
-tspi3m,cm5io,rock4d         ACPI\RKCP6543             RK3576  dwc_eqos,dwc_eqos10
-tspi3m,cm5io,rock4d         ACPI\RKCP3003             RK3576  rk3xspi
-tspi3m,cm5io,rock4d         ACPI\RKCP0383             RK3576  vdpu383
+tspi3m,cm5io,rock4d,rk3576  ACPI\RKCP0D40             RK3576  dwcsdhc
+tspi3m,cm5io,rock4d,rk3576  ACPI\RKCPFE2C             RK3576  dwcmshc
+tspi3m,cm5io,rk3576         ACPI\RKCPFE2D             RK3576  dwcmshc
+cm5io,rock4d,rk3576         PCI\CC_010802             19041-21999 rk3xnvme
+tspi3m,cm5io,rock4d,rk3576  ACPI\RKCP3002             RK3576  rk3xgpio
+tspi3m,cm5io,rock4d,rk3576  ACPI\RKCP3001             RK3576  rk3xi2c
+tspi3m,cm5io,rock4d,rk3576  ACPI\ARMH0330             RK3576  pl330dma
+tspi3m,cm5io,rock4d,rk3576  ACPI\RKCP6543             RK3576  dwc_eqos,dwc_eqos10
+tspi3m,cm5io,rock4d,rk3576  ACPI\RKCP3003             RK3576  rk3xspi
+tspi3m,cm5io,rock4d,rk3576  ACPI\RKCP0383             RK3576  vdpu383
 # On by default there; CM5-IO and ROCK 4D have it as a firmware option.
-tspi3m                      ACPI\RKCP0510             RK3576  rkvenc
-tspi3m,cm5io,rock4d         ACPI\RKCP0ADC             RK3576  rk3xsaradc
-tspi3m,cm5io,rock4d         ACPI\RKCP3006             RK3576  rk3xuart
-cm5io,rock4d                ACPI\RKCP806B             RK3576  rk806pwrkey
-tspi3m,cm5io,rock4d         ACPI\RKCP1ED0             RK3576  rkled
+tspi3m,rk3576               ACPI\RKCP0510             RK3576  rkvenc
+tspi3m,cm5io,rock4d,rk3576  ACPI\RKCP0ADC             RK3576  rk3xsaradc
+tspi3m,cm5io,rock4d,rk3576  ACPI\RKCP3006             RK3576  rk3xuart
+cm5io,rock4d,rk3576         ACPI\RKCP806B             RK3576  rk806pwrkey
+tspi3m,cm5io,rock4d,rk3576  ACPI\RKCP1ED0             RK3576  rkled
 rock4d                      ACPI\RKCP2416             RK3576  rkeeprom
 tspi3m                      ACPI\RKCP9271             RK3576  gt9271
 tspi3m                      ACPI\RKCP4345             RK3576  bcm4345bt
 cm5io                       ACPI\RKCP4362             RK3576  bcm4345bt
 tspi3m                      SD\VID_02D0&PID_A9BF&FN_1 RK3576  bcmwlwdi,bcmwlwifi
 cm5io                       SD\VID_02D0&PID_AAE8&FN_1 RK3576  bcmwlwdi,bcmwlwifi
-tspi3m,cm5io,rock4d         ACPI\RKCP3004             RK3576  rk3xi2sbus
-tspi3m,cm5io,rock4d         CSAUDIO\RK&CLTR           RK3576  csaudiork3x
-tspi3m,cm5io,rock4d         ACPI\RKCP8388             RK3576  es8323
-tspi3m,cm5io,rock4d         ACPI\HYMB0001             RK3576  rk3576-null
-tspi3m,cm5io,rock4d         ACPI\RKCP0806             RK3576  rk3576-null
-tspi3m,cm5io,rock4d         ACPI\RKCP3005             RK3576  rk3576-null
-rock4d                      ACPI\HISI0031             RK3576  rk3576-null
-tspi3m,cm5io,rock4d         ACPI\AMZN0001             RK3576  rk3576-null
-tspi3m,cm5io,rock4d         ACPI\RKCP7402             RK3576  maliwddm
-tspi3m,cm5io                ACPI\RKCP7302             22000-  rkusbcpd
-tspi3m,cm5io,rock4d         ACPI\RKCP7403             RK3576  malivop
-tspi3m,cm5io,rock4d         ACPI\RKCP3576             RK3576  rknpu
+tspi3m,cm5io,rock4d,rk3576  ACPI\RKCP3004             RK3576  rk3xi2sbus
+tspi3m,cm5io,rock4d,rk3576  CSAUDIO\RK&CLTR           RK3576  csaudiork3x
+tspi3m,cm5io,rock4d,rk3576  ACPI\RKCP8388             RK3576  es8323
+tspi3m,cm5io,rock4d,rk3576  ACPI\HYMB0001             RK3576  rk3576-null
+tspi3m,cm5io,rock4d,rk3576  ACPI\RKCP0806             RK3576  rk3576-null
+tspi3m,cm5io,rock4d,rk3576  ACPI\RKCP3005             RK3576  rk3576-null
+rock4d,rk3576               ACPI\HISI0031             RK3576  rk3576-null
+tspi3m,cm5io,rock4d,rk3576  ACPI\AMZN0001             RK3576  rk3576-null
+tspi3m,cm5io,rock4d,rk3576  ACPI\RKCP7402             RK3576  maliwddm
+tspi3m,cm5io,rk3576         ACPI\RKCP7302             22000-  rkusbcpd
+tspi3m,cm5io,rock4d,rk3576  ACPI\RKCP7403             RK3576  malivop
+tspi3m,cm5io,rock4d,rk3576  ACPI\RKCP3576             RK3576  rknpu
 
 tspi1m                      ACPI\RKCP6D40             19041-  dwcsdhc
 tspi1m                      ACPI\RKCP6E2C             19041-  dwcmshc

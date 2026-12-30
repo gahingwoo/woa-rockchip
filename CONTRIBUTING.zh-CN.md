@@ -39,7 +39,7 @@ install.cmd /online tspi3m
 shutdown /r /t 0
 ```
 
-板子名：`tspi3m`、`cm5io`、`rock4d`、`tspi1m`、`tspi4m`，其他 RK3588 板子用 `rk3588`。
+板子名：`tspi3m`、`cm5io`、`rock4d`、`tspi1m`、`tspi4m`，其他 RK3576 板子用 `rk3576`，其他 RK3588 板子用 `rk3588`。
 
 **出了问题，但 Windows 能启动：**设备管理器，找到设备，驱动程序，**回退驱动程序**。
 

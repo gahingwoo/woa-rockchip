@@ -11,7 +11,7 @@
 | **正式支持** | ArmSoM CM5-IO、JLCLab (LCKFB) TaishanPi 3M、Radxa ROCK 4D（RK3576）；[TaishanPi 1M](docs/boards/tspi1m-windows.zh-CN.md)（RK3566）；[TaishanPi 4M](docs/boards/tspi4m-windows.zh-CN.md)（RK3588） | 板子在我们手上，出问题我们修 |
 | **用户确认能用** | Orange Pi 5 Pro（RK3588S） | 我们没有这块板。有用户在上面用我们的显卡驱动运行 Windows 11 25H2 |
 | **可以试** | 其他 RK3588 和 RK3588S 板子，例如 ROCK 5B、Orange Pi 5、NanoPC-T6 | 同样的芯片，同样的驱动：显卡、视频解码、NPU、USB 2.0。还没有人告诉我们结果。先下载[你那块板的固件](https://github.com/gahingwoo/edk2-rk3588/releases/latest)：[一步一步来](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.zh-CN.md) |
-| **需要移植** | 其他 RK3576 板子，例如 ArmSoM Sige5、NanoPi M5 | 驱动适合这种芯片，但板子要先有自己的[固件](https://github.com/gahingwoo/edk2-rk3576) |
+| **需要移植** | 其他 RK3576 板子，例如 ArmSoM Sige5、NanoPi M5 | 驱动适合这种芯片，但板子要先有自己的[固件](https://github.com/gahingwoo/edk2-rk3576)，然后用 [`rk3576`](tools/rk3576-drivers/README.zh-CN.md#其他-rk3576-板子) 安装驱动 |
 
 试过哪块板？不管成不成功，请填一份简短的[板子报告](https://github.com/gahingwoo/wddm-mali/issues/new?template=board_report.yml)。能用的板子会在这张表里升级。我们没有的板子，我们尽力帮忙，但不保证能修好。
 
@@ -53,6 +53,7 @@
 | BuzzTV PowerStation 6 | RK3588 | 有驱动 | 有驱动 | - | 有驱动 | worproject 的驱动 |
 
 - [我们的固件](https://github.com/gahingwoo/edk2-rk3588/releases/latest)已经打开了这些功能，表里每块板都有自己的镜像。USB 2.0 需要 Windows 11 24H2 及以上：[一步一步来](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.zh-CN.md)。
+- 想保留现在的固件，而它没有显卡支持？用[驱动包里的一张表](tools/rk3576-drivers/README.zh-CN.md#固件里没有-gpu)也能用上显卡和视频解码，但速度较慢，也没有 NPU。
 - SATA 和 USB 3 用 Windows 自带的驱动。NVMe 也是，但在 RK3588 上，Windows 用自带的 NVMe 驱动可能会卡死。SD 卡和 eMMC 用 [worproject 的驱动](https://github.com/worproject/Rockchip-Windows-Drivers)。
 - 表里没有，但也是 RK3588？先要有这块板子的[固件移植](https://github.com/edk2-porting/edk2-rk3588)，然后同样的驱动就能用。
 

@@ -57,6 +57,8 @@ has the untested build of `main`).
   and the ROCK 4D it comes with `/optional`.
 - TaishanPi 3M and CM5-IO: also `rkusbcpd`, monitors on USB-C and the port's
   5 V, for firmware that declares the port ("USB-C DisplayPort" on).
+- Any other RK3576 board with firmware built from edk2-rk3576 (`rk3576`):
+  the drivers of the chip, see [below](#any-other-rk3576-board).
 - Any other RK3588 or RK3588S board (`rk3588`): the GPU, the video decoders,
   the NPU and the USB 2.0 ports, see [below](#any-other-rk3588-board).
 
@@ -76,6 +78,9 @@ Into a running Windows, from an administrator prompt, then restart:
 
     install.cmd /online rock4d
     shutdown /r /t 0
+
+It first checks that the computer has the chip of that board, by its cores and
+its interrupt controller, and changes nothing when it has another one.
 
 Restart soon, and until then do not disable, enable or restart a device, the
 graphics adapter above all: Windows would swap its driver under the running
@@ -111,7 +116,8 @@ endpoints after them ("Microphone (4- Rockchip I2S Audio (WDM))"). The same
 task removes the old non-present instances and their endpoints and
 renumbers the names; they show at the next restart.
 
-To see what would be marked, without changing anything:
+The console shows each driver and what to do next; every device, service and
+file is in the log it names at the end. To see all of it without changing anything:
 
     powershell -ExecutionPolicy Bypass -File install-online.ps1 -Board rock4d -Plan
 
@@ -125,8 +131,38 @@ board: after the first boot, `install.cmd /online <board>` points it there
 if it is not (and does nothing if it is), and removes the old audio
 devices (see above).
 
-The board is `tspi3m`, `cm5io`, `rock4d`, `tspi1m` or `tspi4m`, or `rk3588`
-for any other RK3588 board.
+The board is `tspi3m`, `cm5io`, `rock4d`, `tspi1m` or `tspi4m`; `rk3576` for
+any other RK3576 board and `rk3588` for any other RK3588 board.
+
+## Any other RK3576 board
+
+For a board whose firmware is built from
+[edk2-rk3576](https://github.com/gahingwoo/edk2-rk3576#from-a-new-board-to-windows-or-linux).
+Windows 10 (19041 and later) or Windows 11 up to 23H2.
+
+    install.cmd /online rk3576
+    install.cmd W:\ rk3576
+
+The first line is for the running Windows: it checks ARM64, administrator
+rights, Secure Boot, test signing and that the firmware describes the GPU
+(`ACPI\RKCP7402`). If something is missing it says what to do and changes
+nothing. The second is for WinPE, where it checks nothing of the board: a new
+Windows needs the eMMC, SD and NVMe drivers before its first start.
+
+| Installed | Works when the firmware describes |
+|---|---|
+| eMMC, SD and SDIO, GPIO, I2C, DMA, SPI, Ethernet, video decoder, GPU, display, NPU | the block; the shared tables do |
+| NVMe on Windows 10 (`rk3xnvme`) | PCIe |
+| audio over HDMI, ES8388 codec (`es8323`) | the audio bus; the codec on its I2C bus |
+| keys on the ADC, headphone detect (`rk3xsaradc`), 40-pin UART, LEDs (`rkled`) | the board's own table for it |
+| power button of the RK806 (`rk806pwrkey`) | `PwrKey.asl` |
+| USB-C with a FUSB302 (`rkusbcpd`): DisplayPort, 5 V | the FUSB302 as `RKCP7302` |
+| H.264 encoder (`rkvenc`, experimental) | `Venc.asl` |
+
+A driver without its device waits and changes nothing. A device that already
+has somebody else's driver keeps it. Left out, because they
+belong to one board's own circuit: Wi-Fi and Bluetooth modules, touch screens,
+the HAT EEPROM. USB works with the drivers of Windows.
 
 ## Any other RK3588 board
 
@@ -174,6 +210,60 @@ else is left out on purpose:
 Without a GPU temperature from the firmware the driver keeps the firmware's
 GPU clock by itself. A message says so two minutes after the restart (not on
 Windows Home); it is in `%ProgramData%\RK3576\drivers\verify-bound.log` too.
+
+## A firmware without the GPU
+
+For `rk3588` and `rk3576`, when the install says "The firmware does not describe
+the GPU" and there is no firmware for your board that does. Newer firmware with
+the GPU in it is still the better way; the table can stay when it comes, since
+it hides itself then.
+
+    install.cmd /online rk3588 /gputable
+    shutdown /r /t 0
+
+(or `rk3576`). The RK3588's table has the GPU and the video
+decoder, the RK3576's the GPU; `/nogpu` and `/novideo` leave one out. What the firmware has itself is never
+in the table. Besides the drivers this puts an ACPI table with the GPU into
+`System32\acpitabl.dat`, which Windows loads at its start. The table also gives
+the GPU power. When that does not work there is no GPU, and the rest runs as
+before. The install stops and changes nothing when
+
+- the chip is not the one of the board id, or does not have all its eight cores,
+- the firmware has the GPU already, or another device uses its registers,
+- there is an `acpitabl.dat` that is not from this package,
+- test signing is off, Secure Boot is on, or hibernation is on
+  (`powercfg /h off`; leave it off while the table is there).
+
+It says this first, and asks before it changes anything (`/yes` answers that):
+
+- The table does not set the GPU's voltage, and nothing in it resets the board
+  when the chip gets too hot. **Fit a heatsink.** A reset the firmware has armed stays.
+- When the firmware runs no temperature sensor, as the edk2-rk3588 releases, the
+  RK3588's GPU stays near 297 MHz: the desktop runs at 60 frames a second, 3D at
+  about half the speed. With one the driver goes up to 750 MHz, which needs
+  750 mV from the firmware.
+- Hibernation and fast startup must stay off while the table is there.
+
+What no table gives an RK3588 board: the NPU, whose supply is a regulator of
+the board, and USB 1.1 devices on the USB 2.0 ports (keyboard, mouse). They
+need [our firmware](https://github.com/gahingwoo/edk2-rk3588/releases/latest).
+
+Two minutes after the restart `verify-bound.log` says whether the GPU came from
+the firmware or from the table. To take the table out:
+
+    install.cmd /uninstall rk3588
+    shutdown /r /t 0
+
+`/uninstall rk3588` also removes the drivers, `/uninstall rk3576` only the
+table. A file that is not the one written is left alone.
+
+**Windows does not start with it:** switch the power off and on until Automatic
+Repair opens. Troubleshoot > Advanced options > Command Prompt, find the drive
+of Windows (here `C:`), then restart:
+
+    del C:\Windows\System32\acpitabl.dat
+
+Sources and the reasons: [`tools/gpu-table`](../gpu-table/rk3576-gpu.asl).
 
 ## Wi-Fi firmware and Bluetooth patchram
 
@@ -239,5 +329,6 @@ the same run), worproject's v0.2 release by SHA-256, and runs
 `assemble.py`, which fails if a driver Windows 10 gets asks for more than
 KMDF 1.31 (a warning for the GPU and NPU). `test_assemble.py` tests it; the workflow also plans an
 online install of each board on a Windows runner, and `test_online.ps1`
-runs the follow-up check against made-up devices. `rk3588` is also installed
-and uninstalled for real on a Windows on ARM runner, without the hardware.
+runs the follow-up check against made-up devices. `rk3576` is also staged on a
+Windows on ARM runner, `rk3588` installed
+and uninstalled there, both without the hardware.

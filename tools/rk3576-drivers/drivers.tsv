@@ -5,14 +5,30 @@
 # blocks inside the SoC (GPU, video decoders, NPU, USB 2.0 hosts), none that
 # depend on the board's wiring. worproject's drivers bind the USB 2.0 hosts
 # too: install-online.ps1 leaves ours out where theirs is in use.
+# Board id rk3576 is any other RK3576 board whose firmware is built from
+# edk2-rk3576: the SoC's own blocks and what the firmware's shared tables
+# (Silicon/Rockchip/RK3576/AcpiTables) describe. Nothing else has drivers for
+# such a board, so it goes in online and from WinPE, storage hosts included.
+# Beyond "all" it has the rows whose INF binds only an ACPI ID that the
+# firmware's author describes on purpose, and which wait without it:
+#   rk806pwrkey  PwrKey.asl is a shared table; the RK806 is the SoC's PMIC
+#   rkusbcpd     the FUSB302's bus, interrupt and 5 V pin come from the table
+#   rkvenc       a block of the SoC; Venc.asl is a shared table
+# and rk3xnvme, which binds every NVMe drive: on Windows 10 the inbox stornvme
+# faults on the SoC's PCIe controller, whatever the board is. Without a drive
+# it does nothing.
+# Left out, one board's own circuit: rkeeprom (HAT EEPROM), gt9271 (touch),
+# bcm4345bt, bcmwlwdi, bcmwlwifi (radio modules, with firmware per module).
 #
 # One line per driver folder of the package (drivers\<dir>). Columns, separated
 # by tabs or spaces:
 #   dir       the folder in the package, and the name the boards\ lists use
 #   default   boards it is installed on by default: "all", a comma list of
-#             board ids (tspi3m, cm5io, rock4d, tspi1m, tspi4m, rk3588), or "-".
-#             "all" is the three RK3576 boards; the TaishanPi 1M (RK3566)
-#             and 4M (RK3588) are named where a driver is for them too
+#             board ids (tspi3m, cm5io, rock4d, rk3576, tspi1m, tspi4m,
+#             rk3588), or "-". "all" is every RK3576 board: the three with a
+#             name and rk3576. So a driver for something only our three
+#             boards have names them instead. The TaishanPi 1M (RK3566) and
+#             4M (RK3588) are named where a driver is for them too
 #             ("all,tspi1m").
 #   optional  boards it is installed on only on request (install.cmd /optional,
 #             Maskrom Studio: never), or "-"
@@ -41,7 +57,7 @@
 dwcsdhc      all,tspi1m,tspi4m -      woa    eMMC (dwcsdhc)
 dwcmshc      all,tspi1m     -         woa    SD card and SDIO (dwcmshc)
 wp-dwcmshc   tspi4m         -         wp     SD card of the TaishanPi 4M (worproject dwcmshc, RK3588 build)
-rk3xnvme     cm5io,rock4d   -         woa    19041-21999  NVMe for Windows 10 (rk3xnvme; Windows 11 keeps stornvme)
+rk3xnvme     cm5io,rock4d,rk3576 -       woa    19041-21999  NVMe for Windows 10 (rk3xnvme; Windows 11 keeps stornvme)
 rk3xnvme11   tspi4m         -         woa    22000-  NVMe of the TaishanPi 4M (rk3xnvme for the RK3588; stornvme hangs Windows there)
 rk3xgpio     all,tspi1m,tspi4m -      woa    GPIO
 rk3xi2c      all,tspi1m,tspi4m -      woa    I2C
@@ -52,7 +68,7 @@ rk3xspi      all            -         woa    SPI
 vdpu383      all,tspi4m,rk3588 -         woa    Video decoder (VDPU383; VDPU381 and the AV1 decoder on the TaishanPi 4M)
 rk3xsaradc   all,tspi1m,tspi4m -      woa    ADC keys and headphone detect (SARADC)
 rk3xuart     all            -         woa    40-pin UART
-rk806pwrkey  cm5io,rock4d,tspi1m -    woa    Power button (RK806; RK809 on the TaishanPi 1M)
+rk806pwrkey  cm5io,rock4d,rk3576,tspi1m -  woa    Power button (RK806; RK809 on the TaishanPi 1M)
 rkled        all,tspi1m,tspi4m -      woa    Board LEDs
 rkeeprom     rock4d         -         woa    HAT EEPROM (ROCK 4D)
 gt9271       tspi3m,tspi4m  -         woa    Touch screen (GT9271)
@@ -76,9 +92,10 @@ rkohci       tspi4m,rk3588  -         woa    USB 1.1 devices on the RK3588 USB 2
 rtw8852bewifi tspi4m        -         woa    22000-  Wi-Fi of the TaishanPi 4M (RTL8852BE PCIe, WiFiCx)
 rtkbtusb     tspi4m         -         woa    Bluetooth of the TaishanPi 4M (RTL8852BE USB: the patch loader below the inbox BthUsb)
 # The firmware shows the device only with "Video encoder (experimental)" on:
-# the default on the TaishanPi 3M, off elsewhere, so there with /optional.
-rkvenc       tspi3m         tspi4m,cm5io,rock4d woa  Video encoder, experimental (RK3588: H.264, HEVC; RK3576: H.264; rkvenc and its Media Foundation encoders)
-rkusbcpd     tspi4m,tspi3m,cm5io - woa  USB-C port controller (FUSB302): DisplayPort on the port, hot-plug, and its 5 V
+# the default on the TaishanPi 3M, off on our other boards, so there with
+# /optional. On rk3576 the firmware's author decides, so it is there.
+rkvenc       tspi3m,rk3576  tspi4m,cm5io,rock4d woa  Video encoder, experimental (RK3588: H.264, HEVC; RK3576: H.264; rkvenc and its Media Foundation encoders)
+rkusbcpd     tspi4m,tspi3m,cm5io,rk3576 - woa  USB-C port controller (FUSB302): DisplayPort on the port, hot-plug, and its 5 V
 rk3xhdmirx   tspi4m         -         woa    HDMI IN of the TaishanPi 4M, as a camera (rk3xhdmirx)
 maliwddm     all,tspi1m,tspi4m,rk3588 -      gpu    GPU (Mali-G52, maliwddm, with the D3D and OpenGL user-mode drivers; RK3566 Mali-G52 2EE on the TaishanPi 1M, RK3588 Mali-G610 on the TaishanPi 4M)
 malivop      all            -         gpu    Display controller name (VOP2, null driver)

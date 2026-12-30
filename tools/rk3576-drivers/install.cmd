@@ -20,6 +20,22 @@ rem                                             It checks the Windows and the
 rem                                             firmware first (rk3588.ps1)
 rem   install.cmd /uninstall rk3588             removes what that installed
 rem                                             (uninstall-online.ps1)
+rem   install.cmd W:\ rk3576                    any other RK3576 board whose
+rem   install.cmd /online rk3576                firmware is built from
+rem                                             edk2-rk3576: the drivers of the
+rem                                             SoC (drivers.tsv says which).
+rem                                             /online checks the Windows and
+rem                                             the firmware first
+rem   install.cmd /online rk3588 /gputable      the same for a firmware that
+rem   install.cmd /online rk3576 /gputable      does not describe the GPU: also
+rem                                             puts an ACPI table with it into
+rem                                             System32\acpitabl.dat, after
+rem                                             more checks (gputable.ps1).
+rem                                             /nogpu and /novideo after it
+rem                                             leave a part out, /yes answers
+rem                                             its question
+rem   install.cmd /uninstall rk3576             takes that table out again
+rem                                             (/uninstall rk3588 does too)
 rem
 rem Which drivers go in depends on the target's Windows build:
 rem boards\<board>-builds.txt (and -builds-optional.txt) give each driver the
@@ -50,9 +66,12 @@ rem System32\drivers\rtw89), rtkbtusb the Bluetooth patch
 rem (drivers\rtkbtusb\install-firmware.ps1: System32\drivers\rtl_bt),
 rem downloaded the same way.
 rem
+rem /online first checks that this computer has the chip of <board>, and
+rem changes nothing when it has not (chip.ps1).
+rem
 rem <board> is tspi3m, cm5io, rock4d, tspi1m (TaishanPi 1M, RK3566) or
-rem tspi4m (TaishanPi 4M, RK3588); rk3588 is any other RK3588 board, online
-rem only.
+rem tspi4m (TaishanPi 4M, RK3588); rk3576 is any other RK3576 board with
+rem firmware from edk2-rk3576, rk3588 any other RK3588 board, online only.
 rem boards\<board>.txt lists the driver
 rem folders installed by default, boards\<board>-optional.txt the ones added
 rem with /optional (untested on that board). manifest.json says what each is.
@@ -87,12 +106,17 @@ if not exist "%HERE%boards\%B%.txt" (
 set OPTARG=%~3
 set VER=unknown
 if exist "%HERE%VERSION.txt" set /p VER=<"%HERE%VERSION.txt"
-echo RK3576 driver package %VER%, board %B%.
+echo Rockchip driver package %VER%, board %B%.
 
 if /i "%T%"=="/online" goto :online
 if /i "%T%"=="/uninstall" goto :uninstall
 if /i "%B%"=="rk3588" (
   echo Board rk3588 goes into a running Windows only: install.cmd /online rk3588.
+  exit /b 2
+)
+
+if /i "%OPTARG%"=="/gputable" (
+  echo /gputable goes into a running Windows only: install.cmd /online %B% /gputable.
   exit /b 2
 )
 
@@ -157,8 +181,8 @@ if defined FWG610 call :script_firmware "install-gpu-firmware.ps1" "Mali-G610 fi
 if defined FWRTW call :script_firmware "drivers\rtw8852bewifi\install-firmware.ps1" "RTL8852B Wi-Fi firmware"
 if defined FWRTKBT call :script_firmware "drivers\rtkbtusb\install-firmware.ps1" "RTL8852B Bluetooth patch"
 if defined ENC echo rkvenc: after the first boot, as administrator: powershell -ExecutionPolicy Bypass -File drivers\rkvenc\encoder.ps1 -On ^(needs "Video encoder (experimental)" on in the firmware setup^).
-echo RK3576 drivers %VER% added to %T%\.
-echo If %T%\ already had RK3576 drivers: after its first boot, run install.cmd /online %B% once, which moves the SD/eMMC host services to the new image if DISM did not and removes the audio devices an older package left behind.
+echo Rockchip drivers %VER% added to %T%\.
+echo If %T%\ already had Rockchip drivers: after its first boot, run install.cmd /online %B% once, which moves the SD/eMMC host services to the new image if DISM did not and removes the audio devices an older package left behind.
 echo If that Windows has started before: after its next boot, run install.cmd /online %B% once. A device that got no driver at the first start ^(code 28^) does not take one added from outside by itself.
 exit /b 0
 
@@ -260,15 +284,22 @@ net session >nul 2>&1 || (
   exit /b 2
 )
 set OPT=
-if /i "%~3"=="/optional" set OPT=-Optional
+set NO=
+for %%o in ("%~3" "%~4" "%~5" "%~6" "%~7" "%~8") do (
+  if /i "%%~o"=="/optional" set OPT=!OPT! -Optional
+  if /i "%%~o"=="/gputable" set OPT=!OPT! -GpuTable
+  if /i "%%~o"=="/yes" set OPT=!OPT! -Yes
+  for %%p in (gpu video) do if /i "%%~o"=="/no%%p" set NO=!NO!%%p,
+)
+if defined NO set OPT=!OPT! -Without "!NO!"
 call :native_ps
 if not defined PS set PS=powershell
 "%PS%" -NoProfile -ExecutionPolicy Bypass -File "%HERE%install-online.ps1" -Board %B% %OPT%
 exit /b %errorlevel%
 
 :uninstall
-if /i not "%B%"=="rk3588" (
-  echo Only install.cmd /online rk3588 keeps a record to uninstall from.
+if /i not "%B%"=="rk3588" if /i not "%B%"=="rk3576" (
+  echo Only install.cmd /online rk3588 keeps a record to uninstall from, and /gputable.
   exit /b 2
 )
 net session >nul 2>&1 || (
@@ -277,13 +308,16 @@ net session >nul 2>&1 || (
 )
 call :native_ps
 if not defined PS set PS=powershell
-"%PS%" -NoProfile -ExecutionPolicy Bypass -File "%HERE%uninstall-online.ps1"
+"%PS%" -NoProfile -ExecutionPolicy Bypass -File "%HERE%uninstall-online.ps1" -Board %B%
 exit /b %errorlevel%
 
 :usage
 echo Usage: install.cmd W:\ ^<board^> [/optional]
 echo        install.cmd /online ^<board^> [/optional]
 echo        install.cmd /online rk3588
-echo        install.cmd /uninstall rk3588
-echo ^<board^>: tspi3m, cm5io, rock4d, tspi1m or tspi4m; rk3588 for any other RK3588 board
+echo        install.cmd /online rk3588^|rk3576 /gputable [/nogpu] [/novideo] [/yes]
+echo        install.cmd /uninstall rk3588^|rk3576
+echo ^<board^>: tspi3m, cm5io, rock4d, tspi1m or tspi4m;
+echo          rk3576 for any other RK3576 board with firmware from edk2-rk3576;
+echo          rk3588 for any other RK3588 board, /online only
 exit /b 2

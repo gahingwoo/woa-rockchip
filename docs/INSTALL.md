@@ -16,7 +16,7 @@ USB stick made from our WinPE image. Installing erases Windows' target disk.
 | [TaishanPi 4M](boards/tspi4m-windows.md) | 11 23H2, then upgrade to 26H2 | [edk2-rk3588](https://github.com/gahingwoo/edk2-rk3588/releases/latest), the `tspi-4m` image |
 
 Windows 11 24H2 and later cannot start on the CM5-IO, the TaishanPi 3M and
-the ROCK 4D. Windows' own Setup does not work: it does not see the eMMC.
+the ROCK 4D, nor on any other RK3576 board. Windows' own Setup does not work: it does not see the eMMC.
 
 ## You need
 
@@ -53,6 +53,20 @@ The board has no eMMC: the firmware goes into its SPI flash and Windows onto
 an NVMe drive. The script above installs only to an eMMC, so use
 [Maskrom Studio](https://github.com/gahingwoo/maskrom-studio) with an SD
 card. It has no Wi-Fi or Bluetooth in Windows: use a network cable.
+
+## Another RK3576 board
+
+The board needs firmware built from
+[edk2-rk3576](https://github.com/gahingwoo/edk2-rk3576#from-a-new-board-to-windows-or-linux),
+with ACPI on. When that firmware is on the eMMC, laid out as in our images, the
+steps above install Windows there; otherwise the script stops before it erases
+anything. In step 8 the board is `rk3576`.
+
+From WinPE the same package goes into a Windows that has not started yet:
+
+    install.cmd W:\ rk3576
+
+[Which drivers that is](../tools/rk3576-drivers/README.md#any-other-rk3576-board).
 
 What the script does, disk layout and notes per board:
 [install details](dev/INSTALL.md).

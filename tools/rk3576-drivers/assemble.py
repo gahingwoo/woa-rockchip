@@ -10,6 +10,7 @@
 # --npu  woa-rockchip-npu's rknpu-windows-arm64.zip
 # --npumcdm  woa-rockchip-npu's rknpumcdm-arm64 artifact of the same run
 #        (rknpumcdm\, signer.cer)
+# --acpi the compiled ACPI tables (tools/gpu-table), into acpi\
 # --wp   worproject's release, unpacked: <folder>\ per driver and signer.cer
 #        (the certificate of their catalogs); row wp-<folder> takes <folder>
 #
@@ -30,11 +31,12 @@ import struct
 import sys
 import zipfile
 
-BOARDS = ('tspi3m', 'cm5io', 'rock4d', 'tspi1m', 'tspi4m', 'rk3588')
-# "all" in drivers.tsv: the RK3576 boards. The TaishanPi 1M (RK3566), the
+BOARDS = ('tspi3m', 'cm5io', 'rock4d', 'rk3576', 'tspi1m', 'tspi4m', 'rk3588')
+# "all" in drivers.tsv: the RK3576 boards, rk3576 being any without a name
+# of its own. The TaishanPi 1M (RK3566), the
 # 4M (RK3588) and rk3588 (any other RK3588 board) take only the rows that
 # name them.
-ALL_BOARDS = ('tspi3m', 'cm5io', 'rock4d')
+ALL_BOARDS = ('tspi3m', 'cm5io', 'rock4d', 'rk3576')
 FROM = ('woa', 'gpu', 'npu', 'npumcdm', 'wp')
 # Files a driver folder may carry; symbols and documentation stay out.
 DRIVER_FILES = ('.inf', '.cat', '.sys', '.dll', '.man')
@@ -234,6 +236,7 @@ def main():
     ap.add_argument('--npu', required=True)
     ap.add_argument('--npumcdm', required=True)
     ap.add_argument('--wp', required=True)
+    ap.add_argument('--acpi', required=True, help='folder with the .aml files of tools/gpu-table/build_tables.py')
     ap.add_argument('--version', required=True)
     ap.add_argument('--source', action='append', default=[], help='key=text, into manifest.json')
     ap.add_argument('--out', required=True)
@@ -323,6 +326,15 @@ def main():
         for p in problems:
             print(f'::error::{p}')
         sys.exit(1)
+
+    # A chip without a table has none here, and install.cmd says so.
+    os.makedirs(os.path.join(root, 'acpi'))
+    for aml in sorted(os.path.join(a.acpi, f) for f in os.listdir(a.acpi) if f.endswith('.aml')):
+        with open(aml, 'rb') as f:
+            head = f.read(8)
+        if head[:4] != b'SSDT' or struct.unpack('<I', head[4:])[0] != os.path.getsize(aml):
+            sys.exit(f'{aml} is no SSDT')
+        shutil.copy2(aml, os.path.join(root, 'acpi', os.path.basename(aml)))
 
     # The signers, for trusting the packages on a running Windows (install.cmd /online).
     signers = [('woa-rk3576.cer', os.path.join(woa, 'signer.cer')),

@@ -20,7 +20,10 @@
 | TaishanPi 3M | `tspi3m` |
 | TaishanPi 4M | `tspi4m` |
 | Radxa ROCK 4D | `rock4d` |
+| 其他 RK3576 板子，固件用 [edk2-rk3576](https://github.com/gahingwoo/edk2-rk3576) 构建 | `rk3576`：[装哪些驱动](../tools/rk3576-drivers/README.zh-CN.md#其他-rk3576-板子) |
 | 其他 RK3588 板子 | `rk3588`，先读[这一页](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.zh-CN.md) |
+
+后两行的板子，固件里没有 GPU 时：[用一张表补上 GPU](../tools/rk3576-drivers/README.zh-CN.md#固件里没有-gpu)。
 
 重启之前什么都不会变。请尽快重启，重启之前不要在设备管理器里停用或启用显卡：Windows 会当场换掉驱动，关机可能卡住。重启两分钟后驱动包会自己检查一遍；如果还要再重启一次，会有提示。
 
