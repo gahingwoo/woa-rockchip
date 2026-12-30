@@ -2,8 +2,8 @@
 rem win10-nvme.cmd W:\ [board] - after the drivers went into an image that
 rem is not running (DISM /Add-Driver from WinPE: install.cmd W:\, Maskrom
 rem Studio), make its NVMe controller take rk3xnvme instead of stornvme:
-rem Windows 10 on the RK3576 boards, and with board tspi4m Windows 11 on the
-rem TaishanPi 4M (rk3xnvme11). It works on a mounted WinPE image too.
+rem Windows 10 on the RK3576 boards, and with board tspi4m or rk3588 Windows 11
+rem on the RK3588 (rk3xnvme11). It works on a mounted WinPE image too.
 rem
 rem stornvme.inf matches PCI\CC_010802 like rk3xnvme.inf does, and an inbox
 rem driver outranks a test-signed one whatever the ID, so Plug and Play would
@@ -12,7 +12,7 @@ rem This deletes the value stornvme.inf under
 rem DriverDatabase\DeviceIds\PCI\CC_010802 in the image's DRIVERS and SYSTEM
 rem hives. The stornvme service is left as it is.
 rem
-rem Board tspi4m: stornvme hangs Windows on the RK3588, so its service is
+rem Boards tspi4m and rk3588: stornvme hangs Windows on the RK3588, so its service is
 rem disabled too (Start 4). To undo that: Start 0 in
 rem HKLM\SYSTEM\CurrentControlSet\Services\stornvme.
 rem
@@ -44,7 +44,7 @@ if "%BUILD%"=="" (
   exit /b 1
 )
 set R88=
-if /i "%~2"=="tspi4m" set R88=1
+for %%b in (tspi4m rk3588) do if /i "%~2"=="%%b" set R88=1
 if %BUILD% GEQ 22000 if not defined R88 (
   echo Windows build %BUILD%: stornvme stays the NVMe driver.
   exit /b 0

@@ -22,7 +22,7 @@
 2. 打开 Rockchip Tools，进入**更新**，先点**立即检查**，再点**全部更新**。
 3. 重启 Windows。
 
-它会自己认出是五块板子里的哪一块，装上对应的驱动，以后有新版也会提示。其他 RK3588 板子请先看[这一页](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.zh-CN.md)。板子上还没有 Windows：[安装 Windows](docs/INSTALL.zh-CN.md)。
+它会自己认出是五块板子里的哪一块，装上对应的驱动，以后有新版也会提示。其他 RK3588 板子请先看[这一页](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.zh-CN.md)。板子上还没有 Windows：[安装 Windows](docs/INSTALL.zh-CN.md)，其他 RK3588 板子用[这个安装程序](docs/install-rk3588.zh-CN.md)。
 
 ## 其他 RK3588 板子：两种装法
 
@@ -31,7 +31,7 @@
 | **长期用，求稳定** | [刷你那块板的我们的固件](https://github.com/gahingwoo/edk2-rk3588/releases/latest) | 显卡全速、显卡温度、过热保护、视频解码、USB 2.0，15 块板还有 NPU |
 | **先体验，不刷固件** | [免刷版](tools/rk3576-drivers/README.zh-CN.md#固件里没有-gpu)：保留现在的 edk2-rk3588 固件，只在 Windows 里装 | 显卡 297 MHz（桌面每秒 60 帧，3D 大约一半速度）、视频解码、USB 2.0。没有 NPU、显卡温度和过热保护，请装散热片 |
 
-板子上要已经有 Windows 11 24H2 或更新的版本。可以先不刷固件，以后再换成我们的固件，不用重装 Windows。这两种装法我们都只在 TaishanPi 4M 上运行过。[一步一步来](docs/other-boards.zh-CN.md#在其他-rk3588-板子上手动安装)。
+板子上要已经有 Windows 11 24H2 或更新的版本；还没有的话，用[我们的安装程序](docs/install-rk3588.zh-CN.md)装到 eMMC、SD 卡或 NVMe 硬盘上。可以先不刷固件，以后再换成我们的固件，不用重装 Windows。这两种装法我们都只在 TaishanPi 4M 上运行过。[一步一步来](docs/other-boards.zh-CN.md#在其他-rk3588-板子上手动安装)。
 
 ## 支持哪些板子
 
@@ -67,7 +67,7 @@
 - [声音](docs/sound.zh-CN.md)
 - [Wi-Fi 和蓝牙](docs/wifi-bluetooth.zh-CN.md)
 - [视频播放](docs/video.zh-CN.md)、[视频编码器](docs/video-encoder.zh-CN.md)
-- [3D，以及哪些程序能跑](docs/3d.zh-CN.md)：Direct3D、OpenGL、OpenCL，还有 [RK3588 上的 Vulkan 1.4](docs/3d.zh-CN.md#rk3588-上的-vulkan)，需要自己打开
+- [3D，以及哪些程序能跑](docs/3d.zh-CN.md)：Direct3D、OpenGL、OpenCL，还有 [RK3588 上的 Vulkan 1.4](docs/3d.zh-CN.md#rk3588-上的-vulkan)
 - [NPU 和 AI 程序](docs/npu.zh-CN.md)
 - [NVMe 硬盘](docs/nvme.zh-CN.md)
 - **[出问题了](docs/troubleshooting.zh-CN.md)**

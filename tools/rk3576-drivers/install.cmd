@@ -18,7 +18,15 @@ rem                                             board: GPU, video decoders, NPU,
 rem                                             USB 2.0 ports.
 rem                                             It checks the Windows and the
 rem                                             firmware first (rk3588.ps1)
-rem   install.cmd /uninstall rk3588             removes what that installed
+rem   install.cmd W:\ rk3588                    the same into a Windows that is
+rem                                             not running, and with them the
+rem                                             drivers for its disks, buses
+rem                                             and network
+rem   install.cmd W:\ rk3588 /base              only those of them it needs to
+rem                                             start: disks, buses, network,
+rem                                             USB 2.0. The installer does it
+rem                                             (tools\woa-deploy\rk3588)
+rem   install.cmd /uninstall rk3588             removes what /online installed
 rem                                             (uninstall-online.ps1)
 rem   install.cmd W:\ rk3576                    any other RK3576 board whose
 rem   install.cmd /online rk3576                firmware is built from
@@ -71,7 +79,7 @@ rem changes nothing when it has not (chip.ps1).
 rem
 rem <board> is tspi3m, cm5io, rock4d, tspi1m (TaishanPi 1M, RK3566) or
 rem tspi4m (TaishanPi 4M, RK3588); rk3576 is any other RK3576 board with
-rem firmware from edk2-rk3576, rk3588 any other RK3588 board, online only.
+rem firmware from edk2-rk3576, rk3588 any other RK3588 board.
 rem boards\<board>.txt lists the driver
 rem folders installed by default, boards\<board>-optional.txt the ones added
 rem with /optional (untested on that board). manifest.json says what each is.
@@ -110,8 +118,10 @@ echo Rockchip driver package %VER%, board %B%.
 
 if /i "%T%"=="/online" goto :online
 if /i "%T%"=="/uninstall" goto :uninstall
-if /i "%B%"=="rk3588" (
-  echo Board rk3588 goes into a running Windows only: install.cmd /online rk3588.
+set BASE=
+if /i "%OPTARG%"=="/base" set BASE=1
+if defined BASE if not exist "%HERE%boards\%B%-base-builds.txt" (
+  echo /base is for board rk3588: install.cmd W:\ rk3588 /base.
   exit /b 2
 )
 
@@ -151,7 +161,7 @@ rem rk3xnvme (Windows 10) or rk3xnvme11 (TaishanPi 4M) in the selection:
 rem win10-nvme.cmd keeps stornvme off the NVMe controller, where it faults
 rem (bugcheck 0x7E) or hangs. bcmwlwdi, bcmwlwifi or bcm4345bt: the module's
 rem firmware, Wi-Fi files and Bluetooth patchram.
-rem TaishanPi 4M: the G610 and RTL8852B firmware (see the top).
+rem RK3588: the G610 firmware, TaishanPi 4M: the RTL8852B one too (see the top).
 rem Compared here, not with findstr: WinPE has no findstr.exe, so none of
 rem these was ever set there.
 set NV=
@@ -164,8 +174,8 @@ for %%L in (%LISTS%) do for /f "usebackq eol=# delims=" %%d in (%%L) do (
   for %%w in (rk3xnvme rk3xnvme11) do if /i "%%d"=="%%w" set NV=1
   for %%w in (bcmwlwdi bcmwlwifi bcm4345bt) do if /i "%%d"=="%%w" set WIFI=1
   if /i "%%d"=="rkvenc" set ENC=1
+  for %%b in (tspi4m rk3588) do if /i "%B%"=="%%b" if /i "%%d"=="maliwddm" set FWG610=1
   if /i "%B%"=="tspi4m" (
-    if /i "%%d"=="maliwddm" set FWG610=1
     if /i "%%d"=="rtw8852bewifi" set FWRTW=1
     if /i "%%d"=="rtkbtusb" set FWRTKBT=1
   )
@@ -175,6 +185,9 @@ if not "%E%"=="0" exit /b 1
 if defined NV (
   call "%HERE%win10-nvme.cmd" %T%\ %B% || exit /b 1
 )
+if defined BASE (
+  call :no_sata || exit /b 1
+)
 call :trust || exit /b 1
 if defined WIFI call :wifi_firmware
 if defined FWG610 call :script_firmware "install-gpu-firmware.ps1" "Mali-G610 firmware mali_csffw.bin"
@@ -182,8 +195,33 @@ if defined FWRTW call :script_firmware "drivers\rtw8852bewifi\install-firmware.p
 if defined FWRTKBT call :script_firmware "drivers\rtkbtusb\install-firmware.ps1" "RTL8852B Bluetooth patch"
 if defined ENC echo rkvenc: after the first boot, as administrator: powershell -ExecutionPolicy Bypass -File drivers\rkvenc\encoder.ps1 -On ^(needs "Video encoder (experimental)" on in the firmware setup^).
 echo Rockchip drivers %VER% added to %T%\.
+if defined BASE exit /b 0
 echo If %T%\ already had Rockchip drivers: after its first boot, run install.cmd /online %B% once, which moves the SD/eMMC host services to the new image if DISM did not and removes the audio devices an older package left behind.
 echo If that Windows has started before: after its next boot, run install.cmd /online %B% once. A device that got no driver at the first start ^(code 28^) does not take one added from outside by itself.
+exit /b 0
+
+:no_sata
+rem Windows stops at the start with a drive on the RK3588's SATA ports: its
+rem storahci is not made for a controller that does not see the CPU caches.
+rem Without it the drive is just not there. Start 0 in
+rem HKLM\SYSTEM\CurrentControlSet\Services\storahci turns it on again.
+reg load HKLM\RKDRVSY "%T%\Windows\System32\config\SYSTEM" >nul 2>&1 || (
+  echo Could not load the SYSTEM hive of %T%\.
+  exit /b 1
+)
+set SA=0
+set K=HKLM\RKDRVSY\ControlSet001\Services\storahci
+reg query "%K%" >nul 2>&1
+if not errorlevel 1 (
+  reg delete "%K%\StartOverride" /f >nul 2>&1
+  reg add "%K%" /v Start /t REG_DWORD /d 4 /f >nul 2>&1 || set SA=1
+)
+reg unload HKLM\RKDRVSY >nul 2>&1
+if not "%SA%"=="0" (
+  echo Could not disable the storahci service.
+  exit /b 1
+)
+echo Disabled the storahci service: a SATA drive hangs Windows on the RK3588.
 exit /b 0
 
 :trust
@@ -251,17 +289,22 @@ if not exist "%HERE%boards\%B%-builds.txt" goto :lists_old
 set SEL=%TEMP%\rk3576-drivers-%B%-%RANDOM%.txt
 type nul > "%SEL%"
 set BL="%HERE%boards\%B%-builds.txt"
+if exist "%HERE%boards\%B%-base-builds.txt" set BL="%HERE%boards\%B%-base-builds.txt" %BL%
+if defined BASE set BL="%HERE%boards\%B%-base-builds.txt"
 if /i "%OPTARG%"=="/optional" set BL=%BL% "%HERE%boards\%B%-builds-optional.txt"
 for %%L in (%BL%) do (
   if exist %%L for /f "usebackq eol=# tokens=1-3 delims=	" %%a in (%%L) do (
-    if %1 GEQ %%b if %1 LEQ %%c >>"%SEL%" echo %%a
+    if %1 GEQ %%b if %1 LEQ %%c if not defined IN_%%a (
+      set IN_%%a=1
+      >>"%SEL%" echo %%a
+    )
   )
 )
 set LISTS="%SEL%"
 if %1 LSS 22000 (echo Windows build %1: the Windows 10 drivers.) else (echo Windows build %1: the Windows 11 drivers.)
 if exist "%HERE%boards\skipped.txt" (
   for /f "usebackq eol=# tokens=1-4,* delims=	" %%a in ("%HERE%boards\skipped.txt") do (
-    if %1 GEQ %%b if %1 LEQ %%c (
+    if %1 GEQ %%b if %1 LEQ %%c if not defined BASE (
       echo ,%%d, | find ",%B%," >nul && echo Skipped %%a ^(%%e^): it has no driver for build %1 yet.
     )
   )
@@ -313,11 +356,12 @@ exit /b %errorlevel%
 
 :usage
 echo Usage: install.cmd W:\ ^<board^> [/optional]
+echo        install.cmd W:\ rk3588 [/base]
 echo        install.cmd /online ^<board^> [/optional]
 echo        install.cmd /online rk3588
 echo        install.cmd /online rk3588^|rk3576 /gputable [/nogpu] [/novideo] [/yes]
 echo        install.cmd /uninstall rk3588^|rk3576
 echo ^<board^>: tspi3m, cm5io, rock4d, tspi1m or tspi4m;
 echo          rk3576 for any other RK3576 board with firmware from edk2-rk3576;
-echo          rk3588 for any other RK3588 board, /online only
+echo          rk3588 for any other RK3588 board
 exit /b 2

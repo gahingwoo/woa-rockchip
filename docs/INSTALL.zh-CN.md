@@ -11,6 +11,7 @@
 | CM5-IO、TaishanPi 3M | 11 23H2（22631）或 10 22H2 | [edk2-rk3576 0.6.2](https://github.com/gahingwoo/edk2-rk3576/releases/latest) |
 | ROCK 4D | 11 23H2 | 同上，0.5.0 或更新 |
 | [TaishanPi 1M](boards/tspi1m-windows.zh-CN.md) | 11 23H2 | [quartz64_uefi v2.3-tspi1m.4](https://github.com/gahingwoo/quartz64_uefi/releases/latest) |
+| [其他 RK3588 板子](install-rk3588.zh-CN.md) | 11 24H2 或更新 | 步骤在[单独一页](install-rk3588.zh-CN.md)，用另一个 U 盘 |
 | [TaishanPi 4M](boards/tspi4m-windows.zh-CN.md) | 先装 11 23H2，再升级到 26H2 | [edk2-rk3588](https://github.com/gahingwoo/edk2-rk3588/releases/latest) 里的 `tspi-4m` 镜像 |
 
 Windows 11 24H2 及以后的版本在 CM5-IO、TaishanPi 3M、ROCK 4D 和其他 RK3576 板子上都启动不了。Windows 自带的安装程序也用不了：它看不到 eMMC。

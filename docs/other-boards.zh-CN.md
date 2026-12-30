@@ -6,7 +6,7 @@
 
 ## 在其他 RK3588 板子上手动安装
 
-板子上要已经有 Windows 11 24H2 或更新的版本。如果要刷我们的固件，先确认自己能把原来的固件写回去。
+板子上要已经有 Windows 11 24H2 或更新的版本（可以用[我们的安装程序](install-rk3588.zh-CN.md)装）。如果要刷我们的固件，先确认自己能把原来的固件写回去。
 
 1. 打算长期用：[刷你那块板的我们的固件](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.zh-CN.md#2-下载你的板子的固件)。不刷固件就跳过这一步。
 2. 在板子上从[最新版](https://github.com/gahingwoo/woa-rockchip/releases/latest)下载 `rockchip-drivers-arm64-<版本>.zip` 并解压。
@@ -57,7 +57,7 @@
 
 - [我们的固件](https://github.com/gahingwoo/edk2-rk3588/releases/latest)已经打开了这些功能，表里每块板都有自己的镜像。USB 2.0 需要 Windows 11 24H2 及以上：[一步一步来](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.zh-CN.md)。
 - 想保留现在的固件，而它没有显卡支持？用[驱动包里的一张表](../tools/rk3576-drivers/README.zh-CN.md#固件里没有-gpu)也能用上显卡和视频解码，但速度较慢，也没有 NPU。
-- USB 3 用 Windows 自带的驱动。NVMe 也是，但在 RK3588 上，Windows 用自带的 NVMe 驱动可能会卡死。SATA 硬盘在这颗芯片上不能用：worproject 的说明是 Windows 用自带的 SATA 驱动会在启动时卡住。SD 卡和 eMMC 用 [worproject 的驱动](https://github.com/worproject/Rockchip-Windows-Drivers)。
+- USB 3 用 Windows 自带的驱动。NVMe 也是，但在 RK3588 上，Windows 用自带的 NVMe 驱动可能会卡死；[我们的安装程序](install-rk3588.zh-CN.md)会装上我们的驱动。SATA 硬盘在这颗芯片上不能用：worproject 的说明是 Windows 用自带的 SATA 驱动会在启动时卡住。SD 卡和 eMMC 用 [worproject 的驱动](https://github.com/worproject/Rockchip-Windows-Drivers)。
 - 表里没有，但也是 RK3588？先要有这块板子的[固件移植](https://github.com/edk2-porting/edk2-rk3588)，然后同样的驱动就能用。
 
 ## RK3576

@@ -71,6 +71,7 @@ run usbc-pd       make -s -C drivers/usb/rkusbcpd/test run
 run usb-ohci      make -s -C drivers/usb/rkohci/test run
 run sd-dma        host idmactest tools/idmactest/main.c
 run sd-busy       tools/mshcbusytest/run.sh
+run disk-layout   host woadisk tools/woadisk/fwlayout_test.c
 run soc-tables    host socidtest tools/socidtest/main.c
 run eqos-dma      host eqosdmatest tools/eqosdmatest/main.c
 run wdi-notify    bash tools/notifytest/run.sh

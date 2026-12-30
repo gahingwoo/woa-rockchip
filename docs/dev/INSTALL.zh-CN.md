@@ -119,4 +119,47 @@ Windows 会完成初始设置（不联网也能完成），进入桌面，右下
 - WinPE 里只有一个 Type-A 口能用。没有键盘时：在 U 盘的 `woa-deploy\AUTODEPLOY.txt` 第一行写上 `install.wim` 的索引号，WinPE 会自己安装。
 - 第一次启动后：用驱动包运行 `install.cmd /online tspi4m`。
 
+## 其他 RK3588 板子
+
+给用户看的：[在 RK3588 板子上安装 Windows](../install-rk3588.zh-CN.md)。它用的 U 盘和上面的不是同一个。
+`drivers.yml` 用驱动包生成它：[tools/woa-deploy/rk3588](../../tools/woa-deploy/rk3588)，处理磁盘的是
+[tools/woadisk](../../tools/woadisk)。
+
+**为什么另做一个 U 盘。** 我们的 RK3576 SD 驱动会绑定 RK3588 的 SD 卡槽，然后拒绝工作。那里的 WinPE 要用
+`rk3xnvme11` 代替 `stornvme`。而且 RK3588 能启动 24H2 的 WinPE：它的 DISM 和要装的 Windows 版本相符，USB 2.0 口也能用。
+
+**固件。** edk2-rk3588 的映像里，引导程序在扇区 64，FIT 在扇区 2048，UEFI 变量在 0x7C0000，都在前 8 MiB 以内。
+`woadisk` 在每块盘上找它们：
+
+| 找到 | 结果 |
+|---|---|
+| 引导程序、FIT 和里面的 UEFI | 保留，起点在 8 MiB 以内的分区也保留。Windows 放在它们后面，不早于 16 MiB |
+| 什么都没有 | 整块盘都用，Windows 从 16 MiB 开始 |
+| 只有引导程序（Linux 的 U-Boot） | 清掉：正在运行的 UEFI 不是从这块盘来的 |
+| 其他情况，或固件上面压着大于 128 MiB 的分区 | 拒绝 |
+
+它只写分区表，然后重新读一遍前 8 MiB，有一个字节不同就写回原样。`diskpart clean` 会清掉引导程序。
+
+**驱动。** [drivers.tsv](../../tools/rk3576-drivers/drivers.tsv) 里的 `rk3588-base` 列表，用于没有运行的 Windows：
+
+| 驱动 | 在没见过的板子上 |
+|---|---|
+| `dwcsdhc`（eMMC）、`wp-dwcmshc`（SD）、`rk3xgpio`、`rk3xi2c`、`pl330dma`、`rkohci`、`rkcp0d20-ehci` | 芯片自己的模块，每块板子的寄存器都一样 |
+| `dwc_eqos`（以太网） | 同上；PHY 的延时来自固件的表 |
+| `rk3xnvme11` | 只用硬盘自己的寄存器 |
+| 不包括：音频、触摸、Wi-Fi、蓝牙、USB-C、按键、LED、HDMI IN | 取决于某块板子的接线 |
+
+`stornvme` 和 `storahci` 会被停用：在这颗芯片上，接了盘它们都会让 Windows 卡死。所以 SATA 盘只是不出现。
+GPU、视频和 NPU 驱动在第一次启动后用 `/online rk3588` 装，因为它会先检查固件，也能退回去。
+
+**不用先装 23H2。** 24H2 及以后的版本能在这颗芯片上运行。TaishanPi 4M 先装 23H2，只是因为当时脚本是用那个映像试的；
+23H2 上它的 USB 2.0 口不能用。
+
+**初始设置时不找更新。** `oobe-updates.cmd` 让 Windows 在初始设置的页面里不去找更新，`oobe-back.ps1` 在第一次登录时把这些值取回。
+Windows 更新本身没有改动。
+
+**USB 硬盘**不会列为可选：我们没有从 USB 硬盘启动过 Windows。`deploy-rk3588.cmd /usb` 会把它们列出来。
+
+**没有键盘时：** 在 U 盘上 `deploy-rk3588.cmd` 旁边放 `AUTODEPLOY.txt`，写上版本编号和 `nvme`、`sd` 或 `emmc`，例如 `6 nvme`。它会不经询问直接安装。
+
 启动不了时：见[故障排查](troubleshooting.zh-CN.md)。

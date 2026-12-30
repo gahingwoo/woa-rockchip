@@ -8,7 +8,8 @@ Our own five boards: [what works](status.md). How to begin:
 
 ## Install by hand on another RK3588 board
 
-Windows 11 24H2 or later is running on the board, and you have a way to write
+Windows 11 24H2 or later is running on the board
+([our installer](install-rk3588.md) puts it there), and you have a way to write
 your old firmware back if you flash ours.
 
 1. Only for everyday use: [flash our firmware for your board](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.md#2-get-the-firmware-for-your-board).
@@ -77,7 +78,7 @@ runs the graphics driver on an Orange Pi 5 Pro. Try it and
   video decoder also work [with a table of the driver package](../tools/rk3576-drivers/README.md#a-firmware-without-the-gpu),
   more slowly and without the NPU.
 - USB 3 uses the driver of Windows. So does NVMe, but on the RK3588 Windows can
-  freeze with its own NVMe driver. SATA drives do not work on this chip: worproject
+  freeze with its own NVMe driver; [our installer](install-rk3588.md) brings ours. SATA drives do not work on this chip: worproject
   lists that Windows hangs at the start with its own SATA driver. SD cards and the eMMC use
   [worproject's](https://github.com/worproject/Rockchip-Windows-Drivers).
 - Not in the list, but with an RK3588? It needs a

@@ -109,7 +109,8 @@ about 6 minutes, and fails on a finding that
 `.github/scripts/make-release.sh` makes the files: the WinPE image, the driver
 package and the tools, each a second time under its name from before 0.9.0
 (`woa-rk3576-winpe-`, `rk3576-drivers-arm64-`, `rk3576-tools-arm64-`; Maskrom
-Studio 0.3 looks for those), and `SHA256SUMS.txt` with all six.
+Studio 0.3 looks for those), the RK3588 installer (`woa-rk3588-installer-`), and
+`SHA256SUMS.txt` with all seven.
 
 The GPU and NPU drivers come from the latest successful `main` builds of
 wddm-mali and woa-rockchip-npu at the time `drivers.yml` runs. For a board

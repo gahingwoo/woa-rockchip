@@ -50,6 +50,8 @@ TSPI4M = ('dwcsdhc', 'wp-dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos'
 # Any other RK3588 board: the SoC's own blocks only, none of worproject's
 # drivers. install-online.ps1 leaves rkcp0d20-ehci out next to theirs.
 RK3588 = ('maliwddm', 'vdpu383', 'rknpumcdm', 'rknpu-kmdf', 'rkcp0d20-ehci', 'rkohci')
+# What every Windows on an RK3588 needs to start, for one that is not running.
+RK3588_BASE = ('dwcsdhc', 'wp-dwcmshc', 'rk3xnvme11', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', 'rkcp0d20-ehci', 'rkohci')
 WP = ('dwcmshc', 'rk3xi2sbus', 'csaudiork3x', 'es8323')
 
 
@@ -232,6 +234,11 @@ class Assemble(unittest.TestCase):
                 m = json.load(f)
             self.assertEqual(sorted(d['dir'] for d in m['drivers'] if 'rk3588' in d['default']), sorted(RK3588))
             self.assertFalse([d['dir'] for d in m['drivers'] if 'rk3588' in d['optional']])
+            # /online takes none of the base drivers that are not on its own list.
+            self.assertEqual(sorted(d['dir'] for d in m['drivers'] if d['base'] == ['rk3588']), sorted(RK3588_BASE))
+            self.assertEqual({l.split('\t')[0]: l.split('\t')[1:] for l in lines(os.path.join(bd, 'rk3588-base-builds.txt'))},
+                             {**{d: ['0', '99999'] for d in RK3588_BASE}, 'rk3xnvme11': ['22000', '99999'],
+                              'dwc_eqos': ['22000', '99999'], 'rkcp0d20-ehci': ['26100', '99999']})
             by = {l.split('\t')[0]: l.split('\t')[1:] for l in lines(os.path.join(bd, 'rk3588-builds.txt'))}
             self.assertEqual(by, {'maliwddm': ['0', '99999'], 'vdpu383': ['0', '99999'],
                                   'rknpumcdm': ['26100', '99999'], 'rknpu-kmdf': ['0', '26099'],
@@ -324,7 +331,7 @@ class Assemble(unittest.TestCase):
             # ship). The 4M's Ethernet and Wi-Fi have no Windows 10 build;
             # its NPU is rknpu (KMDF) before 24H2, nothing is skipped there.
             self.assertEqual(lines(os.path.join(bd, 'win10-skipped.txt')),
-                             ['rk3xnvme11\ttspi4m\tNVMe of the TaishanPi 4M (rk3xnvme for the RK3588; stornvme hangs Windows there)',
+                             ['rk3xnvme11\ttspi4m\tNVMe on the RK3588 (rk3xnvme; stornvme hangs Windows there)',
                               'dwc_eqos\ttspi4m\tEthernet (GMAC)',
                               'rkcp0d20-ehci\ttspi1m,tspi4m,rk3588\tUSB 2.0 ports of the RK3566 and RK3588 (EHCI, inbox usbehci, INF only)',
                               'rtw8852bewifi\ttspi4m\tWi-Fi of the TaishanPi 4M (RTL8852BE PCIe, WiFiCx)'])
@@ -526,6 +533,28 @@ class Assemble(unittest.TestCase):
             self.assertIn(f'one takes {i}, which any board can have', problems('ACPI\\RKCP0001,' + i))
         self.assertIn('names no driver for rk3588', problems('ACPI\\RKCP0001', 'ACPI\\RKCP0001 ours all x\nACPI\\RKCP0004 ours all x\n'))
         self.assertIn('but not ours in', problems('ACPI\\RKCP0001', 'ACPI\\RKCP0001 none all x\n'))
+
+    def test_check_ids_base(self):
+        # A base driver may take what is worproject's elsewhere and every NVMe
+        # drive; one that /online installs too may not.
+        def problems(ids, online):
+            with tempfile.TemporaryDirectory() as top:
+                inf = '[Manufacturer]\n%P% = Std,NTARM64.10.0...22000\n[Std.NTARM64.10.0...22000]\n%A% = I,' + ids + '\n'
+                touch(os.path.join(top, 'drivers', 'one', 'one.inf'), inf.encode())
+                m = {'boards': ['rk3588'], 'drivers': [{'dir': 'one', 'default': ['rk3588'] if online else [], 'optional': [],
+                                                        'base': ['rk3588'], 'builds': [0, 99999], 'infs': ['one.inf']}]}
+                touch(os.path.join(top, 'manifest.json'), json.dumps(m).encode())
+                t, g = os.path.join(top, 'ids.tsv'), os.path.join(top, 'generic.tsv')
+                touch(t, b'rk3588-base ACPI\\RKCP0002 22000- one\n')
+                touch(g, b'ACPI\\RKCP0002 wp all y\nACPI\\RKCP0003 tspi4m tspi-4m z\n')
+                r = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'check_ids.py'), top, t, g], capture_output=True, text=True)
+                return r.stdout + r.stderr
+        self.assertNotIn('::error::', problems('ACPI\\RKCP0002,PCI\\CC_010802', False))
+        self.assertIn('which is wp', problems('ACPI\\RKCP0002', True))
+        self.assertIn('which any board can have', problems('ACPI\\RKCP0002,PCI\\CC_010802', True))
+        self.assertIn('which is tspi4m', problems('ACPI\\RKCP0002,ACPI\\RKCP0003', False))
+        self.assertIn('which any board can have', problems('ACPI\\RKCP0002,ACPI\\PNP0D20', False))
+        self.assertIn('should be taken by one', problems('ACPI\\RKCP0009', False))
 
     def test_every_board_has_a_chip(self):
         # chip.ps1 refuses the drivers of a board on another chip.
