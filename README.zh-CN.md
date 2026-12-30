@@ -85,7 +85,7 @@
 - [声音](docs/sound.zh-CN.md)
 - [Wi-Fi 和蓝牙](docs/wifi-bluetooth.zh-CN.md)
 - [视频播放](docs/video.zh-CN.md)、[视频编码器](docs/video-encoder.zh-CN.md)
-- [3D，以及哪些程序能跑](docs/3d.zh-CN.md)
+- [3D，以及哪些程序能跑](docs/3d.zh-CN.md)：Direct3D、OpenGL、OpenCL，还有 [RK3588 上的 Vulkan 1.4](docs/3d.zh-CN.md#rk3588-上的-vulkan)，需要自己打开
 - [NPU 和 AI 程序](docs/npu.zh-CN.md)
 - [NVMe 硬盘](docs/nvme.zh-CN.md)
 - **[出问题了](docs/troubleshooting.zh-CN.md)**

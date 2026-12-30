@@ -120,7 +120,8 @@ As far as we know, none of these boards has run Windows with our drivers yet.
 - [Sound](docs/sound.md)
 - [Wi-Fi and Bluetooth](docs/wifi-bluetooth.md)
 - [Video playback](docs/video.md), [video encoder](docs/video-encoder.md)
-- [3D and which programs run](docs/3d.md)
+- [3D and which programs run](docs/3d.md): Direct3D, OpenGL, OpenCL, and
+  [Vulkan 1.4 on the RK3588](docs/3d.md#vulkan-on-the-rk3588), which you switch on yourself
 - [NPU and AI programs](docs/npu.md)
 - [NVMe drives](docs/nvme.md)
 - **[Something is wrong](docs/troubleshooting.md)**
