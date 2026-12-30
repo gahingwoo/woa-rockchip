@@ -23,3 +23,8 @@ Changed:
   another chip it stops and changes nothing.
 - `install.cmd /online` shows what it did, what to do now and the way back.
   The details are in a log.
+
+Fixed:
+
+- An update could stop at its last step ("mark-reinstall.ps1 did not run") and be
+  taken back although nothing was wrong.

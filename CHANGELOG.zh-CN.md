@@ -17,3 +17,7 @@
 
 - `install.cmd /online` 会先看芯片。写成了别的芯片的板子名时，它会停下，不做任何改动。
 - `install.cmd /online` 只显示做了什么、接下来做什么和怎么退回，细节写进日志。
+
+修复：
+
+- 更新有时停在最后一步（“mark-reinstall.ps1 did not run”）并被撤回，其实什么都没坏。

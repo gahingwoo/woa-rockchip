@@ -687,6 +687,19 @@ if (Test-Path "$acpi.away") { Move-Item "$acpi.away" $acpi }
 Write-Host '--- 11. a clock behind the certificates, an SD host without a driver'
 $src = Join-Path $pkg 'install-online.ps1'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($src, [ref]$null, [ref]$null)
+# The log is there, empty, a second before its text: not "did not run".
+foreach ($f in $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Wait-MarkLog' }, $true)) { Invoke-Expression $f.Extent.Text }
+$wl = Join-Path ([IO.Path]::GetTempPath()) ('marklog-' + [guid]::NewGuid().ToString('N') + '.log')
+New-Item -ItemType File -Path $wl | Out-Null
+$job = Start-Job { param($p) Start-Sleep -Seconds 1; 'mark-reinstall' | Out-File $p -Encoding ascii; Start-Sleep -Seconds 1; 'done' | Out-File $p -Append -Encoding ascii } -ArgumentList $wl
+$l = @(Wait-MarkLog $wl 60)
+Check ($l.Count -eq 2 -and $l[-1] -eq 'done') 'an empty or half written log is waited for'
+$job | Wait-Job | Remove-Job
+Clear-Content $wl
+Check ($null -eq (Wait-MarkLog $wl 1)) 'a log that stays empty counts as not run'
+Remove-Item $wl
+Check ($null -eq (Wait-MarkLog $wl 1)) 'and so does none'
+
 foreach ($f in $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Repair-Clock' }, $true)) { Invoke-Expression $f.Extent.Text }
 function Say([string]$t) { $script:said += $t; Write-Host "  | $t" }
 $from = New-Object DateTime 2026, 12, 23, 9, 30, 0, ([DateTimeKind]::Utc)

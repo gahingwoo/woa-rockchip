@@ -445,10 +445,23 @@ function Invoke-MarkTask([string]$dir) {
     $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     Register-ScheduledTask -TaskName $task -Action $a -Principal $p -Settings $s -Force | Out-Null
     Start-ScheduledTask -TaskName $task
-    for ($n = 0; $n -lt 90 -and -not (Test-Path -LiteralPath $mlog); $n++) { Start-Sleep -Seconds 1 }
+    $l = Wait-MarkLog $mlog 90
     Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
-    if (-not (Test-Path -LiteralPath $mlog)) { return $null }
-    @(Get-Content -LiteralPath $mlog)
+    $l
+}
+
+# The lines of a log that ends with "done" or "FAILED: ...", $null when there
+# is none after $seconds. The file can be there before its text is: an empty
+# one was once taken for a script that had not run, and the update undone.
+function Wait-MarkLog([string]$file, [int]$seconds) {
+    for ($n = 0; $n -le $seconds * 4; $n++) {
+        try {
+            $l = @(Get-Content -LiteralPath $file -ErrorAction Stop)
+            if ($l.Count -and $l[-1] -match '^(done$|FAILED: )') { return $l }
+        } catch { }
+        Start-Sleep -Milliseconds 250
+    }
+    return $null
 }
 
 # A folder only SYSTEM and administrators may write to (the SYSTEM task runs

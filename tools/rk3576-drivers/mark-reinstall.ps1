@@ -91,4 +91,6 @@ try {
 } catch {
     $out += "FAILED: $_"
 }
-$out | Out-File -FilePath $log -Encoding ascii
+# Whole at once: install-online.ps1 waits for this name and reads it.
+$out | Out-File -FilePath "$log.new" -Encoding ascii
+Move-Item -LiteralPath "$log.new" -Destination $log -Force
