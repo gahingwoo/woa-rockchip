@@ -1083,7 +1083,7 @@ jobs:
             if ($rc -ne 0) { throw "with the GPU table, pass ${pass}: exit $rc" }
             # The console is for a user: what was done, what to do, the way back. The rest is in the log.
             if (@($o | Where-Object { "$_" -match 'ImagePath|ConfigFlags|IDs: |WARN' }).Count) { throw 'details or a warning on the console' }
-            foreach ($w in 'Done: the Rockchip drivers *', 'Now: restart Windows *', 'To take the GPU table out:*', 'All details: *install-online.log') {
+            foreach ($w in 'Done: the Rockchip drivers *', 'Now: restart Windows *', 'To go back: install.cmd /uninstall rk3588*', '*del C:\Windows\System32\acpitabl.dat', 'All details: *install-online.log') {
               if (-not @($o | Where-Object { "$_" -like $w }).Count) { throw "the console does not say: $w" }
             }
             $l = ("$(@($o | Where-Object { "$_" -like 'All details: *' })[0])" -split ': ', 2)[1]

@@ -1221,23 +1221,26 @@ try {
 if ($r88) {
     $rec.folders = @($rec.folders) + (Split-Path $work -Leaf)
     Save-R88Record $rec
-    Write-Host ''
-    Write-Host 'To go back: install.cmd /uninstall rk3588, then restart. It removes only what this installed.'
-    Write-Host 'If the screen stays black after the restart: wait two minutes, then switch the power off and on until Windows opens'
-    Write-Host 'Automatic Repair (or boot a WinPE stick), and in its command prompt, with the letter of the Windows drive, turn the driver off:'
-    Write-Host '    reg load HKLM\S C:\Windows\System32\config\SYSTEM'
-    Write-Host '    reg add HKLM\S\ControlSet001\Services\maliwddm /v Start /t REG_DWORD /d 4 /f'
-    Write-Host '    reg unload HKLM\S'
-    Write-Host ''
 }
-if ($gtSrc) {
-    Write-Host "To take the GPU table out: install.cmd /uninstall $Board, then restart. When Windows does not start with it: switch the"
-    Write-Host 'power off and on until Automatic Repair opens, and in its command prompt, with the letter of the Windows drive:'
-    Write-Host '    del C:\Windows\System32\acpitabl.dat'
-    Write-Host 'Leave hibernation off (powercfg /h off) while the table is there.'
-    Write-Host ''
+# The way back, for what this run changed.
+function Show-WayBack {
+    if ($r88) { Write-Host 'To go back: install.cmd /uninstall rk3588, then restart. It removes only what this installed.' }
+    elseif ($gtSrc) { Write-Host "To take the GPU table out: install.cmd /uninstall $Board, then restart. The drivers stay." }
+    if ($gtSrc) {
+        Write-Host 'If Windows does not start or the screen stays black: switch the power off and on until Automatic Repair opens, and in its'
+        Write-Host 'command prompt, with the letter of the Windows drive:'
+        Write-Host '    del C:\Windows\System32\acpitabl.dat'
+    } elseif ($r88) {
+        Write-Host 'If the screen stays black after the restart: wait two minutes, then switch the power off and on until Windows opens'
+        Write-Host 'Automatic Repair (or boot a WinPE stick), and in its command prompt, with the letter of the Windows drive, turn the driver off:'
+        Write-Host '    reg load HKLM\S C:\Windows\System32\config\SYSTEM'
+        Write-Host '    reg add HKLM\S\ControlSet001\Services\maliwddm /v Start /t REG_DWORD /d 4 /f'
+        Write-Host '    reg unload HKLM\S'
+    }
+    if ($repoint.Count) { Write-Host 'If Windows does not start from its disk: from WinPE, W:\ProgramData\RK3576\drivers\undo-storage.cmd W: (W: is the drive of Windows).' }
 }
 if ($failed) {
+    Show-WayBack
     Write-Host "$failed step(s) failed (log: $work\install-online.log)."
     exit 1
 }
@@ -1245,6 +1248,7 @@ Write-Host ''
 Write-Host "Done: the Rockchip drivers $pkgVer for $Board are in Windows and start with the next restart."
 Write-Host 'Now: restart Windows (shutdown /r /t 0). Until then do not disable, enable or restart a device, the graphics adapter above all.'
 if ($mark.Count -or $repoint.Count -or $audioCleanup -or $gtSrc) { Write-Host 'Two minutes after it a check runs by itself, and tells you when one more restart is needed.' }
-if ($repoint.Count) { Write-Host 'The way back, when Windows does not start: from WinPE, W:\ProgramData\RK3576\drivers\undo-storage.cmd W: (W: is the drive of Windows).' }
+Write-Host ''
+Show-WayBack
 Write-Host "All details: $work\install-online.log"
 exit 0
