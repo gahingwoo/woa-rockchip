@@ -4,6 +4,26 @@
 
 让 Rockchip 开发板跑 Windows on Arm：驱动，以及用来安装 Windows 的 U 盘映像。
 
+![任务管理器的 NPU 页显示 Rockchip RK3588 NPU (MCDM) 三个核的曲线，都在工作；旁边的 Charsiu Desktop 正在回答问题](docs/imgs/tspi4m-2026-12-30-npu-mcdm.png)
+
+*TaishanPi 4M（RK3588），Windows 11 26H2：Charsiu Desktop 用 Llama 3.2 1B 回答问题，任务管理器显示三个 NPU 核的负载。2026-12-30 用 charsiu 的开发版拍摄。*
+
+## 从哪里开始
+
+- **你有我们五块板子中的一块**（ArmSoM CM5-IO、Radxa ROCK 4D、TaishanPi 1M、3M、4M）：[安装驱动](#轻松安装)；还没有 Windows，先[安装 Windows](docs/INSTALL.zh-CN.md)。
+- **你有其他 RK3588 板子**，例如 ROCK 5B、Orange Pi 5：[两种装法](#其他-rk3588-板子两种装法)。这些驱动我们只在 TaishanPi 4M 上运行过。
+- **只想先看看**：[各板能用什么](docs/status.zh-CN.md)，[更多图片](#使用)。
+
+## 轻松安装
+
+板子上已经有 Windows 了？推荐用 [Rockchip Tools](https://github.com/gahingwoo/rockchip-tools/releases/latest)：图形界面，点按钮就能装，不用命令行。
+
+1. 在板子上下载 `rockchip-tools-<版本>-windows-arm64-setup.exe` 并运行。
+2. 打开 Rockchip Tools，进入**更新**，先点**立即检查**，再点**全部更新**。
+3. 重启 Windows。
+
+它会自己认出是五块板子里的哪一块，装上对应的驱动，以后有新版也会提示。其他 RK3588 板子请先看[这一页](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.zh-CN.md)。板子上还没有 Windows：[安装 Windows](docs/INSTALL.zh-CN.md)。
+
 ## 其他 RK3588 板子：两种装法
 
 | 你想要 | 用哪种 | 有什么 |
@@ -34,71 +54,11 @@
 
 ### 你的 RK3588 板子不是 TaishanPi 4M？驱动也适用
 
-驱动是按芯片写的，不绑定某一块板。表里的“有驱动”是指：板子上有这个功能，也有对应的驱动。这张表根据固件和驱动整理，我们只在 TaishanPi 4M 上实际运行过，另外有用户在 Orange Pi 5 Pro 上使用显卡驱动。欢迎试用，并[告诉我们结果](https://github.com/gahingwoo/wddm-mali/issues/new?template=board_report.yml)。
-
-| 板子 | 芯片 | 显卡、3D | 视频解码 | NPU | USB 2.0 | 网口 |
-|---|---|---|---|---|---|---|
-| Radxa ROCK 5B | RK3588 | 有驱动 | 有驱动 | 有驱动 | 有驱动 | 网卡厂家的驱动 |
-| Radxa ROCK 5B+ | RK3588 | 有驱动 | 有驱动 | 有驱动 | 有驱动 | 网卡厂家的驱动 |
-| Radxa ROCK 5 ITX | RK3588 | 有驱动 | 有驱动 | 有驱动 | 有驱动 | 网卡厂家的驱动 |
-| Radxa ROCK 5A | RK3588S | 有驱动 | 有驱动 | 有驱动 | 有驱动 | worproject 的驱动 |
-| Orange Pi 5 | RK3588S | 有驱动 | 有驱动 | 有驱动 | 有驱动 | worproject 的驱动 |
-| Orange Pi 5 Plus | RK3588 | 有驱动 | 有驱动 | 有驱动 | 有驱动 | 网卡厂家的驱动 |
-| Orange Pi 5 Pro | RK3588S | 有驱动 | 有驱动 | 有驱动 | 有驱动 | 网卡厂家的驱动 |
-| FriendlyELEC NanoPC-T6 | RK3588 | 有驱动 | 有驱动 | 有驱动 | 有驱动 | 网卡厂家的驱动 |
-| FriendlyELEC NanoPi M6 | RK3588S | 有驱动 | 有驱动 | 有驱动 | 有驱动 | worproject 的驱动 |
-| FriendlyELEC NanoPi R6C | RK3588S | 有驱动 | 有驱动 | 有驱动 | 有驱动 | worproject 的驱动 |
-| FriendlyELEC NanoPi R6S | RK3588S | 有驱动 | 有驱动 | 有驱动 | 有驱动 | worproject 的驱动 |
-| FriendlyELEC CM3588 NAS | RK3588 | 有驱动 | 有驱动 | - | 有驱动 | 网卡厂家的驱动 |
-| Firefly ROC-RK3588S-PC | RK3588S | 有驱动 | 有驱动 | 有驱动 | 有驱动 | worproject 的驱动 |
-| Firefly AIO-3588Q | RK3588 | 有驱动 | 有驱动 | - | 有驱动 | worproject 的驱动 |
-| Firefly ITX-3588J | RK3588 | 有驱动 | 有驱动 | - | 有驱动 | worproject 的驱动 |
-| StationPC Station M3 | RK3588S | 有驱动 | 有驱动 | 有驱动 | 有驱动 | worproject 的驱动 |
-| ameriDroid Indiedroid Nova | RK3588S | 有驱动 | 有驱动 | 有驱动 | 有驱动 | 网卡厂家的驱动 |
-| Khadas Edge2 | RK3588S | 有驱动 | 有驱动 | - | 有驱动 | 没有网口 |
-| Mixtile Blade 3 | RK3588 | 有驱动 | 有驱动 | - | 有驱动 | 网卡厂家的驱动 |
-| Fydetab Duo | RK3588S | 有驱动 | 有驱动 | - | 有驱动 | 没有网口 |
-| Hinlink H88K | RK3588 | 有驱动 | 有驱动 | - | 有驱动 | worproject 的驱动 |
-| Mekotronics R58X | RK3588 | 有驱动 | 有驱动 | - | 有驱动 | worproject 的驱动 |
-| Mekotronics R58 Mini | RK3588 | 有驱动 | 有驱动 | - | 有驱动 | worproject 的驱动 |
-| BuzzTV PowerStation 6 | RK3588 | 有驱动 | 有驱动 | - | 有驱动 | worproject 的驱动 |
-
-- [我们的固件](https://github.com/gahingwoo/edk2-rk3588/releases/latest)已经打开了这些功能，表里每块板都有自己的镜像。USB 2.0 需要 Windows 11 24H2 及以上：[一步一步来](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.zh-CN.md)。
-- 想保留现在的固件，而它没有显卡支持？用[驱动包里的一张表](tools/rk3576-drivers/README.zh-CN.md#固件里没有-gpu)也能用上显卡和视频解码，但速度较慢，也没有 NPU。
-- SATA 和 USB 3 用 Windows 自带的驱动。NVMe 也是，但在 RK3588 上，Windows 用自带的 NVMe 驱动可能会卡死。SD 卡和 eMMC 用 [worproject 的驱动](https://github.com/worproject/Rockchip-Windows-Drivers)。
-- 表里没有，但也是 RK3588？先要有这块板子的[固件移植](https://github.com/edk2-porting/edk2-rk3588)，然后同样的驱动就能用。
+驱动是按芯片写的，不绑定某一块板。我们只在 TaishanPi 4M 上实际运行过，另外有用户在 Orange Pi 5 Pro 上使用显卡驱动。[24 块板，各自哪些部分有驱动](docs/other-boards.zh-CN.md#rk3588-和-rk3588s)。
 
 ### 你的板子也是 RK3576？
 
-同样的驱动适合所有 RK3576。这些板子缺的是固件：Windows 需要专门为这块板子做的 UEFI 固件，[我们的固件](https://github.com/gahingwoo/edk2-rk3576)目前支持 CM5-IO、TaishanPi 3M 和 ROCK 4D。不要刷别的板子的固件，电压和引脚不一样。
-
-| 板子 | 显卡、3D | 视频解码和编码 | NPU | eMMC、SD 卡 | 网口 |
-|---|---|---|---|---|---|
-| 100ASK DshanPi A1 | 有驱动 | 有驱动 | 有驱动 | 有驱动：eMMC、SD | 有驱动 |
-| Anbernic RG Vita Pro | 有驱动 | 有驱动 | 有驱动 | 有驱动：eMMC、SD | - |
-| ArmSoM Sige5 | 有驱动 | 有驱动 | 有驱动 | 有驱动：eMMC、SD | 有驱动 |
-| Firefly ROC-RK3576-PC | 有驱动 | 有驱动 | 有驱动 | 有驱动：eMMC、SD | 有驱动 |
-| FriendlyELEC NanoPi M5 | 有驱动 | 有驱动 | 有驱动 | 有驱动：SD | 有驱动 |
-| FriendlyELEC NanoPi R76S | 有驱动 | 有驱动 | 有驱动 | 有驱动：eMMC、SD | 网卡厂家的驱动 |
-| Khadas Edge-2L | 有驱动 | 有驱动 | 有驱动 | 有驱动：eMMC | 没查到 |
-| Luckfox Omni3576 | 有驱动 | 有驱动 | 有驱动 | 有驱动：eMMC、SD | 没查到 |
-| Vicharak Axon Lite | 有驱动 | 有驱动 | 有驱动 | 有驱动：eMMC、SD | 有驱动 |
-
-- 每块板有什么硬件，是从主线 Linux 对它的描述里整理的。据我们所知，还没有人在这些板子上用我们的驱动跑过 Windows。
-- Windows 11 最高 23H2。UFS 存储这里没有驱动。
-- 有这样的板子，也会用串口？我们可以帮你移植：[告诉我们](https://github.com/gahingwoo/wddm-mali/issues/new?template=board_report.yml)。
-
-![TaishanPi 3M 的 DSI 屏上横屏显示的 Windows 11，报告 10 点触摸](docs/imgs/tspi3m-win11-touch-landscape.png)
-
-## 轻松安装
-
-板子上已经有 Windows 了？推荐用 [Rockchip Tools](https://github.com/gahingwoo/rockchip-tools/releases/latest)：图形界面，点按钮就能装，不用命令行。
-
-1. 在板子上下载 `rockchip-tools-<版本>-windows-arm64-setup.exe` 并运行。
-2. 打开 Rockchip Tools，进入**更新**，先点**立即检查**，再点**全部更新**。
-3. 重启 Windows。
-
-它会自己认出是五块板子里的哪一块，装上对应的驱动，以后有新版也会提示。其他 RK3588 板子请先看[这一页](https://github.com/gahingwoo/wddm-mali/blob/main/docs/RK3588-OTHER-BOARDS.zh-CN.md)。板子上还没有 Windows：[安装 Windows](docs/INSTALL.zh-CN.md)。
+同样的驱动适合所有 RK3576，但 Windows 需要专门为这块板子做的 UEFI 固件。不要刷别的板子的固件，电压和引脚不一样。据我们所知，还没有人在这些板子上用我们的驱动跑过 Windows。[9 块板，以及它们还缺什么](docs/other-boards.zh-CN.md#rk3576)。
 
 ## 使用
 
@@ -113,6 +73,8 @@
 - [NPU 和 AI 程序](docs/npu.zh-CN.md)
 - [NVMe 硬盘](docs/nvme.zh-CN.md)
 - **[出问题了](docs/troubleshooting.zh-CN.md)**
+
+![TaishanPi 3M 的 DSI 屏上横屏显示的 Windows 11，报告 10 点触摸](docs/imgs/tspi3m-win11-touch-landscape.png)
 
 ![TaishanPi 1M 在 Windows 11 下同时驱动两块屏：HDMI 1920x1080，480x800 的 DSI 屏作为扩展桌面](docs/imgs/tspi1m-win11-dual-display.png)
 
