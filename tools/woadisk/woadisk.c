@@ -303,6 +303,8 @@ static void Look(DWORD n, DISK *d, uint8_t *head)
         }
         d->Plan.Fw = FwUnclear;
     } else {
+        /* The partition table has the disk's own GUID: two disks of one model differ. */
+        d->Id ^= FwCrc32(head, 34 * 512);
         count = ReadTable(h, d, head, e);
         why = FwPlan(head, d->Bytes, d->Sector, MIN_BYTES, e, count, &d->Plan);
         if (d->Refused == NULL) {

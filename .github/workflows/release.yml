@@ -1,8 +1,9 @@
 name: Release files
 
 # The files of a release, put together from the builds of the same commit:
-# the WinPE image (winpe.yml), the driver package (drivers.yml) and the
-# tools bundle (ci.yml). make-release.sh says which files and checks them.
+# the WinPE image (winpe.yml), the driver package and the RK3588 installer
+# (drivers.yml) and the tools bundle (ci.yml). make-release.sh says which files
+# and checks them.
 #
 #   a tag like 0.9.0        waits for the three workflows of that tag, then
 #                           makes a DRAFT release with the files. Nothing is
@@ -62,7 +63,9 @@ jobs:
           get() { gh run download "$1" -R "$GITHUB_REPOSITORY" -n "$2" -D "in/$2"; }
           get "${{ steps.runs.outputs.winpe }}" winpe-arm64-22621-img
           get "${{ steps.runs.outputs.drivers }}" rk3576-drivers-arm64
+          get "${{ steps.runs.outputs.drivers }}" rk3588-installer-img
           get "${{ steps.runs.outputs.ci }}" rockchip-tools-arm64
+          (cd in/rk3588-installer-img && sha256sum -c rk3588-installer.img.xz.sha256)
           (cd in/winpe-arm64-22621-img && sha256sum -c winpe.img.sha256)
       - name: Release files
         env:
@@ -73,7 +76,8 @@ jobs:
           .github/scripts/make-release.sh "${{ steps.runs.outputs.version }}" \
             in/winpe-arm64-22621-img/winpe.img \
             in/rk3576-drivers-arm64/rk3576-drivers-arm64.zip \
-            in/rockchip-tools-arm64 rel
+            in/rockchip-tools-arm64 \
+            in/rk3588-installer-img/rk3588-installer.img.xz rel
           { echo '```'; cat rel/SHA256SUMS.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:

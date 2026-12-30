@@ -87,16 +87,22 @@ try {
 
     # 4. the firmware as the TaishanPi 4M has it: 64 MiB for it, a system behind
     $b = New-VDisk c 60000
-    Write-Raw $b 0 $fw
-    $o = Prepare $b; LetGo
-    Get-Partition -DiskNumber $b | Sort-Object Offset | Select-Object -Skip 1 | Remove-Partition -Confirm:$false
-    Get-Partition -DiskNumber $b | Resize-Partition -Size 64MB -ErrorAction SilentlyContinue
-    $grown = (Get-Partition -DiskNumber $b).Size
-    New-Partition -DiskNumber $b -UseMaximumSize | Out-Null
+    Initialize-Disk -Number $b -PartitionStyle GPT
+    Get-Partition -DiskNumber $b -ErrorAction SilentlyContinue | Remove-Partition -Confirm:$false
+    New-Partition -DiskNumber $b -Offset 1MB -Size 64MB -GptType $Linux | Out-Null
+    New-Partition -DiskNumber $b -UseMaximumSize -DriveLetter V | Format-Volume -FileSystem NTFS -Confirm:$false | Out-Null
+    'x' * 100000 | Set-Content V:\a.txt
+    $part = New-Object byte[] ($fw.Length - 0x8000)
+    [Array]::Copy($fw, 0x8000, $part, 0, $part.Length)
+    Write-Raw $b 0x8000 $part
+    $was4 = Read-Raw $b 0 16MB
+    $id4 = (Get-Partition -DiskNumber $b | Sort-Object Offset | Select-Object -First 1).Guid
     $o = Prepare $b
-    $p = Parts $b; Write-Host "     the firmware's partition: $($grown / 1MB) MiB; $($p -join '  ')"
-    Check 'a larger firmware partition stays, ours start behind it' ($o -eq '' -and $p[1] -eq "$([Math]::Max(16, 1 + $grown / 1MB)):$Esp")
-    Check 'the firmware is the same' (Same-Bytes $was (Read-Raw $b 0 16MB) $table $FwEnd)
+    $p = Parts $b; Write-Host "     $($p -join '  ')"
+    Check 'a firmware partition of 64 MiB stays, ours start behind it' ($o -eq '' -and ($p -join ' ') -eq "1:$Linux 65:$Esp 325:$Msr 341:$Data")
+    $u = Get-Partition -DiskNumber $b | Sort-Object Offset | Select-Object -First 1
+    Check 'it is the same partition' ($u.Size -eq 64MB -and $u.Guid -eq $id4)
+    Check 'the firmware is the same' (Same-Bytes $was4 (Read-Raw $b 0 16MB) $table $FwEnd)
     LetGo
     Remove-VDisk c
 
