@@ -414,9 +414,18 @@ jobs:
           python3 -I "$t/check_ids.py" . "$t/board-ids.tsv" "$t/rk3588-ids.tsv"
           test -s LICENSE && test -s THIRD_PARTY.md && test -s LICENSES.txt
 
+      # For people: the folder itself, so the download is unpacked once. The
+      # name is the one the releases have, as it is for the RK3566 and RK3588 too.
       - uses: actions/upload-artifact@v4
         with:
-          name: rk3576-drivers-arm64
+          name: rockchip-drivers-arm64
+          path: chk/
+          if-no-files-found: error
+
+      # For the jobs below and release.yml: the zip as it is published.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: drivers-zip-for-release
           path: out/rk3576-drivers-arm64.zip
           if-no-files-found: error
 
@@ -435,7 +444,7 @@ jobs:
             tools/nvme-test
       - uses: actions/download-artifact@v4
         with:
-          name: rk3576-drivers-arm64
+          name: drivers-zip-for-release
           path: pkg
       - name: Parse under Windows PowerShell 5.1
         shell: powershell
@@ -788,7 +797,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: rk3576-drivers-arm64
+          name: drivers-zip-for-release
           path: pkg
       - name: The image
         shell: pwsh
@@ -966,7 +975,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: rk3576-drivers-arm64
+          name: drivers-zip-for-release
           path: pkg
       - uses: actions/download-artifact@v4
         with:
@@ -1029,7 +1038,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: rk3576-drivers-arm64
+          name: drivers-zip-for-release
           path: pkg
       - uses: actions/download-artifact@v4
         with:
@@ -1061,7 +1070,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: rk3576-drivers-arm64
+          name: drivers-zip-for-release
           path: pkg
       - uses: actions/checkout@v4
         with:
@@ -1357,7 +1366,7 @@ jobs:
           sparse-checkout: .github/scripts
       - uses: actions/download-artifact@v4
         with:
-          name: rk3576-drivers-arm64
+          name: drivers-zip-for-release
           path: rel
       - name: Update the ci release
         env:

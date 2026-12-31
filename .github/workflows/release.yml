@@ -62,7 +62,7 @@ jobs:
           set -euo pipefail
           get() { gh run download "$1" -R "$GITHUB_REPOSITORY" -n "$2" -D "in/$2"; }
           get "${{ steps.runs.outputs.winpe }}" winpe-arm64-22621-img
-          get "${{ steps.runs.outputs.drivers }}" rk3576-drivers-arm64
+          get "${{ steps.runs.outputs.drivers }}" drivers-zip-for-release
           get "${{ steps.runs.outputs.drivers }}" rk3588-installer-img
           get "${{ steps.runs.outputs.ci }}" rockchip-tools-arm64
           (cd in/rk3588-installer-img && sha256sum -c rk3588-installer.img.xz.sha256)
@@ -75,7 +75,7 @@ jobs:
           set -euo pipefail
           .github/scripts/make-release.sh "${{ steps.runs.outputs.version }}" \
             in/winpe-arm64-22621-img/winpe.img \
-            in/rk3576-drivers-arm64/rk3576-drivers-arm64.zip \
+            in/drivers-zip-for-release/rk3576-drivers-arm64.zip \
             in/rockchip-tools-arm64 \
             in/rk3588-installer-img/rk3588-installer.img.xz rel
           { echo '```'; cat rel/SHA256SUMS.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

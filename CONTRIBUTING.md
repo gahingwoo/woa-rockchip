@@ -35,7 +35,7 @@ GitHub builds and test-signs the drivers for you, free, in your own fork:
 
 1. Fork the repository, open **Actions** in your fork and enable it.
 2. Push your branch. **Driver package** > **Run workflow** > your branch.
-3. About 10 minutes later the run has the artifact `rk3576-drivers-arm64`:
+3. About 10 minutes later the run has the artifact `rockchip-drivers-arm64`:
    every driver for every board, with `install.cmd`.
 
 On a Windows ARM64 computer with Visual Studio 2022 and the WDK you can also

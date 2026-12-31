@@ -26,7 +26,7 @@ GitHub 会在你自己的 fork 里免费编译并测试签名：
 
 1. Fork 本仓库，在你的 fork 里打开 **Actions** 并启用。
 2. 推送你的分支，然后 **Driver package** > **Run workflow** > 选你的分支。
-3. 大约 10 分钟后，那次运行里有 `rk3576-drivers-arm64`：所有板子的全部驱动，带 `install.cmd`。
+3. 大约 10 分钟后，那次运行里有 `rockchip-drivers-arm64`：所有板子的全部驱动，带 `install.cmd`。
 
 有 Windows ARM64 电脑、装了 Visual Studio 2022 和 WDK 的话，可以在本机编译单个驱动：[编译](docs/dev/building.zh-CN.md)。
 
