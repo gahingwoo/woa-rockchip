@@ -52,7 +52,7 @@ runs the graphics driver on an Orange Pi 5 Pro. Try it and
 | Radxa ROCK 5A | RK3588S | driver | driver | driver | driver | worproject's driver |
 | Orange Pi 5 | RK3588S | driver | driver | driver | driver | worproject's driver |
 | Orange Pi 5 Plus | RK3588 | driver | driver | driver | driver | the network chip maker's driver |
-| Orange Pi 5 Pro | RK3588S | driver | driver | driver | driver | the network chip maker's driver |
+| Orange Pi 5 Pro | RK3588S | driver | driver | driver | driver | none yet: Motorcomm YT6801, its Windows driver is for x64 only |
 | FriendlyELEC NanoPC-T6 | RK3588 | driver | driver | driver | driver | the network chip maker's driver |
 | FriendlyELEC NanoPi M6 | RK3588S | driver | driver | driver | driver | worproject's driver |
 | FriendlyELEC NanoPi R6C | RK3588S | driver | driver | driver | driver | worproject's driver |
