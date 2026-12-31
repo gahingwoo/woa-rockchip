@@ -21,7 +21,7 @@
 #                                  AutostartTask = 1 the logon task exists (rk-monitor's menu)
 #   HKLM\...\Uninstall\RK3576Tools                  the entry in Settings, Apps
 #   Start menu\Programs\Rockchip Tools\             four shortcuts (all users)
-#   machine Path  %ProgramFiles%\Rockchip Tools\npu\bin  the `charsiu` command (bin\charsiu.cmd)
+#   machine Path  Program Files\Rockchip Tools\npu\bin  the `charsiu` command (bin\charsiu.cmd)
 #   Enum\ACPI\RKCP3576 and RKCP3588\*\Device Parameters  UserAccess = 1, only where not set,
 #     and HKLM\SOFTWARE\RK3576 NpuUserAccess = 1    recording that this script set it
 #   Task Scheduler \Rockchip Tools\Performance counters  SYSTEM, at start: rk3576-counters.cmd, which runs
@@ -86,7 +86,8 @@ $OldLogonTask = 'RK3576 Monitor'
 $LogDir   = Join-Path $env:ProgramData 'Rockchip Tools'
 $OldLogDir = Join-Path $env:ProgramData 'RK3576'
 $EnvKey   = 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
-$NpuBin   = '%ProgramFiles%\Rockchip Tools\npu\bin'
+# written out: Windows builds the Path of a sign-in before it knows %ProgramFiles%
+$NpuBin   = Join-Path $env:ProgramFiles 'Rockchip Tools\npu\bin'
 $OldNpuBin = '%ProgramFiles%\RK3576\npu\bin'
 # the NPU as the firmware publishes it: RKCP3576 (RK3576), RKCP3588 (RK3588;
 # rknpu.sys on 23H2 reads UserAccess, rknpumcdm on 24H2 and later ignores it)
@@ -130,8 +131,8 @@ function Test-System { return [Security.Principal.WindowsIdentity]::GetCurrent()
 # that process, so `charsiu` works in cmd and in PowerShell, elevated or not.
 # The front door sets the NPU variables (CHARSIU_NPU and the rest) from
 # [npu] in the user's config, with the board's defaults when there is none.
-# The Path is read and written as REG_EXPAND_SZ, so the entry stays
-# %ProgramFiles%\... and other entries' variables are not expanded.
+# The Path is read and written as REG_EXPAND_SZ, so other entries' variables
+# are not expanded.
 
 # One Path entry the same folder as another: variables expanded, no
 # trailing backslash, quotes off, any case.
@@ -176,7 +177,10 @@ public static extern System.IntPtr SendMessageTimeout(System.IntPtr h, uint m, S
 
 function Set-NpuPath {
     $old = Get-MachinePath
-    $new = Add-PathEntry (Remove-PathEntry $old $OldNpuBin) $NpuBin
+    $new = Remove-PathEntry $old $OldNpuBin
+    # an entry with the variable is the same folder, but no console finds it
+    if ($new -match '%ProgramFiles%\\Rockchip Tools\\npu\\bin') { $new = Remove-PathEntry $new $NpuBin }
+    $new = Add-PathEntry $new $NpuBin
     if ($new -ceq $old) { Say "Path: $NpuBin already there"; return }
     Set-MachinePath $new
     Say "Path: $NpuBin added (charsiu in any new console)"

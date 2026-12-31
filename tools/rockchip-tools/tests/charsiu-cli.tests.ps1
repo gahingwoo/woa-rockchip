@@ -53,7 +53,7 @@ Eq 'removed in every spelling' (Remove-PathEntry "C:\PF\Rockchip Tools\npu\bin\;
 Eq 'removed, the only entry' (Remove-PathEntry $E $E) ''
 Eq 'nothing to remove' (Remove-PathEntry '%SystemRoot%\system32;C:\a' $E) '%SystemRoot%\system32;C:\a'
 Eq 'add then remove gives the Path back' (Remove-PathEntry (Add-PathEntry '%SystemRoot%;C:\a' $E) $E) '%SystemRoot%;C:\a'
-Eq 'the entry the install writes' $NpuBin '%ProgramFiles%\Rockchip Tools\npu\bin'
+Eq 'the entry the install writes' $NpuBin (Join-Path $env:ProgramFiles 'Rockchip Tools\npu\bin')
 
 $onWindows = ($env:OS -eq 'Windows_NT')
 if (-not $onWindows) {

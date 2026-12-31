@@ -69,7 +69,7 @@ function Check-Installed([string]$when) {
     $u = Get-ItemProperty $arp
     Check "${when}: Settings, Apps" ($u.DisplayName -ceq 'Rockchip Tools' -and $u.UninstallString -eq "`"$dir\setup\uninstall.cmd`"" -and $u.InstallLocation -eq $dir) "$($u.DisplayName) $($u.UninstallString)"
     Check "${when}: tasks" ((Task '\Rockchip Tools\' 'Rockchip Monitor') -and (Task '\Rockchip Tools\' 'Performance counters'))
-    Check "${when}: Path has the new entry once" (@((MachinePath) -split ';' | Where-Object { $_ -eq '%ProgramFiles%\Rockchip Tools\npu\bin' }).Count -eq 1) (MachinePath)
+    Check "${when}: Path has the new entry once" (@((MachinePath) -split ';' | Where-Object { $_ -eq (Join-Path $env:ProgramFiles 'Rockchip Tools\npu\bin') }).Count -eq 1) (MachinePath)
     $s = "$menus\Rockchip Tools\Rockchip Monitor.lnk"
     Check "${when}: Start menu" ((Test-Path $s) -and $sh.CreateShortcut($s).TargetPath -eq "$dir\rk-monitor.exe")
 }
