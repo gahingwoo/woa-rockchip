@@ -31,12 +31,12 @@ which runs language models. Other AI programs, Copilot included, do not.
 |---|---|---|
 | TaishanPi 4M, NPU at 1 GHz, 2026-12-31 | Llama 3.2 1B, Q4 | 25.9 tokens a second |
 | TaishanPi 4M, NPU at 1 GHz, 2026-12-31 | Qwen3 0.6B, Q4 | 27.9 tokens a second |
-| TaishanPi 3M, 2026-12-31 | Llama 3.2 1B, Q4 | 18.6 tokens a second |
-| TaishanPi 3M, 2026-12-31 | Qwen3 0.6B, Q8 | 22.8 tokens a second |
+| TaishanPi 3M, 2026-12-31 | Llama 3.2 1B, Q4 | 18.2 tokens a second |
+| TaishanPi 3M, 2026-12-31 | Qwen3 0.6B, Q8 | 22.7 tokens a second |
 | TaishanPi 4M, NPU at 1 GHz, 2026-12-22 | Qwen3 0.6B, Q4 | 20.1 tokens a second |
 | TaishanPi 3M, 2026-11-26 | Llama 3.2 1B, Q8 | 16.1 tokens a second |
 
-All with a fan. The first word comes 7 to 8 seconds after Enter; the first
+All with a fan. The first word comes 7 to 9 seconds after Enter; the first
 start of a model takes longer. More numbers:
 [performance](https://github.com/gahingwoo/woa-rockchip-npu/blob/main/docs/dev/performance.md).
 

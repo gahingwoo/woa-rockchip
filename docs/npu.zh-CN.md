@@ -26,12 +26,12 @@ NPU 驱动在[驱动包](update.zh-CN.md)里。CM5-IO、TaishanPi 3M、ROCK 4D �
 |---|---|---|
 | TaishanPi 4M，NPU 1 GHz，2026-12-31 | Llama 3.2 1B，Q4 | 每秒 25.9 个 token |
 | TaishanPi 4M，NPU 1 GHz，2026-12-31 | Qwen3 0.6B，Q4 | 每秒 27.9 个 token |
-| TaishanPi 3M，2026-12-31 | Llama 3.2 1B，Q4 | 每秒 18.6 个 token |
-| TaishanPi 3M，2026-12-31 | Qwen3 0.6B，Q8 | 每秒 22.8 个 token |
+| TaishanPi 3M，2026-12-31 | Llama 3.2 1B，Q4 | 每秒 18.2 个 token |
+| TaishanPi 3M，2026-12-31 | Qwen3 0.6B，Q8 | 每秒 22.7 个 token |
 | TaishanPi 4M，NPU 1 GHz，2026-12-22 | Qwen3 0.6B，Q4 | 每秒 20.1 个 token |
 | TaishanPi 3M，2026-11-26 | Llama 3.2 1B，Q8 | 每秒 16.1 个 token |
 
-都有风扇。按下回车后 7 到 8 秒出第一个字，模型第一次启动要更久。更多数据：[性能](https://github.com/gahingwoo/woa-rockchip-npu/blob/main/docs/dev/performance.zh-CN.md)。
+都有风扇。按下回车后 7 到 9 秒出第一个字，模型第一次启动要更久。更多数据：[性能](https://github.com/gahingwoo/woa-rockchip-npu/blob/main/docs/dev/performance.zh-CN.md)。
 
 TaishanPi 4M 跑 1 GHz 需要 0.9.0 驱动包和比 v1.1-tspi4m.1 更新的固件，否则是 750 MHz。
 
