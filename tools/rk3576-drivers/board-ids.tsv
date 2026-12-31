@@ -103,6 +103,9 @@ tspi4m                      USB\VID_0BDA&PID_B85B     22000-  rtkbtusb
 tspi4m                      ACPI\RKCP0302             22000-  rkusbcpd
 tspi4m                      ACPI\RKCPDEE0             22000-  rk3xhdmirx
 tspi4m,rk3588               ACPI\RKCP7410             22000-  maliwddm
+# The Orange Pi 5 Pro with "SDIO Wi-Fi" on in setup: AP6256, a BCM43456.
+rk3588                      ACPI\RKCPFE2D             22000-  rk3588sdio
+rk3588                      SD\VID_02D0&PID_A9BF&FN_1 22000-  bcmwlwifi
 tspi4m,rk3588               ACPI\RKCP0381             22000-  vdpu383
 tspi4m,rk3588               ACPI\RKCP0981             22000-  vdpu383
 tspi4m,rk3588               ACPI\RKCP3588             22000-  rknpu-kmdf,rknpumcdm

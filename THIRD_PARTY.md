@@ -21,7 +21,7 @@ Each driver keeps its own licence and copyright lines. The texts are in
 | `drivers/audio/codecs/es8323` | CoolStar | Apache-2.0 (`LICENSE.txt`) |
 | `drivers/audio/csaudiork3x` | Microsoft "Simple Audio Sample", CoolStar | The sample is MS-PL ([Windows-driver-samples](https://github.com/microsoft/Windows-driver-samples), audio/simpleaudiosample). No licence is stated for CoolStar's changes |
 | `drivers/net/dwc_eqos` | Doug Cook | MIT upstream (`LICENSE`); distributed here as GPL-2.0-only (`LICENSING.md`) |
-| `drivers/sd/dwcmshc` | Mario Bălănică, Microsoft sample | MIT upstream (SPDX headers); distributed here as GPL-2.0-only (`LICENSING.md`) |
+| `drivers/sd/dwcmshc`, and `drivers/sd/rk3588sdio`, which packages it for the RK3588 | Mario Bălănică, Microsoft sample | MIT upstream (SPDX headers); distributed here as GPL-2.0-only (`LICENSING.md`) |
 | `drivers/sd/dwcsdhc` | Microsoft sdhc sample, Greg Garbern, Mario Bălănică | The sample is MS-PL (Windows-driver-samples, sd/miniport/sdhc). No licence is stated for the changes by worproject. It includes `rk_emmc_soc.h`, `rk_soc.h` and `rk_soc_km.h`, written here, GPL-2.0-or-later OR MS-PL |
 | `drivers/sd/rk_sip_sdmmc_lib` | Mario Bălănică | MIT (SPDX headers) |
 | `drivers/lib/arm_smc_lib` | ARM Limited, Microsoft | BSD (file headers) |

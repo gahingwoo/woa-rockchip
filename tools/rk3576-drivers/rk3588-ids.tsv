@@ -23,7 +23,8 @@
 # GPU option is on every board there; on master (13d99f16) the GPU is only on
 # orangepi-5pro and tspi-4m, the rest is the same. The boards with the video
 # decoder, the AV1 decoder and the NPU: branch all-boards (a0e2ac6e,
-# 2026-12-30); firmware from before it has them on tspi-4m only.
+# 2026-12-30); firmware from before it has them on tspi-4m only. The SDIO host:
+# branch opi5pro-sdio-wifi (2026-12-31).
 #
 # id            by      boards  what
 ACPI\RKCP7410   ours    all     GPU (setup option)
@@ -31,6 +32,8 @@ ACPI\RKCP0D20   ours    all     USB 2.0 hosts (EHCI)
 ACPI\RKCP0D21   ours    all     USB 1.1 companions of the USB 2.0 hosts (OHCI)
 ACPI\RKCP0381   ours    all     Video decoder, VDPU381 (setup option)
 ACPI\RKCP0981   ours    all     AV1 decoder (setup option)
+ACPI\RKCPFE2D   ours    orangepi-5pro SDIO host with the Wi-Fi module (setup option, off by default)
+SD\VID_02D0&PID_A9BF&FN_1 ours orangepi-5pro Wi-Fi of the AP6256 module (BCM43456), a card on that host
 ACPI\RKCP3588   ours    all,-aio-3588q,-blade3,-edge2,-fydetab-duo,-h88k,-itx-3588j,-nanopc-cm3588-nas,-powerstation-6,-r58-mini,-r58x NPU (setup option)
 ACPI\PNP0D10    inbox   all     USB 3 hosts (xHCI)
 ACPI\RKCP0161   inbox   all     SATA (AHCI, by its class code; the inbox storahci hangs Windows with a drive on it, so our installer switches that off)

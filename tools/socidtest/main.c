@@ -18,8 +18,9 @@
  *     tables had before RK3588 was added (git 1f5da3d), at the same index.
  *   - RK3588 (edk2-rk3588 as the TaishanPi 4M uses it) gets what mainline
  *     clk-rk3588.c and its Emmc.asl _DSM say for the eMMC, and its SARADC
- *     (RKCP0ADC at 0xFEC10000, v2 like RK3576); its SD slot and its I2S
- *     controllers (RKCP3003, rk3xspi's HID on RK3576) are refused.
+ *     (RKCP0ADC at 0xFEC10000, v2 like RK3576), and its SDIO host; its SD
+ *     slot and its I2S controllers (RKCP3003, rk3xspi's HID on RK3576) are
+ *     refused.
  *
  *   socidtest        exit 0 if every check passes
  *
@@ -481,24 +482,60 @@ static void TestEarlierEntriesUnchanged(void)
 }
 
 /*
- * What edk2-rk3588 publishes on the TaishanPi 4M and these drivers must not
- * take: the SD slot (worproject's dwcmshc drives it through the SiP
- * service), the SDIO controller and the two I2S controllers it calls
- * RKCP3003. Its SARADC is taken (TestSaradc).
+ * What edk2-rk3588 publishes and these drivers must not take: the SD slot
+ * (worproject's dwcmshc drives it through the SiP service) and the two I2S
+ * controllers it calls RKCP3003. Its SARADC is taken (TestSaradc), and its
+ * SDIO host (TestRk3588Sdio).
  */
 static void TestRk3588Refused(void)
 {
     unsigned int i;
 
     CHECK(RkMshcSocFind("RKCPFE2C", 0xFE2C0000ULL) == 0, "RK3588 SD slot refused by dwcmshc");
-    CHECK(RkMshcSocFind("RKCPFE2D", 0xFE2D0000ULL) == 0, "RK3588 SDIO refused by dwcmshc");
+    CHECK(RkMshcSocFind("RKCPFE2D", 0xFE2C0000ULL) == 0, "nor under the SDIO host's HID");
+    CHECK(RkMshcSocFind("RKCPFE2C", 0xFE2D0000ULL) == 0, "RK3588 SDIO host under the SD slot's HID");
     for (i = 0; i < RK_MSHC_SOC_COUNT; i++) {
-        CHECK(RkMshcSocTable[i].Soc != RkSocRk3588, "no RK3588 MSHC entry");
+        CHECK(RkMshcSocTable[i].Soc != RkSocRk3588 || RkMshcSocTable[i].ControllerBase == 0xFE2D0000ULL,
+              "no RK3588 MSHC entry but the SDIO host");
     }
     CHECK(SaradcSocFind("RKCP6ADC", 0xFEC10000ULL) == 0, "RK3566 HID at the RK3588 SARADC base");
     CHECK(SpiSocFind("RKCP3003", 0xFE470000ULL) == 0, "RK3588 I2S0 refused by rk3xspi");
     CHECK(SpiSocFind("RKCP3003", 0xFE480000ULL) == 0, "RK3588 I2S1 refused by rk3xspi");
     CHECK(SpiSocFind("RKCP3003", 0xFEB00000ULL) == 0, "RK3588 SPI0 not claimed either");
+}
+
+/*
+ * The RK3588's SDIO host (edk2-rk3588 SdioWifi.asl): clk-rk3588.c
+ * CCLK_SRC_SDIO, CLKSEL_CON(172), mux [9:8] gpll cpll xin24m, div [7:2];
+ * clk.h RK3588_SDIO_CON0/1.
+ */
+static void TestRk3588Sdio(void)
+{
+    const RK_MSHC_SOC *s = RkMshcSocFind("RKCPFE2D", 0xFE2D0000ULL);
+    unsigned int khz, hz;
+
+    CHECK(s && s->Soc == RkSocRk3588 && s->IsSdio && RkMshcSocIsSdioBase(0xFE2D0000ULL), "RK3588 SDIO host");
+    if (!s) {
+        return;
+    }
+    CHECK(s->ClkSelPa == 0xFD7C0000ULL + 0x300 + 172 * 4, "CRU_CLKSEL_CON172");
+    CHECK(s->PhasePa == 0xFD7C0000ULL + 0xC24, "SDIO_CON0, and SDIO_CON1 after it");
+    CHECK(RkMshcClockSelect(s, 400, &hz) == 0x03FC0274 && hz == 400000, "400 kHz: xin24m / 30");
+    CHECK(RkMshcClockSelect(s, 25000, &hz) == 0x03FC0174 && hz == 25000000, "25 MHz: cpll / 30");
+    CHECK(RkMshcClockSelect(s, 50000, &hz) == 0x03FC0138 && hz == 50000000, "50 MHz: cpll / 15");
+    CHECK(RkMshcClockSelect(s, 150000, &hz) == 0x03FC0110 && hz == 150000000, "150 MHz: cpll / 5");
+    CHECK(RkMshcClockSelect(s, 100, &hz) == 0x03FC02FC && hz == 187500, "below 188 kHz: the slowest there is");
+    for (khz = 188; khz <= 208000; khz++) {
+        unsigned int v = RkMshcClockSelect(s, khz, &hz);
+        unsigned int mux = (v >> 8) & 3, div = ((v >> 2) & 0x3F) + 1;
+
+        CHECK((v >> 16) == 0x03FC && (v & 0xFC03) == 0 && mux < 3, "%u kHz: 0x%08X", khz, v);
+        if (mux < 3) {
+            CHECK(hz == s->ParentHz[mux] / div / 2 && hz <= khz * 1000, "%u kHz: %u Hz", khz, hz);
+        }
+    }
+    /* clk-mmc-phase.c with shift 1: 90 and 180 degrees */
+    CHECK(RkMmcPhaseValue(50000000, 90) == 0x0FFE0002 && RkMmcPhaseValue(150000000, 180) == 0x0FFE0004, "drive phases");
 }
 
 /* rk3xspi: the five RK3576 SPI controllers of edk2-rk3576 Spi.asl. */
@@ -698,17 +735,22 @@ static void TestNoCrossSoc(void)
         } else if (e->Soc == RkSocRk3566) {
             CHECK(InRange(e->ClkSelPa, 0xFDD20000ULL, 0x1000) &&
                   InRange(e->PhasePa, 0xFDD20000ULL, 0x1000 - 8), "%s CRU", e->Hid);
+        } else if (e->Soc == RkSocRk3588) {
+            CHECK(InRange(e->ClkSelPa, RK3588_CRU_BASE, 0x5C000) &&
+                  InRange(e->PhasePa, RK3588_CRU_BASE, 0x5C000 - 8), "%s CRU", e->Hid);
         } else {
             CHECK(0, "MSHC entry %u: SoC with no CRU range in this test", i);
         }
     }
-    /* A HID names one SoC only. */
+    /* A HID may name several SoCs (RKCPFE2D), but a (HID, base) pair only one
+     * entry, and a base only one SoC: RkMshcSocIsSdioBase has no HID to go by. */
     for (i = 0; i < RK_MSHC_SOC_COUNT; i++) {
         unsigned int j;
-        for (j = 0; j < RK_MSHC_SOC_COUNT; j++) {
-            if (RkSocHidEqual(RkMshcSocTable[i].Hid, RkMshcSocTable[j].Hid)) {
-                CHECK(RkMshcSocTable[i].Soc == RkMshcSocTable[j].Soc, "%s: one SoC",
-                      RkMshcSocTable[i].Hid);
+        for (j = i + 1; j < RK_MSHC_SOC_COUNT; j++) {
+            if (RkMshcSocTable[i].ControllerBase == RkMshcSocTable[j].ControllerBase) {
+                CHECK(!RkSocHidEqual(RkMshcSocTable[i].Hid, RkMshcSocTable[j].Hid),
+                      "MSHC entries %u and %u are the same pair", i, j);
+                CHECK(RkMshcSocTable[i].Soc == RkMshcSocTable[j].Soc, "MSHC entries %u and %u: one base, two SoCs", i, j);
             }
         }
     }
@@ -727,6 +769,7 @@ int main(void)
     TestEqos();
     TestSpi();
     TestRk3588Refused();
+    TestRk3588Sdio();
     TestNoCrossSoc();
 
     printf("%ld checks, %d failed\n", checks, failures);

@@ -8,7 +8,7 @@ MIT
 
 dwc_eqos, dwc_eqos10
     Copyright (c) Doug Cook.
-dwcmshc, wp-dwcmshc, rk_sip_sdmmc_lib
+dwcmshc, rk3588sdio, wp-dwcmshc, rk_sip_sdmmc_lib
     Copyright (c) 2024 Mario Bălănică <mariobalanica02@gmail.com>
     Copyright (c) Microsoft Corporation. All rights reserved.
     Copyright (c) 2014, Fuzhou Rockchip Electronics Co., Ltd
@@ -387,7 +387,7 @@ This license governs use of the accompanying software. If you use the software, 
 BSD-3-Clause
 ==============================================================================
 
-dwcmshc, wp-dwcmshc (drivers/include/TraceDbg.h)
+dwcmshc, rk3588sdio, wp-dwcmshc (drivers/include/TraceDbg.h)
     Copyright (c) 2015, DataCore Software Corporation. All rights reserved.
 rtw8852bewifi (register values and layouts from Linux rtw89, which is
 GPL-2.0 OR BSD-3-Clause)
@@ -427,7 +427,7 @@ vdpu383 (vpu981_av1_cdf.c)
     Copyright (c) 2016, Alliance for Open Media. All rights reserved
     Also under the Alliance for Open Media Patent License 1.0,
     www.aomedia.org/license/patent
-dwcmshc (drivers/lib/arm_smc_lib)
+dwcmshc, rk3588sdio (drivers/lib/arm_smc_lib)
     Copyright (c) 2012-2014, ARM Limited. All rights reserved.
 
 Redistribution and use in source and binary forms, with or without

@@ -16,6 +16,7 @@ gp7101.inf	v k u h w
 gt9271.inf	v k u h w
 pl330dma.inf	v k u h w
 rk3576-null.inf	v k u h w
+rk3588sdio.inf	v k u h w
 rk3xgpio.inf	v k u h w
 rk3xhdmirx.inf	v k u h w
 rk3xi2c.inf	v k u h w

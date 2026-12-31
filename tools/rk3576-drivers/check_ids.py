@@ -17,7 +17,8 @@
 # rk3588-ids.tsv is for the board id rk3588, any board nobody here has. No
 # driver of that list may take a device the table does not give to us, on
 # any build, nor an ID that could be on a board without us knowing: every ID
-# of its INFs is in the table or an ACPI one of another Rockchip SoC. The
+# of its INFs is in the table, an ACPI one of another Rockchip SoC or a card on
+# an SDIO host (SD\), which only firmware for such a board describes. The
 # base drivers may take the devices that are "wp" there too, and one of
 # them every NVMe drive.
 #
@@ -155,7 +156,7 @@ def check_generic(root, table, generic, board='rk3588'):
                 continue
             if i in ids and ids[i] != 'ours':
                 problems.append(f"{board}: {r['dir']} takes {i}, which is {ids[i]} in {os.path.basename(generic)}")
-            elif i not in ids and not i.startswith('ACPI\\RKCP'):
+            elif i not in ids and not i.startswith(('ACPI\\RKCP', 'SD\\VID_')):
                 problems.append(f"{board}: {r['dir']} takes {i}, which any board can have")
     return problems
 

@@ -19,7 +19,7 @@
 | `drivers/audio/codecs/es8323` | CoolStar | Apache-2.0（`LICENSE.txt`） |
 | `drivers/audio/csaudiork3x` | Microsoft "Simple Audio Sample"，CoolStar | 该示例是 MS-PL（[Windows-driver-samples](https://github.com/microsoft/Windows-driver-samples)，audio/simpleaudiosample）。CoolStar 的修改没有写明许可证 |
 | `drivers/net/dwc_eqos` | Doug Cook | 上游为 MIT（`LICENSE`）；在这里以 GPL-2.0-only 分发（`LICENSING.md`） |
-| `drivers/sd/dwcmshc` | Mario Bălănică，Microsoft 示例 | 上游为 MIT（SPDX 头）；在这里以 GPL-2.0-only 分发（`LICENSING.md`） |
+| `drivers/sd/dwcmshc`，以及给 RK3588 打包它的 `drivers/sd/rk3588sdio` | Mario Bălănică，Microsoft 示例 | 上游为 MIT（SPDX 头）；在这里以 GPL-2.0-only 分发（`LICENSING.md`） |
 | `drivers/sd/dwcsdhc` | Microsoft sdhc 示例，Greg Garbern，Mario Bălănică | 该示例是 MS-PL（Windows-driver-samples，sd/miniport/sdhc）。worproject 的修改没有写明许可证。它包含本仓库编写的 `rk_emmc_soc.h`、`rk_soc.h` 和 `rk_soc_km.h`，这三个文件为 GPL-2.0-or-later OR MS-PL |
 | `drivers/sd/rk_sip_sdmmc_lib` | Mario Bălănică | MIT（SPDX 头） |
 | `drivers/lib/arm_smc_lib` | ARM Limited，Microsoft | BSD（文件头） |

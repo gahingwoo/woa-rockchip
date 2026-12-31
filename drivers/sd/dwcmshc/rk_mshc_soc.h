@@ -34,15 +34,24 @@
  *   (clk-mmc-phase.c): the same value as the RK3576 internal phase, shifted
  *   by 1 with a 0x7FF write mask, which is the same register value.
  *
- * Both: the controller divides the CRU clock by two (RK3288_CLKGEN_DIV).
+ * RK3588, the SDIO host only (edk2-rk3588: RKCPFE2D, with "SDIO Wi-Fi" on in
+ * setup; mainline clk-rk3588.c, clk.h). NOT RUN ON A BOARD.
+ *   CRU at 0xFD7C0000, RK3588_CLKSEL_CON(x) = 0x300 + 4 * x.
+ *   sdio 0xFE2D0000: CCLK_SRC_SDIO = CLKSEL_CON(172) at 0xFD7C05B0,
+ *     mux [9:8], divider [7:2] + 1; parents gpll 1188 MHz, cpll 1500 MHz,
+ *     xin24m (gpll_cpll_24m_p). Drive phase RK3588_SDIO_CON0 0xFD7C0C24,
+ *     sample CON1 0xFD7C0C28, CRU "MMC" clocks with shift 1 like RK3568's.
+ *   Packaged as rk3588sdio (../rk3588sdio), whose INF names this HID alone.
  *
- * RK3588: no entry, on purpose. edk2-rk3588 gives its SD slot RKCPFE2C at
- * 0xFE2C0000 (the RK3566 sdmmc1 base, under another HID), and is refused
+ * All: the controller divides the CRU clock by two (RK3288_CLKGEN_DIV).
+ *
+ * RK3588 SD slot: no entry, on purpose. edk2-rk3588 gives it RKCPFE2C at
+ * 0xFE2C0000 (the RK3566 sdmmc1 base, under another HID), and it is refused
  * here. Its card clock is SCMI_CCLK_SD in the secure CRU (mainline
  * rk3588-base.dtsi), which only EL3 can set, and its UHS-I signal voltage
  * is an RK806 rail; worproject's dwcmshc gets both from edk2-rk3588's BL31
  * through the Rockchip SiP SD/MMC service, so that driver is the one for
- * RK3588 boards.
+ * the SD slot of RK3588 boards.
  *
  * Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
  * SPDX-License-Identifier: GPL-2.0-only
@@ -92,6 +101,8 @@ static const RK_MSHC_SOC RkMshcSocTable[] = {
       RK_MSHC_RK356X_PARENTS, 0xFDD20580ULL },
     { "RKCP6E2D", RkSocRk3566, 0xFE2C0000ULL, 1, 0xFDD20178ULL, 12, 3, 0, 0,
       RK_MSHC_RK356X_PARENTS, 0xFDD20588ULL },
+    { "RKCPFE2D", RkSocRk3588, 0xFE2D0000ULL, 1, 0xFD7C05B0ULL, 8, 2, 2, 6,
+      3, { 1188000000u, 1500000000u, 24000000u }, 2, 64, 0xFD7C0C24ULL },
 };
 
 #define RK_MSHC_SOC_COUNT   (sizeof(RkMshcSocTable) / sizeof(RkMshcSocTable[0]))

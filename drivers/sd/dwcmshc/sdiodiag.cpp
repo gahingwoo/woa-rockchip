@@ -46,8 +46,18 @@ Environment:
 
 #include "dwcmshc.h"
 
-#define SDIO_DIAG_KEY_PATH  L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\dwcmshc\\SdioDiag"
-#define SD_DIAG_KEY_PATH    L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\dwcmshc\\SdDiag"
+//
+// The service this build is installed as (..\rk3588sdio has these sources too).
+//
+#ifdef MSHC_RK3588_SDIO
+#define DIAG_SERVICE        L"rk3588sdio"
+#else
+#define DIAG_SERVICE        L"dwcmshc"
+#endif
+
+#define DIAG_KEY_BASE       L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\" DIAG_SERVICE
+#define SDIO_DIAG_KEY_PATH  DIAG_KEY_BASE L"\\SdioDiag"
+#define SD_DIAG_KEY_PATH    DIAG_KEY_BASE L"\\SdDiag"
 
 //
 // Bumped whenever the set of values changes, so a reading can be matched to

@@ -48,10 +48,13 @@ $R88Devices = @{
     'rknpu-kmdf' = @{ Ids = @('ACPI\RKCP3588'); What = 'NPU' }
     'rkcp0d20-ehci' = @{ Ids = @('ACPI\RKCP0D20'); What = 'USB 2.0 host' }
     'rkohci'     = @{ Ids = @('ACPI\RKCP0D21'); What = 'USB 1.1 host' }
+    'rk3588sdio' = @{ Ids = @('ACPI\RKCPFE2D'); What = 'SDIO host' }
+    # its card, which is there only once rk3588sdio runs; the host stands for it
+    'bcmwlwifi'  = @{ Ids = @('ACPI\RKCPFE2D'); What = 'SDIO host of the Wi-Fi module' }
 }
 # Not usbehci, the service of rkcp0d20-ehci: worproject's driver has the same
 # name. Test-R88Ours tells them apart by the INF.
-$R88Services = @('maliwddm', 'vdpu383', 'rknpumcdm', 'rknpu', 'rkohci', 'BasicDisplay')
+$R88Services = @('maliwddm', 'vdpu383', 'rknpumcdm', 'rknpu', 'rkohci', 'rk3588sdio', 'BasicDisplay')
 
 # Is the driver of this device ours? $dev: Service and Inf; $names: the
 # oemNN.inf names a run before this one recorded.

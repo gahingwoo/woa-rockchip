@@ -13,6 +13,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -49,7 +50,7 @@ TSPI4M = ('dwcsdhc', 'wp-dwcmshc', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos'
           'rk3576-null')
 # Any other RK3588 board: the SoC's own blocks only, none of worproject's
 # drivers. install-online.ps1 leaves rkcp0d20-ehci out next to theirs.
-RK3588 = ('maliwddm', 'vdpu383', 'rknpumcdm', 'rknpu-kmdf', 'rkcp0d20-ehci', 'rkohci')
+RK3588 = ('maliwddm', 'vdpu383', 'rknpumcdm', 'rknpu-kmdf', 'rkcp0d20-ehci', 'rkohci', 'rk3588sdio', 'bcmwlwifi')
 # What every Windows on an RK3588 needs to start, for one that is not running.
 RK3588_BASE = ('dwcsdhc', 'wp-dwcmshc', 'rk3xnvme11', 'rk3xgpio', 'rk3xi2c', 'pl330dma', 'dwc_eqos', 'rkcp0d20-ehci', 'rkohci')
 WP = ('dwcmshc', 'rk3xi2sbus', 'csaudiork3x', 'es8323')
@@ -223,8 +224,8 @@ class Assemble(unittest.TestCase):
 
     def test_rk3588(self):
         # Any other RK3588 board: the SoC's own blocks, one NPU driver per
-        # build, nothing optional, and only the USB 2.0 ports skipped before
-        # 24H2. The other boards' lists are the same bytes as without it.
+        # build, nothing optional; the USB 2.0 ports are skipped before 24H2,
+        # the SDIO host and its Wi-Fi card on Windows 10. The other boards' lists are the same bytes as without it.
         with tempfile.TemporaryDirectory() as top:
             inputs = make_inputs(top)
             r, out = run(top, *inputs)
@@ -242,9 +243,10 @@ class Assemble(unittest.TestCase):
             by = {l.split('\t')[0]: l.split('\t')[1:] for l in lines(os.path.join(bd, 'rk3588-builds.txt'))}
             self.assertEqual(by, {'maliwddm': ['0', '99999'], 'vdpu383': ['0', '99999'],
                                   'rknpumcdm': ['26100', '99999'], 'rknpu-kmdf': ['0', '26099'],
-                                  'rkcp0d20-ehci': ['26100', '99999'], 'rkohci': ['0', '99999']})
+                                  'rkcp0d20-ehci': ['26100', '99999'], 'rkohci': ['0', '99999'],
+                                  'rk3588sdio': ['22000', '99999'], 'bcmwlwifi': ['22000', '99999']})
             self.assertEqual([l.split('\t')[0] for l in lines(os.path.join(bd, 'skipped.txt')) if 'rk3588' in l.split('\t')[3].split(',')],
-                             ['rkcp0d20-ehci'])
+                             ['rk3588sdio', 'bcmwlwifi', 'rkcp0d20-ehci'])
 
             def others():
                 got = {}
@@ -257,7 +259,9 @@ class Assemble(unittest.TestCase):
             table = os.path.join(top, 'drivers.tsv')
             with open(TABLE, encoding='utf-8') as f:
                 t = f.read()
-            self.assertEqual(t.count(',rk3588 '), len(RK3588))
+            # Out of each row; rk3588sdio is for rk3588 alone and goes with it.
+            t, own = re.subn(r'(?m)^\S+ +rk3588 .*\n', '', t)
+            self.assertEqual(own + t.count(',rk3588 '), len(RK3588))
             with open(table, 'w', encoding='utf-8') as f:
                 f.write(t.replace(',rk3588 ', ' '))
             r, out = run(top, *inputs, table=table)
@@ -331,13 +335,17 @@ class Assemble(unittest.TestCase):
             # ship). The 4M's Ethernet and Wi-Fi have no Windows 10 build;
             # its NPU is rknpu (KMDF) before 24H2, nothing is skipped there.
             self.assertEqual(lines(os.path.join(bd, 'win10-skipped.txt')),
-                             ['rk3xnvme11\ttspi4m\tNVMe on the RK3588 (rk3xnvme; stornvme hangs Windows there)',
+                             ['rk3588sdio\trk3588\tSDIO host of the RK3588, for a Wi-Fi module (dwcmshc)',
+                              'rk3xnvme11\ttspi4m\tNVMe on the RK3588 (rk3xnvme; stornvme hangs Windows there)',
                               'dwc_eqos\ttspi4m\tEthernet (GMAC)',
+                              'bcmwlwifi\trk3588\tWi-Fi for Windows 11 (BCM43456/BCM43752/BCM43430 SDIO, WiFiCx)',
                               'rkcp0d20-ehci\ttspi1m,tspi4m,rk3588\tUSB 2.0 ports of the RK3566 and RK3588 (EHCI, inbox usbehci, INF only)',
                               'rtw8852bewifi\ttspi4m\tWi-Fi of the TaishanPi 4M (RTL8852BE PCIe, WiFiCx)'])
             self.assertEqual([l.split('\t')[:4] for l in lines(os.path.join(bd, 'skipped.txt'))],
-                             [['rk3xnvme11', '19041', '21999', 'tspi4m'],
+                             [['rk3588sdio', '19041', '21999', 'rk3588'],
+                              ['rk3xnvme11', '19041', '21999', 'tspi4m'],
                               ['dwc_eqos', '19041', '21999', 'tspi4m'],
+                              ['bcmwlwifi', '19041', '21999', 'rk3588'],
                               ['rkcp0d20-ehci', '19041', '26099', 'tspi1m,tspi4m,rk3588'],
                               ['rtw8852bewifi', '19041', '21999', 'tspi4m']])
 
@@ -435,7 +443,7 @@ class Assemble(unittest.TestCase):
             self.assertEqual(got, ['bcmwlsdio.sys', 'bcmwlwifi.cat', 'bcmwlwifi.inf', 'bwlsdflt.sys', 'install-firmware.ps1'])
             self.assertTrue(any(l.endswith('  drivers/bcmwlwifi/install-firmware.ps1') for l in sums))
             self.assertEqual(m['bcmwlwifi']['builds'], [22000, 99999])
-            self.assertEqual(m['bcmwlwifi']['default'], ['tspi3m', 'cm5io', 'tspi1m'])
+            self.assertEqual(m['bcmwlwifi']['default'], ['tspi3m', 'cm5io', 'tspi1m', 'rk3588'])
             self.assertEqual(m['bcmwlwifi']['infs'], ['bcmwlwifi.inf'])
 
     def test_driver_file_needs_a_table_dir(self):

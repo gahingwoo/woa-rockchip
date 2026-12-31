@@ -2,8 +2,9 @@
 # It also carries the JLCLab (LCKFB) TaishanPi 1M (RK3566), board id tspi1m,
 # and the JLCLab (LCKFB) TaishanPi 4M (RK3588), board id tspi4m.
 # Board id rk3588 is any other RK3588 or RK3588S board: only the drivers of
-# blocks inside the SoC (GPU, video decoders, NPU, USB 2.0 hosts), none that
-# depend on the board's wiring. worproject's drivers bind the USB 2.0 hosts
+# blocks inside the SoC (GPU, video decoders, NPU, USB 2.0 hosts, SDIO host
+# and the Wi-Fi card its firmware puts there), none that depend on the board's
+# wiring. worproject's drivers bind the USB 2.0 hosts
 # too: install-online.ps1 leaves ours out where theirs is in use.
 # rk3588-base are the drivers a Windows needs to start on such a board at all:
 # the disks (NVMe too: the inbox stornvme and storahci hang the RK3588), the
@@ -65,6 +66,11 @@
 dwcsdhc      all,tspi1m,tspi4m,rk3588-base - woa    eMMC (dwcsdhc)
 dwcmshc      all,tspi1m     -         woa    SD card and SDIO (dwcmshc)
 wp-dwcmshc   tspi4m,rk3588-base -     wp     SD card of the RK3588 (worproject dwcmshc, RK3588 build)
+# The same sources as dwcmshc, with an INF for the SDIO host alone: the SD slot
+# is wp-dwcmshc's. Only firmware for a board with a Wi-Fi module there describes
+# the host (the Orange Pi 5 Pro's, "SDIO Wi-Fi" in setup); elsewhere this and
+# bcmwlwifi wait for a device that does not come. Not run on a board.
+rk3588sdio   rk3588         -         woa    22000-  SDIO host of the RK3588, for a Wi-Fi module (dwcmshc)
 rk3xnvme     cm5io,rock4d,rk3576 -       woa    19041-21999  NVMe for Windows 10 (rk3xnvme; Windows 11 keeps stornvme)
 rk3xnvme11   tspi4m,rk3588-base -     woa    22000-  NVMe on the RK3588 (rk3xnvme; stornvme hangs Windows there)
 rk3xgpio     all,tspi1m,tspi4m,rk3588-base - woa    GPIO
@@ -84,7 +90,7 @@ ft5x06       tspi1m         -         woa    Touch screen of the TaishanPi 1M 3.
 gp7101       tspi1m         -         woa    Backlight of the TaishanPi 1M 3.1in screen (GP7101, brightness.ps1)
 bcm4345bt    tspi3m,cm5io,tspi1m -    woa    Bluetooth (TaishanPi 3M BCM4345C5, CM5-IO BCM4362A2, TaishanPi 1M BCM43430A1)
 bcmwlwdi     tspi3m,cm5io,tspi1m -    woa    19041-21999:bcmwlwifi  Wi-Fi for Windows 10 (BCM43456/BCM43752/BCM43430 SDIO, WDI)
-bcmwlwifi    tspi3m,cm5io,tspi1m -    woa    22000-  Wi-Fi for Windows 11 (BCM43456/BCM43752/BCM43430 SDIO, WiFiCx)
+bcmwlwifi    tspi3m,cm5io,tspi1m,rk3588 - woa    22000-  Wi-Fi for Windows 11 (BCM43456/BCM43752/BCM43430 SDIO, WiFiCx)
 rk3xi2sbus   all,tspi1m     -         woa    Audio: SAI bus (I2S/TDM on the TaishanPi 1M)
 wp-rk3xi2sbus tspi4m        -         wp     Audio: I2S/TDM bus of the TaishanPi 4M (worproject rk3xi2sbus, RK3588 build)
 wp-csaudiork3x tspi4m       -         wp     Audio: HDMI and codec endpoints of the TaishanPi 4M (worproject csaudiork3x)

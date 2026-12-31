@@ -58,6 +58,8 @@ extern BOOLEAN gCrashdumpMode;
 //    clocks.
 //  - RK3566/RK3568: CLK_SDMMC0/1 in the CRU (a mux over fixed taps, no
 //    divider) and the phases in the CRU's SDMMCn_CON0/1.
+//  - RK3588, the SDIO host only: CCLK_SRC_SDIO in the CRU (mux and divider)
+//    and the phases in the CRU's SDIO_CON0/1.
 //
 
 #define MSHC_TIMING_CON0                0x130   // drive phase

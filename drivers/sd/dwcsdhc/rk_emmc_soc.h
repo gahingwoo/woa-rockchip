@@ -39,7 +39,7 @@
  *   _DSM writes this register: 0xFF000500 for 200 MHz (GPLL / 6),
  *   0xFF008000 for 24 MHz, 0xFF00BF00 for 375 kHz. Linux drives this
  *   register directly too; only the SD card clock (SCMI_CCLK_SD) is in the
- *   secure CRU, which is why dwcmshc has no RK3588 entry.
+ *   secure CRU, which is why dwcmshc has no entry for the SD slot.
  *   Same controller revision and quirks as the RK3576 (sdhci-of-dwcmshc.c
  *   sdhci_dwcmshc_rk3588_pdata), so the same modes are offered.
  *
