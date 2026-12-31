@@ -24,6 +24,13 @@ api	ApiValidator	1	dwcsdhc.sys	noise	SD miniports import sdport.sys, which the u
 api	ApiValidator	1	dwcsdhc.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: dwcsdhc.sys has unsupported API call to "sdport.sys!SdPortWriteRegisterUchar"
 api	ApiValidator	1	dwcsdhc.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: dwcsdhc.sys has unsupported API call to "sdport.sys!SdPortWriteRegisterUlong"
 api	ApiValidator	1	dwcsdhc.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: dwcsdhc.sys has unsupported API call to "sdport.sys!SdPortWriteRegisterUshort"
+api	ApiValidator	1	rk3588sdio.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: rk3588sdio.sys has unsupported API call to "sdport.sys!SdPortCompleteRequest"
+api	ApiValidator	1	rk3588sdio.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: rk3588sdio.sys has unsupported API call to "sdport.sys!SdPortInitialize"
+api	ApiValidator	1	rk3588sdio.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: rk3588sdio.sys has unsupported API call to "sdport.sys!SdPortReadRegisterBufferUlong"
+api	ApiValidator	1	rk3588sdio.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: rk3588sdio.sys has unsupported API call to "sdport.sys!SdPortReadRegisterUlong"
+api	ApiValidator	1	rk3588sdio.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: rk3588sdio.sys has unsupported API call to "sdport.sys!SdPortWait"
+api	ApiValidator	1	rk3588sdio.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: rk3588sdio.sys has unsupported API call to "sdport.sys!SdPortWriteRegisterBufferUlong"
+api	ApiValidator	1	rk3588sdio.sys	noise	SD miniports import sdport.sys, which the universal DDI list does not have	ApiValidation: Error: rk3588sdio.sys has unsupported API call to "sdport.sys!SdPortWriteRegisterUlong"
 codeql	cpp/comparison-with-wider-type	1	drivers/include/TraceDbg.h	accepted	no caller traces a hex dump	for (short i = 0; i < len; i += 16) {
 codeql	cpp/drivers/current-function-type-not-correct	1	drivers/audio/rk3xi2sbus/rk3xi2sbus.cpp	annotation	DriverEntry without DRIVER_INITIALIZE	DriverEntry(
 codeql	cpp/drivers/current-function-type-not-correct	1	drivers/sd/dwcsdhc/dwcsdhc.cpp	annotation	DriverEntry without DRIVER_INITIALIZE	DriverEntry(
