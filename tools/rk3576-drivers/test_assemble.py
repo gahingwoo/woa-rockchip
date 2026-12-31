@@ -162,6 +162,7 @@ class Assemble(unittest.TestCase):
                         continue
                     for d in EVERY_BOARD:
                         self.assertIn(eth if d == 'dwc_eqos' else d, got, f'{b}{osk} has no {d}')
+            self.assertEqual(m['interface'], 1)
             self.assertEqual(m['boards'], ['tspi3m', 'cm5io', 'rock4d', 'rk3576', 'tspi1m', 'tspi4m', 'rk3588'])
             self.assertEqual(sorted(d['dir'] for d in m['drivers'] if 'tspi4m' in d['default']), sorted(TSPI4M))
             # the experimental video encoder: on the TaishanPi 3M and rk3576,

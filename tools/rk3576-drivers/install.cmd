@@ -44,6 +44,19 @@ rem                                             leave a part out, /yes answers
 rem                                             its question
 rem   install.cmd /uninstall rk3576             takes that table out again
 rem                                             (/uninstall rk3588 does too)
+rem   install.cmd /online rk3588 /window        for a program that has asked its
+rem                                             user in a window, with or
+rem                                             without /gputable: asks nothing,
+rem                                             turns test signing on and
+rem                                             hibernation off when needed, and
+rem                                             ends with one line for the
+rem                                             program (README.md, "From
+rem                                             another program"). /uninstall
+rem                                             knows it too
+rem   install.cmd /online rk3588 /keep          a newer package with what is
+rem                                             there: the table stays, with its
+rem                                             parts, when there is one of ours,
+rem                                             and never comes by itself
 rem
 rem Which drivers go in depends on the target's Windows build:
 rem boards\<board>-builds.txt (and -builds-optional.txt) give each driver the
@@ -328,10 +341,12 @@ net session >nul 2>&1 || (
 )
 set OPT=
 set NO=
-for %%o in ("%~3" "%~4" "%~5" "%~6" "%~7" "%~8") do (
+for %%o in ("%~3" "%~4" "%~5" "%~6" "%~7" "%~8" "%~9") do (
   if /i "%%~o"=="/optional" set OPT=!OPT! -Optional
   if /i "%%~o"=="/gputable" set OPT=!OPT! -GpuTable
   if /i "%%~o"=="/yes" set OPT=!OPT! -Yes
+  if /i "%%~o"=="/window" set OPT=!OPT! -Window
+  if /i "%%~o"=="/keep" set OPT=!OPT! -Keep
   for %%p in (gpu video) do if /i "%%~o"=="/no%%p" set NO=!NO!%%p,
 )
 if defined NO set OPT=!OPT! -Without "!NO!"
@@ -341,6 +356,8 @@ if not defined PS set PS=powershell
 exit /b %errorlevel%
 
 :uninstall
+set OPT=
+if /i "%~3"=="/window" set OPT=-Window
 if /i not "%B%"=="rk3588" if /i not "%B%"=="rk3576" (
   echo Only install.cmd /online rk3588 keeps a record to uninstall from, and /gputable.
   exit /b 2
@@ -351,7 +368,7 @@ net session >nul 2>&1 || (
 )
 call :native_ps
 if not defined PS set PS=powershell
-"%PS%" -NoProfile -ExecutionPolicy Bypass -File "%HERE%uninstall-online.ps1" -Board %B%
+"%PS%" -NoProfile -ExecutionPolicy Bypass -File "%HERE%uninstall-online.ps1" -Board %B% %OPT%
 exit /b %errorlevel%
 
 :usage
@@ -360,6 +377,7 @@ echo        install.cmd W:\ rk3588 [/base]
 echo        install.cmd /online ^<board^> [/optional]
 echo        install.cmd /online rk3588
 echo        install.cmd /online rk3588^|rk3576 /gputable [/nogpu] [/novideo] [/yes]
+echo        install.cmd /online rk3588^|rk3576 /keep
 echo        install.cmd /uninstall rk3588^|rk3576
 echo ^<board^>: tspi3m, cm5io, rock4d, tspi1m or tspi4m;
 echo          rk3576 for any other RK3576 board with firmware from edk2-rk3576;

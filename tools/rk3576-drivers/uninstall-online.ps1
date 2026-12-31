@@ -2,7 +2,7 @@
 # install.cmd /online rk3588 added to this Windows, and nothing else.
 # /uninstall rk3576: only the GPU table of /gputable; the drivers stay.
 #
-#   uninstall-online.ps1 [-Board rk3588|rk3576] [-Plan]
+#   uninstall-online.ps1 [-Board rk3588|rk3576] [-Window] [-Plan]
 #
 # 0. The GPU table (gputable.ps1): System32\acpitabl.dat goes when it still is
 #    the file that was written, by its SHA-256; another file is left alone.
@@ -18,12 +18,13 @@
 # A package that does not go keeps the record: restart and run it again.
 # Test signing is left as it is. -Plan prints what it would do.
 #
-# Exit: 0 done, 1 something is left, 2 no record.
+# Exit: 0 done, 1 something is left, 2 no record. -Window adds the last line of
+# rk3588.ps1's Get-ResultLine: state done, failed or refused (code no_record).
 #
 # Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
 # SPDX-License-Identifier: GPL-2.0-only
 
-param([string]$Board = 'rk3588', [switch]$Plan)
+param([string]$Board = 'rk3588', [switch]$Window, [switch]$Plan)
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $here 'rk3588.ps1')
@@ -34,13 +35,18 @@ if (-not [Environment]::Is64BitProcess) {
     if (Test-Path -LiteralPath $n) { $Sys = $n }
 }
 $left = 0
+# Every way out goes through here.
+function Leave([int]$code) {
+    if ($Window) { Write-Host (Get-ResultLine $Board $(switch ($code) { 0 { 'done' } 1 { 'failed' } default { 'refused' } }) $(switch ($code) { 0 { '' } 1 { 'step_failed' } default { 'no_record' } }) @()) }
+    exit $code
+}
 function Do-Step([string]$what, [scriptblock]$do) {
     if ($Plan) { Write-Host "Would $what"; return }
     try { & $do; Write-Host "Done: $what" } catch { Write-Host "FAILED: $what ($_)"; $script:left++ }
 }
 
 $me = New-Object Security.Principal.WindowsPrincipal ([Security.Principal.WindowsIdentity]::GetCurrent())
-if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { Write-Host 'Run this from an administrator command prompt.'; exit 2 }
+if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { Write-Host 'Run this from an administrator command prompt.'; Leave 2 }
 
 # 0. The GPU table.
 $gt = Read-GtRecord
@@ -55,21 +61,21 @@ if ($gtDone) {
     if (-not $left) { Do-Step 'remove its record' { Remove-Item -LiteralPath $GtDir -Recurse -Force } }
 } elseif ($gt) { Write-Host "There is a GPU table for $($gt.board): install.cmd /uninstall $($gt.board) removes it." }
 if ($Board -ne 'rk3588') {
-    if (-not $gtDone) { Write-Host "There is no GPU table of install.cmd /online $Board /gputable on this Windows, so nothing was removed."; exit 2 }
-    if ($left) { Write-Host "$left step(s) failed. Run install.cmd /uninstall $Board again."; exit 1 }
+    if (-not $gtDone) { Write-Host "There is no GPU table of install.cmd /online $Board /gputable on this Windows, so nothing was removed."; Leave 2 }
+    if ($left) { Write-Host "$left step(s) failed. Run install.cmd /uninstall $Board again."; Leave 1 }
     if (-not $Plan) {
         $top = Split-Path -Parent $GtDir
         if (-not @(Get-ChildItem -LiteralPath $top -Force).Count) { Remove-Item -LiteralPath $top -Force }
         Write-Host 'Done. The drivers stay. Restart Windows now (shutdown /r /t 0): without a GPU in the firmware the picture comes back through Basic Display.'
     }
-    exit 0
+    Leave 0
 }
 
 if (-not (Test-R88State) -or -not (Test-Path -LiteralPath $R88File)) {
-    if ($gtDone) { exit $(if ($left) { 1 } else { 0 }) }
+    if ($gtDone) { Leave $(if ($left) { 1 } else { 0 }) }
     Write-Host "There is no record of install.cmd /online rk3588 on this Windows ($R88File), so nothing was removed."
     Write-Host 'Drivers installed by hand: pnputil /enum-drivers lists them, pnputil /delete-driver oemNN.inf /uninstall removes one.'
-    exit 2
+    Leave 2
 }
 $rec = Read-R88Record
 Write-Host "Removing the RK3588 drivers $($rec.package). The screen may go dark or flicker when the GPU driver stops; if it stays dark for two minutes, restart the board. Save your work first and restart as soon as this is done."
@@ -107,7 +113,7 @@ foreach ($p in @($rec.packages | Where-Object { $_.dir -ne 'maliwddm' }) + @($re
 if ($stay.Count) {
     # What stays may need the firmware, the certificates and its settings.
     Write-Host "$($stay.Count) driver(s) not removed; the firmware file and the certificates stay with them. Restart Windows and run install.cmd /uninstall rk3588 again."
-    exit 1
+    Leave 1
 }
 
 # 3. The rest.
@@ -153,12 +159,12 @@ foreach ($f in $rec.folders) {
     $d = Join-Path $env:SystemRoot "Temp\$f"
     if (Test-Path -LiteralPath $d) { Do-Step "remove the log folder $d" { Remove-Item -LiteralPath $d -Recurse -Force } }
 }
-if ($Plan) { Write-Host 'Plan only: nothing was changed.'; exit 0 }
-if ($left) { Write-Host "$left step(s) failed. Run install.cmd /uninstall rk3588 again."; exit 1 }
+if ($Plan) { Write-Host 'Plan only: nothing was changed.'; Leave 0 }
+if ($left) { Write-Host "$left step(s) failed. Run install.cmd /uninstall rk3588 again."; Leave 1 }
 Remove-Item -LiteralPath $R88State -Recurse -Force
 $top = Split-Path -Parent $R88State
 if (-not (Get-ChildItem -LiteralPath $top -Force)) { Remove-Item -LiteralPath $top -Force }
 Write-Host 'Everything install.cmd /online rk3588 installed is removed. Restart Windows now (shutdown /r /t 0): the firmware''s picture comes back through Basic Display.'
 Write-Host 'The graphics driver went away under the running desktop, so that shutdown can hang: if "Restarting" stays for more than ten minutes, press RESET or switch the power off and on.'
 Write-Host 'Test signing is still on. Other test-signed drivers (worproject''s, for example) need it; without any: bcdedit /set testsigning off'
-exit 0
+Leave 0

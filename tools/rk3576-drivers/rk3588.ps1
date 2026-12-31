@@ -93,31 +93,44 @@ function Get-R88System {
     }
 }
 
+# A text with a short name for programs (Code), which never changes.
+function New-Problem([string]$code, [string]$text) { $text | Add-Member -NotePropertyName Code -NotePropertyValue $code -PassThru }
+
+# The last line for a program that ran this with /window: what became of it.
+# state   done (restart Windows), restart (restart, then run the same again),
+#         refused (nothing was changed), failed (/uninstall takes out what is in)
+# codes   why, the names of New-Problem; parts: what the table has
+function Get-ResultLine([string]$board, [string]$state, [string[]]$codes, [string[]]$parts) {
+    $o = [ordered]@{ format = 1; board = $board; state = $state; codes = @($codes | Where-Object { $_ }); table = @($parts | Where-Object { $_ }) }
+    '##result ' + (ConvertTo-Json -InputObject $o -Compress)
+}
+
 # What stops the install, each with what to do about it; empty when nothing.
 # $g: the board id's line in $Generic; $gpu: its present GPU device (Id,
 # Service, Inf) or $null; $table: the GPU comes with gputable.ps1, so none has
 # to be there; $offer: the package has a table for this chip.
 function Get-GenericProblems($g, $facts, [int]$build, $gpu, [bool]$table = $false, [bool]$offer = $false) {
-    if ($facts.Arch -ne 'ARM64') { return @("This Windows is $($facts.Arch), not ARM64: these drivers are for an $($g.Soc) board.") }
+    if ($facts.Arch -ne 'ARM64') { return @(New-Problem 'not_arm64' "This Windows is $($facts.Arch), not ARM64: these drivers are for an $($g.Soc) board.") }
     $p = @()
-    if (-not $facts.Admin) { $p += 'Not an administrator. Open the command prompt with "Run as administrator".' }
-    if ($build -lt $g.From) { $p += "Windows build ${build}: the $($g.Soc) GPU driver needs $(if ($g.From -ge 22000) { 'Windows 11' } else { "build $($g.From) or later" })." }
-    if ($facts.SecureBoot) { $p += 'Secure Boot is on, so Windows refuses test-signed drivers. Turn it off in the firmware setup, then run this again.' }
+    if (-not $facts.Admin) { $p += New-Problem 'not_admin' 'Not an administrator. Open the command prompt with "Run as administrator".' }
+    if ($build -lt $g.From) { $p += New-Problem 'windows_old' "Windows build ${build}: the $($g.Soc) GPU driver needs $(if ($g.From -ge 22000) { 'Windows 11' } else { "build $($g.From) or later" })." }
+    if ($facts.SecureBoot) { $p += New-Problem 'secure_boot' 'Secure Boot is on, so Windows refuses test-signed drivers. Turn it off in the firmware setup, then run this again.' }
     if (-not $facts.TestSigning) {
-        $p += "Test signing is off, so Windows refuses these drivers. Turn it on and restart, then run this again:`r`n" +
-              "      bcdedit /set testsigning on`r`n      shutdown /r /t 0"
+        $p += New-Problem 'test_signing' ("Test signing is off, so Windows refuses these drivers. Turn it on and restart, then run this again:`r`n" +
+              "      bcdedit /set testsigning on`r`n      shutdown /r /t 0")
     }
     if (-not $gpu) {
         if (-not $table) {
-            $p += "The firmware does not describe the GPU (no device $($g.Gpu)), so the driver has nothing to start on. $($g.NoGpu)"
+            $t = "The firmware does not describe the GPU (no device $($g.Gpu)), so the driver has nothing to start on. $($g.NoGpu)"
             if ($offer) {
-                $p[-1] += "`r`n    When there is no such firmware for your board, Windows can get the GPU from a table of this package (README.md, `"A firmware without the GPU`"):`r`n" +
+                $t += "`r`n    When there is no such firmware for your board, Windows can get the GPU from a table of this package (README.md, `"A firmware without the GPU`"):`r`n" +
                           "      install.cmd /online $($g.Soc.ToLowerInvariant()) /gputable"
             }
+            $p += New-Problem 'no_gpu' $t
         }
     } elseif ($gpu.Service -and $R88Services -notcontains $gpu.Service) {
-        $p += "The GPU already has another driver ($($gpu.Service), $($gpu.Inf)). Remove it and restart, then run this again:`r`n" +
-              "      pnputil /delete-driver $($gpu.Inf) /uninstall`r`n      shutdown /r /t 0"
+        $p += New-Problem 'other_gpu_driver' ("The GPU already has another driver ($($gpu.Service), $($gpu.Inf)). Remove it and restart, then run this again:`r`n" +
+              "      pnputil /delete-driver $($gpu.Inf) /uninstall`r`n      shutdown /r /t 0")
     }
     return $p
 }

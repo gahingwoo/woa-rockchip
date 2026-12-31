@@ -419,6 +419,9 @@ def main():
         'format': 1,
         'name': 'RK3576 Windows driver package',
         'version': a.version,
+        # What install.cmd understands beyond the first packages, for programs
+        # that call it: 1 is /window with its result line, and /keep.
+        'interface': 1,
         'boards': list(BOARDS),
         'sources': sources,
         'drivers': [{k: r[k] for k in ('dir', 'what', 'from', 'default', 'optional', 'base', 'os', 'builds', 'of', 'infs')} for r in rows],

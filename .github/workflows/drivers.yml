@@ -1192,6 +1192,16 @@ jobs:
             if ($o | Where-Object { $_ -like '*does not say which device*' }) { throw 'the registers of the devices were not read' }
             Same $before (Snap) "the refused GPU table of $b"
           }
+          # For a program: one last line that says why, and nothing changed.
+          foreach ($a in 'rk3588 /gputable /window', 'rk3588 /keep /window', 'rk3576 /window') {
+            $o = @(& cmd /c "$p\install.cmd /online $a"); $rc = $LASTEXITCODE; $o | Out-Host
+            $j = $o[-1] -replace '^##result ' | ConvertFrom-Json
+            if ($rc -ne 3 -or $j.state -ne 'refused' -or $j.codes -notcontains 'wrong_chip') { throw "/online ${a}: exit $rc, $($o[-1])" }
+            Same $before (Snap) "the refused /online $a"
+          }
+          $o = @(& cmd /c "$p\install.cmd /uninstall rk3588 /window")
+          if ($LASTEXITCODE -ne 2 -or $o[-1] -notlike '##result *"codes":`["no_record"`]*') { throw "/uninstall /window without a record: $($o[-1])" }
+          & cmd /c "$p\install.cmd /online tspi4m /window"; if ($LASTEXITCODE -ne 2) { throw '/window for a board with a name' }
           & cmd /c "$p\install.cmd /online tspi4m /gputable"; if ($LASTEXITCODE -ne 2) { throw '/gputable for a board with a name' }
           & cmd /c "$p\install.cmd /online rk3576 /gputable /nogpu /novideo"; if ($LASTEXITCODE -ne 2) { throw 'nothing left of the GPU table should be refused' }
           & cmd /c "$p\install.cmd C:\ rk3576 /gputable"; if ($LASTEXITCODE -ne 2) { throw '/gputable offline should be refused' }
@@ -1201,8 +1211,8 @@ jobs:
           & cmd /c "$p\install.cmd /uninstall rk3588"; if ($LASTEXITCODE -ne 2) { throw '/uninstall without a record should exit 2' }
           # twice: the second run finds everything there and keeps the record
           foreach ($pass in 1, 2) {
-            & powershell -NoProfile -ExecutionPolicy Bypass -File "$p\install-online.ps1" -Board rk3588 -SkipChecks | Out-Host
-            if ($LASTEXITCODE -ne 0) { throw "install pass ${pass}: exit $LASTEXITCODE" }
+            $o = @(& powershell -NoProfile -ExecutionPolicy Bypass -File "$p\install-online.ps1" -Board rk3588 -SkipChecks -Window); $rc = $LASTEXITCODE; $o | Out-Host
+            if ($rc -ne 0 -or $o[-1] -ne '##result {"format":1,"board":"rk3588","state":"done","codes":[],"table":[]}') { throw "install pass ${pass}: exit $rc, $($o[-1])" }
           }
           $rec = Get-Content C:\ProgramData\RK3576\rk3588\installed.json -Raw; $rec | Out-Host
           $rec = $rec | ConvertFrom-Json
@@ -1236,8 +1246,9 @@ jobs:
             if (@(Get-ChildItem "$p\acpi\rk3588-*.aml" | Get-FileHash | ForEach-Object Hash) -notcontains (Get-FileHash $dat).Hash) { throw 'acpitabl.dat is not the table' }
           }
           if (-not (Get-Content C:\ProgramData\RK3576\drivers\expected.json -Raw | ConvertFrom-Json).gputable) { throw 'the boot check does not know of the table' }
-          & cmd /c "$p\install.cmd /uninstall rk3588" | Out-Host
-          if ($LASTEXITCODE -ne 0) { throw "uninstall with the GPU table: exit $LASTEXITCODE" }
+          $o = @(& cmd /c "$p\install.cmd /uninstall rk3588 /window"); $rc = $LASTEXITCODE; $o | Out-Host
+          if ($o[-1] -notlike '*"state":"done"*') { throw "/uninstall /window: $($o[-1])" }
+          if ($rc -ne 0) { throw "uninstall with the GPU table: exit $rc" }
           Same $before (Snap) 'install and uninstall with the GPU table'
           # One of others is neither replaced nor removed.
           'of others' | Set-Content $dat -Encoding ascii

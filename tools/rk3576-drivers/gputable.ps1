@@ -110,18 +110,18 @@ function Get-GtWarning([string]$board, [string[]]$parts) {
 function Get-GtProblems([string]$board, [string[]]$parts, $facts, [string[]]$ours, [bool]$chipFits) {
     $uses = @(foreach ($p in $parts) { foreach ($u in $GtSoc[$board].Parts[$p].Uses) { [pscustomobject]@{ Start = $u[0]; Length = $u[1] } } })
     if ($chipFits -and ($facts.Cores -ne $GtSoc[$board].Cores -or -not $facts.Gicd)) {
-        "It is not certain that this is an $($board.ToUpperInvariant()) with all its cores (cores: $(if ($facts.Cores) { $facts.Cores } else { 'unknown' }); interrupt controller: $(if ($facts.Gicd) { 'known' } else { 'unknown' })), and the GPU table writes to fixed addresses of that chip."
+        New-Problem 'chip_unsure' "It is not certain that this is an $($board.ToUpperInvariant()) with all its cores (cores: $(if ($facts.Cores) { $facts.Cores } else { 'unknown' }); interrupt controller: $(if ($facts.Gicd) { 'known' } else { 'unknown' })), and the GPU table writes to fixed addresses of that chip."
     }
-    if ($null -eq $facts.Uses) { 'Windows does not say which device uses which registers, so the GPU table is not used.' }
+    if ($null -eq $facts.Uses) { New-Problem 'registers_unknown' 'Windows does not say which device uses which registers, so the GPU table is not used.' }
     foreach ($u in @($facts.Uses | Where-Object { $_ -and -not (Test-GtDevice $_.Id) })) {
         $hit = @($uses | Where-Object { [long]$u.Start -lt $_.Start + $_.Length -and [long]$u.Start + [long]$u.Length -gt $_.Start })
-        if ($hit.Count) { "The device $($u.Id) already uses the registers of the table (0x$('{0:X}' -f $hit[0].Start)). Two devices must not share them, so the GPU table is not for this firmware."; break }
+        if ($hit.Count) { New-Problem 'registers_used' "The device $($u.Id) already uses the registers of the table (0x$('{0:X}' -f $hit[0].Start)). Two devices must not share them, so the GPU table is not for this firmware."; break }
     }
     if ($facts.Table -and $ours -notcontains $facts.Table) {
-        "There is a $env:SystemRoot\System32\acpitabl.dat that is not from this package. It stays as it is, and Windows loads only one such file."
+        New-Problem 'other_table' "There is a $env:SystemRoot\System32\acpitabl.dat that is not from this package. It stays as it is, and Windows loads only one such file."
     }
     if ($facts.Hibernation) {
-        'Hibernation is on, and after it the GPU of the table would have no power: run "powercfg /h off" as administrator, then run this again.'
+        New-Problem 'hibernation' 'Hibernation is on, and after it the GPU of the table would have no power: run "powercfg /h off" as administrator, then run this again.'
     }
 }
 
@@ -131,6 +131,17 @@ function Read-GtRecord {
     if ((Get-Item -LiteralPath $GtDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { return $null }
     if (@('S-1-5-18', 'S-1-5-32-544') -notcontains (Get-Acl -LiteralPath $GtDir).GetOwner([Security.Principal.SecurityIdentifier]).Value) { return $null }
     return (Get-Content -LiteralPath $GtFile -Raw | ConvertFrom-Json)
+}
+
+# For install.cmd /keep: the parts of the table of ours that is in place, none
+# without one. A record from before 0.9.5 does not name them: then what
+# Windows has of its devices.
+function Get-GtKept($rec, [string]$now, [string]$board, [string[]]$devices) {
+    if (-not $rec -or $rec.board -ne $board -or (Get-GtFate $rec.hash $now) -ne 'ours') { return }
+    if ($rec.PSObject.Properties['parts'] -and @($rec.parts).Count) { return @($rec.parts) }
+    foreach ($p in $GtSoc[$board].Parts.Keys) {
+        if (@($GtSoc[$board].Parts[$p].Ids | Where-Object { $devices -contains "ACPI\$_\9" }).Count) { $p }
+    }
 }
 
 # May this acpitabl.dat be removed? 'gone', 'ours' or 'foreign'.

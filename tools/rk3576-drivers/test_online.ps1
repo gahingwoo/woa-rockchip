@@ -681,6 +681,42 @@ foreach ($c in @(@{ d = @('ACPI\RKCP7410\9'); t = @('gpu'); want = 'GPU: from th
     Check ((Has $r $c.want) -and (Has $r 'WOULD tell the signed-in users about the GPU table') -eq $c.tell -and (Has $r 'WOULD delete task rk3576-drivers-verify')) "the boot check says: $($c.want)"
 }
 
+Write-Host '--- 10d. asked by a program: /window and /keep'
+function Get-Said($r) { $l = @($r | Where-Object { $_ -like '##result *' }); if ($l.Count -eq 1) { $l[0].Substring(9) | ConvertFrom-Json } }
+$rec = @{ format = 1; board = 'rk3588'; package = 'x'; hash = $ourHash; parts = @('gpu') }
+$placed = (With (With $is88 'Table' $ourHash) 'Record' $rec)
+foreach ($c in @(
+    @{ what = 'another chip'; f = $is76; code = 'wrong_chip' },
+    @{ what = 'cores that were not read'; f = (With $is88 'Cores' ''); code = 'chip_unsure' },
+    @{ what = 'registers that were not read'; f = (With $is88 'Uses' $null); code = 'registers_unknown' },
+    @{ what = 'a device on the registers'; f = (With $is88 'Uses' ($uses + $hub)); code = 'registers_used' },
+    @{ what = 'a table of others'; f = (With $is88 'Table' 'AB12'); code = 'other_table' },
+    @{ what = 'a table of others and hibernation'; f = (With (With $is88 'Table' 'AB12') 'Hibernation' $true); code = 'other_table,hibernation' },
+    @{ what = 'Secure Boot, whatever test signing is'; f = (With (With $is88 'SecureBoot' $true) 'TestSigning' $false); code = 'secure_boot,test_signing' })) {
+    $r = Invoke-Gt $c.f @($npuDev) 'rk3588' '' @('-Window'); $s = Get-Said $r
+    Check ($s -and $s.state -eq 'refused' -and ($s.codes -join ',') -eq $c.code -and -not (Has $r 'Would turn*')) "$($c.what): refused, $($s.codes -join ',')"
+}
+$r = Invoke-R88 $is88 @($npuDev) 22631 '' 'rk3588' @('-Window'); $s = Get-Said $r
+Check ($s.state -eq 'refused' -and ($s.codes -join ',') -eq 'no_gpu') 'no GPU and no table: no_gpu'
+$r = Invoke-Gt (With $is88 'Hibernation' $true) @($npuDev) 'rk3588' '' @('-Window')
+Check ((Has $r 'Would turn hibernation and fast startup off*') -and -not (Has $r 'Would stop:*') -and (Has $r 'GPU table: would copy*')) 'hibernation: is turned off, and it goes on'
+$r = Invoke-Gt (With (With $is88 'Hibernation' $true) 'TestSigning' $false) @($npuDev) 'rk3588' '' @('-Window'); $s = Get-Said $r
+Check ((Has $r 'Would turn test signing on*') -and $s.state -eq 'restart' -and -not (Has $r '*would stage*')) 'test signing off: is turned on, and nothing more before the restart'
+$r = Invoke-Gt $is88 @($npuDev)
+Check (-not (Has $r '##result*')) 'without /window there is no line for programs'
+$gt9v = With $vdec 'Id' 'ACPI\RKCP0381\9'
+foreach ($c in @(
+    @{ what = 'no table before: none now'; f = $is88; d = @($gpuDev); want = '' },
+    @{ what = 'our table: stays, with the part it had'; f = $placed; d = @($gt9); want = 'rk3588-gpu' },
+    @{ what = 'a record without parts: by the devices'; f = (With $placed 'Record' @{ format = 1; board = 'rk3588'; package = 'x'; hash = $ourHash }); d = @($gt9, $gt9v); want = 'rk3588-gpu-video' },
+    @{ what = 'the file is another one by now: not ours'; f = (With $is88 'Record' $rec); d = @($gpuDev); want = '' },
+    @{ what = 'the firmware has a GPU by now'; f = $placed; d = @($gpuDev); want = '' })) {
+    $r = Invoke-R88 $c.f $c.d 22631 '' 'rk3588' @('-Keep', '-Window')
+    Check (-not (Has $r 'Would stop:*') -and $(if ($c.want) { Has $r "GPU table: would copy acpi\$($c.want).aml *" } else { -not (Has $r 'GPU table: would*') })) "/keep, $($c.what)"
+}
+$r = Invoke-R88 $good @($gpuDev) 22631 '' $board @('-Window')
+Check ($prc -eq 2) 'a board with a name has neither'
+
 Remove-Item -Recurse $acpi
 if (Test-Path "$acpi.away") { Move-Item "$acpi.away" $acpi }
 
