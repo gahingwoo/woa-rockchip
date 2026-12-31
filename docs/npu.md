@@ -29,8 +29,16 @@ which runs language models. Other AI programs, Copilot included, do not.
 
 | Board | Model | Answer |
 |---|---|---|
-| TaishanPi 3M, with a fan | Llama 3.2 1B, Q8 | 16.1 tokens a second |
-| TaishanPi 4M, NPU at 1 GHz | Qwen3 0.6B, Q4 | 20.1 tokens a second |
+| TaishanPi 4M, NPU at 1 GHz, 2026-12-31 | Llama 3.2 1B, Q4 | 25.9 tokens a second |
+| TaishanPi 4M, NPU at 1 GHz, 2026-12-31 | Qwen3 0.6B, Q4 | 27.9 tokens a second |
+| TaishanPi 3M, 2026-12-31 | Llama 3.2 1B, Q4 | 18.6 tokens a second |
+| TaishanPi 3M, 2026-12-31 | Qwen3 0.6B, Q8 | 22.8 tokens a second |
+| TaishanPi 4M, NPU at 1 GHz, 2026-12-22 | Qwen3 0.6B, Q4 | 20.1 tokens a second |
+| TaishanPi 3M, 2026-11-26 | Llama 3.2 1B, Q8 | 16.1 tokens a second |
+
+All with a fan. The first word comes 7 to 8 seconds after Enter; the first
+start of a model takes longer. More numbers:
+[performance](https://github.com/gahingwoo/woa-rockchip-npu/blob/main/docs/dev/performance.md).
 
 1 GHz on the TaishanPi 4M needs driver package 0.9.0 and firmware newer than
 v1.1-tspi4m.1; otherwise it runs at 750 MHz.
