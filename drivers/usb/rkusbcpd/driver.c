@@ -164,6 +164,7 @@ typedef struct _PD_CONTEXT {
     int             Hpd;            /* UDPHY_HPD_* last written, -1 none */
     ULONG           PhyGeneration;
     ULONG           PhyApplies, PhyFails, PhyAcks;
+    ULONG VbusCycles;               /* for a device that came before its USB3 port */
     ULONG           I2cErrors, Irqs;
     ULONG           PollMs;         /* PollMs setting, 0 = per state */
     ULONG           Hammer;         /* I2cHammer setting */
@@ -486,11 +487,59 @@ VOID PdCallback(PVOID CallbackContext, PVOID Argument1, PVOID Argument2)
  * or only DP powered in it when the mapping is right but DP is not on.
  * The display driver is asked to keep off the PMA meanwhile.
  */
+/*
+ * The xHC's port registers of the TaishanPi 4M's USB-C, for the trace. Read
+ * only; the DWC3's registers after them are mapped already.
+ */
+#define XHC88_PA        0xFC000000ull
+#define XHC_PORTSC      0x400u
+
+static void TracePorts(PPD_CONTEXT Ctx, PCWSTR Name1, PCWSTR Name2)
+{
+    PHYSICAL_ADDRESS pa;
+    PUCHAR va;
+    ULONG op;
+
+    pa.QuadPart = (LONGLONG)XHC88_PA;
+    va = (PUCHAR)MmMapIoSpaceEx(pa, 0x1000, PAGE_READWRITE | PAGE_NOCACHE);
+    if (va == NULL)
+        return;
+    op = READ_REGISTER_ULONG((volatile ULONG *)va) & 0xFFu;     /* CAPLENGTH */
+    if (op != 0 && op <= 0x80) {
+        Trace(Ctx, Name1, READ_REGISTER_ULONG((volatile ULONG *)(va + op + XHC_PORTSC)));
+        Trace(Ctx, Name2, READ_REGISTER_ULONG((volatile ULONG *)(va + op + XHC_PORTSC + 0x10)));
+    }
+    MmUnmapIoSpace(va, 0x1000);
+}
+
+/*
+ * The USB3 port was off and is on now, with a device that got its 5 V before
+ * that: its attach met a port that was not there, and neither side tries
+ * again (TaishanPi 4M, a disk plugged in after an adapter with four DP lanes;
+ * a restart of the xHC found it). So the 5 V go off and on, a replug for a
+ * device that lives on them. Not with a PD contract, which would be lost.
+ */
+#define VBUS_CYCLE_OFF_US   800000
+
+static void VbusCycleForUsb3(PPD_CONTEXT Ctx)
+{
+    TracePorts(Ctx, L"Pd_Ports1Before", L"Pd_Ports2Before");
+    PD_LOG("USB3 port on, 5 V off and on for the device%s", "");
+    Vbus(Ctx, 0);
+    DelayUs(Ctx, VBUS_CYCLE_OFF_US);
+    Vbus(Ctx, 1);
+    Ctx->VbusCycles++;
+    Trace(Ctx, L"Pd_VbusCycles", Ctx->VbusCycles);
+    DelayUs(Ctx, 1500000);
+    TracePorts(Ctx, L"Pd_Ports1After", L"Pd_Ports2After");
+}
+
 static BOOLEAN PhyWork(PPD_CONTEXT Ctx, BOOLEAN Remap)
 {
     RK_PORT *p = &Ctx->Port;
     RK_USBC_PHY_PREPARE prep;
     BOOLEAN dp = (BOOLEAN)(p->State == RkPortSinkDp);
+    BOOLEAN u3Was = TRUE;
     int r;
 
     if (Ctx->NoPhy) {
@@ -532,6 +581,8 @@ static BOOLEAN PhyWork(PPD_CONTEXT Ctx, BOOLEAN Remap)
     Ctx->PhyWaiting = FALSE;
     if (Remap) {
         Stage(60, STATUS_SUCCESS);
+        if (!Ctx->Rk3576)
+            u3Was = (BOOLEAN)(Ctx->Phy->Usb3Enabled(&Ctx->PhyOps) != 0);
         r = Ctx->Phy->Apply(&Ctx->PhyOps, &p->Map, Ctx->Usb3Allowed, dp);
         Stage(61, r == 0 ? STATUS_SUCCESS : STATUS_TIMEOUT);
         Ctx->PhyApplies++;
@@ -544,6 +595,9 @@ static BOOLEAN PhyWork(PPD_CONTEXT Ctx, BOOLEAN Remap)
             Trace(Ctx, L"Pd_PhyU3", Ud76Last.Usb3);
             Trace(Ctx, L"Pd_PhyPipe", Ud76Last.Pipe);
         }
+        if (r == 0 && !u3Was && p->State == RkPortSinkUsb && !p->Dp.Contract &&
+            Ctx->Phy->Usb3Enabled(&Ctx->PhyOps))
+            VbusCycleForUsb3(Ctx);
         if (r != 0) {
             Ctx->PhyFails++;
             PD_LOG("PHY set-up failed (step %u), USB3 left off", Ctx->Rk3576 ? Ud76Last.Step : UD76_STEP_LOCK);
