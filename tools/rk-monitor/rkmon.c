@@ -1016,7 +1016,8 @@ static void BuildWidgetRows(void)
             r->warn = TRUE;
     if (M.ntz > 0 && M.tz[0].what) {
         /* named zones: the hottest of each kind, CPU first; the SoC's own
-         * zones only where there is nothing else (the RK3576 has 3 zones) */
+         * zones only where there is nothing else (the RK3576 has 3 zones).
+         * The GPU's is in the GPU line already. */
         static const struct { int g; const wchar_t *n; } kinds[] = {
             { ZG_CPU, L"CPU" }, { ZG_GPU, L"GPU" }, { ZG_NPU, L"NPU" }, { ZG_SOC, L"SoC" },
         };
@@ -1024,6 +1025,8 @@ static void BuildWidgetRows(void)
         double c;
         for (k = 0; k < 4; k++) {
             if (kinds[k].g == ZG_SOC && shown > 1)
+                continue;
+            if (kinds[k].g == ZG_GPU && M.gpuTempOk)
                 continue;
             if (!ZoneGroup(kinds[k].g, &c))
                 continue;
@@ -1076,6 +1079,10 @@ static void BuildRows(void)
         wcscpy_s(r->value, 112, L"no thermal zones reported");
     }
     for (i = 0; i < M.ntz; i++) {
+        /* the GPU's and the NPU's are in their own sections below */
+        if ((M.tz[i].group == ZG_GPU && M.gpuTempOk) ||
+            (M.tz[i].group == ZG_NPU && M.nnpu > 0))
+            continue;
         if (M.tz[i].what)
             swprintf(a, 48, L"%ls (%ls)", M.tz[i].what, M.tz[i].name);
         else

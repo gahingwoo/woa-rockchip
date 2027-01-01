@@ -12,7 +12,7 @@ NPU 忙碌度。左键单击打开弹出窗口，每秒刷新一次。按住背�
 | 分区 | 行 | 数据来源 |
 |---|---|---|
 | CPU | 每个簇一行（RK3576 为 `A53`/`A72`，RK3588 为 `A55`/`A76`）：占用和频率，带 60 秒历史 | `\Processor(*)\% Processor Time`、`\Processor Information(*)\Processor Frequency` |
-| CPU | 每个热区一行，按 TSADC 通道命名（RK3588：SoC、大核、小核、GPU、NPU） | `\Thermal Zone Information(*)\High Precision Temperature`（单位为十分之一开尔文）。不用 WMI 的 `MSAcpi_ThermalZoneTemperature`，它在这些板子上返回的是过时的缓存值 |
+| CPU | 每个热区一行，按 TSADC 通道命名（RK3588：SoC、大核、小核；GPU 和 NPU 的热区在各自的部分里） | `\Thermal Zone Information(*)\High Precision Temperature`（单位为十分之一开尔文）。不用 WMI 的 `MSAcpi_ThermalZoneTemperature`，它在这些板子上返回的是过时的缓存值 |
 | GPU | 利用率，按引擎类型，带历史 | `\GPU Engine(*)\Utilization Percentage`，像任务管理器那样按引擎求和，只算 Mali |
 | GPU | 显存 | `\GPU Adapter Memory(*)\Shared Usage` 和 `Dedicated Usage`，只算 Mali |
 | GPU | 忙碌度、温度、频率、降频 | 来自 maliwddm 的 `\RK3576 GPU(*)\% busy`、`Temperature (C)`、`Clock (MHz)`、`Throttled` |
