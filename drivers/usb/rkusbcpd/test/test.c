@@ -932,6 +932,8 @@ static void TestTwoLanesSource(void)
 typedef struct {
     unsigned int R[UDPHY_BLOCKS][0x2000];
     int PmaInResetAccess;
+    int U3InReset, U3Lost;
+    int PipeLive;       /* the clock switched or the PHY reset with the PIPE side out of reset */
 } FAKEPHY;
 
 static FAKEPHY F;
@@ -953,10 +955,21 @@ static void FWr(void *c, int b, unsigned int off, unsigned int v)
         if (F.R[UDPHY_CRU][0xB20 / 4] & 4)
             F.PmaInResetAccess++;
         F.R[b][off / 4] = v;
+    } else if (b == UDPHY_DWC3) {
+        CHECK(off == 0x2C0);
+        F.R[b][off / 4] = v;
     } else {
+        if (((b == UDPHY_USBGRF && off == 0x1c) || (b == UDPHY_CRU && (off == 0xA08 || off == 0xB20))) &&
+            !(F.R[UDPHY_DWC3][0x2C0 / 4] >> 31))
+            F.PipeLive++;
         /* hiword mask */
         unsigned int m = v >> 16;
         F.R[b][off / 4] = (F.R[b][off / 4] & ~m) | (v & m);
+        /* PHY0's resets with the USB3 port enabled; a port count of 0 */
+        if (b == UDPHY_CRU && off == 0xA08 && (m & v & 0xF00) && !(F.R[UDPHY_USBGRF][0x1c / 4] & 1))
+            F.U3InReset++;
+        if (b == UDPHY_USBGRF && off == 0x1c && !(F.R[b][off / 4] >> 12 & 0xF))
+            F.U3Lost++;
     }
 }
 
@@ -964,12 +977,15 @@ static void FDelay(void *c, unsigned int us) { (void)c; (void)us; }
 
 static const UDPHY_OPS POps = { NULL, FRd, FWr, FDelay };
 
+static unsigned int U3(void) { return F.R[UDPHY_USBGRF][0x1c / 4] & 0xFFFF; }
+
 static void TestPhy(void)
 {
     UDP_TYPEC_MAP m, r;
     int dp;
 
     memset(&F, 0, sizeof(F));
+    F.R[UDPHY_DWC3][0x2C0 / 4] = 0x010E0002;
     F.R[UDPHY_CRU][0xB20 / 4] = 4;          /* PMA in reset */
     CHECK(!UdphyPmaAccessible(&POps));
     CHECK(!UdphyReadMap(&POps, &r, &dp));
@@ -981,7 +997,8 @@ static void TestPhy(void)
     CHECK(F.PmaInResetAccess == 0);
     CHECK((F.R[UDPHY_PMA][0x288 / 4] & 0xFF) == 0xFF);
     CHECK((F.R[UDPHY_VOGRF][0] & 0x3FF) == 0x04B);
-    CHECK((F.R[UDPHY_USBGRF][0x1c / 4] & 0xFFFF) == 0x1100);
+    CHECK(U3() == 0x1189);
+    CHECK(!UdphyUsb3Enabled(&POps));
     CHECK(F.R[UDPHY_PMA][0x38C / 4] & 8);
     CHECK(UdphyReadMap(&POps, &r, &dp) && dp && r.DpLanes == 4 && !r.AuxInvert);
 
@@ -990,14 +1007,26 @@ static void TestPhy(void)
     CHECK(UdphyApply(&POps, &m, 1, 1) == 0);
     CHECK((F.R[UDPHY_PMA][0x288 / 4] & 0xFF) == 0x33);
     CHECK((F.R[UDPHY_VOGRF][0] & 0x3FF) == 0x304);
-    CHECK((F.R[UDPHY_USBGRF][0x1c / 4] & 0xFFFF) == 0x0188);
+    CHECK(U3() == 0x1100);
     CHECK(UdphyReadMap(&POps, &r, &dp) && dp && r.DpLanes == 2 && r.AuxInvert && r.Usb);
     CHECK(UdphyUsb3Enabled(&POps));
 
     /* USB3 not allowed (setup option off): u3 port stays disabled */
     CHECK(UdphyApply(&POps, &m, 0, 0) == 0);
-    CHECK((F.R[UDPHY_USBGRF][0x1c / 4] & 0xFFFF) == 0x1100);
+    CHECK(U3() == 0x1189);
     CHECK((F.R[UDPHY_PMA][0x288 / 4] & 0x0F) == 0);
+
+    /* what the firmware leaves: 0x1100 with USB3, else either way off */
+    F.R[UDPHY_USBGRF][0x1c / 4] = 0x1100;
+    CHECK(UdphyUsb3Enabled(&POps));
+    F.R[UDPHY_USBGRF][0x1c / 4] = 0x1189;
+    CHECK(!UdphyUsb3Enabled(&POps));
+    F.R[UDPHY_USBGRF][0x1c / 4] = 0x0188;
+    CHECK(!UdphyUsb3Enabled(&POps));
+
+    /* the port never runs while the PHY is in reset, and its count stays */
+    CHECK(F.U3InReset == 0 && F.U3Lost == 0 && F.PipeLive == 0);
+    CHECK(F.R[UDPHY_DWC3][0x2C0 / 4] == 0x010E0002);
 
     /* DP on a PHY that has the mapping already: lanes only, no reset */
     F.R[UDPHY_CRU][0xA08 / 4] = 0;

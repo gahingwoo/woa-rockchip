@@ -88,8 +88,9 @@ static const ULONG64 PhyPa[UDPHY_BLOCKS] = {
     0xFD5AC000ull,      /* USB_GRF */
     0xFD5A6000ull,      /* VO0_GRF */
     0xFD7C0000ull,      /* CRU */
+    0xFC00C000ull,      /* USB3OTG0's DWC3 global registers */
 };
-static const ULONG PhyLen[UDPHY_BLOCKS] = { 0x3000, 0x1000, 0x1000, 0x1000, 0x1000 };
+static const ULONG PhyLen[UDPHY_BLOCKS] = { 0x3000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000 };
 
 /* RK3576 blocks (udphy76.h order) */
 static const ULONG64 Phy76Pa[UD76_BLOCKS] = {
@@ -643,6 +644,8 @@ VOID PdWorker(PVOID Context)
              * option says so. */
             ctx->Usb3Allowed = FALSE;
         }
+        Trace(ctx, L"Pd_U3AtStart", UdphyUsb3Port(&ctx->PhyOps));
+        Trace(ctx, L"Pd_Usb3Allowed", ctx->Usb3Allowed);
     }
     Trace(ctx, L"Pd_PhyAtStart", valid ? (m.DpLanes | (m.AuxInvert ? 0x100u : 0) | (dpOn ? 0x1000u : 0)) : 0xFFFFFFFFu);
     Stage(51, STATUS_SUCCESS);

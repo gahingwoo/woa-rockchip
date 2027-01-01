@@ -27,7 +27,9 @@ Trace: `Pd_*` values under
 (RK3576: `RKCP7302`)
 (`Pd_State` 1 idle, 3 USB device, 4 DisplayPort; `Pd_Lanes`, `Pd_Pin`,
 `Pd_Adopted`, `Pd_PhyApplies`; RK3576: `Pd_PhyStep` and the other values of the
-last PHY set-up, see the design document). Settings there: `Usb3` (1), `UseIrq` (1),
+last PHY set-up, see the design document; RK3588: `Pd_U3AtStart` the USB3 port
+as the firmware left it: 0x1100 on, 0x1189 or 0x0188 off; `Pd_Usb3Allowed` 1:
+rkusbcpd may turn it on). Settings there: `Usb3` (1), `UseIrq` (1),
 `VbusMilliAmps` (1500; RK3576 900), `Vconn` (1), `PhyWithoutAck` (0); RK3576
 only: `Remap` (1), `HostOnly` (0), see the design document.
 

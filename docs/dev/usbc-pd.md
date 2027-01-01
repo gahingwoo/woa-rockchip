@@ -67,7 +67,8 @@ training; with `UsbcDp` = 2 it keeps the DP child even when nothing was
 plugged in at boot and runs `MwDpStart` again on `PhyDone`.
 
 USB3 and DP share the port: pin D is 2 DP lanes + USB3, pins C/E are 4 DP
-lanes and no USB3 (the u3 port is disabled in the USB GRF). Changing the
+lanes and no USB3 (the USB GRF's 0x001C is 0x1189: the port is disabled but
+still counted; 0x1100 is on, 0x0188 takes the port away). Changing the
 mapping resets the PHY, so a running USB3 link drops and re-trains.
 
 ## RK3576: TaishanPi 3M and CM5-IO
