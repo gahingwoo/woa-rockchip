@@ -164,7 +164,7 @@ typedef struct _PD_CONTEXT {
     int             Hpd;            /* UDPHY_HPD_* last written, -1 none */
     ULONG           PhyGeneration;
     ULONG           PhyApplies, PhyFails, PhyAcks;
-    ULONG VbusCycles;               /* for a device that came before its USB3 port */
+    ULONG           VbusCycles;     /* for a device that came before its USB3 port */
     ULONG           I2cErrors, Irqs;
     ULONG           PollMs;         /* PollMs setting, 0 = per state */
     ULONG           Hammer;         /* I2cHammer setting */

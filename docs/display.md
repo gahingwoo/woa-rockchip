@@ -40,7 +40,7 @@ at any time; that needs firmware newer than v1.1-tspi4m.1. The panel, HDMI
 and USB-C can be on together. HDMI and USB-C on two inputs of one monitor:
 Windows uses one of them.
 
-USB 3 devices on this port may stop working after an adapter was used there.
+With drivers 0.9.5 and older, USB 3 devices on this port may stop working after an adapter was used there.
 
 TaishanPi 3M: with driver package 0.9.1 and firmware newer than edk2-rk3576
 0.7.1, a monitor on USB-C works without a setting, either way round, and may be
