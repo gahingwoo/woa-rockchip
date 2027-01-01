@@ -15,6 +15,9 @@ resolution and draws on the CPU.
   4M). TaishanPi 1M:
   `powershell -ExecutionPolicy Bypass -File C:\woa-tools\brightness.ps1 -Percent 40`
   as administrator.
+- **Brightness of an HDMI monitor:** off by default. Turn on "Monitor brightness
+  control" on the page Hardware of Rockchip Tools and restart. Then programs that
+  use DDC/CI can set it, when the monitor supports that. RK3576 and RK3588.
 
 ## DSI screen and HDMI
 

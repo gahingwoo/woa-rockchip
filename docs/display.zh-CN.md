@@ -7,6 +7,7 @@
 - **分辨率和刷新率：** 设置 > 系统 > 屏幕。列表里是你的 HDMI 显示器支持的模式；TaishanPi 1M 最高 1920x1080。装 0.9.2 驱动包后，Windows 默认用显示器自己的分辨率，约 60 Hz；你自己选过的不变。
 - **旋转画面：** 设置 > 系统 > 屏幕 > 显示方向。
 - **DSI 屏的亮度：** 设置里的滑块（TaishanPi 3M 和 4M）。TaishanPi 1M 以管理员身份运行：`powershell -ExecutionPolicy Bypass -File C:\woa-tools\brightness.ps1 -Percent 40`
+- **HDMI 显示器的亮度：** 默认关闭。在 Rockchip Tools 的“硬件”页打开“显示器亮度调节”，然后重启。显示器支持 DDC/CI 时，用 DDC/CI 的程序就能调节。适用于 RK3576 和 RK3588。
 
 ## DSI 屏和 HDMI
 
