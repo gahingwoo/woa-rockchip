@@ -311,7 +311,6 @@ static struct {
     BOOL memOk;
     double gpuDed, gpuShared;
     BOOL gpuTempOk, gpuClkOk, gpuSetOk, gpuBusyOk, gpuThrOk;
-    BOOL gpuTempZone;               /* gpuTemp is the GPU's thermal zone */
     double gpuTemp, gpuClk, gpuBusy, gpuThr;
 
     BOOL npuSet;                    /* rknpu's counter set exists */
@@ -320,7 +319,6 @@ static struct {
     int nnpu;
     BOOL npuMemOk;
     double npuMem;                  /* MCDM: the adapter's shared usage */
-    double npuTemp;
 
     Series cpuAll, npuAll;          /* the widget's graphs */
 } M;
@@ -762,9 +760,8 @@ static void SampleGpu(void)
 
     M.gpuSetOk = g_ctr[C_GPU_TEMP].ok || g_ctr[C_GPU_CLK].ok;
     M.gpuTempOk = CtrOne(&g_ctr[C_GPU_TEMP], &M.gpuTemp) && M.gpuTemp > 0;
-    M.gpuTempZone = FALSE;
     if (!M.gpuTempOk && ZoneGroup(ZG_GPU, &M.gpuTemp))
-        M.gpuTempOk = M.gpuTempZone = TRUE;
+        M.gpuTempOk = TRUE;
     /* 0: the driver does not know this SoC's GPU clock (maliwddm reads it
      * on the RK3576 only) */
     M.gpuClkOk = CtrOne(&g_ctr[C_GPU_CLK], &M.gpuClk) && M.gpuClk > 0;
@@ -981,11 +978,6 @@ static void BuildWidgetRows(void)
         swprintf(r->value, 112, L"%.0f%%", M.gpu);
     else
         wcscpy_s(r->value, 112, g_maliFound ? L"no counters" : L"no Mali driver");
-    if (M.gpuTempOk) {
-        swprintf(part, 32, L"   %.0f \x00B0" L"C", M.gpuTemp);
-        wcscat_s(r->value, 112, part);
-        r->warn = M.gpuTemp >= 85.0;
-    }
     if (M.gpuClkOk) {
         swprintf(part, 32, L"   %.0f MHz", M.gpuClk);
         wcscat_s(r->value, 112, part);
@@ -1009,26 +1001,28 @@ static void BuildWidgetRows(void)
 
     r = &g_wrows[M.ncl + 2];
     wcscpy_s(r->label, 48, L"Temp");
-    if (M.ntz == 0)
+    if (M.ntz == 0 && !M.gpuTempOk)
         wcscpy_s(r->value, 112, L"not reported");
     for (i = 0; i < M.ntz; i++)
         if (M.tz[i].celsius >= 85.0)
             r->warn = TRUE;
+    if (M.gpuTempOk && M.gpuTemp >= 85.0)
+        r->warn = TRUE;
     if (M.ntz > 0 && M.tz[0].what) {
         /* named zones: the hottest of each kind, CPU first; the SoC's own
-         * zones only where there is nothing else (the RK3576 has 3 zones).
-         * The GPU's is in the GPU line already. */
+         * zones only where one of the others is missing (the RK3576 has 3
+         * zones and no NPU one; its GPU's temperature is the driver's) */
         static const struct { int g; const wchar_t *n; } kinds[] = {
             { ZG_CPU, L"CPU" }, { ZG_GPU, L"GPU" }, { ZG_NPU, L"NPU" }, { ZG_SOC, L"SoC" },
         };
         int shown = 0, k;
         double c;
         for (k = 0; k < 4; k++) {
-            if (kinds[k].g == ZG_SOC && shown > 1)
+            if (kinds[k].g == ZG_SOC && shown > 2)
                 continue;
             if (kinds[k].g == ZG_GPU && M.gpuTempOk)
-                continue;
-            if (!ZoneGroup(kinds[k].g, &c))
+                c = M.gpuTemp;
+            else if (!ZoneGroup(kinds[k].g, &c))
                 continue;
             swprintf(part, 32, L"%ls%ls %.0f", shown ? L"   " : L"", kinds[k].n, c);
             wcscat_s(r->value, 112, part);
@@ -1039,8 +1033,12 @@ static void BuildWidgetRows(void)
             swprintf(part, 32, L"%ls%.0f", i ? L" / " : L"", M.tz[i].celsius);
             wcscat_s(r->value, 112, part);
         }
+        if (M.gpuTempOk) {
+            swprintf(part, 32, L"%lsGPU %.0f", i ? L"   " : L"", M.gpuTemp);
+            wcscat_s(r->value, 112, part);
+        }
     }
-    if (M.ntz)
+    if (M.ntz || M.gpuTempOk)
         wcscat_s(r->value, 112, L" \x00B0" L"C");
 }
 
@@ -1071,26 +1069,6 @@ static void BuildRows(void)
         else
             swprintf(r->value, 112, L"%.0f%%", c->usage);
     }
-    if (!M.tzOk) {
-        r = AddRow(R_ROW, L"Temperature", NULL);
-        wcscpy_s(r->value, 112, L"no thermal zone counters");
-    } else if (M.ntz == 0) {
-        r = AddRow(R_ROW, L"Temperature", NULL);
-        wcscpy_s(r->value, 112, L"no thermal zones reported");
-    }
-    for (i = 0; i < M.ntz; i++) {
-        /* the GPU's and the NPU's are in their own sections below */
-        if ((M.tz[i].group == ZG_GPU && M.gpuTempOk) ||
-            (M.tz[i].group == ZG_NPU && M.nnpu > 0))
-            continue;
-        if (M.tz[i].what)
-            swprintf(a, 48, L"%ls (%ls)", M.tz[i].what, M.tz[i].name);
-        else
-            swprintf(a, 48, L"Zone %ls", M.tz[i].name);
-        r = AddRow(R_ROW, a, NULL);
-        swprintf(r->value, 112, L"%.1f \x00B0" L"C", M.tz[i].celsius);
-        r->warn = M.tz[i].celsius >= 85.0;
-    }
 
     AddRow(R_HEAD, L"GPU", NULL);
     r = AddRow(R_ROW, L"Utilization", M.gpuOk ? &M.gpuHist : NULL);
@@ -1113,13 +1091,6 @@ static void BuildRows(void)
     if (M.gpuBusyOk) {
         r = AddRow(R_ROW, L"Busy (driver)", NULL);
         swprintf(r->value, 112, L"%.0f%%", M.gpuBusy);
-    }
-    r = AddRow(R_ROW, L"Temperature", NULL);
-    if (M.gpuTempOk) {
-        swprintf(r->value, 112, L"%.0f \x00B0" L"C%ls", M.gpuTemp, M.gpuTempZone ? L" (thermal zone)" : L"");
-        r->warn = M.gpuTemp >= 85.0;
-    } else {
-        wcscpy_s(r->value, 112, M.gpuSetOk ? L"not reported (driver not running)" : L"not reported");
     }
     r = AddRow(R_ROW, L"Clock", NULL);
     if (M.gpuClkOk)
@@ -1159,10 +1130,27 @@ static void BuildRows(void)
         FmtMB(a, 48, M.npuMem);
         swprintf(r->value, 112, L"%ls shared", a);
     }
-    if (M.nnpu > 0 && ZoneGroup(ZG_NPU, &M.npuTemp)) {
-        r = AddRow(R_ROW, L"Temperature", NULL);
-        swprintf(r->value, 112, L"%.0f \x00B0" L"C (thermal zone)", M.npuTemp);
-        r->warn = M.npuTemp >= 85.0;
+
+    AddRow(R_HEAD, L"Temperature", NULL);
+    for (i = 0; i < M.ntz; i++) {
+        if (M.tz[i].group == ZG_GPU && M.gpuTempOk)
+            continue;                   /* the GPU's row below */
+        if (M.tz[i].what)
+            swprintf(a, 48, L"%ls (%ls)", M.tz[i].what, M.tz[i].name);
+        else
+            swprintf(a, 48, L"Zone %ls", M.tz[i].name);
+        r = AddRow(R_ROW, a, NULL);
+        swprintf(r->value, 112, L"%.1f \x00B0" L"C", M.tz[i].celsius);
+        r->warn = M.tz[i].celsius >= 85.0;
+    }
+    if (M.gpuTempOk) {
+        r = AddRow(R_ROW, L"GPU", NULL);
+        swprintf(r->value, 112, L"%.1f \x00B0" L"C", M.gpuTemp);
+        r->warn = M.gpuTemp >= 85.0;
+    }
+    if (!M.tzOk || M.ntz == 0) {
+        r = AddRow(R_ROW, L"Zones", NULL);
+        wcscpy_s(r->value, 112, M.tzOk ? L"no thermal zones reported" : L"no thermal zone counters");
     }
 
     /* the tooltip: 127 characters at most */

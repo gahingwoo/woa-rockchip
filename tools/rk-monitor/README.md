@@ -16,12 +16,12 @@ anywhere by its background; it opens there again (per user,
 | section | row | source |
 |---|---|---|
 | CPU | one row per cluster (`A53`/`A72` on the RK3576, `A55`/`A76` on the RK3588): use and clock, with a 60 second history | `\Processor(*)\% Processor Time`, `\Processor Information(*)\Processor Frequency` |
-| CPU | one row per thermal zone, named after its TSADC channel (RK3588: SoC, big cores, little cores; the GPU and NPU zones are in their own sections) | `\Thermal Zone Information(*)\High Precision Temperature` (tenths of a kelvin). Not WMI's `MSAcpi_ThermalZoneTemperature`, which returns a stale cached value on these boards |
+| Temperature | one row per thermal zone, named after its TSADC channel (RK3588: SoC, big cores, little cores, GPU, NPU), and the GPU's from maliwddm where there is one | `\Thermal Zone Information(*)\High Precision Temperature` (tenths of a kelvin). Not WMI's `MSAcpi_ThermalZoneTemperature`, which returns a stale cached value on these boards |
 | GPU | utilization, per engine type, with history | `\GPU Engine(*)\Utilization Percentage`, summed per engine as Task Manager does, Mali adapter only |
 | GPU | memory | `\GPU Adapter Memory(*)\Shared Usage` and `Dedicated Usage`, Mali adapter only |
-| GPU | busy, temperature, clock, throttling | `\RK3576 GPU(*)\% busy`, `Temperature (C)`, `Clock (MHz)`, `Throttled` from maliwddm (same set name on the RK3588). Without the temperature: the GPU thermal zone. A clock of 0 shows as not reported |
+| GPU | busy, clock, throttling, temperature (in the Temperature section) | `\RK3576 GPU(*)\% busy`, `Temperature (C)`, `Clock (MHz)`, `Throttled` from maliwddm (same set name on the RK3588). Without the temperature: the GPU thermal zone. A clock of 0 shows as not reported |
 | NPU | one row per core: % busy and jobs per second, with history | `\RK3576 NPU(*)\% Busy Time`, `Jobs/sec` from rknpu.sys |
-| NPU (MCDM) | one row per core, memory, temperature | rknpumcdm (RK3588, 24H2 and later) has no counter set: its engines in `\GPU Engine(*)` (`engtype_rk3588 npu core N`), its `\GPU Adapter Memory(*)\Shared Usage`, the NPU thermal zone |
+| NPU (MCDM) | one row per core, memory, temperature (in the Temperature section) | rknpumcdm (RK3588, 24H2 and later) has no counter set: its engines in `\GPU Engine(*)` (`engtype_rk3588 npu core N`), its `\GPU Adapter Memory(*)\Shared Usage`, the NPU thermal zone |
 
 GPU rows count only the Mali adapter, found by name through DXGI. Without maliwddm Windows runs Microsoft's Basic Render Driver, which draws on the CPU; its engine counters are not the GPU's, so the popup says "Mali driver not installed" instead.
 
@@ -44,8 +44,8 @@ counters up once the driver or the registration arrives:
 ## Compact view
 
 A small panel with the key numbers: a line per CPU cluster (use and clock,
-or "parked"), GPU (use, temperature, clock), NPU (per core) and the hottest
-CPU, GPU and NPU zone. Its chevron opens the full popup; the popup's chevron
+or "parked"), GPU (use, clock), NPU (per core) and the temperatures: the
+hottest CPU zone, the GPU and the NPU. Its chevron opens the full popup; the popup's chevron
 goes back. A tray click or **Ctrl+Alt+R** opens the view used last (tray
 menu, **Open the compact view**).
 

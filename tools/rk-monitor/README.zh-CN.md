@@ -12,12 +12,12 @@ NPU 忙碌度。左键单击打开弹出窗口，每秒刷新一次。按住背�
 | 分区 | 行 | 数据来源 |
 |---|---|---|
 | CPU | 每个簇一行（RK3576 为 `A53`/`A72`，RK3588 为 `A55`/`A76`）：占用和频率，带 60 秒历史 | `\Processor(*)\% Processor Time`、`\Processor Information(*)\Processor Frequency` |
-| CPU | 每个热区一行，按 TSADC 通道命名（RK3588：SoC、大核、小核；GPU 和 NPU 的热区在各自的部分里） | `\Thermal Zone Information(*)\High Precision Temperature`（单位为十分之一开尔文）。不用 WMI 的 `MSAcpi_ThermalZoneTemperature`，它在这些板子上返回的是过时的缓存值 |
+| 温度 | 每个热区一行，按 TSADC 通道命名（RK3588：SoC、大核、小核、GPU、NPU），maliwddm 报告的 GPU 温度也在这里 | `\Thermal Zone Information(*)\High Precision Temperature`（单位为十分之一开尔文）。不用 WMI 的 `MSAcpi_ThermalZoneTemperature`，它在这些板子上返回的是过时的缓存值 |
 | GPU | 利用率，按引擎类型，带历史 | `\GPU Engine(*)\Utilization Percentage`，像任务管理器那样按引擎求和，只算 Mali |
 | GPU | 显存 | `\GPU Adapter Memory(*)\Shared Usage` 和 `Dedicated Usage`，只算 Mali |
-| GPU | 忙碌度、温度、频率、降频 | 来自 maliwddm 的 `\RK3576 GPU(*)\% busy`、`Temperature (C)`、`Clock (MHz)`、`Throttled` |
+| GPU | 忙碌度、频率、降频、温度（在温度部分） | 来自 maliwddm 的 `\RK3576 GPU(*)\% busy`、`Temperature (C)`、`Clock (MHz)`、`Throttled` |
 | NPU | 每个核心一行：忙碌百分比和每秒任务数，带历史 | 来自 rknpu.sys 的 `\RK3576 NPU(*)\% Busy Time`、`Jobs/sec` |
-| NPU (MCDM) | 每个核心一行、内存、温度 | rknpumcdm（RK3588，24H2 及以后）没有自己的计数器组：用 `\GPU Engine(*)` 里它的引擎（`engtype_rk3588 npu core N`）、`\GPU Adapter Memory(*)\Shared Usage` 和 NPU 热区 |
+| NPU (MCDM) | 每个核心一行、内存、温度（在温度部分） | rknpumcdm（RK3588，24H2 及以后）没有自己的计数器组：用 `\GPU Engine(*)` 里它的引擎（`engtype_rk3588 npu core N`）、`\GPU Adapter Memory(*)\Shared Usage` 和 NPU 热区 |
 
 GPU 这几行只统计 Mali 适配器（通过 DXGI 按名字找到）。没装 maliwddm 时 Windows 用的是微软基本渲染驱动，它在 CPU 上画图，它的引擎计数器不是 GPU 的，所以弹窗会显示 "Mali driver not installed"。
 
@@ -34,8 +34,8 @@ rk-monitor 每 30 秒重新查找一次，所以驱动装上或注册完成后�
 
 ## 紧凑视图
 
-一个显示关键数字的小面板：每个 CPU 簇一行（占用和频率，或 "parked"，即核心已被停放）、GPU（占用、温度、频率）、NPU（每个核心）
-以及 CPU、GPU、NPU 最热的热区。点它的箭头打开完整弹窗；弹窗里的箭头再切回来。单击托盘图标或按 **Ctrl+Alt+R** 打开上次用的视图
+一个显示关键数字的小面板：每个 CPU 簇一行（占用和频率，或 "parked"，即核心已被停放）、GPU（占用、频率）、NPU（每个核心）
+以及温度：CPU 最热的热区、GPU 和 NPU。点它的箭头打开完整弹窗；弹窗里的箭头再切回来。单击托盘图标或按 **Ctrl+Alt+R** 打开上次用的视图
 （托盘菜单 **Open the compact view**）。
 
 放在哪里（托盘菜单）：
