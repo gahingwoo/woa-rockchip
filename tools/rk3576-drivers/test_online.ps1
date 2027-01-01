@@ -324,6 +324,16 @@ Check (Has $r 'every device took its new driver') 'all done'
 Check (-not (Has $r 'WOULD mark*')) 'marks nothing'
 Check (Has $r 'WOULD delete task rk3576-drivers-verify') 'removes its task'
 
+Write-Host '--- 4b. everything bound, the GPU does not start'
+Reset-State 0
+$broken = $newer.Clone(); $broken.problem = 31
+$r = Invoke-Verify $broken $user
+Check (Has $r '*this does not start:*(error 31)*') 'says what does not start'
+Check (Has $r 'WOULD tell the signed-in users what does not start') 'tells the user'
+Check (-not (Has $r 'WOULD mark*')) 'marks nothing'
+Check (Has $r 'WOULD delete task rk3576-drivers-verify') 'removes its task'
+foreach ($p in 14, 22) { Reset-State 0; $broken.problem = $p; $r = Invoke-Verify $broken $user; Check (-not (Has $r '*this does not start:*')) "problem $p is no failure" }
+
 Write-Host '--- 5. the GPU kept its old package, nobody signed in'
 Reset-State 0
 $r = Invoke-Verify $stale $nobody

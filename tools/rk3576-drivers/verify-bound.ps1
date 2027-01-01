@@ -68,6 +68,11 @@
 #    package's ACPI table can have (gputable.ps1; its devices have _UID 9), came
 #    from the firmware or from the table, and tells the users when something of
 #    the table is not there.
+# 2d. A device that is on its new driver and does not start (a problem code
+#    other than 14, a restart, and 22, turned off by the user): the log, an
+#    Application event and a message to the signed-in users say which. On
+#    2027-01-01 the NPU of the TaishanPi 4M had problem 31 after an update, and
+#    this check said that every device took its new driver. Nothing is changed.
 # 2c. The Ethernet adapter (expected.json "fallback"): when it has no driver
 #    now, or does not start on the new one, takes the new package out of
 #    the driver store (pnputil /delete-driver /uninstall), so that Windows
@@ -301,6 +306,20 @@ function Show-TableDevices([string]$board, [string[]]$parts) {
     }
 }
 
+# 2d. $list: devices on their new driver that do not start.
+function Show-NotStarted($list, [string]$package) {
+    $m = "The Rockchip drivers $package are installed, but this does not start: $(($list | ForEach-Object { "$($_.Name) (error $($_.Problem))" }) -join ', '). " +
+         'Restart Windows once more. If it still does not work, tell us: https://github.com/gahingwoo/woa-rockchip/issues'
+    Say $m
+    Write-Event 'WARNING' $m
+    if (Test-UserPresent (Get-OwnerSids)) {
+        Act 'tell the signed-in users what does not start' {
+            $msg = Join-Path $Sys 'msg.exe'
+            if (Test-Path -LiteralPath $msg) { & $msg * /time:86400 $m }
+        }
+    }
+}
+
 function Act([string]$what, [scriptblock]$do) {
     if ($sim) { Say "WOULD $what"; return }
     try { & $do } catch { Say "  failed: $what ($_)" }
@@ -506,6 +525,7 @@ try {
 
     $bad = New-Object System.Collections.ArrayList
     $back = @()
+    $notStarted = @()
     foreach ($e in @($exp.devices | Where-Object { $_ }) + $found) {
         $want = ConvertTo-Ver $e.date $e.version
         $wtext = '{0} {1},{2}' -f $e.inf, $e.date, $e.version
@@ -527,7 +547,11 @@ try {
             Write-Event 'WARNING' $t
             continue
         }
-        if ($b.Inf -and -not (Test-Older $b $want)) { Say "$($e.id) ($($e.dir)): done [$btext]"; continue }
+        if ($b.Inf -and -not (Test-Older $b $want)) {
+            Say "$($e.id) ($($e.dir)): done [$btext]"
+            if ($b.Problem -and $b.Problem -notin 14, 22) { $notStarted += [pscustomobject]@{ Name = $(if ($e.name) { $e.name } else { $e.dir }); Problem = $b.Problem } }
+            continue
+        }
         if ($NeverMark -contains $e.dir) { Say "$($e.id) ($($e.dir)): wants $wtext, has [$btext]; storage host, not re-marked"; continue }
         Say "$($e.id) ($($e.dir)): wants $wtext, has [$btext]; NOT BOUND"
         [void]$bad.Add($e.id)
@@ -537,8 +561,9 @@ try {
         if ($back.Count) { Say "every device but the network adapter ($($back -join ', ')) took its new driver" }
         else {
             Say 'every device took its new driver'
-            Write-Event 'INFORMATION' "Rockchip drivers $($exp.package): every updated device took its new driver."
+            if (-not $notStarted.Count) { Write-Event 'INFORMATION' "Rockchip drivers $($exp.package): every updated device took its new driver." }
         }
+        if ($notStarted.Count) { Show-NotStarted $notStarted $exp.package }
         if ($exp.board -in 'rk3588', 'rk3576') { Show-TableDevices $exp.board @($exp.gputable | Where-Object { $_ }) }
         if ($exp.board -eq 'rk3588') { Show-GpuTemp }
         Remove-Tasks
