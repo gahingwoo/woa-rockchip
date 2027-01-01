@@ -34,10 +34,15 @@ for path in sorted(paths):
                 bad += 1
                 print("%s:%d: New-SelfSignedCertificate without -NotBefore"
                       % (path, start + 1))
+            # Without it the certificate ends one year after -NotBefore.
+            if "-NotAfter" not in stmt:
+                bad += 1
+                print("%s:%d: New-SelfSignedCertificate without -NotAfter"
+                      % (path, start + 1))
         i += 1
 if seen == 0:
     print("no New-SelfSignedCertificate found under %s" % root)
     sys.exit(1)
 if bad:
     sys.exit(1)
-print("ok: %d certificates, all with -NotBefore" % seen)
+print("ok: %d certificates, all with -NotBefore and -NotAfter" % seen)
