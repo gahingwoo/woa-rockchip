@@ -93,7 +93,7 @@ if (-not $onWindows) {
         $p.WaitForExit()
         return [pscustomobject]@{ Code = $p.ExitCode; Out = $out; Err = $err.Result }
     }
-    $Want = [ordered]@{ CHARSIU_NPU = '1'; CHARSIU_NPU_QUANT = '1'; CHARSIU_NPU_W4V = '1'; CHARSIU_NPU_KMAX = '1024'
+    $Want = [ordered]@{ CHARSIU_NPU_QUANT = '1'; CHARSIU_NPU_W4V = '1'; CHARSIU_NPU_KMAX = '1024'
                         CHARSIU_NPU_W4_GROUP = '1024'; CHARSIU_NPU_MAXN = '262144'; CHARSIU_COEF_ELEMS = '65536' }
     function Test-Env([string]$Line, [string]$Name, [string]$Value) {
         return [regex]::IsMatch($Line, "(^| )$([regex]::Escape($Name))=$([regex]::Escape($Value))( |$)")
@@ -122,7 +122,16 @@ if (-not $onWindows) {
         Eq 'charsiu --version' ($r.Out.Trim()) "charsiu $ver"
         Eq 'charsiu --version exit code' $r.Code 0
 
-        $r = Invoke-Cmd "`"$shim`" run `"$model`" --show `"two words`"" $base
+        # without an NPU that has started, as on a CI runner, the CPU is used
+        $started = [bool](Get-CimInstance Win32_PnPEntity | Where-Object { $_.DeviceID -match '^ACPI\\RKCP35[78]' -and
+            $_.ConfigManagerErrorCode -eq 0 -and $_.Status -eq 'OK' })
+        $r = Invoke-Cmd "`"$shim`" run `"$model`" --show hello" $base
+        $use = if ($started) { '1' } else { '0' }
+        Check "NPU started: $started, sets CHARSIU_NPU=$use" (Test-Env ([string](@($r.Out -split "`r?`n")[0])) 'CHARSIU_NPU' $use) $r.Out
+
+        # asked for, the NPU gets its settings on any computer
+        $asked = $base + @{ CHARSIU_NPU = '1' }
+        $r = Invoke-Cmd "`"$shim`" run `"$model`" --show `"two words`"" $asked
         $lines = @($r.Out -split "`r?`n" | Where-Object { $_ })
         Eq 'run --show exit code' $r.Code 0
         $envLine = [string]$lines[0]
@@ -133,10 +142,10 @@ if (-not $onWindows) {
         Check 'the model path with spaces arrives whole' ($cmdLine.Contains("`"$model`"")) $cmdLine
         Check 'the question arrives as one argument' ($cmdLine.Contains('-p "two words"')) $cmdLine
 
-        $r = Invoke-Cmd "`"$shim`" run `"$model`" --show hello" ($base + @{ CHARSIU_NPU_KMAX = '512' })
+        $r = Invoke-Cmd "`"$shim`" run `"$model`" --show hello" ($asked + @{ CHARSIU_NPU_KMAX = '512' })
         $lines = @($r.Out -split "`r?`n" | Where-Object { $_ })
         Check 'a variable already set is not overridden' (-not ([string]$lines[0]).Contains('CHARSIU_NPU_KMAX=1024')) $lines[0]
-        Check 'and is named as coming from the environment' ($r.Out -match '# from the environment, not the config: CHARSIU_NPU_KMAX') $r.Out
+        Check 'and is named as coming from the environment' ($r.Out -match '# from the environment, not the config:.* CHARSIU_NPU_KMAX( |\r|\n|$)') $r.Out
 
         [IO.File]::WriteAllText("$W\home\config.ini", "[npu]`r`nenable = no`r`n")
         $r = Invoke-Cmd "`"$shim`" run `"$model`" --show hello" $base
